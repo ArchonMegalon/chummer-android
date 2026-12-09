@@ -68,12 +68,19 @@ MANUAL_CONTROL_PROPERTIES: dict[str, tuple[str, ...]] = {
     "txtNuyenExpression": ("ChargenKarmaToNuyenExpression",),
 }
 
+# A custom-data entry has a stable name, an explicit load order and an enabled
+# flag. Preserve the leaf contract used by CharacterSettings.Save; the container
+# alone loses those distinctions in downstream settings projections.
+CUSTOM_DATA_DIRECTORY_PATHS = (
+    "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+    "settings/customdatadirectorynames/customdatadirectoryname/order",
+    "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+)
+
 MANUAL_PROPERTY_PATHS: dict[str, tuple[str, ...]] = {
     "BannedWareGrades": ("settings/bannedwaregrades/grade",),
     "Books": ("settings/books/book",),
-    "CustomDataDirectoryKeys": (
-        "settings/customdatadirectorynames/customdatadirectoryname",
-    ),
+    "CustomDataDirectoryKeys": CUSTOM_DATA_DIRECTORY_PATHS,
     "CyberlimbAttributeBonusCapOverride": (
         "settings/cyberlimbattributebonuscapoverride",
     ),
@@ -108,23 +115,23 @@ PROFILE_OPERATIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "cmdOK": ("save_profile_and_close", ("settings",)),
     "cmdDecreaseCustomDirectoryLoadOrder": (
         "move_custom_data_directory_down",
-        ("settings/customdatadirectorynames/customdatadirectoryname",),
+        CUSTOM_DATA_DIRECTORY_PATHS,
     ),
     "cmdIncreaseCustomDirectoryLoadOrder": (
         "move_custom_data_directory_up",
-        ("settings/customdatadirectorynames/customdatadirectoryname",),
+        CUSTOM_DATA_DIRECTORY_PATHS,
     ),
     "cmdToBottomCustomDirectoryLoadOrder": (
         "move_custom_data_directory_to_bottom",
-        ("settings/customdatadirectorynames/customdatadirectoryname",),
+        CUSTOM_DATA_DIRECTORY_PATHS,
     ),
     "cmdToTopCustomDirectoryLoadOrder": (
         "move_custom_data_directory_to_top",
-        ("settings/customdatadirectorynames/customdatadirectoryname",),
+        CUSTOM_DATA_DIRECTORY_PATHS,
     ),
     "treCustomDataDirectories": (
         "edit_custom_data_directories",
-        ("settings/customdatadirectorynames/customdatadirectoryname",),
+        CUSTOM_DATA_DIRECTORY_PATHS,
     ),
     "treSourcebook": ("edit_sourcebooks", ("settings/books/book",)),
 }
