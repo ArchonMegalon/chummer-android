@@ -105,6 +105,29 @@ class Chummer5CharacterSettingsContractTests(unittest.TestCase):
             all(not Path(row["path"]).is_absolute() for row in payload["sourceInputs"])
         )
 
+    def test_custom_data_operations_preserve_entry_name_order_and_enabled_state(self) -> None:
+        payload = contract.build_contract(
+            contract.DEFAULT_CHUMMER5_ROOT, contract.DEFAULT_INVENTORY
+        )
+        rows = {row["legacyControl"]: row for row in payload["controls"]}
+        expected_paths = [
+            "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+            "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+            "settings/customdatadirectorynames/customdatadirectoryname/order",
+        ]
+        for control in (
+            "treCustomDataDirectories",
+            "cmdDecreaseCustomDirectoryLoadOrder",
+            "cmdIncreaseCustomDirectoryLoadOrder",
+            "cmdToBottomCustomDirectoryLoadOrder",
+            "cmdToTopCustomDirectoryLoadOrder",
+        ):
+            with self.subTest(control=control):
+                self.assertEqual(expected_paths, rows[control]["persistencePaths"])
+                self.assertEqual(
+                    expected_paths, sorted(rows[control]["builtInStandardValues"])
+                )
+
     def test_check_rejects_a_stale_output(self) -> None:
         payload = json.loads(OUTPUT.read_text(encoding="utf-8"))
         payload["summary"]["controlCount"] = 0

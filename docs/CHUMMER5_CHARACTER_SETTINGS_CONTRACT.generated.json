@@ -1206,10 +1206,14 @@
       "semanticOperation": "move_custom_data_directory_down",
       "characterSettingsProperties": [],
       "persistencePaths": [
-        "settings/customdatadirectorynames/customdatadirectoryname"
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+        "settings/customdatadirectorynames/customdatadirectoryname/order"
       ],
       "builtInStandardValues": {
-        "settings/customdatadirectorynames/customdatadirectoryname": []
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/order": []
       },
       "events": [
         {
@@ -1227,10 +1231,14 @@
       "semanticOperation": "move_custom_data_directory_up",
       "characterSettingsProperties": [],
       "persistencePaths": [
-        "settings/customdatadirectorynames/customdatadirectoryname"
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+        "settings/customdatadirectorynames/customdatadirectoryname/order"
       ],
       "builtInStandardValues": {
-        "settings/customdatadirectorynames/customdatadirectoryname": []
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/order": []
       },
       "events": [
         {
@@ -1251,10 +1259,14 @@
         "ValueAt"
       ],
       "persistencePaths": [
-        "settings/customdatadirectorynames/customdatadirectoryname"
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+        "settings/customdatadirectorynames/customdatadirectoryname/order"
       ],
       "builtInStandardValues": {
-        "settings/customdatadirectorynames/customdatadirectoryname": []
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/order": []
       },
       "events": [
         {
@@ -2564,10 +2576,14 @@
       "semanticOperation": "move_custom_data_directory_to_bottom",
       "characterSettingsProperties": [],
       "persistencePaths": [
-        "settings/customdatadirectorynames/customdatadirectoryname"
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+        "settings/customdatadirectorynames/customdatadirectoryname/order"
       ],
       "builtInStandardValues": {
-        "settings/customdatadirectorynames/customdatadirectoryname": []
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/order": []
       },
       "events": [
         {
@@ -2585,10 +2601,14 @@
       "semanticOperation": "move_custom_data_directory_to_top",
       "characterSettingsProperties": [],
       "persistencePaths": [
-        "settings/customdatadirectorynames/customdatadirectoryname"
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname",
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled",
+        "settings/customdatadirectorynames/customdatadirectoryname/order"
       ],
       "builtInStandardValues": {
-        "settings/customdatadirectorynames/customdatadirectoryname": []
+        "settings/customdatadirectorynames/customdatadirectoryname/directoryname": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/enabled": [],
+        "settings/customdatadirectorynames/customdatadirectoryname/order": []
       },
       "events": [
         {
