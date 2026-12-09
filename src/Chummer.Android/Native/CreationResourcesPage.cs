@@ -59,7 +59,7 @@ public sealed class CreationResourcesPage : NativePageBase
         _copy = AndroidSurfaceStrings.Resolve();
         Title = _copy["Resources.PageTitle"];
         AutomationId = "creation-resources-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken ct)
@@ -71,6 +71,8 @@ public sealed class CreationResourcesPage : NativePageBase
         CharacterOverviewState original = Coordinator.State;
         try
         {
+            await Coordinator.RefreshPendingResourcesAppearanceAsync(ct);
+            original = Coordinator.State;
             // A prepared next-step read belongs to one exact owner/display and
             // one appearance, not another account with matching numeric revisions.
             var candidate = ReferenceEquals(_initialAuthorityDisplay, original) ? _authority : null;
@@ -192,6 +194,9 @@ public sealed class CreationResourcesPage : NativePageBase
         next.IsEnabled = state.PendingDraft is not null && _gear is not null;
         long appearance = CaptureAppearanceGeneration();
         next.Clicked += async (_, _) => await ContinueSavedAsync(state, next, appearance);
+        SetReviewNavigationNext(next);
+        // A saved budget needs a discoverable next action as well as menu/swipe navigation.
+        next.IsVisible = true;
         _body.Add(next);
         if (_gear is null) _body.Add(NativeTheme.Body(_copy["Resources.GearUnavailable"], NativeTheme.Muted));
     }
@@ -273,7 +278,8 @@ public sealed class CreationResourcesPage : NativePageBase
             _overview,
             prepared,
             _copy,
-            original));
+            original,
+            result.State));
     }
 
     private void AddBinding(CharacterCreationResourcesInteractionState state)
@@ -428,6 +434,7 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
     private readonly ICharacterOverviewPresenter _overview;
     private readonly CharacterCreationResourcesPreparedPreview _prepared;
     private readonly CharacterOverviewState _original;
+    private CharacterCreationResourcesInteractionState? _initialAuthority;
     private bool _ready;
     private bool _loading = true;
     private bool _submitted;
@@ -452,16 +459,18 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
         ICharacterCreationResourcesInteractionPresenter resources,
         ICharacterOverviewPresenter overview,
         CharacterCreationResourcesPreparedPreview prepared,
-        AndroidSurfaceCopy copy, CharacterOverviewState? original = null) : base(coordinator)
+        AndroidSurfaceCopy copy, CharacterOverviewState? original = null,
+        CharacterCreationResourcesInteractionState? authority = null) : base(coordinator)
     {
         _resources = resources ?? throw new ArgumentNullException(nameof(resources));
         _overview = overview ?? throw new ArgumentNullException(nameof(overview));
         _prepared = prepared ?? throw new ArgumentNullException(nameof(prepared));
         _original = original ?? coordinator.State;
+        _initialAuthority = authority;
         _copy = copy ?? throw new ArgumentNullException(nameof(copy));
         Title = _copy["ResourcesPreview.PageTitle"];
         AutomationId = "creation-resources-preview-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
     }
 
     protected override void OnDisappearing()
@@ -476,11 +485,18 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
         _ready = false;
         _loading = true;
         Refresh();
+        // Prepare already read and validated this exact Core state. Consume it
+        // only for the first appearance; returning to the page must read again.
+        var candidate = _initialAuthority;
+        _initialAuthority = null;
         try
         {
             if (_submitted || !Coordinator.IsCreationCatalogDisplayCurrent(_original)) return;
             _ready = await Task.Run(() => Coordinator.ReadCreationAuthority(_original, () =>
             {
+                if (candidate is not null
+                    && CreationResourcesPhoneAuthority.PreparedMatches(_prepared, candidate, _original))
+                    return true;
                 var load = _resources.Load(_original);
                 return load.State is { } current
                     && CreationResourcesPhoneAuthority.PreparedMatches(_prepared, current, _original);
@@ -535,6 +551,9 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
             next.IsEnabled = CanContinueSaved();
             next.Clicked += async (_, _) => await RunAsync(() => ContinueToNextAsync(CaptureAppearanceGeneration()));
             _confirm = next;
+            SetReviewNavigationNext(next);
+            // Save now acknowledges its receipt before loading the next catalog.
+            next.IsVisible = true;
             _body.Add(next);
             _body.Add(NativeTheme.TechnicalDetails(_technicalDetails, "creation-resources-preview-details"));
             return;
@@ -589,13 +608,20 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
         if (_confirmationStatus is { } status)
         {
             status.Text = CreationFlowStrings.Get("Resources.SavingDetail", "Saving your resource budget. Please wait…");
-            status.TextColor = NativeTheme.Muted;
+            NativeTheme.BindColor(status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         }
         ActivityIndicator? progress = _saveProgress;
         if (progress is not null) progress.IsVisible = progress.IsRunning = true;
         try
         {
-            var result = await Coordinator.ConfirmCreationResourcesPurchaseAsync(_resources, _original, _prepared);
+            // The ordinary wizard acknowledges the committed budget first.
+            // Continue retains the full fresh-authority checks for the next step.
+            bool refreshForProof = false;
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+            refreshForProof = AndroidE2EAuthority.Enabled;
+#endif
+            var result = await Coordinator.ConfirmCreationResourcesPurchaseAsync(
+                _resources, _original, _prepared, refreshAfterCommit: refreshForProof);
             if (result.Receipt is not { } receipt
                 || result.Outcome is not (CharacterCreationResourcesOutcomes.Applied or CharacterCreationResourcesOutcomes.Replayed)
                 || !CreationResourcesPhoneAuthority.ReceiptMatches(_prepared, receipt))
@@ -608,6 +634,9 @@ public sealed class CreationResourcesPreviewPage : NativePageBase
             // Retain the durable receipt before refreshing. Refresh failure is not
             // mutation failure and must not permit a second submission.
             _receipt = receipt;
+            // Saved is justified by the verified receipt, not by an optimistic
+            // overview revision. An account change still hides this whole view.
+            if (!refreshForProof) return;
             if (result.RefreshedState is not { } refreshed
                 || !CreationResourcesPhoneAuthority.RefreshedStateMatches(_prepared, receipt, refreshed)
                 || !Coordinator.CanDisplayCreationPurchase(_original))
@@ -874,7 +903,10 @@ internal static class CreationResourcesPhoneAuthority
                    prepared.Blockers,
                    prepared.RequiresExplicitConfirmation,
                    prepared.CanConfirm,
-                   prepared.PreviewDigest)))
+                   prepared.PreviewDigest)
+               {
+                   CompositeReviewDigest = prepared.CompositeReviewDigest
+               }))
            && prepared.IdempotencyKey is { Length: > 0 and <= 200 };
 
     public static bool ReceiptMatches(

@@ -43,13 +43,13 @@ public sealed class ImprovementGroupAddPage : NativePageBase
         _summary.AutomationId = "improvement-group-add-summary";
         body.Add(NativeTheme.Card(_summary));
 
-        _name = new Entry
+        _name = NativeTheme.WithColors(new Entry
         {
             AutomationId = "improvement-group-add-name",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             Placeholder = "Group name"
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         SemanticProperties.SetDescription(_name, "Improvement group name");
         _name.TextChanged += (_, _) => RefreshEnabledState();
         body.Add(NativeTheme.FieldLabel("Group name"));

@@ -15,8 +15,8 @@
   <data name="Completion.Loss.KnowledgeSkills" xml:space="preserve"><value>Punkte für Wissensfertigkeiten</value></data>
   <data name="Completion.Loss.Karma" xml:space="preserve"><value>Erschaffungskarma</value></data>
   <data name="Completion.Loss.Nuyen" xml:space="preserve"><value>Erschaffungsnuyen</value></data>
-  <data name="Completion.Title" xml:space="preserve"><value>Diesen Charakter fertigstellen</value></data>
-  <data name="Completion.Entry" xml:space="preserve"><value>Prüfe Startvorschläge unter Beibehaltung deiner Auswahl. Übernimm sie erst nach der Abschlussprüfung.</value></data>
+  <data name="Completion.Title" xml:space="preserve"><value>Startvorschläge</value></data>
+  <data name="Completion.Entry" xml:space="preserve"><value>Optionale Hilfe für ungenutzte Punkte und erste Entscheidungen. Prüfe die Vorschläge vor dem Übernehmen oder fahre manuell fort.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Startvorschläge unterstützen derzeit SR5-Priorität und Sum-to-Ten. Nutze für diese Methode die normalen Erstellungsschritte.</value></data>
   <data name="Completion.Scope" xml:space="preserve"><value>Verteile freie Punkte und erhalte Vorschläge für Kontakte, Lebensstil, Grundausstattung, eine Waffe und Rüstung. Manche Ausrüstungs- und Magieoptionen bleiben zu prüfen. Erst Übernehmen ändert deinen Charakter.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Einfluss {1}, Loyalität {2}</value></data>
@@ -55,11 +55,13 @@
   <data name="Completion.KarmaAfter" xml:space="preserve"><value>Karriere-Karma</value></data>
   <data name="Completion.NuyenAfter" xml:space="preserve"><value>Karriere-Nuyen</value></data>
   <data name="Completion.Carryover" xml:space="preserve"><value>Überschüssige Erstellungsmittel verfallen beim Karrierebeginn. Startgeld wird danach hinzugefügt.</value></data>
-  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Übernehmen speichert alle geprüften Änderungen zusammen und beginnt die Karriere. Abbrechen kehrt ohne Änderungen zur Erstellung zurück.</value></data>
-  <data name="Completion.Apply" xml:space="preserve"><value>Übernehmen und Karriere beginnen</value></data>
+  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Verwerfen lässt deinen Runner unverändert. Speichere zum Weiterbearbeiten in der Erstellung oder starte die Karriere mit dem angezeigten Startgeld und den Verlusten.</value></data>
+  <data name="Completion.Apply" xml:space="preserve"><value>Übernehmen und Karriere starten</value></data>
   <data name="Completion.Saving" xml:space="preserve"><value>Speichern und Karriere öffnen…</value></data>
-  <data name="Completion.Unknown" xml:space="preserve"><value>Das Speicherergebnis muss geprüft werden. Reiche keinen weiteren Abschluss ein.</value></data>
-  <data name="Completion.CheckResult" xml:space="preserve"><value>Speicherergebnis prüfen</value></data>
+  <data name="Completion.Unknown" xml:space="preserve"><value>Es ist noch nicht bestätigt, ob deine letzten Änderungen gespeichert wurden. Prüfe den Speicherstatus, um das herauszufinden.</value></data>
+  <data name="Completion.CheckResult" xml:space="preserve"><value>Speicherstatus prüfen</value></data>
+  <data name="Completion.SaveStatus.Title" xml:space="preserve"><value>Speicherstatus</value></data>
+  <data name="Completion.SaveStatus.Help" xml:space="preserve"><value>Prüfe, ob deine letzten Änderungen gespeichert wurden, und öffne dann deinen gespeicherten Runner oder Entwurf erneut.</value></data>
   <data name="Completion.Rejected" xml:space="preserve"><value>Diese Änderungen wurden nicht übernommen. Kehre zur Erstellung zurück und prüfe deine Auswahl.</value></data>
   <data name="Completion.Saved" xml:space="preserve"><value>Deine Änderungen sind gespeichert. Fahre mit deinem gespeicherten Karriere-Runner fort.</value></data>
   <data name="Completion.Continue" xml:space="preserve"><value>Zum gespeicherten Runner</value></data>
@@ -482,6 +484,7 @@
   <data name="Finalization.ReviewResources" xml:space="preserve"><value>Öffne Ressourcen, prüfe und speichere dein Budget, bevor du Ausrüstung auswählst.</value></data>
   <data name="Finalization.ReviewGear" xml:space="preserve"><value>Öffne Ausrüstung, prüfe deine Auswahl und speichere sie.</value></data>
   <data name="Finalization.ReviewSkillSources" xml:space="preserve"><value>Öffne Fertigkeiten und prüfe deine Auswahl anhand der aktuellen Bauart und aktivierten Bücher.</value></data>
+  <data name="Gear.Reviewing" xml:space="preserve"><value>Ausrüstung wird geprüft…</value></data>
   <data name="Gear.Saving" xml:space="preserve"><value>Ausrüstung wird gespeichert…</value></data>
   <data name="Resources.Saving" xml:space="preserve"><value>Budget wird gespeichert…</value></data>
   <data name="Resources.SavingDetail" xml:space="preserve"><value>Dein Ressourcenbudget wird gespeichert. Bitte warten…</value></data>
@@ -493,7 +496,7 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Einige Optionen konnten nicht geladen werden. Lade sie erneut oder öffne diesen Runner noch einmal.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Einige Schritte konnten nicht geladen werden. Du kannst die bereiten Schritte verwenden oder die übrigen erneut laden.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Erneut laden</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Durch gespeicherte Attribute gesperrt. Fahre mit dem nächsten Schritt fort.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Nur lesbar: Prioritäten, Herkunft und Talent sind durch die gespeicherten Attribute gesperrt. Wähle Weiter für den nächsten Schritt.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>Die Hintergrundgeschichte kann in dieser Version nicht bearbeitet werden.</value></data>
   <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Prüfe diesen Schritt, bevor du fortfährst. Den genauen Grund findest du in den technischen Details.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>Für diese gewährte Qualität ist noch keine Beschreibung verfügbar.</value></data>
@@ -2333,6 +2336,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Kontakt bearbeiten</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Änderungen prüfen</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Kontakt wird geprüft…</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>Dieser Kontakt konnte nicht geprüft werden. Prüfe seine Angaben und versuche es erneut. Den genauen Grund findest du unter Technische Details.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Kontaktdaten</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Erst nach Prüfung und Bestätigung wird die Änderung gespeichert.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>Ich habe diese Angaben und Kosten geprüft und möchte die Änderung speichern.</value></data>
@@ -2493,4 +2497,193 @@
   <data name="Completion.Karma.Memory" xml:space="preserve"><value>Hilft, sich nützliche Details zu merken.</value></data>
   <data name="Completion.Karma.Analysis" xml:space="preserve"><value>Unterstützt analytische Problemlösung.</value></data>
   <data name="Completion.Karma.FirstImpression" xml:space="preserve"><value>Passt zu einer Rolle mit vielen neuen Begegnungen.</value></data>
+  <data name="Completion.Karma.Skills" xml:space="preserve"><value>Vorgeschlagene Fertigkeitskäufe mit Karma</value></data>
+  <data name="Completion.Karma.SkillsUnavailable" xml:space="preserve"><value>Die Regelgrundlage für Fertigkeitskäufe mit Karma ist nicht verfügbar. Mit diesen Daten können keine Kaufkosten ermittelt werden.</value></data>
+  <data name="Completion.Karma.SkillsLimited" xml:space="preserve"><value>Einige Fertigkeitskäufe konnten nicht berechnet werden. Nur geprüfte Käufe werden angezeigt; bestehende Entscheidungen bleiben unverändert.</value></data>
+  <data name="Completion.Karma.PurchaseUnavailable" xml:space="preserve"><value>Der genaue Fertigkeitskauf und seine Karmakosten konnten nicht geprüft werden.</value></data>
+  <data name="Completion.Karma.ActiveSkill" xml:space="preserve"><value>Aktionsfertigkeit · {0}</value></data>
+  <data name="Completion.Karma.KnowledgeSkill" xml:space="preserve"><value>Wissensfertigkeit · {0}</value></data>
+  <data name="Completion.Karma.SkillRating" xml:space="preserve"><value>Karmakauf: Stufe {0} → {1} ({2} mit Karma bezahlte Stufen)</value></data>
+  <data name="Completion.Karma.SkillFunding" xml:space="preserve"><value>{0} gewährte Stufen; {1} Fertigkeitspunkte</value></data>
+  <data name="Completion.Karma.Specialization" xml:space="preserve"><value>Spezialisierung mit Karma: {0}</value></data>
+  <data name="Completion.Karma.SpecializationUnchanged" xml:space="preserve"><value>Durch diesen Kauf unveränderte Spezialisierung: {0}</value></data>
+  <data name="Completion.Karma.SkillCost" xml:space="preserve"><value>Gesamtkosten laut Regelquelle: {0} Karma</value></data>
+  <data name="Completion.Discard" xml:space="preserve"><value>Vorschläge verwerfen</value></data>
+  <data name="Completion.Draft.Apply" xml:space="preserve"><value>Startvorschläge übernehmen</value></data>
+  <data name="Completion.Draft.Help" xml:space="preserve"><value>Speichere diese Vorschläge für diesen Runner. Du kannst ihn in der Erschaffung weiter bearbeiten.</value></data>
+  <data name="Completion.Draft.Saving" xml:space="preserve"><value>Speichern und Erstellung öffnen…</value></data>
+  <data name="Completion.Draft.Saved" xml:space="preserve"><value>Deine Vorschläge sind in der Erstellung gespeichert. Bearbeite den gespeicherten Entwurf weiter und schließe ihn später ab.</value></data>
+  <data name="Completion.Draft.Reopened" xml:space="preserve"><value>Dein gespeicherter Entwurf wurde in der Erstellung geöffnet.</value></data>
+  <data name="Completion.Draft.ReopenRequired" xml:space="preserve"><value>Der Entwurf ist gespeichert, konnte aber nicht vollständig geöffnet werden. Öffne ihn erneut, um weiterzumachen.</value></data>
+  <data name="Completion.Draft.Continue" xml:space="preserve"><value>Gespeicherten Entwurf weiter bearbeiten</value></data>
+  <data name="Completion.Ai.SettledRetained" xml:space="preserve"><value>Der vorige KI-Plan ist abgeschlossen. Verwirf ihn ausdrücklich, bevor du neu planst. Dein Charakter bleibt dabei unverändert.</value></data>
+  <data name="Completion.Ai.DiscardSettled" xml:space="preserve"><value>Vorigen KI-Plan verwerfen</value></data>
+  <data name="Completion.Ai.DiscardFailed" xml:space="preserve"><value>Der vorige KI-Plan konnte nicht sicher verworfen werden. Prüfe zunächst seinen Status.</value></data>
+  <data name="Completion.Draft.ReopenedAiPending" xml:space="preserve"><value>Deine Änderungen sind gespeichert. Der vorige KI-Auftrag muss noch abgeglichen werden, bevor du neu planen kannst.</value></data>
+  <data name="Completion.Ai.Cancel" xml:space="preserve"><value>KI stoppen und Abbruch prüfen</value></data>
+  <data name="Completion.Ai.CanceledLocal" xml:space="preserve"><value>Die Vorschläge wurden auf diesem Gerät verworfen. Prüfe am ursprünglichen Auftrag, ob der Dienst ihn abgebrochen hat.</value></data>
+  <data name="Completion.Ai.CanceledRemote" xml:space="preserve"><value>Der Dienst hat den Abbruch bestätigt. Die Vorschläge wurden verworfen; der ursprüngliche Auftrag bleibt vermerkt.</value></data>
+  <data name="Completion.Ai.CompleteUnavailable" xml:space="preserve"><value>Die Regeln und Kampagnenanforderungen können noch nicht vollständig geprüft werden. Bearbeite manuell weiter; kein KI-Abschluss wurde übernommen.</value></data>
+  <data name="Completion.Ai.Consent" xml:space="preserve"><value>Lass die KI deines Kontos diesen gespeicherten Runner prüfen. Es gilt deine KI-Kontoeinstellung. Prüfe die Vorschläge vor dem Speichern.</value></data>
+  <data name="Completion.Ai.Disabled" xml:space="preserve"><value>Die Konto-KI ist ausgeschaltet oder die Zustimmung fehlt. Prüfe deine KI-Kontoeinstellung, bevor du Vorschläge anforderst.</value></data>
+  <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>Der Dienst hat geantwortet, aber dieses Gerät kann den bisherigen Auftragsverlauf nicht prüfen. Bearbeite manuell weiter; der Auftrag bleibt vermerkt.</value></data>
+  <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>Diese KI-Verbindung kann ungespeicherte Wünsche oder Freigaben nicht senden. Behalte sie, vervollständige die Auswahl in der Erstellung und prüfe erneut.</value></data>
+  <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Verknüpfe dein Konto, bevor du die KI diesen Runner fertigstellen lässt.</value></data>
+  <data name="Completion.Ai.Missing" xml:space="preserve"><value>Der Dienst konnte den ursprünglichen Auftrag nicht finden. Sein Eintrag bleibt erhalten; kein Ersatzauftrag wird gesendet.</value></data>
+  <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>Für diesen Runner wurde kein gespeicherter KI-Auftrag gefunden.</value></data>
+  <data name="Completion.Ai.Pending" xml:space="preserve"><value>Der ursprüngliche Auftrag ist noch ungeklärt. Prüfe seinen Status später; kein kostenpflichtiger Auftrag wird wiederholt.</value></data>
+  <data name="Completion.Ai.Preview" xml:space="preserve"><value>Charakter von der KI fertigstellen lassen</value></data>
+  <data name="Completion.Ai.RecoveryRequired" xml:space="preserve"><value>Prüfe den ursprünglichen KI-Auftrag oder stoppe die KI, um den Abbruch zu prüfen. Erneutes Öffnen dieser Seite wiederholt den Auftrag nicht.</value></data>
+  <data name="Completion.Ai.Retained" xml:space="preserve"><value>Ein früherer KI-Auftrag ist noch vermerkt. Prüfe seinen Status; kein neuer Auftrag wird gesendet.</value></data>
+  <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>Die aktuelle Online-Spielerfigur konnte nicht geprüft werden. Prüfe deine Verbindung und aktualisiere die Online-Spielerfiguren. Fehlt die Online-Kopie oder ist sie älter, speichere und synchronisiere diese Figur. Es wurde nichts verändert.</value></data>
+  <data name="Completion.Ai.Status" xml:space="preserve"><value>Ursprünglichen KI-Auftrag prüfen</value></data>
+  <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>Der Speicher zur KI-Wiederaufnahme ist nicht verfügbar. Behalte die App-Daten und öffne die App erneut, bevor du es wieder versuchst.</value></data>
+  <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Deine Erstellungsoptionen werden noch geladen. Du kannst diese Seite verlassen; deine gespeicherten Entscheidungen bleiben unverändert.</value></data>
+  <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Methode · {0} · nur lesbar</value></data>
+  <data name="Loadout.CorrectionHelp" xml:space="preserve"><value>Du kannst diese während der Erschaffung gekauften Gegenstände ändern. Entferne die Rüstung, bevor du eine andere wählst. Prüfe und bestätige die Änderungen, um sie zu speichern. Importierte Ausrüstung bleibt unverändert.</value></data>
+  <data name="Loadout.CorrectionInsufficientFunds" xml:space="preserve"><value>Nicht genug Geld. Entferne eine Auswahl oder wähle etwas Günstigeres.</value></data>
+  <data name="Loadout.ReduceQuantity" xml:space="preserve"><value>Anzahl verringern</value></data>
+  <data name="Loadout.FundsRestored" xml:space="preserve"><value>Erstattung bei Bestätigung</value></data>
+  <data name="Loadout.AdditionalCost" xml:space="preserve"><value>Zusätzliche Kosten bei Bestätigung</value></data>
+  <data name="Augmentation.Title" xml:space="preserve"><value>Augmentierungen</value></data>
+  <data name="Augmentation.Help" xml:space="preserve"><value>Wähle ein unterstütztes, eigenständiges Implantat. Qualitätsstufe, Stufe, Kosten und Essenz werden vor dem Bestätigen anhand deiner gespeicherten Regeln und des gemeinsamen Budgets geprüft.</value></data>
+  <data name="Augmentation.Working" xml:space="preserve"><value>Kauf wird geprüft…</value></data>
+  <data name="Augmentation.Pending" xml:space="preserve"><value>Dieser Kauf wurde übermittelt. Prüfe seinen Speicherstatus, bevor du einen weiteren Kauf tätigst.</value></data>
+  <data name="Augmentation.Recover" xml:space="preserve"><value>Gespeicherten Kauf prüfen</value></data>
+  <data name="Augmentation.Stale" xml:space="preserve"><value>Öffne diesen Runner erneut, um seine gespeicherten Auswahlen zu laden.</value></data>
+  <data name="Augmentation.Load" xml:space="preserve"><value>Augmentierungen laden</value></data>
+  <data name="Augmentation.Funds" xml:space="preserve"><value>Startbudget: {0}
+Andere Käufe: {1}
+Augmentierungen: {2}
+Verbleibend: {3}</value></data>
+  <data name="Augmentation.SavedLine" xml:space="preserve"><value>Gespeichert: {0}
+{1} · Stufe {2}
+Kosten: {3} · Essenz: {4}</value></data>
+  <data name="Augmentation.ContextLock" xml:space="preserve"><value>Mit dem Bestätigen werden deine aktuelle Erschaffungsmethode, Attribute, Fertigkeiten, Vor- und Nachteile sowie Magieauswahlen festgeschrieben. Ausrüstung, Kontakte und Lebensstile können das verbleibende gemeinsame Budget weiter nutzen.</value></data>
+  <data name="Augmentation.ReviewChoice" xml:space="preserve"><value>{0}
+{1} · Stufe {2}</value></data>
+  <data name="Augmentation.ReviewMoney" xml:space="preserve"><value>Kosten: {0}
+Gemeinsames Budget nach dem Kauf: {1}</value></data>
+  <data name="Augmentation.ReviewEssence" xml:space="preserve"><value>Essenz: {0} → {1}</value></data>
+  <data name="Augmentation.SpecialUnchanged" xml:space="preserve"><value>Magie / Resonanz: unverändert.</value></data>
+  <data name="Augmentation.SpecialAdjustment" xml:space="preserve"><value>Erschaffungsgrenzen für {0}: Anpassung des Minimums {1:+0;-0;0} · des Maximums {2:+0;-0;0}</value></data>
+  <data name="Augmentation.Magic" xml:space="preserve"><value>Magie</value></data>
+  <data name="Augmentation.Resonance" xml:space="preserve"><value>Resonanz</value></data>
+  <data name="Augmentation.Confirm" xml:space="preserve"><value>Kauf bestätigen</value></data>
+  <data name="Augmentation.Back" xml:space="preserve"><value>Zurück zur Auswahl</value></data>
+  <data name="Augmentation.Kind" xml:space="preserve"><value>Implantattyp</value></data>
+  <data name="Augmentation.Cyberware" xml:space="preserve"><value>Cyberware</value></data>
+  <data name="Augmentation.Bioware" xml:space="preserve"><value>Bioware</value></data>
+  <data name="Augmentation.Grade" xml:space="preserve"><value>Qualitätsstufe</value></data>
+  <data name="Augmentation.RatingRange" xml:space="preserve"><value>Stufe {0}–{1}</value></data>
+  <data name="Augmentation.Rating" xml:space="preserve"><value>Stufe</value></data>
+  <data name="Augmentation.Inputs" xml:space="preserve"><value>Verfügbare Stufe: {0}–{1}. Ein Implantat zum Listenpreis; keine ausgehandelten Rabatte oder Essenzrabatte.</value></data>
+  <data name="Augmentation.Review" xml:space="preserve"><value>Augmentierung prüfen</value></data>
+  <data name="Augmentation.Search" xml:space="preserve"><value>Augmentierungen suchen</value></data>
+  <data name="Augmentation.Previous" xml:space="preserve"><value>Vorherige Ergebnisse</value></data>
+  <data name="Augmentation.More" xml:space="preserve"><value>Weitere Ergebnisse</value></data>
+  <data name="Augmentation.Unknown" xml:space="preserve"><value>Kaufergebnis unbekannt. Prüfe den Speicherstatus; wiederhole den Kauf nicht.</value></data>
+  <data name="Augmentation.Saved" xml:space="preserve"><value>Augmentierung gespeichert. Sie wird beim Abschließen der Erschaffung eingebaut. Öffne Ausrüstung erneut, um das gemeinsame Budget zu aktualisieren.</value></data>
+  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Wähle unterstützte Cyberware oder Bioware und prüfe gemeinsames Budget und Essenz. Speichere zuerst neue Ausrüstung, Waffen oder Panzerung.</value></data>
+  <data name="Augmentation.Open" xml:space="preserve"><value>Augmentierungen wählen</value></data>
+  <data name="Augmentation.EntryUnsaved" xml:space="preserve"><value>Speichere oder verwirf neue Ausrüstungsauswahlen, bevor du Augmentierungen öffnest.</value></data>
+  <data name="Augmentation.EntryUnavailable" xml:space="preserve"><value>Augmentierungen sind in dieser Installation nicht verfügbar.</value></data>
+  <data name="Augmentation.ContextLocked" xml:space="preserve"><value>Augmentierungen sperren Attribute, Fertigkeiten, Vor- und Nachteile sowie Magie/Resonanz, um den gespeicherten Kauf zu schützen. Diese Auswahlen sind schreibgeschützt. Du kannst die Erschaffung fortsetzen, Ausrüstung kaufen oder zurückgehen.</value></data>
+  <data name="Completion.Draft.NeedsReview" xml:space="preserve"><value>Diese Vorschläge konnten noch nicht zum Speichern freigegeben werden. Prüfe sie erneut, um zu sehen, was du übernehmen kannst.</value></data>
+  <data name="Completion.Draft.ReviewAgain" xml:space="preserve"><value>Vorschläge erneut prüfen</value></data>
+  <data name="Completion.Draft.SkillPolicy" xml:space="preserve"><value>Neue aktive Fertigkeiten werden bevorzugt bis zum Startmaximum gesteigert. Ein einzelner Rang kann eine Fertigkeit nutzbar machen, die Training erfordert.</value></data>
+  <data name="Completion.Draft.AdjustHelp" xml:space="preserve"><value>Diese Kombination kann nicht gespeichert werden. Passe die Startauswahl an und prüfe die Vorschläge erneut.</value></data>
+  <data name="Completion.Draft.Adjust" xml:space="preserve"><value>Startauswahl anpassen</value></data>
+  <data name="Completion.Draft.SavedQualities" xml:space="preserve"><value>Gespeicherte Vor- und Nachteile</value></data>
+  <data name="Completion.Draft.NoSavedQualities" xml:space="preserve"><value>Keine Vor- oder Nachteile ausgewählt.</value></data>
+  <data name="Completion.Draft.SavedQuality" xml:space="preserve"><value>{0} · Stufe {1}</value></data>
+  <data name="Completion.Draft.SavedQualityUnavailable" xml:space="preserve"><value>Ein gespeicherter Vor- oder Nachteil fehlt im aktuellen Katalog.</value></data>
+  <data name="Completion.Ai.ResumeOriginal" xml:space="preserve"><value>Ursprüngliche Anfrage fortsetzen</value></data>
+  <data name="Completion.Ai.Interrupted" xml:space="preserve"><value>Die Prüfung wurde unterbrochen. Setze die ursprüngliche Anfrage fort, um ihr Ergebnis wiederherzustellen. Es wird keine neue Generierung angefordert.</value></data>
+  <data name="Completion.Ai.Superseded" xml:space="preserve"><value>Dieses Ergebnis passt nicht mehr zum ursprünglichen Charakter oder zur Berechtigung und kann nicht verwendet werden.</value></data>
+  <data name="Completion.Quality.Title" xml:space="preserve"><value>Vor- und Nachteile prüfen</value></data>
+  <data name="Completion.Quality.Explain" xml:space="preserve"><value>Übernimm die Vorschläge, passe die Auswahl an oder behalte nur deine bisherigen Vor- und Nachteile. Prüfe die Karmakosten, bevor du bestätigst.</value></data>
+  <data name="Completion.Quality.Pending" xml:space="preserve"><value>Die Bestätigung deiner letzten Auswahl steht noch aus. Prüfe zuerst den Status dieses KI-Auftrags.</value></data>
+  <data name="Completion.Quality.Confirmed" xml:space="preserve"><value>Deine Auswahl ist bestätigt. Prüfe jetzt den gesamten Charakter mit diesen Vor- und Nachteilen.</value></data>
+  <data name="Completion.Quality.Continue" xml:space="preserve"><value>Charakter weiter prüfen</value></data>
+  <data name="Completion.Quality.Expired" xml:space="preserve"><value>Diese Auswahl ist abgelaufen. Prüfe den ursprünglichen KI-Auftrag, bevor du erneut auswählst.</value></data>
+  <data name="Completion.Quality.Search" xml:space="preserve"><value>Vor- oder Nachteil suchen</value></data>
+  <data name="Completion.Quality.Costs" xml:space="preserve"><value>Geprüfte Karmakosten</value></data>
+  <data name="Completion.Quality.Positive" xml:space="preserve"><value>Vorteile</value></data>
+  <data name="Completion.Quality.Negative" xml:space="preserve"><value>Nachteile</value></data>
+  <data name="Completion.Quality.AuthorityUnavailable" xml:space="preserve"><value>Die aktuellen Kampagnenregeln konnten nicht geprüft werden. Prüfe den ursprünglichen KI-Auftrag, bevor du die Auswahl bestätigst.</value></data>
+  <data name="Completion.Quality.Changed" xml:space="preserve"><value>Du hast die Auswahl geändert. Prüfe die Karmakosten erneut, bevor du bestätigst.</value></data>
+  <data name="Completion.Quality.Skip" xml:space="preserve"><value>Nur bisherige Vor- und Nachteile behalten</value></data>
+  <data name="Completion.Quality.Review" xml:space="preserve"><value>Karmakosten prüfen</value></data>
+  <data name="Completion.Quality.Confirm" xml:space="preserve"><value>Auswahl bestätigen</value></data>
+  <data name="Completion.Quality.Rating" xml:space="preserve"><value>Stufe</value></data>
+  <data name="Completion.Quality.Existing" xml:space="preserve"><value>Bereits gewählt. Zum Entfernen das Häkchen entfernen.</value></data>
+  <data name="Completion.Quality.SourceCost" xml:space="preserve"><value>Karma laut Regelquelle</value></data>
+  <data name="Completion.Quality.Consent" xml:space="preserve"><value>Ich akzeptiere diesen Nachteil.</value></data>
+  <data name="Completion.Quality.Previous" xml:space="preserve"><value>Vorherige Vor- und Nachteile</value></data>
+  <data name="Completion.Quality.More" xml:space="preserve"><value>Weitere Vor- und Nachteile</value></data>
+  <data name="Completion.Quality.NoMatches" xml:space="preserve"><value>Keine passenden Vor- oder Nachteile gefunden.</value></data>
+  <data name="Completion.Quality.InvalidResponse" xml:space="preserve">
+    <value>Deine Bestätigung der Vor- und Nachteile bleibt erhalten. Der vollständige Charaktervorschlag konnte nicht geprüft werden und wurde nicht angewendet. Bearbeite diesen Runner manuell in der Charaktererstellung weiter.</value>
+  </data>
+  <data name="Completion.Quality.ReturnToCreation" xml:space="preserve">
+    <value>Zur manuellen Charaktererstellung</value>
+  </data>
+  <data name="Quality.ContactSuggestion" xml:space="preserve"><value>Vorgeschlagener Kontakt: {0} · Einfluss {1}, Loyalität {2} · {3} Kontaktpunkte ({4})</value></data>
+  <data name="Quality.ContactOrdinaryPool" xml:space="preserve"><value>reguläre Kontaktpunkte</value></data>
+  <data name="Quality.ContactQualityPool" xml:space="preserve"><value>Punkte aus diesem Vorteil</value></data>
+  <data name="Completion.ContactPointPrice" xml:space="preserve"><value> · {0} Kontaktpunkte aus dem Vorteil</value></data>
+  <data name="Quality.ContactRole" xml:space="preserve"><value>Rolle: {0}</value></data>
+  <data name="Quality.ContactLocation" xml:space="preserve"><value>Ort: {0}</value></data>
+  <data name="Quality.ContactNotes" xml:space="preserve"><value>Notizen: {0}</value></data>
+  <data name="Quality.ContactCustomName" xml:space="preserve"><value>Eigener Name: {0}</value></data>
+  <data name="Quality.ContactMetatype" xml:space="preserve"><value>Metatyp: {0}</value></data>
+  <data name="Quality.ContactGender" xml:space="preserve"><value>Geschlecht: {0}</value></data>
+  <data name="Quality.ContactAge" xml:space="preserve"><value>Alter: {0}</value></data>
+  <data name="Quality.ContactType" xml:space="preserve"><value>Kontaktart: {0}</value></data>
+  <data name="Quality.ContactPayment" xml:space="preserve"><value>Bevorzugte Bezahlung: {0}</value></data>
+  <data name="Quality.ContactHobbies" xml:space="preserve"><value>Hobbys/Laster: {0}</value></data>
+  <data name="Quality.ContactPersonalLife" xml:space="preserve"><value>Privatleben: {0}</value></data>
+  <data name="Quality.ContactGroupName" xml:space="preserve"><value>Gruppenname: {0}</value></data>
+  <data name="Quality.ContactGroup" xml:space="preserve"><value>Gruppenkontakt</value></data>
+  <data name="Quality.ContactFree" xml:space="preserve"><value>Kostenloser Kontakt</value></data>
+  <data name="Quality.ContactFamily" xml:space="preserve"><value>Familienkontakt</value></data>
+  <data name="Quality.ContactBlackmail" xml:space="preserve"><value>Erpresster Kontakt</value></data>
+  <data name="Quality.ContactCostSummary" xml:space="preserve"><value>Neue Kontakte: {0} Punkte aus dem Vorteil; {1} reguläre Kontaktpunkte. Gesamte Karmakosten für Kontakte nach dieser Auswahl: {2}.</value></data>
+  <data name="Quality.ContactReviewUnavailable" xml:space="preserve"><value>Die Kontaktdetails oder Kosten konnten nicht geprüft werden. Prüfe die ursprüngliche Anfrage vor der Bestätigung.</value></data>
+  <data name="Contacts.Rebase.Unavailable" xml:space="preserve"><value>Diese Kontaktänderung ist nicht verfügbar. Prüfe die Kontaktdaten, synchronisiere diesen Runner mit dem aktuellen Konto und der Kampagne und öffne Kontakte erneut. Schließe eine ausstehende Entwurfswiederherstellung ab, bevor du es erneut versuchst.</value></data>
+  <data name="Contacts.Rebase.WholeDraft" xml:space="preserve"><value>Alle anderen Charakterentscheidungen bleiben wie geprüft. Gespeichert wird der vollständige Erstellungsentwurf.</value></data>
+  <data name="Contacts.Rebase.Recovery" xml:space="preserve"><value>Das Speichern konnte nicht bestätigt werden. Öffne die Entwurfswiederherstellung für diesen Runner, bevor du weitere Änderungen vornimmst.</value></data>
+  <data name="Contacts.Rebase.ContextChanged" xml:space="preserve"><value>Dein Runner oder Konto hat sich geändert. Öffne diesen Runner und Kontakte erneut, um fortzufahren.</value></data>
+  <data name="Qualities.Review.SavedViewChanged" xml:space="preserve"><value>Deine Qualitäten sind gespeichert. Gehe zurück, um die aktuellen Erstellungsschritte zu sehen.</value></data>
+  <data name="Qualities.Review.SavedRecovery" xml:space="preserve"><value>Deine Qualitäten sind gespeichert. Versuche es erneut mit „Weiter“ oder wähle einen Erstellungsschritt aus.</value></data>
+  <data name="Qualities.Review.StageSelectionUnavailable" xml:space="preserve"><value>Deine Qualitäten sind gespeichert. Mit „Zurück“ gelangst du zu deinem Charakter.</value></data>
+  <data name="Qualities.Review.ChooseStage" xml:space="preserve"><value>Erstellungsschritt auswählen</value></data>
+  <data name="Qualities.Review.OpeningCreate" xml:space="preserve"><value>Erstellungsschritte werden geöffnet…</value></data>
+  <data name="Gear.BudgetCheckLoading" xml:space="preserve"><value>Budget wird geprüft…</value></data>
+  <data name="Gear.BudgetCheckUnavailable" xml:space="preserve"><value>Das Budget konnte nicht rechtzeitig geprüft werden. Deine Ausrüstungsauswahl bleibt erhalten. Prüfe das Budget erneut, bevor du speicherst.</value></data>
+  <data name="Gear.RetryBudgetCheck" xml:space="preserve"><value>Budget erneut prüfen</value></data>
+  <data name="Gear.BudgetCheckSlow" xml:space="preserve"><value>Das Budget wird noch geprüft. Deine Ausrüstungsauswahl bleibt erhalten. Ausrüstung speichern wird automatisch verfügbar, sobald die Prüfung erfolgreich abgeschlossen ist.</value></data>
+  <data name="Gear.BudgetCheckInterrupted" xml:space="preserve"><value>Die vorherige Budgetprüfung wurde abgebrochen. Deine Ausrüstungsauswahl bleibt erhalten. Prüfe das Budget erneut, bevor du speicherst.</value></data>
+  <data name="Gear.BudgetCheckFailed" xml:space="preserve"><value>Die Budgetprüfung konnte nicht abgeschlossen werden. Deine Ausrüstungsauswahl bleibt erhalten. Prüfe das Budget erneut, bevor du speicherst.</value></data>
+  <data name="Gear.PreviewNotCurrent" xml:space="preserve">
+    <value>Diese Ausrüstungsvorschau ist nicht die aktive Seite. Kehre zur Ausrüstung dieses Runners zurück und prüfe deine Auswahl erneut, bevor du speicherst.</value>
+  </data>
+  <data name="Augmentation.EntryEmpty" xml:space="preserve"><value>Ein leerer Ausrüstungskorb ist erlaubt. Tippe auf {0} und dann auf {1}. Gehe nach dem Speichern zurück zu {2} und tippe auf {3}.</value></data>
+  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Schließe die Prüfung von Waffen und Rüstung oben ab oder stelle sie wieder her, bevor du Augmentierungen öffnest.</value></data>
+  <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Die Ausrüstungsauswahl muss aktualisiert werden. Öffne diesen Runner erneut, bevor du Ausrüstung prüfst oder Augmentierungen öffnest.</value></data>
+  <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Wähle „Beheben“, um deine gespeicherte Auswahl neu zu laden. Öffne diesen Schritt anschließend erneut.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Warte, bis der laufende Vorgang abgeschlossen ist. Wähle dann „Beheben“, um die Auswahl neu zu laden. Bleibt der Schritt gesperrt, öffne den Runner erneut.</value></data>
+  <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Deine bisherigen Entscheidungen passen nicht mehr zu den aktuellen Regeln. Prüfe und speichere die vorherigen Schritte, bevor du diesen bearbeitest.</value></data>
+  <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Spielerfigur und Regeln synchronisieren</value></data>
+  <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>Die Spielerfigur oder das Konto hat sich geändert. Kehre zu Finish zurück und öffne die Wiederherstellung erneut.</value></data>
+  <data name="Completion.SourceRecovery.Explain" xml:space="preserve"><value>Speichere und synchronisiere das vollständige Regelpaket dieser Spielerfigur mit aktivierten Büchern, Einstellungen und Änderungen. Liegt die richtige Kopie auf einem anderen Gerät, synchronisiere sie dort und prüfe hier unter Online-Spielerfiguren dieselbe Figur samt Regeln. Bewahre bei Konflikten beide Kopien auf.</value></data>
+  <data name="Completion.SourceRecovery.FreshReview" xml:space="preserve"><value>Kehre nach der Synchronisierung zu Finish zurück, um die Auswahl neu einzulesen. Frühere Bestätigungen und Vorschläge werden nicht übernommen. Prüfe oder storniere offene ursprüngliche KI-Anfragen vor einer neuen Anfrage. Die Synchronisierung startet keine KI.</value></data>
+  <data name="Completion.SourceRecovery.Save" xml:space="preserve"><value>Diese Spielerfigur speichern und synchronisieren</value></data>
+  <data name="Completion.SourceRecovery.CheckSave" xml:space="preserve"><value>Lokalen Speicherstand prüfen</value></data>
+  <data name="Completion.SourceRecovery.CheckUpload" xml:space="preserve"><value>Prüfen, ob der letzte Upload gespeichert wurde</value></data>
+  <data name="Completion.SourceRecovery.Online" xml:space="preserve"><value>Online-Spielerfiguren und Regelwiederherstellung</value></data>
+  <data name="Completion.SourceRecovery.Return" xml:space="preserve"><value>Zurück zu Finish für eine neue Prüfung</value></data>
+  <data name="Completion.Ai.SourceSyncRequired" xml:space="preserve"><value>Finish konnte nicht bestätigen, dass auf diesem Gerät und chummer.run dieselbe gespeicherte Spielerfigur mit denselben Regeln vorliegt. Synchronisiere diese Figur samt aktivierten Regeln, Einstellungen und Änderungen und kehre für eine neue Prüfung zurück. Deine Figur wurde nicht verändert.</value></data>
+  <data name="Completion.Ai.OpenSourceSync" xml:space="preserve"><value>Diese Spielerfigur und Regeln synchronisieren</value></data>
 </root>

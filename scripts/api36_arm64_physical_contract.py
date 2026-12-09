@@ -290,6 +290,7 @@ OWNER_PACKAGE_SPECS = (
     ("Chummer.Campaign.Contracts", "chummer6-hub"),
     ("Chummer.Play.Contracts", "chummer6-hub"),
     ("Chummer.Run.Contracts", "chummer6-hub"),
+    ("Chummer.Run.Completion", "chummer6-hub"),
     ("Chummer.Hub.Registry.Contracts", "chummer6-hub-registry"),
     ("Chummer.Ui.Kit", "chummer6-ui-kit"),
 )
@@ -1229,7 +1230,7 @@ def validate_source_graph(bound: BoundBytes) -> dict[str, object]:
         not isinstance(package_pins, list) or len(package_pins) != len(CORE_PACKAGE_IDS)
         or not isinstance(owner_pins, list) or len(owner_pins) != len(OWNER_PACKAGE_SPECS)
     ):
-        raise ValueError("source graph must bind seven Core and five owner package pins")
+        raise ValueError("source graph must bind seven Core and six owner package pins")
     core_commit = repository_map["chummer6-core"]["commit"]
     for expected_id, row in zip(CORE_PACKAGE_IDS, package_pins, strict=True):
         row = require_exact_keys(
@@ -1300,6 +1301,10 @@ def validate_source_graph(bound: BoundBytes) -> dict[str, object]:
             raise ValueError(
                 "source graph Chummer.Run.Contracts closure is missing Chummer.Play.Contracts"
             )
+        if expected_id == "Chummer.Run.Completion" and dependencies != [
+            "Chummer.Application", "Chummer.Run.Contracts",
+        ]:
+            raise ValueError("source graph Completion closure must bind exact Application and Run edges")
     presentation = require_exact_keys(
         graph.get("presentationSource"), {
             "repository", "commit", "tree", "source_path", "authority_state",

@@ -10,6 +10,8 @@
     <Compile Include="../../src/Chummer.Android/MainShell.cs" Link="MainShell.cs" />
     <Compile Include="../../src/Chummer.Android/PhoneShellRoutes.cs" Link="PhoneShellRoutes.cs" />
     <Compile Include="../../src/Chummer.Android/MauiProgram.cs" Link="MauiProgram.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidStartupServices.cs" Link="Platform/AndroidStartupServices.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidWorkspaceOriginTrustBootstrap.cs" Link="Platform/AndroidWorkspaceOriginTrustBootstrap.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidAccountLinkService.cs" Link="Platform/IAndroidAccountLinkService.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidWorkspaceContinuationTransport.cs" Link="Platform/IAndroidWorkspaceContinuationTransport.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkKeyAuthority.cs" Link="Platform/AndroidAccountLinkKeyAuthority.cs" />
@@ -21,15 +23,42 @@
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidSystemService.cs" Link="Platform/IAndroidSystemService.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkHttpTransport.cs" Link="Platform/AndroidAccountLinkHttpTransport.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.cs" Link="Platform/AndroidAccountLinkService.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/IAndroidLifeModuleSuggestionTransport.cs" Link="Platform/IAndroidLifeModuleSuggestionTransport.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.LifeModuleSuggestions.cs" Link="Platform/AndroidAccountLinkService.LifeModuleSuggestions.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidLifeModuleSuggestions.cs" Link="Platform/AndroidLifeModuleSuggestions.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/LifeModuleSuggestionFenceStore.cs" Link="Platform/LifeModuleSuggestionFenceStore.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/LifeModuleSuggestionConsentStore.cs" Link="Platform/LifeModuleSuggestionConsentStore.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.SuggestionConsent.cs" Link="Platform/AndroidAccountLinkService.SuggestionConsent.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/IAndroidLifeModuleSuggestionConsentTransport.cs" Link="Platform/IAndroidLifeModuleSuggestionConsentTransport.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/IAndroidAccountAiPreferenceTransport.cs" Link="Platform/IAndroidAccountAiPreferenceTransport.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.AiPreference.cs" Link="Platform/AndroidAccountLinkService.AiPreference.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.Continuations.cs" Link="Platform/AndroidAccountLinkService.Continuations.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.CompletionRounds.cs" Link="Platform/AndroidAccountLinkService.CompletionRounds.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.CompletionQualities.cs" Link="Platform/AndroidAccountLinkService.CompletionQualities.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.RuleEnvironments.cs" Link="Platform/AndroidAccountLinkService.RuleEnvironments.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.RuleEnvironmentReviewAuthority.cs" Link="Platform/AndroidAccountLinkService.RuleEnvironmentReviewAuthority.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.WorkspaceOrigins.cs" Link="Platform/AndroidAccountLinkService.WorkspaceOrigins.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidRuleEnvironmentTransferJournal.cs" Link="Platform/AndroidRuleEnvironmentTransferJournal.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidRuleEnvironmentTransferJournal.PortableExport.cs" Link="Platform/AndroidRuleEnvironmentTransferJournal.PortableExport.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/IAndroidPdfShareService.cs" Link="Platform/IAndroidPdfShareService.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/CharacterPdfSharePolicy.cs" Link="Platform/CharacterPdfSharePolicy.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.NativeCampaignAuthority.cs" Link="Platform/AndroidAccountLinkService.NativeCampaignAuthority.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidNativeCampaignHttpTransport.cs" Link="Platform/AndroidNativeCampaignHttpTransport.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.NativeCampaignObservation.cs" Link="Platform/AndroidAccountLinkService.NativeCampaignObservation.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.OriginChapters.cs" Link="Platform/AndroidAccountLinkService.OriginChapters.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.ChapterNotifications.cs" Link="Platform/AndroidAccountLinkService.ChapterNotifications.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/OriginChapterNotificationQueue.cs" Link="Platform/OriginChapterNotificationQueue.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/OriginChapterNotificationFileStore.cs" Link="Platform/OriginChapterNotificationFileStore.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/OriginChapterNotificationPermissionPolicy.cs" Link="Platform/OriginChapterNotificationPermissionPolicy.cs" />
+    <Compile Include="../../src/Chummer.Android/Platform/OriginChapterNotificationCopy.cs" Link="Platform/OriginChapterNotificationCopy.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidOriginChapterTransport.cs" Link="Platform/IAndroidOriginChapterTransport.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountLinkService.OriginScenes.cs" Link="Platform/AndroidAccountLinkService.OriginScenes.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidOriginSceneTransport.cs" Link="Platform/IAndroidOriginSceneTransport.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AndroidAccountOwnerAuthority.cs" Link="Platform/AndroidAccountOwnerAuthority.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/AccountStartupWorkScheduler.cs" Link="Platform/AccountStartupWorkScheduler.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/ChummerWebRoutes.cs" Link="Platform/ChummerWebRoutes.cs" />
-    <Compile Include="CompileStubs.cs" Link="CompileStubs.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)CompileStubs.cs" Link="CompileStubs.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MauiGlobalUsings.cs" Link="MauiGlobalUsings.cs" />
   </ItemGroup>
   <!-- Test-only opt-in: compile the actual publisher and contract, never substitutes. -->
   <ItemGroup Condition="'$(ChummerNativeProofCaptureTests)' == 'true'">

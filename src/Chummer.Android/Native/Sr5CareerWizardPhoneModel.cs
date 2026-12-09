@@ -61,28 +61,35 @@ public static class Sr5CareerWizardPhoneCatalog
         new(
             Sr5CareerWizardFamilyIds.Economy,
             "Karma and Nuyen",
-            "Record exact manual changes or edit existing typed expense entries.",
+            "Adjust Karma and Nuyen or edit recorded expenses.",
             "sr5-career-family-economy",
             "sr5-career/economy"),
         new(
             Sr5CareerWizardFamilyIds.Advancement,
             "Advancement",
-            "Open one exact SR5 advancement authority and review it in its own wizard.",
+            "Improve attributes and skills, or change qualities.",
             "sr5-career-family-advancement",
             "sr5-career/advancement"),
         new(
             Sr5CareerWizardFamilyIds.Table,
             "At the table",
-            "Prepare for a run or use exact table-safe actions during play.",
+            "Prepare your gear or take actions during play.",
             "sr5-career-family-table",
             "sr5-career/table"),
         new(
             Sr5CareerWizardFamilyIds.Calendar,
             "Calendar",
-            "Manage exact saved downtime weeks by stable identity.",
+            "Plan your training and downtime weeks.",
             "sr5-career-family-calendar",
             "sr5-career/calendar")
     ];
+
+    // Native specialist navigation uses its typed Core service, like focus bonding.
+    // Keep the Presentation-owned generic action/probe catalog unchanged.
+    public static Sr5CareerWizardPhoneActionDefinition MartialArts { get; } = new(
+        "career-martial-acquisition", Sr5CareerWizardFamilyIds.Advancement,
+        "Career · Martial Arts", "Learn an art or a technique for an owned art.",
+        "sr5-career-family-martial-arts", "sr5-career/martial-arts");
 
     public static IReadOnlyList<Sr5CareerWizardPhoneActionDefinition> Actions { get; } =
     [
@@ -90,91 +97,91 @@ public static class Sr5CareerWizardPhoneCatalog
             Sr5CareerWizardActionIds.AdjustKarma,
             Sr5CareerWizardFamilyIds.Economy,
             "Record Karma",
-            "Open the typed manual Karma editor for this exact runner revision.",
+            "Open the Karma editor for this character.",
             "sr5-career-action-karma",
             "sr5-career/economy/karma"),
         new(
             Sr5CareerWizardActionIds.AdjustNuyen,
             Sr5CareerWizardFamilyIds.Economy,
             "Record Nuyen",
-            "Open the typed manual Nuyen editor for this exact runner revision.",
+            "Open the Nuyen editor for this character.",
             "sr5-career-action-nuyen",
             "sr5-career/economy/nuyen"),
         new(
             Sr5CareerWizardActionIds.EditKarmaExpense,
             Sr5CareerWizardFamilyIds.Economy,
             "Edit Karma expense",
-            "Choose one stable saved Karma expense and edit only Chummer5-authorized fields.",
+            "Choose a saved Karma expense and edit only the supported fields.",
             "sr5-career-action-karma-expense",
             "sr5-career/economy/karma-expense"),
         new(
             Sr5CareerWizardActionIds.EditNuyenExpense,
             Sr5CareerWizardFamilyIds.Economy,
             "Edit Nuyen expense",
-            "Choose one stable saved Nuyen expense and edit only Chummer5-authorized fields.",
+            "Choose a saved Nuyen expense and edit only the supported fields.",
             "sr5-career-action-nuyen-expense",
             "sr5-career/economy/nuyen-expense"),
         new(
             Sr5CareerWizardActionIds.AdvanceAttribute,
             Sr5CareerWizardFamilyIds.Advancement,
             "Advance an attribute",
-            "Choose an exact Core quote, review Karma and legality, then enter its typed flow.",
+            "Choose an attribute and review its Karma cost and advancement requirements.",
             "sr5-career-action-attribute",
             "sr5-career/advancement/attribute/choose"),
         new(
             Sr5CareerWizardActionIds.AdvanceActiveSkill,
             Sr5CareerWizardFamilyIds.Advancement,
             "Advance an active skill",
-            "Choose an exact skill identity and enter the existing quote/review/receipt flow.",
+            "Choose an active skill and review its advancement cost.",
             "sr5-career-action-active-skill",
             "sr5-career/advancement/active-skill/choose"),
         new(
             Sr5CareerWizardActionIds.AdvanceKnowledgeSkill,
             Sr5CareerWizardFamilyIds.Advancement,
             "Advance Knowledge or Language",
-            "Choose an exact nullable-source identity and enter its typed advancement flow.",
+            "Choose a Knowledge or Language skill and review its advancement cost.",
             "sr5-career-action-knowledge-language",
             "sr5-career/advancement/knowledge-language/choose"),
         new(
             Sr5CareerWizardActionIds.AdvanceSkillGroup,
             Sr5CareerWizardFamilyIds.Advancement,
             "Advance a skill group",
-            "Choose an exact InternalId and enter the Core-bound group flow.",
+            "Choose a skill group and review its advancement cost.",
             "sr5-career-action-skill-group",
             "sr5-career/advancement/skill-group/choose"),
         new(
             Sr5CareerWizardActionIds.LearnSpecialization,
             Sr5CareerWizardFamilyIds.Advancement,
             "Add a specialization",
-            "Choose a typed skill identity and enter the governed/custom specialization flow.",
+            "Choose a skill and a specialization, then review the Karma cost.",
             "sr5-career-action-specialization",
             "sr5-career/advancement/specialization/choose"),
         new(
             Sr5CareerWizardActionIds.ChangeQuality,
             Sr5CareerWizardFamilyIds.Advancement,
             "Change a quality",
-            "Choose an exact source/identity operation and enter the atomic quality flow.",
+            "Choose a quality and review the available changes.",
             "sr5-career-action-quality",
             "sr5-career/advancement/quality/choose"),
         new(
             Sr5CareerWizardActionIds.BeforeRun,
             Sr5CareerWizardFamilyIds.Table,
             "Before the run",
-            "Review one exact, revision-bound Edge preparation action.",
+            "Review your wounds, prepare Edge, and choose which gear to equip.",
             "sr5-career-action-before-run",
             "sr5-career/before-run"),
         new(
             Sr5CareerWizardActionIds.Playtime,
             Sr5CareerWizardFamilyIds.Table,
             "Live / playtime",
-            "Use exact Edge or direct Weapon-fire actions without unrestricted editing.",
+            "Use Edge or fire a weapon during play. Full character editing is unavailable here.",
             "sr5-career-action-playtime",
             "sr5-career/playtime"),
         new(
             Sr5CareerWizardActionIds.ManageCalendarEntry,
             Sr5CareerWizardFamilyIds.Calendar,
-            "Manage calendar weeks",
-            "Add, edit, or delete exact saved ISO weeks by stable identity.",
+            "Calendar and training plans",
+            "Manage saved weeks and manually scheduled training plans.",
             "sr5-career-action-calendar",
             "sr5-career/calendar/manage")
     ];

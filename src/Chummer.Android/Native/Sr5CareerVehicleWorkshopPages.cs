@@ -12,6 +12,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         Spacing = 14
     };
     private string? _operationNotice;
+    private long _confirmationRenderGeneration;
 
     public Sr5CareerVehicleWorkshopPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
@@ -22,6 +23,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
     protected override void Refresh()
     {
+        ++_confirmationRenderGeneration;
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Vehicle workshop")));
         _body.Add(NativeTheme.Title(Text("Build a vehicle or drone")));
@@ -197,6 +199,11 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         }
         if (!snapshot.CanConfirm)
             return;
+        CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
+        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
+        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
+            && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         CharacterVehicleWorkshopCommitCommand command = snapshot.Checkpoint!.Command!;
         VerticalStackLayout diff = new() { Spacing = 6 };
         diff.Add(NativeTheme.Eyebrow(Text("Review exact diff")));
@@ -223,13 +230,20 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         confirm.AutomationId = "career-vehicle-workshop-confirm";
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
+            if (entry is null || !CurrentPage())
+            {
+                _operationNotice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired;
+                return;
+            }
             bool accepted = await DisplayAlertAsync(
                 Text("Confirm exact vehicle purchase"),
                 Text("Save this digest-bound vehicle or drone, modifications, weapon mounts, nuyen change, and expense receipt to the current clean Career revision?"),
                 Text("Confirm"), Text("Keep reviewing"));
             if (!accepted)
                 return;
-            _operationNotice = (await Coordinator.ConfirmCareerVehicleWorkshopAsync()).Notice;
+            confirm.Text = Text("Checking purchase…");
+            _operationNotice = (await Coordinator.ConfirmCareerVehicleWorkshopAsync(
+                snapshot, entry, CurrentPage)).Notice;
         });
         _body.Add(confirm);
     }
@@ -273,6 +287,8 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         {
             Sr5CareerVehicleWorkshopNotices.DraftRestored =>
                 Text("The phone workshop draft was restored for this exact runner and catalog revision."),
+            Sr5CareerVehicleWorkshopNotices.ConfirmationExpired =>
+                Text("The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation."),
             Sr5CareerVehicleWorkshopNotices.ReviewStale =>
                 Text("The runner or vehicle catalog changed. Invalid choices were removed and the old review was discarded."),
             Sr5CareerVehicleWorkshopNotices.ReviewReady =>

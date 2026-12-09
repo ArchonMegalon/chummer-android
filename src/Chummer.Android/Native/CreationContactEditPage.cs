@@ -16,6 +16,8 @@ public sealed class CreationContactEditPage : NativePageBase
         Spacing = 14
     };
     private Button? _previewButton;
+    private View? _previewFeedback;
+    private View? _previewBlockerDetails;
     private IReadOnlyList<string> _prepareBlockers = [];
     private CharacterCreationContactsInteractionLoadResult? _loaded;
     private bool _loading = true;
@@ -53,6 +55,8 @@ public sealed class CreationContactEditPage : NativePageBase
         _body.Clear();
         _technicalDetails = new() { Spacing = 6 };
         _previewButton = null;
+        _previewFeedback = null;
+        _previewBlockerDetails = null;
         _body.Add(NativeTheme.Eyebrow(CreationFlowStrings.Get("Common.CharacterCreation", "Character creation")));
         if (_loading)
         {
@@ -84,13 +88,6 @@ public sealed class CreationContactEditPage : NativePageBase
         if (_adding)
             AddPreviewAction(state, contact);
         AddFieldProjection(state, contact);
-        if (_prepareBlockers.Count > 0)
-        {
-            AddBlockers(
-                "Preview blockers",
-                _prepareBlockers,
-                "creation-contact-preview-blockers");
-        }
         if (!_adding)
             AddPreviewAction(state, contact);
         if (!_adding && contact.CanDelete)
@@ -277,6 +274,23 @@ public sealed class CreationContactEditPage : NativePageBase
         _previewButton.Clicked += async (_, _) => await PreparePreviewAsync(state, contact);
         _body.Add(_previewButton);
 
+        if (_prepareBlockers.Count > 0)
+        {
+            string[] messages = _prepareBlockers.Select(blocker =>
+            {
+                string message = CreationKarmaCopy.Blocker(blocker);
+                return string.Equals(message, blocker, StringComparison.Ordinal)
+                    ? Copy("PreviewRejected", "This contact could not be reviewed. Check its details and try again. Open Technical details for the exact reason.")
+                    : message;
+            }).Distinct(StringComparer.Ordinal).ToArray();
+            Label feedback = NativeTheme.Body(string.Join(Environment.NewLine, messages), NativeTheme.Danger);
+            feedback.AutomationId = "creation-contact-preview-blockers";
+            _previewFeedback = feedback;
+            _body.Add(feedback);
+            _previewBlockerDetails = AddBlockers("Preview blockers", _prepareBlockers,
+                "creation-contact-preview-blocker-details", _technicalDetails);
+        }
+
         Label scope = NativeTheme.Body(
             Copy("DraftHelp", "Nothing is saved until you review and confirm the change."),
             NativeTheme.Muted);
@@ -288,6 +302,11 @@ public sealed class CreationContactEditPage : NativePageBase
         CharacterCreationContactsInteractionState state,
         CharacterCreationContactProjection contact)
     {
+        if (_prepareBlockers.Count == 0)
+        {
+            if (_previewFeedback is not null) _previewFeedback.IsVisible = false;
+            if (_previewBlockerDetails is not null) _previewBlockerDetails.IsVisible = false;
+        }
         if (_previewButton is not null)
             _previewButton.IsEnabled = _adding || _draft.HasChanges(state, contact);
     }
@@ -353,7 +372,8 @@ public sealed class CreationContactEditPage : NativePageBase
         });
     }
 
-    private void AddBlockers(string title, IReadOnlyList<string> blockers, string automationId)
+    private Border AddBlockers(string title, IReadOnlyList<string> blockers, string automationId,
+        VerticalStackLayout? target = null)
     {
         VerticalStackLayout card = new() { Spacing = 6 };
         card.Add(NativeTheme.Eyebrow(title));
@@ -361,7 +381,8 @@ public sealed class CreationContactEditPage : NativePageBase
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         Border border = NativeTheme.Card(card);
         border.AutomationId = automationId;
-        _body.Add(border);
+        (target ?? _body).Add(border);
+        return border;
     }
 
     private static string ShortDigest(string value)

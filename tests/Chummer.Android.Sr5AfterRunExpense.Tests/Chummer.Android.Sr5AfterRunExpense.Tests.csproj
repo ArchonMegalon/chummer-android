@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Chummer.Android</RootNamespace>
+    <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">../../../core</ChummerCoreEngineRoot>
+    <UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pure contract rules only: no Core, Android, MAUI or shared compiler build. -->
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/Characters/CharacterAfterRunSettlementRules.cs" Link="Core/CharacterAfterRunSettlementRules.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunExpenseSummary.cs" Link="Native/Sr5AfterRunExpenseSummary.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/Sr5CareerFlowStrings*.resx" Link="Resources/Localization/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

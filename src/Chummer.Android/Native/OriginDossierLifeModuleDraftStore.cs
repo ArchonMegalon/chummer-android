@@ -1,10 +1,19 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Chummer.Android.Platform;
 using Chummer.Contracts.LifeModules;
 using Chummer.Presentation.OriginBooks;
 
 namespace Chummer.Android.Native;
+
+// Deliberately omits filesystem paths, account identifiers, raw JSON and inner
+// exceptions: callers may turn this into a localized recovery notice.
+public sealed class OriginDossierDraftReadException : IOException
+{
+    public OriginDossierDraftReadException()
+        : base("The saved Origin Dossier checkpoint is unreadable; preserve it.") { }
+}
 
 /// <summary>
 /// Atomic, app-private persistence for the user's sealed Origin Dossier
@@ -37,40 +46,48 @@ public sealed partial class FileOriginDossierDraftTimelineStore : IOriginDossier
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            string path = ResolvePath(ownerId, workspaceId);
-            if (!File.Exists(path))
-                return null;
-            try
-            {
-                string json = await File.ReadAllTextAsync(path, cancellationToken)
-                    .ConfigureAwait(false);
-                LifeModuleOriginDossierDraftCheckpoint? checkpoint =
-                    JsonSerializer.Deserialize<LifeModuleOriginDossierDraftCheckpoint>(
-                        json,
-                        JsonOptions);
-                return checkpoint is not null
-                       && string.Equals(checkpoint.OwnerId, ownerId, StringComparison.Ordinal)
-                       && string.Equals(checkpoint.WorkspaceId, workspaceId, StringComparison.Ordinal)
-                       && string.Equals(
-                           checkpoint.Schema,
-                           OriginDossierSchemas.DraftCheckpointV1,
-                           StringComparison.Ordinal)
-                       && !string.IsNullOrWhiteSpace(checkpoint.CheckpointDigest)
-                    ? checkpoint
-                    : null;
-            }
-            catch (Exception exception) when (exception is IOException
-                                              or UnauthorizedAccessException
-                                              or JsonException
-                                              or NotSupportedException)
-            {
-                return null;
-            }
+            return await ReadCheckpointAsync(ownerId, workspaceId, cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    // The gate is already held by Load/Save. Only absence means "start a draft";
+    // an existing invalid/unreadable file must never be treated as a new runner.
+    private async Task<LifeModuleOriginDossierDraftCheckpoint?> ReadCheckpointAsync(
+        string ownerId, string workspaceId, CancellationToken cancellationToken)
+    {
+        LifeModuleOriginDossierDraftCheckpoint? checkpoint;
+        try
+        {
+            string json = await File.ReadAllTextAsync(ResolvePath(ownerId, workspaceId),
+                new UTF8Encoding(false, true), cancellationToken)
+                .ConfigureAwait(false);
+            checkpoint = JsonSerializer.Deserialize<LifeModuleOriginDossierDraftCheckpoint>(json, JsonOptions);
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                          or JsonException or NotSupportedException or DecoderFallbackException)
+        {
+            throw new OriginDossierDraftReadException();
+        }
+        if (checkpoint is null
+            || !string.Equals(checkpoint.OwnerId, ownerId, StringComparison.Ordinal)
+            || !string.Equals(checkpoint.WorkspaceId, workspaceId, StringComparison.Ordinal)
+            || !string.Equals(checkpoint.Schema, OriginDossierSchemas.DraftCheckpointV1, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(checkpoint.CheckpointDigest)
+            || checkpoint.Projection?.CurrentTurn is null
+            || checkpoint.TimelineChapterDigests is null
+            || checkpoint.LtdProvenance is null)
+        {
+            throw new OriginDossierDraftReadException();
+        }
+        // Core still validates the complete checkpoint and live authority.
+        return checkpoint;
     }
 
     public async Task SaveAsync(
@@ -83,7 +100,10 @@ public sealed partial class FileOriginDossierDraftTimelineStore : IOriginDossier
                 checkpoint.Schema,
                 OriginDossierSchemas.DraftCheckpointV1,
                 StringComparison.Ordinal)
-            || string.IsNullOrWhiteSpace(checkpoint.CheckpointDigest))
+            || string.IsNullOrWhiteSpace(checkpoint.CheckpointDigest)
+            || checkpoint.Projection?.CurrentTurn is null
+            || checkpoint.TimelineChapterDigests is null
+            || checkpoint.LtdProvenance is null)
         {
             throw new InvalidOperationException(
                 "Only a sealed Origin Dossier draft checkpoint can be persisted.");
@@ -93,14 +113,35 @@ public sealed partial class FileOriginDossierDraftTimelineStore : IOriginDossier
         string? temporaryPath = null;
         try
         {
+            // Also protect callers that save directly. Never overwrite evidence
+            // of a corrupt checkpoint, even with an otherwise valid new value.
+            await ReadCheckpointAsync(checkpoint.OwnerId, checkpoint.WorkspaceId, cancellationToken)
+                .ConfigureAwait(false);
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(checkpoint, JsonOptions);
             Directory.CreateDirectory(_directory);
+            // Persist the child directory entry in the existing app state root.
+            AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(_directory))!);
             string path = ResolvePath(checkpoint.OwnerId, checkpoint.WorkspaceId);
             temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            string json = JsonSerializer.Serialize(checkpoint, JsonOptions);
-            await File.WriteAllTextAsync(temporaryPath, json, cancellationToken)
-                .ConfigureAwait(false);
+            using (var output = new FileStream(temporaryPath, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.WriteThrough,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+            }))
+            {
+                await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                output.Flush(flushToDisk: true);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporaryPath, path, overwrite: true);
             temporaryPath = null;
+            // Rename is the publication point. A later sync error is an
+            // uncertain durability acknowledgement: retain the published file,
+            // propagate the failure, and never roll back or delete that file.
+            AndroidPrivateFileDurability.SyncDirectory(_directory);
         }
         finally
         {
@@ -110,7 +151,7 @@ public sealed partial class FileOriginDossierDraftTimelineStore : IOriginDossier
                 {
                     File.Delete(temporaryPath);
                 }
-                catch (IOException)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     // A leftover temp file is never considered a checkpoint.
                 }

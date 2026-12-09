@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Chummer.Contracts.Characters;
-using Microsoft.Maui.Storage;
 
 namespace Chummer.Android.Native;
 
@@ -147,9 +146,9 @@ internal sealed class PreferencesSr5AfterRunSettlementCheckpointBackend :
 {
     private const string StorageKey = "sr5.after-run.settlement.checkpoint.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    public string Read() => Sr5DurablePreferences.Get(StorageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(StorageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(StorageKey);
 }
 
 public sealed record Sr5AfterRunSettlementCheckpointCas(

@@ -8,6 +8,8 @@ namespace Chummer.Android.Native;
 internal interface ISr5CareerKnowledgeSkillCheckpointAuthority :
     ISr5CareerCheckpointOwnerAuthority
 {
+    Sr5CareerCheckpointScope? Scope => null;
+    bool MayReconcileResolved(Sr5CareerKnowledgeSkillCheckpoint checkpoint) => false;
     bool OwnsReviewed(Sr5CareerKnowledgeSkillCheckpoint checkpoint);
     bool OwnsCurrentRunner(Sr5CareerKnowledgeSkillCheckpoint checkpoint);
     bool OwnsResolution(
@@ -18,7 +20,8 @@ internal interface ISr5CareerKnowledgeSkillCheckpointAuthority :
 internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerKnowledgeSkillAdvanceEditorState editor,
-    Func<Sr5CareerRunnerBinding> currentBinding) :
+    Func<Sr5CareerRunnerBinding> currentBinding,
+    RunnerSessionCoordinator? coordinator = null) :
     ISr5CareerKnowledgeSkillCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -28,7 +31,41 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
-    public Guid CurrentOwnerId => _ownerAuthority.CurrentOwnerId;
+    private readonly Guid _boundOwner = ownerAuthority.CurrentOwnerId;
+    private readonly string _boundWorkspace = editor.WorkspaceId.Value;
+    private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator);
+
+    // The issuing runner/account is immutable. Switching away never retargets a
+    // retained page/store; reopening constructs fresh authority for that runner.
+    private static Func<bool>? CaptureAccount(RunnerSessionCoordinator? coordinator)
+    {
+        if (coordinator is null) return null; // Explicit managed-test composition.
+        var displayOwner = coordinator.State.DisplayOwnerContext;
+        var sessionOwner = coordinator.State.Session.OwnerContext;
+        return () => displayOwner is not null
+            && coordinator.State.DisplayOwnerContext == displayOwner
+            && coordinator.State.Session.OwnerContext == sessionOwner
+            && coordinator.State.ConflictState is null;
+    }
+
+    private bool IsBoundCurrent()
+        => _boundOwner != Guid.Empty && _ownerAuthority.CurrentOwnerId == _boundOwner
+            && (_accountIsCurrent?.Invoke() ?? true)
+            && _currentBinding().WorkspaceId?.Value == _boundWorkspace;
+
+    public Guid CurrentOwnerId => IsBoundCurrent() ? _boundOwner : Guid.Empty;
+    public Sr5CareerCheckpointScope Scope => new(_boundOwner, _boundWorkspace, IsBoundCurrent);
+
+    public bool MayReconcileResolved(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+    {
+        if (!OwnsCurrentRunner(checkpoint) || checkpoint.Version < 3) return false;
+        var applying = checkpoint with { Phase = Sr5CareerCheckpointPhase.Applying, Version = checkpoint.Version - 1 };
+        var resolved = Sr5CareerKnowledgeSkillCoordinator.Resolve(applying, _currentBinding(), _editor);
+        return checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
+            ? OwnsReviewed(checkpoint) && resolved.Status == Sr5CareerKnowledgeSkillRecoveryStatus.NotAppliedVerified
+            : checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                && resolved.Status == Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified;
+    }
 
     public bool OwnsReviewed(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
     {
@@ -72,11 +109,13 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
                 binding.ContentRevision == expected
                     && binding.SavedRevision == expected
                 || expected < long.MaxValue
-                    && binding.ContentRevision == expected + 1
+                    && (binding.ContentRevision == expected + 1
+                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
                     && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerCheckpointPhase.Applied =>
                 expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
+                && (binding.ContentRevision == expected + 1
+                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
                 && binding.SavedRevision == binding.ContentRevision,
             _ => false
         };
@@ -105,8 +144,9 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
         {
             Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified =>
                 expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
-                && binding.SavedRevision == expected + 1,
+                && (binding.ContentRevision == expected + 1
+                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
+                && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerKnowledgeSkillRecoveryStatus.NotAppliedVerified =>
                 binding.ContentRevision == expected
                 && binding.SavedRevision == expected,
@@ -115,14 +155,55 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     }
 }
 
-internal sealed class PreferencesSr5CareerKnowledgeSkillCheckpointBackend :
+internal sealed class PreferencesSr5CareerKnowledgeSkillCheckpointBackend(Sr5CareerCheckpointScope scope) :
     ISr5CareerCheckpointBackend
 {
     private const string StorageKey = "sr5.career.knowledge-language.draft.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    private static Sr5CareerKnowledgeSkillCheckpoint Parse(string payload)
+    {
+        var checkpoint = JsonSerializer.Deserialize<Sr5CareerKnowledgeSkillCheckpoint>(payload);
+        if (checkpoint is null || !checkpoint.IsStructurallyValid())
+            throw new InvalidOperationException("The knowledge skill checkpoint is unreadable and remains replay-blocking.");
+        return checkpoint;
+    }
+
+    private void RequireScope(string payload)
+    {
+        var checkpoint = Parse(payload);
+        if (!scope.Matches(checkpoint.Draft.OwnerId, checkpoint.Draft.WorkspaceId.Value))
+            throw new InvalidOperationException("The knowledge skill checkpoint belongs to another owner or runner.");
+    }
+
+    private string Key()
+    {
+        scope.RequireCurrent();
+        string scopedKey = StorageKey + ".workspace." + scope.Key;
+        string legacy = Sr5DurablePreferences.Get(StorageKey, string.Empty);
+        string scoped = Sr5DurablePreferences.Get(scopedKey, string.Empty);
+        // Established Creation checkpoint policy: no migration on a read or
+        // navigation. Only the original runner continues the legacy slot.
+        if (!string.IsNullOrEmpty(legacy))
+        {
+            var old = Parse(legacy); // Unknown ownership is a lock, never absence.
+            if (scope.Matches(old.Draft.OwnerId, old.Draft.WorkspaceId.Value))
+            {
+                if (!string.IsNullOrEmpty(scoped))
+                    throw new InvalidOperationException("Conflicting knowledge skill checkpoints require recovery; neither was changed.");
+                return StorageKey;
+            }
+        }
+        if (!string.IsNullOrEmpty(scoped)) RequireScope(scoped);
+        return scopedKey;
+    }
+
+    public string Read() => Sr5DurablePreferences.Get(Key(), string.Empty);
+    public void Write(string payload)
+    {
+        RequireScope(payload);
+        Sr5DurablePreferences.Set(Key(), payload);
+    }
+    public void Remove() => Sr5DurablePreferences.Remove(Key());
 }
 
 public sealed record Sr5CareerKnowledgeSkillCheckpointCas(
@@ -194,9 +275,12 @@ public sealed class Sr5CareerKnowledgeSkillCheckpointStore
     internal static Sr5CareerKnowledgeSkillCheckpointStore CreateDefault(
         ISr5CareerKnowledgeSkillCheckpointAuthority authority)
         => new(
-            new PreferencesSr5CareerKnowledgeSkillCheckpointBackend(),
+            new PreferencesSr5CareerKnowledgeSkillCheckpointBackend(RequireScope(authority)),
             authority ?? throw new ArgumentNullException(nameof(authority)),
-            Sr5CareerMutationOwnerStore.CreateDefault());
+            Sr5CareerMutationOwnerStore.CreateDefault(RequireScope(authority)));
+
+    private static Sr5CareerCheckpointScope RequireScope(ISr5CareerKnowledgeSkillCheckpointAuthority authority)
+        => authority?.Scope ?? throw new InvalidOperationException("A bound knowledge skill checkpoint authority is required.");
 
     public bool TryRead(
         out Sr5CareerKnowledgeSkillCheckpoint checkpoint,
@@ -740,7 +824,8 @@ public sealed class Sr5CareerKnowledgeSkillCheckpointStore
 
     private void TryReconcileResolvedOwner(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
     {
-        if (checkpoint.Version < 3
+        if (_authority is null || !_authority.MayReconcileResolved(checkpoint)
+            || checkpoint.Version < 3
             || checkpoint.Phase is not (Sr5CareerCheckpointPhase.Reviewed
                 or Sr5CareerCheckpointPhase.Applied))
         {
@@ -762,7 +847,8 @@ public sealed class Sr5CareerKnowledgeSkillCheckpointStore
                 lock (Gate)
                 {
                     return TryReadLocked(out Sr5CareerKnowledgeSkillCheckpoint current, out _)
-                        && DurablyEquivalent(current, checkpoint);
+                        && DurablyEquivalent(current, checkpoint)
+                        && _authority.MayReconcileResolved(current);
                 }
             },
             out _);

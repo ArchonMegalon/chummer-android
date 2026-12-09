@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" />
+  <application android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round"
+               android:fullBackupContent="@xml/character_pdf_backup_rules"
+               android:dataExtractionRules="@xml/character_pdf_data_extraction_rules">
+    <provider android:name="com.myexternalbrain.chummer.CharacterPdfFileProvider"
+              android:authorities="${applicationId}.characterpdf"
+              android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                 android:resource="@xml/character_pdf_paths" />
+    </provider>
+  </application>
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <queries>
     <intent>
       <action android:name="android.intent.action.VIEW" />

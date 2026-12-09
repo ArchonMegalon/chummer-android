@@ -1,0 +1,38 @@
+{
+  "aiNewRequestEnabled": false,
+  "androidSource": null,
+  "contract": "chummer.android.source-candidate-preparation/v1",
+  "core": {
+    "commit": "752d7a3a45ed19070a7873e59c96f9f4ebca71dd",
+    "tree": "c8ed6d35bcb423ac7758d27e684637a59b826ffb"
+  },
+  "corePackageProvenance": {
+    "packageVersion": "0.0.0-packageplane.candidate.v20261124.10388.sh752d7a3a45ed1",
+    "phonePackageIds": [
+      "Chummer.Application",
+      "Chummer.Engine.Contracts",
+      "Chummer.Infrastructure",
+      "Chummer.Rulesets.Hosting",
+      "Chummer.Rulesets.Sr4",
+      "Chummer.Rulesets.Sr5",
+      "Chummer.Rulesets.Sr6"
+    ],
+    "recipeCommit": "5cf6a882ed2cac96973160def7d1e2833e7edac5",
+    "retainedPublicReadback": "/docker/chummercomplete/.artifacts/career-sr6-pdf1805/private/core-normal-successor10388/ROOT_PUBLIC_READBACK10409.json"
+  },
+  "issuerId": "",
+  "issuerPublicKey": "",
+  "packageProofQualified": false,
+  "presentationOwnerPackageCache": null,
+  "presentationPackagePlaneLock": null,
+  "presentationPackageReceipt": null,
+  "presentationSource": null,
+  "publicationAuthorized": false,
+  "runtimeGraphEvaluated": false,
+  "runtimeMode": "source_compatibility",
+  "selectedVersionCode": null,
+  "selectedVersionName": null,
+  "sourceRestoreExecuted": false,
+  "status": "PREPARATION_ONLY",
+  "trustEnabled": false
+}

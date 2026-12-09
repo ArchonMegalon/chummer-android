@@ -50,7 +50,7 @@ public sealed class GearWirelessPage : NativePageBase
             node,
             $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Gear node",
             ItemsSource = (System.Collections.IList)_options,
@@ -59,16 +59,16 @@ public sealed class GearWirelessPage : NativePageBase
             AutomationId = $"gear-wireless-target-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Gear"));
         body.Add(_target);
 
-        _wireless = new Switch
+        _wireless = NativeTheme.WithColors(new Switch
         {
             AutomationId = $"gear-wireless-toggle-{rootToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(_wireless, "Wireless enabled");
         Grid row = new()
         {

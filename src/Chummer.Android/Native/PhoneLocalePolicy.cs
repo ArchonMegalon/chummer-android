@@ -54,7 +54,11 @@ public static class PhoneLocalePolicy
         IPreferences preferences, CultureInfo? systemUiCulture = null, CultureInfo? systemCulture = null)
     {
         PhoneLocalePreferences saved = ReadPreferences(preferences);
-        SystemFormatCulture = systemCulture ?? CultureInfo.CurrentCulture;
+        // Keep the device's custom formats, but do not share a mutable culture
+        // with queued Core operations. Their deterministic evaluation requires
+        // immutable culture inputs for the lifetime of each operation.
+        SystemFormatCulture = CultureInfo.ReadOnly(
+            (CultureInfo)(systemCulture ?? CultureInfo.CurrentCulture).Clone());
         CultureInfo ui = saved.Language.Length == 0
             ? systemUiCulture ?? CultureInfo.CurrentUICulture
             : CultureInfo.GetCultureInfo(saved.Language);

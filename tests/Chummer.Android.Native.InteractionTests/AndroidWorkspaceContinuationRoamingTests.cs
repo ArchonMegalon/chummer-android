@@ -16,6 +16,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunAndroidContinuationRoamingCasesAsync()
     {
+        await RunSavedRunnerSyncAdmissionCasesAsync();
         await RunRoamingOwnerAdmissionAsync();
         await RunRoamingConfirmedCasAsync();
         await RunRoamingChangedRemoteAsync(raceAfterList: false);
@@ -26,7 +27,219 @@ internal static partial class AfterRunAuthorityHarness
             await RunRoamingUnknownOutcomeAsync(existing, committed);
         await RunRoamingUnknownRestartAsync();
         await RunRoamingRemoteDeletionAsync();
-        Console.WriteLine("PASS 11 actual Core/account continuation roaming cases");
+        await RunAndroidSyncRecoveryNoticeCasesAsync();
+        Console.WriteLine("PASS 17 actual Core/account continuation roaming cases");
+    }
+
+    public static async Task RunSavedRunnerSyncAdmissionCasesAsync()
+    {
+        using (var fixture = await RoamingFixture.CreateAsync())
+        {
+            string before = fixture.LocalBytes();
+            var stale = fixture.Stamp with { TransitionRevision = fixture.Stamp.TransitionRevision + 1 };
+            var departed = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 1, () => false);
+            var wrongOwner = await fixture.Sync.SynchronizeSavedRunnerAsync(stale, fixture.Id, 1, () => true);
+            Require(!departed.Success && !wrongOwner.Success && fixture.Account.ContinuationRequests == 0
+                && fixture.LocalBytes() == before, "Explicit sync sent or changed data after selection/owner departure.");
+        }
+        using (var fixture = await RoamingFixture.CreateAsync())
+        {
+            fixture.ChangeLocal("Unsaved edits must stay local");
+            string before = fixture.LocalBytes();
+            var result = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 1, () => true);
+            Require(!result.Success && fixture.Upserts == 0 && fixture.Account.ContinuationRequests == 1
+                && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false && fixture.LocalBytes() == before,
+                "Explicit sync saved or uploaded dirty data instead of requiring a complete saved revision.");
+        }
+        using (var fixture = await RoamingFixture.CreateAsync())
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.Account.BeforeHttpResponse = async () => { entered.TrySetResult(); await release.Task; };
+            string before = fixture.LocalBytes();
+            Task<DesktopWorkspaceRoamingResult> first = fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 1, () => true);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                int requests = fixture.Account.ContinuationRequests;
+                var overlap = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 1, () => true);
+                bool canceled = false;
+                try { await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 1, () => true, new CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Require(!overlap.Success && canceled && fixture.Account.ContinuationRequests == requests,
+                    "An overlapping/canceled explicit sync started another transfer.");
+                await fixture.Account.LinkAsync("saved-sync-other-owner", "saved-sync-other-grant");
+            }
+            finally { release.TrySetResult(); }
+            var result = await first.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(!result.Success && fixture.Upserts == 0 && fixture.LocalBytes() == before
+                && fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null,
+                "An owner switch released the old runner or its feedback through explicit sync.");
+        }
+        Console.WriteLine("PASS explicit saved-runner sync: selection, owner, dirty data, overlap and cancellation");
+    }
+
+    public static async Task RunAndroidSyncRecoveryNoticeCasesAsync()
+    {
+        await RunRoamingRecoveryNoticeOwnerAsync(readOtherOwner: true);
+        await RunRoamingRecoveryNoticeOwnerAsync(readOtherOwner: false);
+        await RunRoamingLateOwnerNoticeAsync();
+        await RunRoamingSupersededNoticeAsync(newerInFlight: false);
+        await RunRoamingSupersededNoticeAsync(newerInFlight: true);
+        await RunRoamingAccountPendingNoticeAsync();
+        Console.WriteLine("PASS 6 actual Core/account sync recovery notice cases");
+    }
+
+    private static async Task RunRoamingRecoveryNoticeOwnerAsync(bool readOtherOwner)
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        fixture.SetRemote(fixture.Export());
+        fixture.ChangeLocal("Local edits after the online copy was listed");
+        Require((await fixture.PublishAsync()).Outcome == DesktopWorkspaceRoamingOutcome.Conflict,
+            "Recovery notice fixture did not produce an actual sync conflict.");
+        string? notice = fixture.Sync.GetRecoveryMessage(fixture.Stamp);
+        Require(notice is not null && notice == fixture.Sync.RecoveryMessage,
+            "A current same-owner conflict disappeared from the account check or public reader.");
+        int writes = fixture.Upserts;
+        string before = fixture.LocalBytes();
+        await fixture.Account.LinkAsync("notice-B", "notice-grant-B");
+        if (readOtherOwner)
+            Require(fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null
+                && fixture.Sync.RecoveryMessage is null,
+                "A different account saw the previous owner's transient conflict.");
+        await fixture.Account.Account.UnlinkAsync();
+        if (readOtherOwner)
+            Require(fixture.Sync.RecoveryMessage is null,
+                "An unlinked account saw the previous owner's transient conflict.");
+        await fixture.Account.LinkAsync("subject", "notice-grant-A2");
+        OwnerContextStamp returned = fixture.Account.Owner.Capture();
+        Require(returned != fixture.Stamp && fixture.Sync.GetRecoveryMessage(returned) is null
+            && fixture.Sync.RecoveryMessage is null && fixture.Upserts == writes && fixture.LocalBytes() == before,
+            "An account return/unlink/relink revived old-epoch feedback or changed saved data.");
+        Console.WriteLine("PASS recovery notice current owner and account/unlink/relink epochs, intervening read=" + readOtherOwner);
+    }
+
+    private static async Task RunRoamingLateOwnerNoticeAsync()
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Account.BeforeHttpResponse = async () =>
+        {
+            fixture.Account.BeforeHttpResponse = null;
+            entered.SetResult();
+            await release.Task;
+            throw new HttpRequestException("Delayed old account list failure.");
+        };
+        var older = fixture.PublishAsync();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await fixture.Account.LinkAsync("notice-late-B", "notice-late-B");
+        }
+        finally { release.TrySetResult(); }
+        Require((await older).Outcome == DesktopWorkspaceRoamingOutcome.Unauthorized
+            && fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null
+            && fixture.Sync.RecoveryMessage is null && fixture.Upserts == 0,
+            "An earlier owner's delayed failure poisoned the current account check.");
+        await fixture.Account.Account.UnlinkAsync();
+        await fixture.Account.LinkAsync("subject", "notice-late-A2");
+        Require(fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null
+            && fixture.Sync.RecoveryMessage is null,
+            "A delayed old invocation became feedback after returning to its account.");
+        Console.WriteLine("PASS delayed old-owner sync failure stays fenced across account return");
+    }
+
+    private static async Task RunRoamingSupersededNoticeAsync(bool newerInFlight)
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        fixture.SetRemote(fixture.Export());
+        var other = new CharacterWorkspaceId("older-notice-runner");
+        Require(fixture.Store.CreateWorkspaceDocument(fixture.Stamp.Owner, other,
+                new WorkspaceDocument("<character><name>Older runner</name></character>", "sr5")).Success
+            && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, other, 1).Success,
+            "Superseding notice fixture did not create the second real workspace.");
+        var olderEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOlder = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNewer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Account.BeforeHttpResponse = async () =>
+        {
+            fixture.Account.BeforeHttpResponse = null;
+            olderEntered.SetResult();
+            await releaseOlder.Task;
+            throw new HttpRequestException("Delayed earlier invocation list failure.");
+        };
+        var older = fixture.Sync.SynchronizeOutboundAsync(fixture.Stamp, other, default);
+        Task<DesktopWorkspaceRoamingResult>? newer = null;
+        try
+        {
+            await olderEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (newerInFlight)
+                fixture.Account.BeforeHttpResponse = async () =>
+                {
+                    fixture.Account.BeforeHttpResponse = null;
+                    newerEntered.SetResult();
+                    await releaseNewer.Task;
+                };
+            newer = fixture.PublishAsync();
+            if (newerInFlight) await newerEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            else Require((await newer).Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent,
+                "The newer invocation did not complete its actual exact-digest read.");
+            releaseOlder.SetResult();
+            Require((await older.WaitAsync(TimeSpan.FromSeconds(10))).Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
+                && fixture.Sync.GetRecoveryMessage(fixture.Stamp) is null && fixture.Sync.RecoveryMessage is null,
+                "A delayed earlier failure replaced feedback from a newer completed or in-flight invocation.");
+            releaseNewer.TrySetResult();
+            Require((await newer).Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
+                && fixture.Sync.GetRecoveryMessage(fixture.Stamp) is null && fixture.Sync.RecoveryMessage is null
+                && fixture.Upserts == 0,
+                "Superseding read-only sync produced an extra upload or inherited the earlier failure.");
+        }
+        finally
+        {
+            releaseOlder.TrySetResult();
+            releaseNewer.TrySetResult();
+            await older.WaitAsync(TimeSpan.FromSeconds(10));
+            if (newer is not null) await newer;
+        }
+        Console.WriteLine("PASS newer sync fences late failure, newer in flight=" + newerInFlight);
+    }
+
+    private static async Task RunRoamingAccountPendingNoticeAsync()
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        // This fixture has no original-publication transport custody configured.
+        // The real service must retain its prepared original as durable pending.
+        Require((await fixture.PublishAsync()).Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
+            && fixture.Upserts == 0 && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+            "Account pending fixture did not retain an actual prepared original upload.");
+        // A later invocation for another runner clears transient feedback, while
+        // Home's account-level check must still find the original durable entry.
+        await fixture.Sync.SynchronizeOutboundAsync(fixture.Stamp, new CharacterWorkspaceId("missing-notice-runner"), default);
+        Require(fixture.Sync.RecoveryMessage is null, "A new invocation retained an earlier transient notice.");
+        string? pending = fixture.Sync.GetRecoveryMessage(fixture.Stamp);
+        Require(pending?.StartsWith("An earlier upload needs checking.", StringComparison.Ordinal) == true,
+            "Account-level recovery hid a durable upload belonging to another runner.");
+        await fixture.Account.LinkAsync("notice-pending-B", "notice-pending-B");
+        Require(fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null,
+            "Another account saw the original account's durable pending upload.");
+        await fixture.Account.Account.UnlinkAsync();
+        await fixture.Account.LinkAsync("subject", "notice-pending-A2");
+        OwnerContextStamp returned = fixture.Account.Owner.Capture();
+        var recreated = new AndroidWorkspaceContinuationRoamingSync(fixture.Owners,
+            new WorkspaceContinuationExportService(new FileWorkspaceStore(fixture.Directory), fixture.Owners),
+            fixture.Account.Transport, fixture.Directory);
+        Require(recreated.GetRecoveryMessage(returned) == pending && recreated.RecoveryMessage is null,
+            "Reconstruction or a fresh owner epoch erased genuine account-wide pending custody.");
+        var exported = fixture.Exporter.Export(returned, fixture.Id);
+        Require(exported.Success && exported.Value is not null, "Read-only recovery lost the original saved runner.");
+        var snapshot = exported.Value!.Snapshot.Workspace;
+        await recreated.RecoverPendingOutboundAsync(returned, fixture.Id, snapshot.ContentRevision,
+            snapshot.SavedRevision, () => true, default);
+        Require(fixture.Upserts == 0 && recreated.GetRecoveryMessage(returned) == pending,
+            "Checking the saved original replayed an upload or hid its unresolved durable identity.");
+        Console.WriteLine("PASS account-wide durable pending feedback survives a different runner, adapter and owner epoch without replay");
     }
 
     private static async Task RunRoamingOwnerAdmissionAsync()
@@ -230,7 +443,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         private readonly DirectoryInfo _directory = System.IO.Directory.CreateTempSubdirectory("android-continuation-roaming-");
         internal readonly ContinuationAccountFixture Account = new();
-        internal readonly CharacterWorkspaceId Id = new("actual-roaming-runner");
+        internal CharacterWorkspaceId Id = new("actual-roaming-runner");
         internal string Directory => _directory.FullName;
         internal FileWorkspaceStore Store { get; }
         internal RoamingOwnerObserver Owners { get; }
@@ -247,12 +460,12 @@ internal static partial class AfterRunAuthorityHarness
         internal string? RemoteToken => Remote?["serverToken"]!.GetValue<string>();
         internal string? RemoteDigest => Remote?["workspaceContinuationDigest"]!.GetValue<string>();
 
-        private RoamingFixture()
+        private RoamingFixture(Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null)
         {
             Store = new FileWorkspaceStore(Directory);
             Owners = new(Account.Owner);
             Exporter = new(Store, Owners);
-            Sync = new(Owners, Exporter, Account.Transport, Directory);
+            Sync = new(Owners, Exporter, Account.Transport, Directory, environment);
             Account.ListResponse = () =>
             {
                 var rows = new JsonArray();
@@ -287,15 +500,16 @@ internal static partial class AfterRunAuthorityHarness
             };
         }
 
-        internal static async Task<RoamingFixture> CreateAsync()
+        internal static async Task<RoamingFixture> CreateAsync(string? payload = null,
+            Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null, bool nativeImport = false)
         {
-            var fixture = new RoamingFixture();
+            var fixture = new RoamingFixture(environment);
             try
             {
                 await fixture.Account.LinkAsync("subject", "roaming-grant-A");
                 fixture.Stamp = fixture.Account.Owner.Capture();
-                Require(fixture.Store.CreateWorkspaceDocument(fixture.Stamp.Owner, fixture.Id,
-                        new WorkspaceDocument("<character><name>Actual file-backed roaming runner</name></character>", "sr5")).Success
+                if (!nativeImport) Require(fixture.Store.CreateWorkspaceDocument(fixture.Stamp.Owner, fixture.Id,
+                        new WorkspaceDocument(payload ?? "<character><name>Actual file-backed roaming runner</name></character>", "sr5")).Success
                     && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 1).Success,
                     "The real owner-scoped FileWorkspaceStore could not create the roaming fixture.");
                 return fixture;

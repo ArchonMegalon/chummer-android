@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
+using Chummer.Application.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
@@ -18,9 +19,32 @@ internal static partial class AfterRunAuthorityHarness
     // Real native projection/recovery, real leased account accessor and canonical
     // cold store. This is headless managed evidence, not a device/authentication
     // claim, nor proof that a matching successor belongs to one operation ID.
+    // Existing headless refresh fixtures do not raise native OnAppearing. Model
+    // its admission flags explicitly and join the new asynchronous disk boundary.
+    private static async Task DamageJournalLoadAsync(Sr5PlaytimeDamageWizardPage page)
+    {
+        var generation = typeof(NativePageBase).GetField("_appearanceGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var subscribed = typeof(NativePageBase).GetField("_subscribed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        object priorGeneration = generation.GetValue(page)!;
+        object priorSubscribed = subscribed.GetValue(page)!;
+        generation.SetValue(page, Math.Max(1L, (long)priorGeneration));
+        subscribed.SetValue(page, 1);
+        try
+        {
+            await (Task)typeof(Sr5PlaytimeDamageWizardPage).GetMethod("PrepareForAppearanceRefreshAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!
+                .Invoke(page, [CancellationToken.None])!;
+        }
+        finally
+        {
+            generation.SetValue(page, priorGeneration);
+            subscribed.SetValue(page, priorSubscribed);
+        }
+    }
+
     public static async Task RunDamageJournalAccountCasesAsync(string contentRoot)
     {
-        string[] cases = ["same-original", "same-successor", "b-original", "b-successor",
+        string[] cases = ["ambiguous-root-overflow", "same-original", "same-successor", "b-original", "b-successor",
             "old-page-b", "old-page-aba", "fresh-page-aba", "legacy-a", "legacy-b",
             "admission-missing", "admission-value-only", "admission-invalidated",
             "admission-foreign-scope", "admission-false-with-lease", "admission-true-with-null"];
@@ -32,7 +56,9 @@ internal static partial class AfterRunAuthorityHarness
             executed++;
             try
             {
-                if (scenario.StartsWith("admission-", StringComparison.Ordinal))
+                if (scenario == "ambiguous-root-overflow")
+                    await RunDamageAmbiguousRootOverflowAsync(contentRoot);
+                else if (scenario.StartsWith("admission-", StringComparison.Ordinal))
                     await RunDamageJournalAdmissionFailureAsync(contentRoot, scenario);
                 else
                     await RunDamageJournalAccountCaseAsync(contentRoot, scenario);
@@ -59,10 +85,11 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunDamageJournalAdmissionFailureAsync(string contentRoot, string scenario)
     {
+        using var account = new ActualAccountFixture();
         var owners = new ControlledLinkedOwner();
         owners.Set(ContactsOwnerA);
         var probe = new JournalAdmissionProbe(owners, scenario);
-        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account.Account, retainedRuleSources: true,
             damageJournalAccessorDecorator: actual =>
             {
                 Require(ReferenceEquals(actual, owners), "SETUP: journal fixture changed the real Core accessor.");
@@ -73,7 +100,7 @@ internal static partial class AfterRunAuthorityHarness
                     _ => probe
                 };
             });
-        await SeedJournalAccountRuntimeAsync(runtime, owners);
+        await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
         var state = runtime.Coordinator.State;
         // Pure fixture projection seeds actual journal bytes without granting a
         // replacement lease or successful validator to the page under test.
@@ -87,26 +114,53 @@ internal static partial class AfterRunAuthorityHarness
         Require(store.TryWriteReview(quote, Guid.NewGuid(), out var review, out var blocker)
                 && store.TryBeginApplying(review, out _, out blocker), "SETUP: " + blocker);
         var journalBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
+        var otherJournalBackend = JournalAccountBackend(ContactsOwnerB, runtime.Id);
         var mutationBackend = new PreferencesSr5CareerMutationOwnerBackend();
         string journal = journalBackend.Read(), reservation = mutationBackend.Read();
+        string otherJournal = otherJournalBackend.Read();
         var before = ReadJournalAccountRows(runtime);
         var page = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator, JournalAccountTrack, runtime.Id, store);
-        typeof(Sr5PlaytimeDamageWizardPage).GetMethod("LoadLatest",
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
-            binder: null, types: [typeof(CancellationToken)], modifiers: null)!
-            .Invoke(page, [CancellationToken.None]);
+        int constructorCalls = probe.Calls;
+        await DamageJournalLoadAsync(page);
         var after = ReadJournalAccountRows(runtime);
-        Require(before.All(pair => after[pair.Key].Complete == pair.Value.Complete)
-                && ReferenceEquals(state, runtime.Coordinator.State)
-                && journalBackend.Read() == journal && mutationBackend.Read() == reservation
-                && JournalAccountField<Sr5PlaytimeDamageSnapshot>(page, "_snapshot") is null
+        Require(before.All(pair => after[pair.Key].Complete == pair.Value.Complete),
+            "Failed lease admission changed a retained account row.");
+        Require(journalBackend.Read() == journal && otherJournalBackend.Read() == otherJournal,
+            "Failed lease admission changed an account's damage journal.");
+        Require(mutationBackend.Read() == reservation,
+            "Failed lease admission changed the unresolved mutation reservation.");
+        Require(ReferenceEquals(state, runtime.Presenter.State),
+            "Failed lease admission discarded or replaced the retained presenter state.");
+        bool invalidated = scenario == "admission-invalidated";
+        OwnerContextStamp liveOwner = owners.Capture();
+        Require(invalidated
+                ? liveOwner.Owner == ContactsOwnerB && liveOwner != state.DisplayOwnerContext
+                : liveOwner == state.DisplayOwnerContext,
+            "SETUP: lease admission did not exercise the intended owner transition.");
+        // An owner switch retires the native display, not the presenter's retained
+        // state or either account's data. Keeping A visible under B is not success.
+        Require(ReferenceEquals(runtime.Coordinator.State, invalidated ? CharacterOverviewState.Empty : state),
+            invalidated ? "Invalidated admission exposed the previous owner's display."
+                : "Failed admission changed the still-current owner's display.");
+        Require(JournalAccountField<Sr5PlaytimeDamageSnapshot>(page, "_snapshot") is null
                 && JournalAccountField<Sr5PlaytimeDamageJournal>(page, "_journal") is null
-                && !string.IsNullOrWhiteSpace(JournalAccountField<string>(page, "_notice"))
-                && owners.ActiveLeases == 0 && probe.Foreign.ActiveLeases == 0,
-            "Failed/missing/mismatched lease admission changed history, rows, display or leaked a lease.");
+                && !string.IsNullOrWhiteSpace(JournalAccountField<string>(page, "_notice")),
+            "Failed lease admission exposed page history or omitted its denial notice.");
+        Require(owners.ActiveLeases == 0 && probe.Foreign.ActiveLeases == 0,
+            "Failed lease admission leaked an original or foreign lease.");
+        Console.WriteLine($"DAMAGE_JOURNAL_ADMISSION_CALLS scenario={scenario} constructor={constructorCalls} load={probe.Calls - constructorCalls} total={probe.Calls} leases={owners.ActiveLeases} foreignLeases={probe.Foreign.ActiveLeases} accountRequests={account.Requests}");
         Require(probe.Calls == (scenario is "admission-missing" or "admission-value-only" ? 0 : 1),
             "The intended lease-admission boundary was not exercised exactly once.");
-        Console.WriteLine($"DAMAGE_JOURNAL_ADMISSION scenario={scenario} calls={probe.Calls} rowsUnchanged=true journalUnchanged=true reservationUnchanged=true leases=0");
+        int callsAfterLoad = probe.Calls;
+        DamagePickerRefresh10813(page);
+        Require(probe.Calls == callsAfterLoad && probe.Boundaries.All(boundary => boundary == "journal-load")
+                && DamagePickerElements10813(page).OfType<Microsoft.Maui.Controls.Label>()
+                    .Any(label => label.Text == JournalAccountField<string>(page, "_notice")),
+            "Denied history rendering retried admission or hid the refusal notice.");
+        Console.WriteLine("DAMAGE_JOURNAL_BOUNDARIES " + JsonSerializer.Serialize(probe.Boundaries));
+        Require(!account.Account.Snapshot.IsLinked && account.Requests == 0,
+            "Offline damage admission fixture unexpectedly accessed account transport.");
+        Console.WriteLine($"DAMAGE_JOURNAL_ADMISSION scenario={scenario} calls={probe.Calls} rowsUnchanged=true journalUnchanged=true otherJournalUnchanged=true reservationUnchanged=true presenterRetained=true displayRetired={invalidated} leases=0");
     }
 
     private sealed class JournalValueOnlyOwner(ControlledLinkedOwner actual) : IOwnerContextAccessor
@@ -120,11 +174,14 @@ internal static partial class AfterRunAuthorityHarness
     {
         public readonly ControlledLinkedOwner Foreign = new();
         public int Calls;
+        public readonly List<string> Boundaries = [];
         public OwnerScope Current => actual.Current;
         public OwnerContextStamp Capture() => actual.Capture();
         public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
         {
             Calls++;
+            Boundaries.Add(new System.Diagnostics.StackTrace().GetFrames().Any(frame =>
+                frame.GetMethod()?.Name == "ProjectForOriginalOwner") ? "render-projection" : "journal-load");
             lease = null;
             if (scenario == "admission-invalidated")
             {
@@ -152,10 +209,11 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunDamageJournalAccountCaseAsync(string contentRoot, string scenario)
     {
+        using var account = new ActualAccountFixture();
         var owners = new ControlledLinkedOwner();
         owners.Set(ContactsOwnerA);
-        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
-        await SeedJournalAccountRuntimeAsync(runtime, owners);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account.Account, retainedRuleSources: true);
+        await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
         OwnerContextStamp originalStamp = owners.Capture();
         var aBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
         var bBackend = JournalAccountBackend(ContactsOwnerB, runtime.Id);
@@ -200,10 +258,30 @@ internal static partial class AfterRunAuthorityHarness
         {
             // This independently seeds a saved successor in the selected owner
             // partition; it does NOT attribute that mutation to A's journal.
-            await runtime.Coordinator.ApplyConditionMonitorEditAsync(new(JournalAccountTrack, 3), default);
-            var save = await runtime.Presenter.SaveAsync(owners.Capture(), runtime.Id, 2, default);
-            Require(save.Success && save.Value is { ContentRevision: 2, SavedRevision: 2 } receipt
-                    && receipt.Id == runtime.Id, "SETUP: real successor mutation/checkpoint failed.");
+            var successorBefore = ReadJournalAccountRows(runtime);
+            try
+            {
+                await runtime.Coordinator.ApplyConditionMonitorEditAsync(new(JournalAccountTrack, 3), default);
+            }
+            catch
+            {
+                var cold = ReadJournalAccountRows(runtime);
+                Console.WriteLine("DAMAGE_JOURNAL_SUCCESSOR_SETUP_FAILURE " + JsonSerializer.Serialize(new
+                {
+                    scenario, liveOwner = owners.Capture().Owner.Value,
+                    before = successorBefore.ToDictionary(pair => pair.Key,
+                        pair => new { pair.Value.Content, pair.Value.Saved, pair.Value.Filled }),
+                    after = cold.ToDictionary(pair => pair.Key,
+                        pair => new { pair.Value.Content, pair.Value.Saved, pair.Value.Filled }),
+                    journalPhase = applying!.Phase.ToString(), accountRequests = account.Requests,
+                    presenterContent = runtime.Presenter.State.ContentRevision,
+                    presenterSaved = runtime.Presenter.State.SavedRevision
+                }));
+                throw; // Retain the uncertain outcome; never replay this mutation.
+            }
+            var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(owners.Capture().Owner, runtime.Id);
+            Require(saved.Success && saved.Value is { ContentRevision: 2, SavedRevision: 2 } receipt
+                    && receipt.Id == runtime.Id, "SETUP: real atomic successor checkpoint failed.");
             await HydrateJournalAccountRuntimeAsync(runtime, owners, 2);
         }
         var before = ReadJournalAccountRows(runtime);
@@ -215,12 +293,9 @@ internal static partial class AfterRunAuthorityHarness
         var page = oldPage ? originalPage : new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
             JournalAccountTrack, runtime.Id, JournalAccountStore(liveAccount, runtime.Id));
         CharacterOverviewState displayed = runtime.Coordinator.State;
-        typeof(Sr5PlaytimeDamageWizardPage).GetMethod("LoadLatest",
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
-            binder: null, types: [typeof(CancellationToken)], modifiers: null)!
-            .Invoke(page, [CancellationToken.None]);
-        // LoadLatest is synchronous; all real seeding tasks were awaited before
-        // these independent cold reads. No task or lease survives observation.
+        await DamageJournalLoadAsync(page);
+        // Join journal I/O before independent cold reads. No task or lease
+        // survives observation; this direct refresh fixture models appearance.
         var after = ReadJournalAccountRows(runtime);
         string afterA = aBackend.Read(), afterB = bBackend.Read(), afterShared = ownerBackend.Read();
         var pageSnapshot = JournalAccountField<Sr5PlaytimeDamageSnapshot>(page, "_snapshot");
@@ -276,6 +351,8 @@ internal static partial class AfterRunAuthorityHarness
                     && cold == pageJournal && aBackend.Read() == afterA,
                 "Cold same-account history replay changed the durable journal.");
         }
+        Require(!account.Account.Snapshot.IsLinked && account.Requests == 0,
+            "Offline damage recovery fixture unexpectedly accessed account transport.");
     }
 
     private const WorkspaceConditionMonitorTrack JournalAccountTrack = WorkspaceConditionMonitorTrack.Physical;
@@ -306,21 +383,66 @@ internal static partial class AfterRunAuthorityHarness
             });
     }
 
-    private static async Task SeedJournalAccountRuntimeAsync(NativeRewardRuntime runtime, ControlledLinkedOwner owners)
+    // A standard saved Human Career runner, with the same source-owned native
+    // attribute rows consumed by Core's sheet/condition authority. The old fixture
+    // omitted these rows and confused root overflow damage with overflow capacity.
+    // Explicit alternate saved tracks are the supported legacy projection. A
+    // valid ordinary runner remains source-derived even without retained capture.
+    private static string JournalAccountLegacyRunner(string contentRoot)
     {
-        await runtime.LoadRunnerAsync("""
+        var document = XDocument.Parse(JournalAccountCareerRunner(contentRoot));
+        document.Root!.Add(new XElement("physicalcmiscorecm", "True"));
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static string JournalAccountCareerRunner(string contentRoot, bool ambiguousOverflow = false)
+    {
+        var human = XDocument.Load(Path.Combine(contentRoot, "data", "metatypes.xml")).Root!
+            .Element("metatypes")!.Elements("metatype").Single(x => x.Element("name")?.Value == "Human");
+        var root = XElement.Parse($"""
             <character><name>Account-bound damage recovery fixture</name><gameedition>SR5</gameedition>
             <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+            <metatypeguid>{human.Element("id")!.Value}</metatypeguid>
             <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
             <created>True</created><karma>30</karma><nuyen>1000</nuyen><streetcred>10</streetcred>
             <notoriety>4</notoriety><publicawareness>6</publicawareness><burntstreetcred>0</burntstreetcred><improvements/>
-            <physicalcm>10</physicalcm><physicalcmoverflow>3</physicalcmoverflow><physicalcmfilled>2</physicalcmfilled>
+            <attributes/>
+            <physicalcm>10</physicalcm><physicalcmoverflow>0</physicalcmoverflow><physicalcmfilled>2</physicalcmfilled>
             <stuncm>10</stuncm><stuncmfilled>4</stuncmfilled><contacts/><expenses/>
             <notes>Preserve journal account data</notes></character>
             """);
+        foreach (string name in new[] { "BOD", "AGI", "REA", "STR", "CHA", "INT", "LOG", "WIL", "EDG" })
+        {
+            string key = name.ToLowerInvariant();
+            int minimum = (int)human.Element(key + "min")!;
+            int value = name == "EDG" ? minimum : 4;
+            root.Element("attributes")!.Add(new XElement("attribute", new XElement("name", name),
+                new XElement("metatypemin", minimum), new XElement("metatypemax", (int)human.Element(key + "max")!),
+                new XElement("metatypeaugmax", (int)human.Element(key + "aug")!),
+                new XElement("base", value - minimum), new XElement("karma", 0), new XElement("totalvalue", value)));
+        }
+        if (ambiguousOverflow) root.SetElementValue("physicalcmoverflow", 3);
+        return root.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static Task RunDamageAmbiguousRootOverflowAsync(string contentRoot)
+        => RunDamageOverflowAuthorityCasesAsync(contentRoot, ambiguousOnly: true);
+
+    private static async Task SeedJournalAccountRuntimeAsync(NativeRewardRuntime runtime, ControlledLinkedOwner owners,
+        string contentRoot)
+    {
+        Require(owners.Capture().Owner == ContactsOwnerA && !owners.Capture().Owner.IsLocalSingleUser,
+            "SETUP: canonical fixture requires the independent signed-in test owner A.");
+        await runtime.LoadRunnerAsync(JournalAccountCareerRunner(contentRoot));
         var store = new FileWorkspaceStore(runtime.StateDirectory);
         var original = store.Get(ContactsOwnerA, runtime.Id);
         Require(original.Success && original.Value is not null, "SETUP: A row unavailable.");
+        var monitor = CharacterCurrentConditionMonitorQuery.Project(original.Value!, runtime.SourceResolver);
+        Require(monitor is { PhysicalTrack: 10, StunTrack: 10, PhysicalFilled: 2, StunFilled: 4,
+                PhysicalOverflow: 4, SourceDerivedEditAvailable: true, LegacySavedEditAvailable: true }
+                && !string.IsNullOrWhiteSpace(monitor.SourceAuthorityDigest),
+            "SETUP: selected Core did not derive canonical Human capacities/damage/source authority.");
+        Console.WriteLine("DAMAGE_CANONICAL_MONITOR " + JsonSerializer.Serialize(monitor));
         Require(store.CreateWorkspaceDocument(ContactsOwnerB, runtime.Id, original.Value!.Document).Success
                 && store.SaveCheckpoint(ContactsOwnerB, runtime.Id, 1).Success,
             "SETUP: real owner-scoped same-ID B clone/checkpoint failed.");
@@ -330,17 +452,32 @@ internal static partial class AfterRunAuthorityHarness
                 && rows["a"].DocumentDigest == rows["b"].DocumentDigest, "SETUP: original saved partitions differ.");
     }
 
-    private static async Task HydrateJournalAccountRuntimeAsync(NativeRewardRuntime runtime,
-        ControlledLinkedOwner owners, long revision)
+    private static async Task OpenJournalAccountMonitorAsync(NativeRewardRuntime runtime)
     {
-        await runtime.Shell.InitializeAsync(default);
-        await runtime.Presenter.InitializeAsync(default);
-        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        // Activation lands on Overview; resolve the real action from Combat.
         await runtime.Coordinator.SelectTabAsync("tab-combat", default);
         var surface = runtime.Services.GetRequiredService<IShellSurfaceResolver>()
             .Resolve(runtime.Presenter.State, runtime.Shell.State);
+        Require(surface.ActiveTabId == "tab-combat"
+                && surface.WorkspaceActions.Any(item => item.Id == "tab-combat.conditionmonitor"),
+            "SETUP: selected Combat tab did not project its real condition-monitor action.");
         await runtime.Presenter.ExecuteWorkspaceActionAsync(
             surface.WorkspaceActions.Single(item => item.Id == "tab-combat.conditionmonitor"), default);
+    }
+
+    private static async Task HydrateJournalAccountRuntimeAsync(NativeRewardRuntime runtime,
+        ControlledLinkedOwner owners, long revision)
+    {
+        await ActivateSavedOwnedRuntimeAsync(runtime, owners, revision);
+        Trace("activated");
+        Chummer.Application.Workspaces.RecoveryPhaseMeasurement.SetEnabled(true);
+        await OpenJournalAccountMonitorAsync(runtime);
+        Trace("condition-monitor");
+        var denied = Chummer.Application.Workspaces.RecoveryPhaseMeasurement.Drain()
+            .Where(item => item.State == Chummer.Application.Workspaces.RecoveryPhaseState.Denied)
+            .Select(item => item.Phase.ToString());
+        Console.WriteLine("DAMAGE_CONDITION_REFUSALS " + string.Join(",", denied));
+        Chummer.Application.Workspaces.RecoveryPhaseMeasurement.SetEnabled(false);
         var state = runtime.Coordinator.State;
         Require(state.WorkspaceId == runtime.Id && state.Session.ActiveWorkspaceId == runtime.Id
                 && state.DisplayOwnerContext == owners.Capture() && state.Session.OwnerContext == owners.Capture()
@@ -349,5 +486,32 @@ internal static partial class AfterRunAuthorityHarness
                 && state.ContentRevision == revision && state.SavedRevision == revision
                 && state.ActiveConditionMonitor is { CareerEditable: true },
             "SETUP: live owner/display/session/shell/clean revision did not hydrate.");
+
+        void Trace(string stage)
+        {
+            var displayed = runtime.Coordinator.State;
+            var raw = runtime.Presenter.State;
+            var owner = owners.Capture();
+            Console.WriteLine("DAMAGE_HYDRATE " + JsonSerializer.Serialize(new
+            {
+                stage,
+                workspace = displayed.WorkspaceId == runtime.Id,
+                active = displayed.Session.ActiveWorkspaceId == runtime.Id,
+                displayOwner = displayed.DisplayOwnerContext == owner,
+                sessionOwner = displayed.Session.OwnerContext == owner,
+                shellOwner = runtime.Shell.State.OwnerContext == owner,
+                displayed.ContentRevision, displayed.SavedRevision, displayed.IsBusy, displayed.IsDirty,
+                error = displayed.Error is not null, conflict = displayed.ConflictState is not null,
+                monitor = displayed.ActiveConditionMonitor is not null,
+                editable = displayed.ActiveConditionMonitor?.CareerEditable,
+                rawWorkspace = raw.WorkspaceId == runtime.Id,
+                rawActive = raw.Session.ActiveWorkspaceId == runtime.Id,
+                rawDisplayOwner = raw.DisplayOwnerContext == owner,
+                rawSessionOwner = raw.Session.OwnerContext == owner,
+                rawRevision = raw.ContentRevision, rawSavedRevision = raw.SavedRevision,
+                rawError = raw.Error,
+                rawCreated = raw.Profile?.Created, rawEdition = raw.Rules?.GameEdition
+            }));
+        }
     }
 }

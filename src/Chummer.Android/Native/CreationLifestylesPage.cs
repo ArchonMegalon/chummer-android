@@ -13,7 +13,17 @@ public sealed class CreationLifestylesPage : NativePageBase
         Spacing = 14
     };
     private CharacterCreationLifestylesInteractionLoadResult? _loaded;
-    private bool _loading;
+    private readonly CreationLifestyleChoicesRecovery _recovery = new();
+    private readonly CharacterOverviewState _recoveryOrigin;
+    private CancellationTokenSource? _choicesLifetime;
+    private string? _recoveryNotice;
+
+    private bool _loading = true;
+    private readonly ActivityIndicator _choicesProgress = NativeTheme.WithColors(new ActivityIndicator()
+    {
+        AutomationId = "creation-lifestyles-loading", Color = NativeTheme.Signal,
+        HeightRequest = 24
+    }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
     private CharacterCreationLifestylesInteractionState? _authority;
     private CharacterOverviewState? _display;
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
@@ -31,33 +41,103 @@ public sealed class CreationLifestylesPage : NativePageBase
         _authority = authority;
         _display = display;
         Title = CreationFlowStrings.Get("Lifestyles.PageTitle", "Creation lifestyles");
+        _recoveryOrigin = coordinator.State;
         AutomationId = "creation-lifestyles-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
     }
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
-        if (IsPreparedDisplayCurrent) return;
-        _authority = null;
-        _display = null;
-        _loaded = null;
+        if (IsPreparedDisplayCurrent)
+        {
+            _loading = false;
+            return Task.CompletedTask;
+        }
+        return ReloadChoicesAsync(startFresh: false, cancellationToken);
+    }
+
+    private async Task ReloadChoicesAsync(bool startFresh, CancellationToken cancellationToken = default)
+    {
+        if (_choicesLifetime is not null) return;
+        if (!Coordinator.CanDisplayCreationPurchase(_recoveryOrigin))
+        {
+            _loading = false;
+            _loaded = null; _display = null; _authority = null;
+            _recoveryNotice = CreationLifestyleChoicesRecovery.Reopen;
+            return;
+        }
+        long appearance = CaptureAppearanceGeneration();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _choicesLifetime = lifetime;
+        var display = Coordinator.State;
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(_choicesLifetime, lifetime)
+            && Coordinator.IsCreationCatalogDisplayCurrent(display);
+        void RetireChangedDisplay(object? sender, EventArgs args)
+        {
+            try { if (!Coordinator.IsCreationCatalogDisplayCurrent(display)) lifetime.Cancel(); }
+            catch (ObjectDisposedException) { } // A notification captured before unsubscribe may arrive late.
+        }
+        Coordinator.Changed += RetireChangedDisplay;
         _loading = true;
-        Refresh();
+        _recoveryNotice = null;
+        _recovery.Close();
+        Refresh(); // Render feedback before scheduling Core or taking its read gate.
         try
         {
-            var display = Coordinator.State;
-            var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(display, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!Coordinator.IsCreationCatalogDisplayCurrent(display)) return;
+            var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(display, lifetime.Token)
+                .WaitAsync(lifetime.Token);
+            if (!Current() || lifetime.IsCancellationRequested) return;
             _loaded = loaded;
-            _authority = loaded.State;
             _display = display;
+            _authority = loaded.State;
+            bool ready = loaded.Outcome == CharacterCreationLifestyleOutcomes.Available
+                && loaded.Blockers.Count == 0 && loaded.State is { } authority
+                && CreationLifestylesPhoneAuthority.IsReady(authority, display);
+            if (ready) _recoveryNotice = CreationLifestyleChoicesRecovery.Reloaded;
+            if (!ready) _recoveryNotice = CreationLifestyleChoicesRecovery.Unavailable;
         }
-        finally { if (!cancellationToken.IsCancellationRequested) _loading = false; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Never expose provider exception text, or treat a failed read as empty authority.
+            if (Current())
+            {
+                _loaded = null;
+                _authority = null;
+                _recoveryNotice = CreationLifestyleChoicesRecovery.Unavailable;
+            }
+        }
+        finally
+        {
+            Coordinator.Changed -= RetireChangedDisplay;
+            if (ReferenceEquals(_choicesLifetime, lifetime))
+            {
+                _choicesLifetime = null;
+                _loading = false;
+                if (!Coordinator.IsCreationCatalogDisplayCurrent(display))
+                {
+                    _loaded = null; _display = null; _authority = null;
+                    _recoveryNotice = CreationLifestyleChoicesRecovery.Reopen;
+                }
+                if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+            }
+        }
+    }
+
+    private void AddRecovery()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.CanDisplayCreationPurchase(_recoveryOrigin);
+        _body.Add(_recovery.Controls("creation-lifestyles", _loading, Current,
+            fresh => RunAsync(() => ReloadChoicesAsync(fresh)), Refresh, _recoveryNotice, hasForm: false));
     }
 
     protected override void Refresh()
     {
+        _choicesProgress.IsRunning = _loading;
         _body.Clear();
         _technicalDetails = new() { Spacing = 6 };
         _body.Add(NativeTheme.Eyebrow(CreationFlowStrings.Get(
@@ -70,9 +150,12 @@ public sealed class CreationLifestylesPage : NativePageBase
                 "Choose where your runner lives, review the cost, then continue to starting cash."),
             NativeTheme.Muted));
 
+        AddRecovery();
         if (_loading)
         {
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-lifestyles-loading" });
+            _body.Add(NativeTheme.Body(CreationLifestyleChoicesRecovery.Loading, NativeTheme.Muted));
+            SemanticProperties.SetDescription(_choicesProgress, CreationLifestyleChoicesRecovery.Loading);
+            _body.Add(_choicesProgress);
             return;
         }
         var load = _loaded;
@@ -113,12 +196,17 @@ public sealed class CreationLifestylesPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        _choicesLifetime?.Cancel();
+        _choicesLifetime = null;
+        _loading = false;
+        _choicesProgress.IsRunning = false;
+        _recovery.Close();
         _forwardLifetime?.Cancel();
         base.OnDisappearing();
     }
 
     private bool Current(CharacterCreationLifestylesInteractionState state, CharacterOverviewState display, long appearance)
-        => IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(_authority, state)
+        => !_loading && IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(_authority, state)
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
             && Coordinator.IsCreationCatalogDisplayCurrent(display)
             && CreationLifestylesPhoneAuthority.IsReady(state, display);
@@ -152,6 +240,7 @@ public sealed class CreationLifestylesPage : NativePageBase
                 if (ReferenceEquals(_forwardLifetime, lifetime)) _forwardLifetime = null;
             }
         });
+        SetReviewNavigationNext(next);
         _body.Add(next);
     }
 
@@ -249,7 +338,8 @@ public sealed class CreationLifestylesPage : NativePageBase
                     option.DefaultIncrementId,
                     option.SourceBook,
                     option.Page)
-                : option.Blockers.FirstOrDefault() ?? CharacterCreationLifestylesBlockers.UnsupportedSemantics;
+                : CreationLifestyleDisplay.Blocker(option.Blockers.FirstOrDefault()
+                    ?? CharacterCreationLifestylesBlockers.UnsupportedSemantics, state.Authority);
             Guid lifestyleId = Guid.NewGuid();
             _body.Add(NativeTheme.NavigationRow(
                 option.Name,
@@ -284,8 +374,15 @@ public sealed class CreationLifestylesPage : NativePageBase
         foreach (string blocker in blockers.DefaultIfEmpty(
                      CharacterCreationLifestylesBlockers.AuthorityUnavailable).Distinct(StringComparer.Ordinal))
         {
-            card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
+            card.Add(NativeTheme.Body(CreationLifestyleDisplay.Blocker(blocker, _authority?.Authority), NativeTheme.Danger));
         }
+        // Preserve exact typed authority/source reasons without exposing provider exception text.
+        var reasons = new VerticalStackLayout { Spacing = 6 };
+        foreach (string code in blockers.Distinct(StringComparer.Ordinal))
+            reasons.Add(NativeTheme.Body(code, NativeTheme.Muted));
+        long appearance = CaptureAppearanceGeneration();
+        card.Add(NativeTheme.TechnicalDetails(reasons, automationId + "-details",
+            () => IsCurrentAppearanceGeneration(appearance) && Coordinator.CanDisplayCreationPurchase(_recoveryOrigin)));
         Border border = NativeTheme.Card(card);
         border.AutomationId = automationId;
         _body.Add(border);
@@ -300,4 +397,79 @@ public sealed class CreationLifestylesPage : NativePageBase
         => string.IsNullOrWhiteSpace(value)
             ? CreationFlowStrings.Get("Common.Unavailable", "unavailable")
             : value[..Math.Min(19, value.Length)];
+}
+
+/// <summary>Read-only recovery controls shared by the creation Lifestyle list and form.</summary>
+internal sealed class CreationLifestyleChoicesRecovery
+{
+    private bool _expanded;
+    private long _render;
+
+    internal static string Copy(string key, string fallback) => WizardStrings.Get("Lifestyles.Recovery." + key, fallback);
+    internal static string Loading => Copy("Loading", "Loading lifestyle choices… You can go back while they load.");
+    internal static string Unavailable => Copy("Unavailable", "Some lifestyle choices could not be loaded. Use Fix it to try again. Unavailable choices stay blocked.");
+    internal static string Reopen => Copy("Reopen", "This runner or account changed. Reopen Lifestyles from the current runner. Saved data has not been changed.");
+    internal static string SaveFirst => Copy("SaveFirst", "Save the current runner before starting a new draft. Your local form choices have been kept.");
+    internal static string RestartUnavailable => Copy("RestartUnavailable", "This form cannot be restarted because its saved lifestyle or source choice is unavailable. Reload choices or return to the list. Your local choices have been kept.");
+    internal static string Fresh => Copy("Fresh", "A fresh local form was loaded from the saved runner. Saved lifestyles and payments are unchanged.");
+    internal static string Reloaded => Copy("Reloaded", "Choices reloaded. Matching local choices were kept. Review any unavailable choices below before continuing.");
+
+    internal void Close() { _expanded = false; ++_render; }
+
+    internal View Controls(string prefix, bool busy, Func<bool> current,
+        Func<bool, Task> reload, Action refresh, string? notice, bool hasForm = true)
+    {
+        long render = ++_render;
+        bool Active() => render == _render && !busy && current();
+        var card = new VerticalStackLayout { Spacing = 8, AutomationId = prefix + "-recovery" };
+        if (notice is not null)
+        {
+            var status = NativeTheme.Body(notice, NativeTheme.Muted);
+            status.AutomationId = prefix + "-recovery-status";
+            SemanticProperties.SetDescription(status, notice);
+            card.Add(status);
+        }
+        var fix = NativeTheme.SecondaryButton(Copy("Fix", "Fix it"));
+        fix.AutomationId = prefix + "-fix";
+        fix.IsEnabled = !busy; // Retired pages can still explain why recovery requires reopening.
+        SemanticProperties.SetDescription(fix, Copy("FixLabel", "Fix lifestyle choices"));
+        fix.Clicked += (_, _) =>
+        {
+            if (render != _render || busy) return;
+            _expanded = !_expanded;
+            refresh();
+        };
+        card.Add(fix);
+        if (!_expanded) return NativeTheme.Card(card);
+        card.Add(NativeTheme.Body(Copy("Scope", "Start a new draft clears only unsaved choices in this form. Your saved lifestyles and character stay unchanged."), NativeTheme.Muted));
+        if (!hasForm) card.Add(NativeTheme.Body(Copy("ChooseForm", "Choose a lifestyle to add or edit before starting a new local draft. This list can reload choices."), NativeTheme.Muted));
+        if (!current()) card.Add(NativeTheme.Body(Reopen, NativeTheme.Danger));
+        Add("Reload", "Reload choices", false);
+        Add("New", "Start a new draft", true);
+        var cancel = NativeTheme.SecondaryButton(Copy("Cancel", "Cancel"));
+        cancel.AutomationId = prefix + "-recovery-cancel";
+        cancel.Clicked += (_, _) =>
+        {
+            if (render != _render || busy) return;
+            Close(); refresh();
+        };
+        card.Add(cancel);
+        return NativeTheme.Card(card);
+
+        void Add(string key, string fallback, bool fresh)
+        {
+            var button = NativeTheme.SecondaryButton(Copy(key, fallback));
+            button.AutomationId = prefix + (fresh ? "-new-draft" : "-reload-choices");
+            button.IsEnabled = Active() && (!fresh || hasForm);
+            button.Clicked += async (_, _) =>
+            {
+                if (!Active() || fresh && !hasForm) return;
+                // Invalidate this rendered menu before invoking any asynchronous work.
+                Close();
+                button.IsEnabled = false;
+                await reload(fresh);
+            };
+            card.Add(button);
+        }
+    }
 }

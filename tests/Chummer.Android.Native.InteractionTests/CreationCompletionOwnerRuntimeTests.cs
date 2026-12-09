@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.LifeModules;
@@ -24,10 +25,301 @@ internal static partial class AfterRunAuthorityHarness
             throw new ArgumentException("Supply the explicit canonical Core content root.", nameof(contentRoot));
 
         await CompletionPreparationDoesNotSaveAsync(contentRoot);
+        await CompletionSelectedPolicyForwardedAsync(contentRoot);
         await CompletionExplicitApplySavesOnceAsync(contentRoot);
         await CompletionCommittedReplyIsRecoveredAsync(contentRoot);
         await CompletionQueuedOwnerAbaIsRejectedAsync(contentRoot);
         await CompletionUnknownApplyIsNotRepeatedAsync(contentRoot);
+    }
+
+    // Scoped fixture only: SkillLimits is not Complete coverage or a production
+    // Finish Character mode. Real Core reads/planning/review/Apply run throughout;
+    // the advisor supplies explicit fixture choices and never decides legality.
+    private static async Task CompletionSelectedPolicyForwardedAsync(string contentRoot)
+    {
+        using var source = new NativeCompletionPolicySource(contentRoot);
+        var owners = new ControlledLinkedOwner();
+        var ui = new SynchronizationContext();
+        CompletionServiceProbe? service = null;
+        await using var runtime = new NativeRewardRuntime(source.ContentRoot, linkedOwners: owners,
+            creationCompletion: true, creationFinalization: true, productionCreationOverview: true,
+            completionServiceDecorator: actual => service = new(actual, ui) { ThrowAfterApply = true });
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
+        await HydrateFinalizationOwnerAsync(runtime, owners, before);
+        var files = CompletionFiles(runtime);
+        var legacyInputs = (await runtime.Coordinator.LoadCreationCompletionInputsAsync()).Value!;
+        var legacyIntent = CompletionIntent(owners.Capture(), legacyInputs);
+        var languages = legacyInputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage
+            && row.SourceSkillId != legacyIntent.NativeLanguageSourceId)
+            .OrderBy(row => row.SourceSkillId, StringComparer.Ordinal).ToArray();
+        Require(languages.Length > 0, "SETUP: a distinct source-backed native language is required.");
+        string nativeLanguageSourceId = languages[0].SourceSkillId;
+        legacyIntent = legacyIntent with { NativeLanguageSourceId = nativeLanguageSourceId };
+        var legacy = (await runtime.Coordinator.BuildCreationCompletionProposalAsync(legacyInputs, legacyIntent)).Value!;
+        Require(legacy.Evaluation.Value is not null, "SETUP: real legacy fixture plan unavailable.");
+        var loaded = await StartFromUiContext(ui, () => runtime.Coordinator.LoadCreationCompletionConsumerPolicyInputsAsync());
+        Require(loaded.Outcome == CharacterCreationFoundationOutcomes.Success && loaded.Value?.EffectivePolicy?.Consumers is not null,
+            "SETUP: Core04 consumer-policy observation unavailable: " + string.Join(",", loaded.Blockers));
+        var inputs = loaded.Value!;
+        Require(inputs.OriginalCharacter is null && inputs.RuleSourceExecutionSchema is null
+            && inputs.RuleSourceCaptureDigest is null && inputs.SourcebookSelection is null,
+            "SETUP: scoped consumer-policy fixture unexpectedly acquired execution pins.");
+        var intent = CompletionIntent(owners.Capture(), inputs) with { NativeLanguageSourceId = nativeLanguageSourceId };
+        var preparation = CompletionOodaPreparation.PrepareMissingOnly(inputs, intent,
+            CharacterCreationPolicyRequirement.SkillLimits, inputs.EffectivePolicy!.PolicyDigest);
+        var prepared = preparation.Value;
+        Require(prepared is not null, "SETUP: scoped shared preparation unavailable: "
+            + preparation.Outcome + ":" + string.Join(",", preparation.Blockers));
+        var baseline = prepared!.AuthorizedBaseline;
+        Require(baseline.Skills.NativeLanguageSourceId == nativeLanguageSourceId,
+            "Shared preparation lost the explicit native-language source identity.");
+        var legacyPlan = legacy.Evaluation.Value!;
+        var candidate = legacy.Request with
+        {
+            InputsSnapshotDigest = inputs.SnapshotDigest,
+            Attributes = baseline.Attributes with
+            {
+                Targets = legacyPlan.Attributes!.Preview.Attributes
+                    .Where(row => baseline.Attributes.PermittedAttributeOrder.Contains(row.AttributeId))
+                    .Select(row => new CharacterCreationAttributeCompletionTarget(row.AttributeId, row.UnaugmentedCurrent)).ToArray()
+            },
+            Skills = baseline.Skills with
+            {
+                Targets = legacyPlan.Selections.GroupAllocations.Select(row => new CharacterCreationSkillCompletionRatingTarget(
+                    CharacterCreationSkillCompletionKinds.Group, row.GroupId, row.Rating))
+                    .Concat(legacyPlan.Selections.SkillAllocations.Where(row => !row.IsNativeLanguage && row.Rating is not null)
+                        .Select(row => new CharacterCreationSkillCompletionRatingTarget(row.Kind, row.SourceSkillId, row.Rating!.Value)))
+                    .ToArray()
+            },
+            Magic = baseline.Magic,
+            SkillKarmaPurchases = baseline.SkillKarmaPurchases,
+            PolicyRequirement = baseline.PolicyRequirement,
+            EffectivePolicyDigest = baseline.EffectivePolicyDigest
+        };
+        var scope = Enum.GetValues<CompletionOodaAspect>().Select(aspect => new CompletionOodaScope(aspect,
+            aspect is CompletionOodaAspect.Weapons or CompletionOodaAspect.Armor or CompletionOodaAspect.Ammunition
+                or CompletionOodaAspect.Augmentations or CompletionOodaAspect.VehiclesAndDrones or CompletionOodaAspect.Identity
+                ? CompletionOodaRequirement.Preserved : CompletionOodaRequirement.Evaluate)).ToArray();
+        bool current = true;
+        var selected = await CompletionOodaPlanner.RunAsync(inputs, prepared.Intent, baseline, scope,
+            new(3, 2, TimeSpan.FromSeconds(90)), new NativePolicyAdvisor(candidate), () => current);
+        Require(selected.Outcome == CompletionOodaOutcome.ReadyForReview,
+            "SETUP: canonical scoped candidate evaluation failed: " + selected.Reason);
+        var unissuedInputs = runtime.Coordinator.RegisterCreationCompletionOodaResult(inputs with { }, prepared.Intent,
+            baseline, scope, selected, () => current);
+        Require(unissuedInputs.Proposal is null, "A copied observation acquired native issuance.");
+        var handoff = await Task.Run(() => runtime.Coordinator.RegisterCreationCompletionOodaResult(inputs, prepared.Intent,
+            baseline, scope, selected, () => current));
+        Require(handoff.Outcome == CompletionOodaOutcome.ReadyForReview && handoff.Proposal is not null && handoff.Session is not null,
+            "SETUP: shared selected-policy handoff unavailable: " + string.Join(",", handoff.Blockers));
+        var proposal = handoff.Proposal!;
+        AssertCreationOnlyCompletionPolicy(inputs, handoff);
+        Require(CompletionOodaPreparation.PrepareMissingOnly(inputs, intent,
+            CharacterCreationPolicyRequirement.Complete, inputs.EffectivePolicy!.PolicyDigest).Value is null,
+            "Creation-only career coverage must not grant Complete authority.");
+
+        var expected = selected.SelectedPlan!.Review.Request;
+        Require(expected.Selections.SkillAllocations.Count > 1
+            && expected.Selections.SkillAllocations.Count(row => row.IsNativeLanguage) == 1
+            && expected.Selections.SkillAllocations.Any(row => row.SourceSkillId == nativeLanguageSourceId
+                && row.Kind == CharacterCreationSkillKinds.Knowledge && row.IsNativeLanguage
+                && row.Rating is null && row.SpecializationOptionId is null)
+            && expected.Selections.SkillAllocations.Any(row => !row.IsNativeLanguage && row.Rating > 0)
+            && expected.Selections.GroupAllocations.Any(row => row.Rating > 0)
+            && expected.Selections.ChangeableSkillTargets.Count > 1,
+            "SETUP: canonical selections must contain the requested native identity, rated skills, groups and ordered permissions.");
+        string expectedBytes = JsonSerializer.Serialize(expected);
+        Require(expected.EssenceResultSchema is null && expected.LifecycleResultSchema is null
+            && JsonSerializer.Serialize(JsonSerializer.Deserialize<CharacterCreationCompletionReviewRequest>(expectedBytes))
+                == expectedBytes,
+            "Historical review acquired result versions or changed on serialization reopen.");
+        using (var historicalWire = JsonDocument.Parse(expectedBytes))
+            Require(!historicalWire.RootElement.TryGetProperty(nameof(expected.EssenceResultSchema), out _)
+                && !historicalWire.RootElement.TryGetProperty(nameof(expected.LifecycleResultSchema), out _),
+                "Historical review no longer omits unrequested result versions.");
+        Require(expected.PolicyRequirement == CharacterCreationPolicyRequirement.SkillLimits
+            && expected.EffectivePolicyDigest == inputs.EffectivePolicy.PolicyDigest,
+            "SETUP: fixture did not retain a nonempty real policy binding.");
+        var copiedCash = await runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal with { });
+        var copiedReview = await runtime.Coordinator.ReviewCreationCompletionAsync(proposal with { }, CompletionCash(runtime, before));
+        Require(copiedCash.Value is null && copiedReview.Value is null && service!.CashCalls == 0 && service.ReviewCalls == 0,
+            "An identical but unissued proposal reached cash or Review.");
+        var cash = await StartFromUiContext(ui, () => runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal));
+        Require(cash.Outcome == CharacterCreationFoundationOutcomes.Success && cash.Value is not null,
+            "Real selected-policy starting cash failed: " + string.Join(",", cash.Blockers));
+        var choice = new CharacterCreationStartingCashChoice(cash.Value!.AuthorityDigest, cash.Value.Dice * 3);
+        var final = await StartFromUiContext(ui, () => runtime.Coordinator.ReviewCreationCompletionAsync(proposal, choice));
+        Require(final.Outcome == CharacterCreationFoundationOutcomes.Success && final.Value is not null,
+            "Real selected-policy final review failed: " + string.Join(",", final.Blockers));
+        AssertCompletionSkillRequest(expected, service!.LastCashProposal, "starting cash");
+        AssertCompletionSkillRequest(expected, service.LastReviewProposal, "final review");
+        AssertCompletionSkillRequest(expected, final.Value!.Proposal, "issued review");
+        Require(JsonSerializer.Serialize(service!.LastCashProposal) == expectedBytes
+            && JsonSerializer.Serialize(service.LastReviewProposal) == expectedBytes
+            && JsonSerializer.Serialize(final.Value!.Proposal) == expectedBytes
+            && final.Value.Projection.ReviewDigest == selected.SelectedPlan.Review.ReviewDigest
+            && !ReferenceEquals(service.LastCashProposal!.Selections, proposal.Evaluation.Value!.Review.Request.Selections)
+            && !ReferenceEquals(service.LastReviewProposal!.Selections, service.LastCashProposal.Selections),
+            "Native cash/final Review dropped policy identity or aliased mutable selected choices.");
+
+        var mutable = proposal.Evaluation.Value!.Review.Request.Selections.ChangeableAttributeIds as IList<string>;
+        Require(mutable is { Count: > 0 }, "SETUP: selected proposal must expose a mutable caller collection.");
+        string original = mutable![0];
+        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_workspaceActivationGate",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
+        Task<CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource>> pendingCash;
+        Task<CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview>> pendingReview;
+        int cashCalls = service.CashCalls, reviewCalls = service.ReviewCalls;
+        await gate.WaitAsync();
+        try
+        {
+            pendingCash = runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal);
+            pendingReview = runtime.Coordinator.ReviewCreationCompletionAsync(proposal, choice);
+            Require(!pendingCash.IsCompleted && !pendingReview.IsCompleted, "SETUP: requests did not queue behind the workspace gate.");
+            mutable[0] = "changed-after-queue";
+        }
+        finally { gate.Release(); }
+        try
+        {
+            var rejectedCash = await pendingCash;
+            var rejectedReview = await pendingReview;
+            Require(rejectedCash.Value is null && rejectedReview.Value is null
+                && service.CashCalls == cashCalls && service.ReviewCalls == reviewCalls,
+                "A queued caller mutation reached Core cash or Review.");
+        }
+        finally { mutable[0] = original; }
+        service.AfterReview = () => mutable[0] = "changed-during-review";
+        try
+        {
+            var changed = await runtime.Coordinator.ReviewCreationCompletionAsync(proposal, choice);
+            Require(changed.Value is null, "A proposal mutated during real Core review acquired native review issuance.");
+        }
+        finally { service.AfterReview = null; mutable[0] = original; }
+        current = false;
+        cashCalls = service.CashCalls;
+        reviewCalls = service.ReviewCalls;
+        Require((await runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal)).Value is null
+            && (await runtime.Coordinator.ReviewCreationCompletionAsync(proposal, choice)).Value is null
+            && (await runtime.Coordinator.ApplyCreationCompletionAsync(final.Value!, "stale-policy-page", true)).Value is null
+            && service.CashCalls == cashCalls && service.ReviewCalls == reviewCalls && service.ApplyCalls == 0,
+            "The shared handoff lost its original page/input currentness guard.");
+        current = true; // Test-controlled guard only; real callers retain a monotonic page generation.
+        AssertCompletionFilesUnchanged(runtime, files);
+        const string key = "native-selected-policy-lost-reply";
+        var applied = await StartFromUiContext(ui, () => runtime.Coordinator.ApplyCreationCompletionAsync(final.Value!, key, true));
+        Require(applied.Outcome == CharacterCreationFoundationOutcomes.Success && applied.Value is not null
+            && service.ApplyCalls == 1 && JsonSerializer.Serialize(service.LastApplyRequest!.Proposal) == expectedBytes,
+            "Selected policy did not survive real Apply and lost-reply receipt recovery.");
+        AssertCompletionSkillRequest(expected, service.LastApplyRequest!.Proposal, "Apply");
+        var repeat = await runtime.Coordinator.ApplyCreationCompletionAsync(final.Value!, key, true);
+        var changedKey = await runtime.Coordinator.ApplyCreationCompletionAsync(final.Value!, key + "-other", true);
+        Require(repeat.Value?.ReceiptDigest == applied.Value!.ReceiptDigest && changedKey.Value is null && service.ApplyCalls == 1,
+            "Selected-policy receipt recovery redispatched Apply or accepted another key.");
+        Require(JsonSerializer.Serialize(service.LastApplyRequest!.Proposal) == expectedBytes
+            && service.LastApplyRequest.Proposal.EssenceResultSchema is null
+            && service.LastApplyRequest.Proposal.LifecycleResultSchema is null
+            && service.LastApplyRequest.Proposal.RuleSourceExecutionSchema == expected.RuleSourceExecutionSchema,
+            "Historical lost-reply/retry replaced omitted results or changed the frozen request.");
+        Require(owners.ActiveLeases == 0, "Selected-policy handoff retained an owner lease.");
+        Console.WriteLine("PASS native selected policy survives cash, Review, Apply and receipt-only recovery; clones and stale inputs refuse");
+    }
+
+    private static void AssertCompletionSkillRequest(CharacterCreationCompletionReviewRequest expected,
+        CharacterCreationCompletionReviewRequest? actual, string boundary)
+    {
+        Require(actual is not null
+            && actual.Selections.SkillAllocations.SequenceEqual(expected.Selections.SkillAllocations)
+            && actual.Selections.GroupAllocations.SequenceEqual(expected.Selections.GroupAllocations)
+            && actual.Selections.ChangeableSkillTargets.SequenceEqual(expected.Selections.ChangeableSkillTargets),
+            $"Native {boundary} changed ordered skill identities, native/rating/specialization values, groups or permissions.");
+    }
+
+    private static void AssertCreationOnlyCompletionPolicy(CharacterCreationCompletionReviewInputs inputs,
+        CompletionOodaReviewResult handoff)
+    {
+        var policy = inputs.EffectivePolicy!;
+        var legality = inputs.LoadoutLegalityPolicy;
+        Require(legality is { MultiplyRestrictedCost: true, MultiplyForbiddenCost: true }
+            && legality.HasCreationLifecycle(inputs.Skills.Binding.RawCharacterXmlDigest)
+            && legality.SettingsProfileId == policy.SettingsProfileId
+            && legality.RawProfileInputsDigest == policy.ProfileInputsDigest
+            && legality.PolicyDigest == CharacterCreationLoadoutLegalityPolicy.ComputeDigest(legality)
+            && JsonSerializer.Serialize(legality) == JsonSerializer.Serialize(policy.Consumers!.Domains!.Loadout!.LoadoutLegality),
+            "SETUP: configured career switches lack actual Creation XML/profile binding.");
+        Require(JsonSerializer.Serialize(policy) == JsonSerializer.Serialize(handoff.EffectivePolicy)
+            && JsonSerializer.Serialize(policy) == JsonSerializer.Serialize(handoff.Proposal!.Ooda!.EffectivePolicy),
+            "Native handoff changed the source-bound consumer policy.");
+
+        CharacterCreationConsumerPolicyOperation[] careerOnly =
+        [
+            CharacterCreationConsumerPolicyOperation.LoadoutLegalityExclusions,
+            CharacterCreationConsumerPolicyOperation.LoadoutLegalityMultiplierPricing
+        ];
+        foreach (var operation in careerOnly)
+        {
+            var row = handoff.EffectivePolicy!.Consumers!.Coverage.Single(row => row.Operation == operation);
+            Require(row.Disposition == CharacterCreationConsumerPolicyDisposition.NotApplicable
+                && row.Reason == CharacterCreationConsumerPolicyReason.CareerPurchaseOnly
+                && !HasRemainingTask(operation),
+                $"Creation-only {operation} was promoted to admission or retained as a false policy gap.");
+        }
+        var remaining = policy.Consumers!.Coverage.Where(row => !careerOnly.Contains(row.Operation)
+            && row.Disposition != CharacterCreationConsumerPolicyDisposition.Admitted).ToArray();
+        Require(remaining.Length > 0 && remaining.All(row => HasRemainingTask(row.Operation)),
+            "The career-only exception hid an unrelated consumer policy gap.");
+
+        bool HasRemainingTask(CharacterCreationConsumerPolicyOperation operation)
+            => handoff.Proposal!.RemainingTasks.Any(task => task.StartsWith(
+                $"completion.ooda.policy.consumer.{operation.ToString().ToLowerInvariant()}.", StringComparison.Ordinal));
+    }
+
+    private sealed class NativeCompletionPolicySource : IDisposable
+    {
+        public string ContentRoot { get; } = Directory.CreateTempSubdirectory("chummer-native-completion-policy-").FullName;
+
+        public NativeCompletionPolicySource(string contentRoot)
+        {
+            try
+            {
+                string data = Directory.CreateDirectory(Path.Combine(ContentRoot, "data")).FullName;
+                foreach (string path in Directory.EnumerateFiles(Path.Combine(contentRoot, "data"), "*.xml"))
+                    File.Copy(path, Path.Combine(data, Path.GetFileName(path)));
+                Require(CharacterCreationBootstrapProfiles.TryResolveCanonicalSettingsProfileId(
+                    CharacterCreationBuildMethods.Priority, out string profileId), "SETUP: canonical settings profile unavailable.");
+                string settingsPath = Path.Combine(data, CharacterCreationBootstrapProfiles.SettingsSourceFile(profileId));
+                var document = XDocument.Load(settingsPath);
+                var profile = document.Root!.Element("settings")!.Elements("setting")
+                    .Single(row => (string?)row.Element("id") == profileId);
+                // Amend the actual copied source before runtime/bootstrap. Core alone
+                // issues authorities, lifecycle/profile digests and coverage from it.
+                profile.SetElementValue("multiplyrestrictedcost", true);
+                profile.SetElementValue("multiplyforbiddencost", true);
+                document.Save(settingsPath);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose() => Directory.Delete(ContentRoot, recursive: true);
+    }
+
+    private sealed class NativePolicyAdvisor(CharacterCreationCompletionPlanRequest candidate) : ICompletionOodaAdvisor
+    {
+        public Task<CompletionOodaReply> NextAsync(CompletionOodaObservation observation, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var call = new CompletionOodaProviderCall("native-fixture", "no-provider", $"native-policy-{observation.Round}");
+            return Task.FromResult(observation.Round == 1
+                ? new CompletionOodaReply(observation.ScopeDigest, observation.Round, CompletionOodaReplyKind.Candidate, call,
+                    new("scoped-native", candidate, observation.Scope.Select(row => new CompletionOodaCoverage(row.Aspect,
+                        row.Requirement == CompletionOodaRequirement.Preserved ? CompletionOodaDisposition.Preserved : CompletionOodaDisposition.Evaluated,
+                        "Fixture assertion; Core must evaluate.")).ToArray(), "Explicit fixture choices."))
+                : new CompletionOodaReply(observation.ScopeDigest, observation.Round, CompletionOodaReplyKind.Select, call,
+                    SelectedCandidateId: "scoped-native", ComparisonReason: "Scoped fixture, not Complete coverage."));
+        }
     }
 
     private static async Task CompletionPreparationDoesNotSaveAsync(string contentRoot)
@@ -383,12 +675,15 @@ internal static partial class AfterRunAuthorityHarness
             && !runtime.Coordinator.IsCreationCompletionReviewCurrent(review),
             "Retained completion authority became current again after owner ABA.");
         int reviews = service.ReviewCalls;
+        int cashReads = service.CashCalls;
+        var staleCash = await runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal);
         int staleProgress = 0;
         var staleBuild = await runtime.Coordinator.BuildCreationCompletionProposalAsync(inputs, proposal.Intent,
             progress: _ => staleProgress++);
         var staleReview = await runtime.Coordinator.ReviewCreationCompletionAsync(proposal,
             CompletionCash(runtime, before));
-        Require(staleBuild.Value is null && staleReview.Value is null && service.ReviewCalls == reviews && staleProgress == 0,
+        Require(staleBuild.Value is null && staleReview.Value is null && staleCash.Value is null
+            && service.ReviewCalls == reviews && service.CashCalls == cashReads && staleProgress == 0,
             "An old input or proposal was rebound into fresh authority after owner ABA.");
         AssertCompletionFilesUnchanged(runtime, files);
         Require(owners.ActiveLeases == 0, "Rejected completion retained an owner lease.");
@@ -482,6 +777,12 @@ internal static partial class AfterRunAuthorityHarness
 
     private static Dictionary<string, string> CompletionFiles(NativeRewardRuntime runtime)
         => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
+            // FileWorkspaceStore takes an exclusive lease even for some reads.
+            // Its temporary lock file is not part of the persisted runner.
+            .Where(path => path != Path.Combine(runtime.StateDirectory, "workspaces", runtime.Id.Value + ".json.lock"))
+            // Workspace invariance is separate from intentional host custody writes.
+            .Where(path => !Path.GetRelativePath(runtime.StateDirectory, path)
+                .StartsWith("completion-private" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
                 path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
 
@@ -521,6 +822,60 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class CompletionServiceProbe(IOwnerBoundCharacterCreationCompletionService actual,
         SynchronizationContext ui) : IOwnerBoundCharacterCreationCompletionService
     {
+        public int DraftReviewCalls, DraftApplyCalls, DraftLookupCalls;
+        public bool ThrowBeforeDraftApply, ThrowAfterDraftApply, DraftLookupUnavailable, TamperDraftReceipt, TamperDraftLookup;
+        public Action? AfterDraftApply, BeforeDraftLookup;
+        public CharacterCreationCompletionDraftApplyRequest? LastDraftCommand;
+        public CharacterCreationCompletionDraftReceiptLookup? LastDraftLookup;
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> ReviewDraft(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
+            CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Draft review ran on the UI context.");
+            DraftReviewCalls++;
+            return actual.ReviewDraft(owner, workspaceId, proposal, cancellationToken);
+        }
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Draft apply ran on the UI context.");
+            DraftApplyCalls++;
+            LastDraftCommand = request;
+            if (ThrowBeforeDraftApply) throw new IOException("Injected uncertain draft dispatch without commit.");
+            var result = actual.ApplyDraft(owner, request, cancellationToken);
+            Require(result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null },
+                "SETUP: the actual Core draft did not save: " + string.Join(",", result.Blockers));
+            AfterDraftApply?.Invoke();
+            if (ThrowAfterDraftApply) throw new IOException("Synthetic lost draft acknowledgement.");
+            if (TamperDraftReceipt)
+            {
+                var changed = result.Value! with { CommandDigest = new string('a', 64) };
+                changed = changed with { ReceiptDigest = CharacterCreationCompletionDraftRules.ReceiptDigest(changed) };
+                return result with { Value = changed };
+            }
+            return result;
+        }
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> LookupDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftReceiptLookup request, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Draft lookup ran on the UI context.");
+            DraftLookupCalls++;
+            LastDraftLookup = request;
+            BeforeDraftLookup?.Invoke();
+            if (DraftLookupUnavailable) throw new IOException("Synthetic draft lookup outage.");
+            var result = actual.LookupDraft(owner, request, cancellationToken);
+            if (TamperDraftLookup && result.Value is { } receipt)
+            {
+                receipt = receipt with { CommandDigest = new string('a', 64) };
+                return result with { Value = receipt with { ReceiptDigest = CharacterCreationCompletionDraftRules.ReceiptDigest(receipt) } };
+            }
+            return result;
+        }
+
+        public int CashCalls { get; private set; }
+        public CharacterCreationCompletionReviewRequest? LastCashProposal { get; private set; }
+        public CharacterCreationCompletionApplyRequest? LastApplyRequest { get; private set; }
+        public Action? AfterReview { get; set; }
         public int ReviewCalls { get; private set; }
         public CharacterCreationCompletionReviewRequest? LastReviewProposal { get; private set; }
         public int ApplyCalls { get; private set; }
@@ -534,6 +889,8 @@ internal static partial class AfterRunAuthorityHarness
         {
             Require(!ReferenceEquals(SynchronizationContext.Current, ui),
                 "Completion starting-cash source read ran on the caller's UI context.");
+            CashCalls++;
+            LastCashProposal = proposal;
             return actual.LoadStartingCash(owner, workspaceId, proposal, cancellationToken);
         }
 
@@ -545,7 +902,9 @@ internal static partial class AfterRunAuthorityHarness
                 "Completion Core review ran on the caller's UI context.");
             ReviewCalls++;
             LastReviewProposal = proposal;
-            return actual.Review(owner, workspaceId, proposal, startingCash, cancellationToken);
+            var result = actual.Review(owner, workspaceId, proposal, startingCash, cancellationToken);
+            AfterReview?.Invoke();
+            return result;
         }
 
         public CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt> Apply(
@@ -555,6 +914,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(!ReferenceEquals(SynchronizationContext.Current, ui),
                 "Completion Core Apply ran on the caller's UI context.");
             ApplyCalls++;
+            LastApplyRequest = request;
             // The caller cannot infer whether a transport-style failure occurred
             // before or after storage. This fixture deliberately leaves no receipt.
             if (ThrowBeforeApply) throw new IOException("Injected uncertain completion dispatch.");

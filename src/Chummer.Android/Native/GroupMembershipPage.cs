@@ -34,12 +34,12 @@ public sealed class GroupMembershipPage : NativePageBase
                     : "Match Chummer5's saved group-membership value.",
             NativeTheme.Muted));
 
-        _membership = new Switch
+        _membership = NativeTheme.WithColors(new Switch
         {
             IsToggled = state.GroupMember,
             AutomationId = "group-membership-toggle",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

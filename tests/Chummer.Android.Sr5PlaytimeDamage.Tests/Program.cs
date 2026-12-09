@@ -7,6 +7,14 @@ using Microsoft.Maui.Storage;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 
+#if DURABILITY_MODEL
+if (args.Length != 0)
+{
+    await DamageDurabilityRegression.RunAsync(args);
+    return;
+}
+#endif
+
 OwnerScope accountOwner = new("damage-owner-a");
 CharacterWorkspaceId workspaceId = new("workspace-playtime-damage");
 ConditionMonitorEditorState editor = Editor(physical: 1, stun: 2);

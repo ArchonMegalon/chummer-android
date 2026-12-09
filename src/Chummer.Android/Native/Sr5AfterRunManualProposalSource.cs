@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
@@ -20,8 +21,17 @@ public sealed record Sr5AfterRunWorkspaceSnapshot(
     int CurrentKarma,
     string CharacterProjectionDigest)
 {
+    public string CurrentContextDigest { get; init; } = "";
+
+    public Sr5AfterRunGuidedFacts? GuidedFacts { get; init; }
+
+    internal static bool IsContext(string? digest)
+        => digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
+            && CharacterAfterRunSettlementRules.IsCanonicalDigest(digest[7..]);
+
     public bool IsExact()
-        => CharacterAfterRunSettlementServiceIntegrity.IsValidWorkspaceId(WorkspaceId)
+        => (CurrentContextDigest == "" || IsContext(CurrentContextDigest))
+            && CharacterAfterRunSettlementServiceIntegrity.IsValidWorkspaceId(WorkspaceId)
             && ContentRevision > 0
             && SavedRevision == ContentRevision
             && string.Equals(
@@ -70,7 +80,14 @@ public sealed record Sr5AfterRunManualProposalSubmission(
     string ExpectedOwnerActorId,
     Guid OwnerReviewId,
     string OwnerReviewReason,
-    bool OwnerApproved);
+    bool OwnerApproved)
+{
+    // Optional to preserve existing external/manual producers. The guided local
+    // path requires all three and independently rereads them before publication.
+    public Guid? RecordedRewardId { get; init; }
+    public OwnerContextStamp? ExpectedOwner { get; init; }
+    public string? ExpectedCurrentContextDigest { get; init; }
+}
 
 public sealed record Sr5AfterRunManualProposal(
     int SchemaVersion,
@@ -82,6 +99,7 @@ public sealed record Sr5AfterRunManualProposal(
     string ProposalDigest)
 {
     public const int CurrentSchemaVersion = 1;
+    public string CurrentContextDigest { get; init; } = "";
 
     public bool IsExact()
         => Sr5AfterRunManualProposalIntegrity.IsExact(this);
@@ -103,7 +121,10 @@ public sealed record Sr5AfterRunManualProposalPublishResult(
     bool Published,
     bool Replayed,
     Sr5AfterRunManualProposal? Proposal,
-    string Blocker);
+    string Blocker)
+{
+    public bool OutcomeUnknown { get; init; }
+}
 
 public interface ISr5AfterRunManualProposalAuthority
 {
@@ -183,7 +204,8 @@ internal sealed class FileSr5AfterRunManualProposalBackend :
 public sealed class Sr5AfterRunManualProposalSource :
     IAndroidAfterRunProposalCatalog,
     ICharacterAfterRunSettlementProposalProjectionSource,
-    ISr5AfterRunManualProposalAuthority
+    ISr5AfterRunManualProposalAuthority,
+    ISr5AfterRunGuidedIntakeSource
 {
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -204,55 +226,28 @@ public sealed class Sr5AfterRunManualProposalSource :
 
     public Sr5AfterRunProposalCatalogResult Load(CharacterWorkspaceId workspaceId)
     {
+        Sr5AfterRunManualProposalLedger? ledger;
         lock (Gate)
         {
-            if (!TryReadLedgerLocked(
-                    out Sr5AfterRunManualProposalLedger? ledger,
-                    out string blocker))
-            {
-                return new(
-                    string.IsNullOrWhiteSpace(blocker)
-                        ? Sr5AfterRunCatalogStatus.Missing
-                        : Sr5AfterRunCatalogStatus.Corrupt,
-                    [],
-                    0,
-                    [string.IsNullOrWhiteSpace(blocker)
-                        ? "No fully validated manual After Run proposal is registered for this runner."
-                        : blocker]);
-            }
-            if (!_snapshots.TryRead(workspaceId, out Sr5AfterRunWorkspaceSnapshot snapshot,
-                    out blocker)
-                || !snapshot.IsExact())
-            {
-                return new(
-                    Sr5AfterRunCatalogStatus.Unavailable,
-                    [],
-                    0,
-                    [string.IsNullOrWhiteSpace(blocker)
-                        ? "The exact clean saved runner projection is unavailable."
-                        : blocker]);
-            }
-
-            Sr5AfterRunManualProposal[] candidates = ledger!.Proposals
-                .Where(proposal => MatchesSnapshot(proposal, snapshot))
-                .OrderBy(static proposal => proposal.Projection.Identity.ProposalId)
-                .ToArray();
-            if (candidates.Length == 0)
-            {
-                return new(
-                    Sr5AfterRunCatalogStatus.Missing,
-                    [],
-                    0,
-                    ["No fully validated manual After Run proposal is bound to this saved runner revision. Enter or reopen an exact run result."]);
-            }
-            return new(
-                Sr5AfterRunCatalogStatus.Available,
-                candidates.Select(static proposal => new Sr5AfterRunProposalCatalogEntry(
-                    proposal.Projection.Identity,
-                    proposal.RewardContext)).ToArray(),
-                0,
-                []);
+            if (!TryReadLedgerLocked(out ledger, out string blocker))
+                return new(string.IsNullOrWhiteSpace(blocker) ? Sr5AfterRunCatalogStatus.Missing : Sr5AfterRunCatalogStatus.Corrupt,
+                    [], 0, [string.IsNullOrWhiteSpace(blocker)
+                        ? "No fully validated manual After Run proposal is registered for this runner." : blocker]);
         }
+        // Do not hold the proposal lock while acquiring the workspace lease:
+        // settlement observes the proposal under that workspace lease.
+        if (!_snapshots.TryRead(workspaceId, out Sr5AfterRunWorkspaceSnapshot snapshot, out string snapshotBlocker)
+            || !snapshot.IsExact())
+            return new(Sr5AfterRunCatalogStatus.Unavailable, [], 0, [string.IsNullOrWhiteSpace(snapshotBlocker)
+                ? "The exact clean saved runner projection is unavailable." : snapshotBlocker]);
+        Sr5AfterRunManualProposal[] candidates = ledger!.Proposals
+            .Where(proposal => MatchesSnapshot(proposal, snapshot))
+            .OrderBy(static proposal => proposal.Projection.Identity.ProposalId).ToArray();
+        if (candidates.Length == 0)
+            return new(Sr5AfterRunCatalogStatus.Missing, [], 0,
+                ["No fully validated manual After Run proposal is bound to this saved runner revision. Enter or reopen an exact run result."]);
+        return new(Sr5AfterRunCatalogStatus.Available, candidates.Select(static proposal => new Sr5AfterRunProposalCatalogEntry(
+            proposal.Projection.Identity, proposal.RewardContext)).ToArray(), 0, []);
     }
 
     public CharacterAfterRunSettlementProposalProjectionResult Read(
@@ -318,7 +313,8 @@ public sealed class Sr5AfterRunManualProposalSource :
                     Error: "duplicate_manual_after_run_proposal_identity");
             }
             Sr5AfterRunManualProposal proposal = identityMatches[0];
-            if (proposal.WorkspaceId != request.WorkspaceId
+            if (proposal.CurrentContextDigest != request.CurrentContextDigest
+                || proposal.WorkspaceId != request.WorkspaceId
                 || proposal.WorkspaceRevision != request.WorkspaceRevision
                 || !FixedEquals(
                     proposal.CharacterProjectionDigest,
@@ -336,7 +332,37 @@ public sealed class Sr5AfterRunManualProposalSource :
                 request.WorkspaceId,
                 request.WorkspaceRevision,
                 request.CharacterProjectionDigest,
-                proposal.Projection);
+                proposal.Projection) { CurrentContextDigest = proposal.CurrentContextDigest };
+        }
+    }
+
+    public bool TryReadIntake(CharacterWorkspaceId workspaceId,
+        out Sr5AfterRunWorkspaceSnapshot snapshot, out string blocker)
+    {
+        if (!_snapshots.TryRead(workspaceId, out snapshot, out blocker)) return false;
+        if (snapshot.GuidedFacts is { } facts && facts.IsExact(snapshot)) return true;
+        blocker = "This saved runner has no owner-bound local reward projection or canonical local identity. Reopen the saved runner; imported aliases require a host identity mapping.";
+        return false;
+    }
+
+    public Sr5AfterRunManualProposalPublishResult ObservePublished(Sr5AfterRunManualProposalSubmission submission)
+    {
+        // No store write, reallocation, or redispatch after a lost reply.
+        if (!TryReadIntake(submission.WorkspaceId, out var snapshot, out var blocker)
+            || !Sr5AfterRunGuidedDraft.MatchesRecordedReward(snapshot, submission)
+            || !TryCreateProposal(snapshot, submission, out var candidate, out blocker))
+            return Failed(string.IsNullOrWhiteSpace(blocker) ? "The saved proposal context changed. Reopen After Run recovery." : blocker)
+                with { OutcomeUnknown = true };
+        lock (Gate)
+        {
+            if (!TryReadLedgerLocked(out var ledger, out blocker))
+                return Failed(string.IsNullOrWhiteSpace(blocker)
+                    ? "The original proposal has not been observed. Keep this draft; no write was retried." : blocker)
+                    with { OutcomeUnknown = true };
+            var found = ledger!.Proposals.SingleOrDefault(p => p.Projection.Identity == submission.Identity);
+            return found is not null && FixedEquals(found.ProposalDigest, candidate.ProposalDigest)
+                ? new(true, true, found, string.Empty)
+                : Failed("The exact original proposal has not been observed. No replacement was published.") with { OutcomeUnknown = true };
         }
     }
 
@@ -344,23 +370,27 @@ public sealed class Sr5AfterRunManualProposalSource :
         Sr5AfterRunManualProposalSubmission submission)
     {
         ArgumentNullException.ThrowIfNull(submission);
+        if (!_snapshots.TryRead(
+                submission.WorkspaceId,
+                out Sr5AfterRunWorkspaceSnapshot snapshot,
+                out string blocker)
+            || !snapshot.IsExact())
+        {
+            return Failed(string.IsNullOrWhiteSpace(blocker)
+                ? "The exact clean saved SR5 runner projection is unavailable."
+                : blocker);
+        }
         lock (Gate)
         {
-            if (!_snapshots.TryRead(
-                    submission.WorkspaceId,
-                    out Sr5AfterRunWorkspaceSnapshot snapshot,
-                    out string blocker)
-                || !snapshot.IsExact())
-            {
-                return Failed(string.IsNullOrWhiteSpace(blocker)
-                    ? "The exact clean saved SR5 runner projection is unavailable."
-                    : blocker);
-            }
             if (snapshot.ContentRevision != submission.ExpectedWorkspaceRevision)
             {
                 return Failed(
                     "The saved runner changed while the manual run result was open. Reopen it before approval.");
             }
+            if ((submission.RecordedRewardId is not null || submission.ExpectedOwner is not null
+                    || submission.ExpectedCurrentContextDigest is not null)
+                && !Sr5AfterRunGuidedDraft.MatchesRecordedReward(snapshot, submission))
+                return Failed("The selected reward, owner, saved context or settlement identity changed. Keep your input and reopen After Run.");
             if (!TryCreateProposal(
                     snapshot,
                     submission,
@@ -431,7 +461,7 @@ public sealed class Sr5AfterRunManualProposalSource :
                         FixedEquals(candidate.ProposalDigest, proposal.ProposalDigest)) != 1)
                 {
                     return Failed(
-                        "The approved manual After Run proposal did not survive exact durable write/read-back verification.");
+                        "The approved manual After Run proposal did not survive exact durable write/read-back verification.") with { OutcomeUnknown = true };
                 }
             }
             catch (Exception error) when (error is IOException
@@ -440,7 +470,7 @@ public sealed class Sr5AfterRunManualProposalSource :
                 or NotSupportedException)
             {
                 return Failed(
-                    "The approved manual After Run proposal could not be stored durably.");
+                    "The approved manual After Run proposal could not be stored durably.") with { OutcomeUnknown = true };
             }
             return new(true, false, proposal, string.Empty);
         }
@@ -610,7 +640,7 @@ public sealed class Sr5AfterRunManualProposalSource :
             snapshot.CharacterProjectionDigest,
             reward,
             projection,
-            digest);
+            digest) { CurrentContextDigest = snapshot.CurrentContextDigest };
         var input = new CharacterAfterRunSettlementInput(
             identity,
             snapshot.Created,
@@ -664,6 +694,7 @@ public sealed class Sr5AfterRunManualProposalSource :
         Sr5AfterRunManualProposal proposal,
         Sr5AfterRunWorkspaceSnapshot snapshot)
         => proposal.IsExact()
+            && proposal.CurrentContextDigest == snapshot.CurrentContextDigest
             && proposal.WorkspaceId == snapshot.WorkspaceId
             && proposal.WorkspaceRevision == snapshot.ContentRevision
             && FixedEquals(
@@ -752,6 +783,7 @@ internal static class Sr5AfterRunManualProposalIntegrity
     {
         if (proposal is null
             || proposal.SchemaVersion != Sr5AfterRunManualProposal.CurrentSchemaVersion
+            || proposal.CurrentContextDigest != "" && !Sr5AfterRunWorkspaceSnapshot.IsContext(proposal.CurrentContextDigest)
             || !CharacterAfterRunSettlementServiceIntegrity.IsValidWorkspaceId(
                 proposal.WorkspaceId)
             || proposal.WorkspaceRevision <= 0
@@ -819,7 +851,7 @@ internal static class Sr5AfterRunManualProposalIntegrity
                 CurrentNotoriety: 0,
                 CurrentPublicAwareness: 0,
                 CurrentKarma: 0,
-                proposal.CharacterProjectionDigest),
+                proposal.CharacterProjectionDigest) { CurrentContextDigest = proposal.CurrentContextDigest },
             proposal.RewardContext,
             proposal.Projection.CurrentHeat,
             proposal.Projection.HeatDelta,
@@ -869,6 +901,9 @@ internal static class Sr5AfterRunManualProposalIntegrity
         Add(canonical, snapshot.WorkspaceId.Value);
         Add(canonical, snapshot.ContentRevision.ToString(CultureInfo.InvariantCulture));
         Add(canonical, snapshot.CharacterProjectionDigest);
+        // Preserve exact legacy proposal digests when no current context existed.
+        if (snapshot.CurrentContextDigest != "")
+        { Add(canonical, "current-context/v1"); Add(canonical, snapshot.CurrentContextDigest); }
         Add(canonical, reward.Identity.ProposalId.ToString("D"));
         Add(canonical, reward.Identity.RunId.ToString("D"));
         Add(canonical, reward.Identity.CharacterId.ToString("D"));

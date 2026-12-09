@@ -1,3 +1,4 @@
+#if !DURABILITY_MODEL
 namespace Microsoft.Maui.Storage
 {
     public interface IPreferences
@@ -22,6 +23,7 @@ namespace Microsoft.Maui.Storage
     }
 }
 
+#endif
 namespace Chummer.Android.Native
 {
     public interface ISr5CareerCheckpointBackend

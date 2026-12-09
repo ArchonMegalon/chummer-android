@@ -1,16 +1,21 @@
 using System.Globalization;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
 /// <summary>Core-owned local draft calculation; fresh store/source review before saving.</summary>
 public sealed class CreationSkillsPage : CreationAutosavePage
 {
+    // Navigation remains with the autosave base; only draft mutations are locked.
+    private new bool CanEditAllocation => base.CanEditAllocation && _authority?.IsAugmentationContextLocked != true;
+
+    private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
     private const int CatalogPageSize = 20;
     private string _searchText = string.Empty;
     private CancellationTokenSource? _searchCancellation;
     internal Task SearchRefresh { get; private set; } = Task.CompletedTask;
-    private readonly CreationSkillsPhoneDraft _draft = new();
+    private CreationSkillsPhoneDraft _draft = new();
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -37,12 +42,12 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         _afterSavedGear = afterSavedGear;
         Title = CreationAllocationStrings.Get("Skills.PageTitle", "Skills");
         AutomationId = "creation-skills-page";
-        var search = new SearchBar
+        var search = NativeTheme.WithColors(new SearchBar
         {
             Placeholder = PhoneStrings.Get("CreationSkillsSearch", "Search skills and groups"),
             TextColor = NativeTheme.Text, PlaceholderColor = NativeTheme.Muted,
             BackgroundColor = NativeTheme.Paper, AutomationId = "creation-skills-search"
-        };
+        }, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         search.TextChanged += (_, args) =>
         {
             if (!CanEditAllocation) return;
@@ -93,6 +98,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         _projectionUpdates.Clear();
         _ratingShapeChecks.Clear();
         _body.Clear();
+        _technicalDetails = new() { Spacing = 6 };
         CharacterCreationFoundationResult<CharacterCreationSkillsState>? load = null;
         CharacterCreationSkillsState? state = CreationPageAuthorityCache.Resolve(
             _authority,
@@ -115,8 +121,18 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             return;
         }
         _draft.Bind(state, Coordinator.State);
+        if (state.IsAugmentationContextLocked)
+        {
+            var notice = NativeTheme.Body(CreationFlowStrings.AugmentationContextLockMessage, NativeTheme.Muted);
+            notice.AutomationId = "creation-skills-augmentation-lock";
+            _body.Add(notice);
+            ShowAllocationFeedback(CreationFlowStrings.AugmentationContextLockMessage);
+        }
         ResetCatalogPagingIfAuthorityChanged(state);
-        if (CreationSkillsPhoneAuthority.IsReady(state, Coordinator.State) && _draft.Matches(state, Coordinator.State))
+        // Matches validates the complete Core snapshot. Reuse that result for
+        // this synchronous render and check the live display owner at each use.
+        bool editableDraft = _draft.Matches(state, Coordinator.State);
+        if (editableDraft && Coordinator.IsCreationSkillsDraftDisplayCurrent(state))
         {
             if (_afterSavedGear)
             {
@@ -129,6 +145,9 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             if (_blockers.Count > 0) AddBlockers(_blockers, "creation-skills-review-top-blockers");
         }
         AddBinding(state);
+        VerticalStackLayout details = _technicalDetails;
+        var disclosure = NativeTheme.TechnicalDetails(details, "creation-skills-details",
+            () => ReferenceEquals(details, _technicalDetails));
         VerticalStackLayout budgets = new() { Spacing = 12 };
         AddBudget(budgets, () => _draft.Preview?.ActiveSkillPointBudget ?? state.ActiveSkillPointBudget, "active", CharacterCreationBudgetIds.ActiveSkills);
         AddBudget(budgets, () => _draft.Preview?.SkillGroupPointBudget ?? state.SkillGroupPointBudget, "groups", CharacterCreationBudgetIds.SkillGroups);
@@ -136,9 +155,10 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         Border summary = NativeTheme.Card(budgets);
         summary.AutomationId = "creation-skills-budgets";
         _body.Add(summary);
-        if (!CreationSkillsPhoneAuthority.IsReady(state, Coordinator.State) || !_draft.Matches(state, Coordinator.State))
+        if (!editableDraft || !Coordinator.IsCreationSkillsDraftDisplayCurrent(state))
         {
             AddBlockers(state.Blockers);
+            _body.Add(disclosure);
             return;
         }
         AddCatalog(
@@ -152,6 +172,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             state.Authority.KnowledgeSkills.Where(MatchesSearch).ToArray(),
             CreationAllocationStrings.Get("Skills.KnowledgeLanguages", "Knowledge & languages"),
             "knowledge");
+        _body.Add(disclosure);
     }
 
     protected override void OnDisappearing()
@@ -181,9 +202,9 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         }
         else
         {
-            heading.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(heading, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             card.Add(NativeTheme.RequiredChoiceNotice("creation-skills-native-language-required"));
-            Picker picker = new()
+            Picker picker = NativeTheme.WithColors(new Picker()
             {
                 Title = CreationAllocationStrings.Get("Skills.ChooseNativeLanguage", "Choose native language"),
                 ItemsSource = options.Select(option => SkillCatalogStrings.SkillName(option.Kind, option.SourceSkillId, option.Name)).ToArray(),
@@ -193,13 +214,14 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                 BackgroundColor = NativeTheme.Surface,
                 FontSize = 16,
                 AutomationId = "creation-skills-native-language-picker"
-            };
+            }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             Button choose = NativeTheme.SecondaryButton(CreationAllocationStrings.Get(
                 "Skills.UseNativeLanguage", "Use as native language"));
             choose.AutomationId = "creation-skills-native-language-preview";
+            picker.IsEnabled = !state.IsAugmentationContextLocked;
             choose.IsEnabled = false;
             picker.SelectedIndexChanged += (_, _) => choose.IsEnabled = picker.SelectedIndex >= 0
-                && picker.SelectedIndex < options.Length;
+                && picker.SelectedIndex < options.Length && !state.IsAugmentationContextLocked;
             long renderGeneration = _renderGeneration;
             long appearanceGeneration = CaptureAppearanceGeneration();
             choose.Clicked += async (_, _) =>
@@ -214,7 +236,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             card.Add(choose);
         }
         Border border = NativeTheme.Card(card);
-        if (chosen.Length == 0) border.Stroke = new SolidColorBrush(NativeTheme.Danger);
+        if (chosen.Length == 0) NativeTheme.BindColor(border, global::Microsoft.Maui.Controls.Border.StrokeProperty, new SolidColorBrush(NativeTheme.Danger));
         border.AutomationId = "creation-skills-native-language";
         _body.Add(border);
     }
@@ -230,7 +252,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                 state.Binding.AttributesDraftRevision),
             NativeTheme.Muted);
         binding.AutomationId = "creation-skills-binding";
-        _body.Add(binding);
+        _technicalDetails.Add(binding);
     }
 
     private void AddBudget(VerticalStackLayout budgets, Func<CharacterCreationBudgetState> readBudget, string token, string canonicalBudgetId)
@@ -273,10 +295,8 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                      .Skip(offset)
                      .Take(CatalogPageSize))
         {
-            CharacterCreationSkillAllocation? selected = _draft.Skills.SingleOrDefault(item =>
-                item.Kind == source.Kind && item.SourceSkillId == source.SourceSkillId);
-            CharacterCreationSkillAllocation? CurrentSelection() => _draft.Skills.SingleOrDefault(item =>
-                item.Kind == source.Kind && item.SourceSkillId == source.SourceSkillId);
+            CharacterCreationSkillAllocation? CurrentSelection() => _draft.PointSelection(source);
+            CharacterCreationSkillAllocation? selected = CurrentSelection();
             bool hasSpecialization = source.Specializations.Count > 0
                 && selected is { Rating: > 0, IsNativeLanguage: false };
             bool isNative = selected?.IsNativeLanguage == true;
@@ -289,14 +309,9 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             void UpdateDetail()
             {
                 selected = CurrentSelection();
-                detail.Text = CreationAllocationStrings.Format(
-                    "Skills.SkillDetail",
-                    "{0} · {1} · rating {2}",
-                    SkillCatalogStrings.CategoryName(source.Category),
-                    CreationAllocationStrings.AttributeName(source.DefaultAttribute),
-                    selected?.IsNativeLanguage == true
-                        ? CreationAllocationStrings.Get("Skills.NativeValue", "native")
-                        : (selected?.Rating ?? 0).ToString(CultureInfo.CurrentCulture));
+                var projection = (_draft.Preview?.Skills ?? state.Skills).SingleOrDefault(item =>
+                    item.Kind == source.Kind && item.SourceSkillId == source.SourceSkillId);
+                detail.Text = SkillDetail(source, projection, selected?.Rating ?? 0);
             }
             UpdateDetail();
             _projectionUpdates.Add(UpdateDetail);
@@ -309,6 +324,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                 Button native = NativeTheme.SecondaryButton(selected?.IsNativeLanguage == true
                     ? CreationAllocationStrings.Get("Skills.RemoveNative", "Remove native")
                     : CreationAllocationStrings.Get("Skills.NativeAction", "Native"));
+                native.IsEnabled = !state.IsAugmentationContextLocked;
                 native.Clicked += async (_, _) => await PreviewAsync(state,
                     selected?.IsNativeLanguage == true
                         ? _draft.Skills.Where(item => item.SourceSkillId != source.SourceSkillId).ToArray()
@@ -316,8 +332,10 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                     _draft.Groups);
                 card.Add(native);
             }
-            AddRatingSlider(card, state, feedbackKey,
-                SkillCatalogStrings.SkillName(source.Kind, source.SourceSkillId, source.Name),
+            string skillName = SkillCatalogStrings.SkillName(source.Kind, source.SourceSkillId, source.Name);
+            string sliderLabel = state.CompositeInputs is null ? skillName : CreationAllocationStrings.Format(
+                "Skills.PointAllocationFor", "Point allocation for {0}", skillName);
+            AddRatingSlider(card, state, feedbackKey, sliderLabel,
                 () => CurrentSelection()?.Rating ?? 0,
                 () => (_draft.MinimumRating(source), source.Kind == CharacterCreationSkillKinds.Active
                     ? state.Authority.MaxActiveSkillRatingCreate : state.Authority.MaxKnowledgeSkillRatingCreate,
@@ -358,6 +376,26 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         };
         pager.Add(next);
         _body.Add(pager);
+    }
+
+    private static string SkillDetail(CharacterCreationSkillCatalogEntry source, CharacterCreationSkillProjection? projection, int pointRating)
+    {
+        string rating = projection?.IsNativeLanguage == true
+            ? CreationAllocationStrings.Get("Skills.NativeValue", "native")
+            : (projection?.Rating ?? 0).ToString(CultureInfo.CurrentCulture);
+        string text = CreationAllocationStrings.Format("Skills.SkillDetail", "{0} · {1} · rating {2}",
+            SkillCatalogStrings.CategoryName(source.Category),
+            CreationAllocationStrings.AttributeName(source.DefaultAttribute), rating);
+        if (projection is { KarmaLevels: > 0 } or { GroupRating: > 0 })
+            text += "\n" + CreationAllocationStrings.Format(
+                "Skills.PointAllocation", "Point allocation: {0}", pointRating);
+        if (projection is { KarmaLevels: > 0 })
+            text += " · " + CreationAllocationStrings.Format(
+                "Skills.RanksFromKarma", "Ranks from Karma: {0}", projection.KarmaLevels);
+        if (projection is { GroupRating: > 0 })
+            text += " · " + CreationAllocationStrings.Format(
+                "Skills.RanksFromGroup", "Ranks from skill group: {0}", projection.GroupRating);
+        return text;
     }
 
     private void ResetCatalogPagingIfAuthorityChanged(CharacterCreationSkillsState state)
@@ -442,7 +480,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         int currentIndex = selected.SpecializationOptionId is null ? 0
             : Array.FindIndex(options, option => string.Equals(option.OptionId,
                 selected.SpecializationOptionId, StringComparison.Ordinal)) + 1;
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = CreationAllocationStrings.Get("SkillsReReview.ChooseSpecialization", "Choose specialization"),
             ItemsSource = new[] { CreationAllocationStrings.Get("SkillsReReview.NoSpecialization", "No specialization") }
@@ -454,7 +492,8 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             BackgroundColor = NativeTheme.Surface,
             FontSize = 16,
             AutomationId = $"creation-skill-specialization-{Token(source.SourceSkillId)}"
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+        picker.IsEnabled = !state.IsAugmentationContextLocked;
         long renderGeneration = _renderGeneration;
         long appearanceGeneration = CaptureAppearanceGeneration();
         bool updating = false;
@@ -511,7 +550,11 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         bool refreshAfterDrag = false;
         bool Current() => CanEditAllocation && render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
             && Coordinator.IsCreationSkillsDraftDisplayCurrent(state) && _draft.HasPreparedState(state);
-        var slider = new CreationIntegerSlider($"creation-skills-slider-{feedbackKey}", label, current, range,
+        var slider = new CreationIntegerSlider($"creation-skills-slider-{feedbackKey}", label, current, () =>
+            {
+                var limits = range();
+                return (limits.Minimum, limits.Maximum, limits.Enabled && !state.IsAugmentationContextLocked);
+            },
             target => RunWithConditionalRefreshAsync(() =>
             {
                 if (!Current()) return Task.FromResult(false);
@@ -573,36 +616,85 @@ public sealed class CreationSkillsPage : CreationAutosavePage
 
     protected override async Task<SaveResult> SaveDraftAsync()
     {
-        if (_authority is not { } state || !Coordinator.IsCreationSkillsStateCurrent(state)
-            || !_draft.Matches(state, Coordinator.State)) return new(false, RequiresReopen: true);
-        var skills = _draft.Skills.ToArray();
-        var groups = _draft.Groups.ToArray();
+        // The autosave base has already published its single-flight task and
+        // disabled editing. Stop optional scale work before the durable path.
+        foreach (var slider in _sliders) slider.RetireScale();
+        if (_authority is not { } state) return new(false, RequiresReopen: true);
+        var savingDraft = _draft;
+        var skills = savingDraft.Skills.ToArray();
+        var groups = savingDraft.Groups.ToArray();
         var original = Coordinator.State;
-        var result = await Task.Run(() => Coordinator.ReadCreationAuthority(original,
-            () => Coordinator.PreviewCreationSkills(state.Binding, skills, groups), CancellationToken.None));
+        long appearance = CaptureAppearanceGeneration();
+
+        // Offload validation as well as I/O; await alone would resume the
+        // integrity checks on Android's UI context. Keep confirmation on its
+        // existing context because it also publishes live coordinator events.
+        var preview = await Task.Run(() => PrepareSavePreview(state, savingDraft, original, skills, groups));
+        PreparedSkillsSave prepared;
+        if (preview.Preview is not { } issued)
+            prepared = new(preview.Result);
+        else
+        {
+            var confirmed = await Coordinator.ConfirmCreationSkillsAsync(issued, skills, groups, preview.IdempotencyKey!);
+            // Build a separate draft: background validation/session cloning
+            // must never mutate the editor used by same-screen callbacks.
+            prepared = await Task.Run(() => PrepareSavedDraft(confirmed));
+        }
+        // This also fences the successful duplicate path, which has no new draft.
+        if (prepared.Result.Saved && (!ReferenceEquals(_authority, state)
+            || !Coordinator.IsCreationSkillsDraftDisplayCurrent(prepared.State ?? state)))
+            return new(false, RequiresReopen: true);
+        if (prepared.State is { } fresh && prepared.Draft is { } savedDraft)
+        {
+            // Only the UI continuation adopts the independently prepared draft.
+            // A stale post-commit result above requires reopening, never replay.
+            _authority = _revalidationAuthority = fresh;
+            _draft = savedDraft;
+            if (!IsCurrentAppearanceGeneration(appearance)) _draft.RetireSession();
+            // Our own save must not jump to catalog page one or erase an adjacent refusal.
+            _catalogSnapshotDigest = fresh.SnapshotDigest;
+            _blockers = [];
+        }
+        return prepared.Result;
+    }
+
+    private sealed record PreparedSkillsSave(SaveResult Result,
+        CharacterCreationSkillsState? State = null, CreationSkillsPhoneDraft? Draft = null);
+
+    private sealed record PreparedSkillsPreview(SaveResult Result,
+        CharacterCreationSkillsPreview? Preview = null, string? IdempotencyKey = null);
+
+    private PreparedSkillsPreview PrepareSavePreview(CharacterCreationSkillsState state,
+        CreationSkillsPhoneDraft savingDraft, CharacterOverviewState original,
+        CharacterCreationSkillAllocation[] skills, CharacterCreationSkillGroupAllocation[] groups)
+    {
+        if (!Coordinator.IsCreationSkillsStateCurrent(state) || !savingDraft.Matches(state, original))
+            return new(new(false, RequiresReopen: true));
+        var result = Coordinator.ReadCreationAuthority(original,
+            () => Coordinator.PreviewCreationSkills(state.Binding, skills, groups), CancellationToken.None);
         if (result.Value is not { } preview
             || !CreationSkillsPhoneAuthority.CanAdoptPreview(state, Coordinator.State, result, skills, groups))
         {
             if (state.PendingDraft is not null && Coordinator.IsCreationSkillsStateCurrent(state)
                 && result.Blockers.SequenceEqual(new[] { CharacterCreationSkillsBlockers.DraftDuplicate }))
-                return new(true);
-            return new(false, string.Join("\n", result.Blockers.Select(CreationAllocationStrings.SkillBlocker)));
+                return new(new(true));
+            return new(new(false, string.Join("\n", result.Blockers.Select(CreationAllocationStrings.SkillBlocker))));
         }
-        var confirmed = await Coordinator.ConfirmCreationSkillsAsync(preview, skills, groups,
-            CreationSkillsPhoneAuthority.ComputeIdempotencyKey(preview, skills, groups));
+        return new(new(false), preview, CreationSkillsPhoneAuthority.ComputeIdempotencyKey(preview, skills, groups));
+    }
+
+    private PreparedSkillsSave PrepareSavedDraft(CreationSkillsPhoneConfirmResult confirmed)
+    {
         if (confirmed is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0,
                 Receipt: { } receipt, RefreshedState: { } fresh }
             && Coordinator.IsCreationSkillsReceiptCurrent(receipt) && Coordinator.IsCreationSkillsStateCurrent(fresh))
         {
-            _authority = _revalidationAuthority = fresh;
-            _draft.Bind(fresh, Coordinator.State);
-            // Our own save must not jump to catalog page one or erase an adjacent refusal.
-            _catalogSnapshotDigest = fresh.SnapshotDigest;
-            _blockers = [];
-            return new(true);
+            var savedDraft = new CreationSkillsPhoneDraft();
+            savedDraft.Bind(fresh, Coordinator.State);
+            return new(new(true), fresh, savedDraft);
         }
-        return new(false, string.Join("\n", confirmed.Blockers.Select(CreationAllocationStrings.SkillBlocker)),
-            confirmed.Receipt is not null || confirmed.Outcome == "outcome-unknown");
+        return new(new(false, string.Join("\n", confirmed.Blockers.Select(CreationAllocationStrings.SkillBlocker)),
+            confirmed.Receipt is not null || confirmed.Outcome == "outcome-unknown"));
     }
 
     protected override async Task OpenNextStepAsync(long appearance)
@@ -743,7 +835,7 @@ internal static class CreationSkillsBudgetRow
             var current = readBudget();
             remaining.Text = CreationAllocationStrings.Format("Skills.BudgetLeft", "{0} left",
                 current.Remaining.ToString("0.##", CultureInfo.CurrentCulture));
-            remaining.TextColor = current.Remaining < 0 ? NativeTheme.Danger : NativeTheme.Text;
+            NativeTheme.BindColor(remaining, global::Microsoft.Maui.Controls.Label.TextColorProperty, current.Remaining < 0 ? NativeTheme.Danger : NativeTheme.Text);
             used.Text = CreationAllocationStrings.Format("Skills.BudgetUsed", "{0} / {1} points",
                 current.Used.ToString("0.##", CultureInfo.CurrentCulture),
                 current.Total.ToString("0.##", CultureInfo.CurrentCulture));

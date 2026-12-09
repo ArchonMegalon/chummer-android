@@ -127,10 +127,20 @@ def verify_source_graph(
         issues.append("duplicate-compile-input")
     compiled: list[Path] = []
     for include in includes:
+        # These files belong to the imported manifest, including when the
+        # Career harness imports it. Do not evaluate arbitrary MSBuild syntax.
+        anchored_stubs = {
+            "$(MSBuildThisFileDirectory)CompileStubs.cs": "CompileStubs.cs",
+            "$(MSBuildThisFileDirectory)MauiGlobalUsings.cs": "MauiGlobalUsings.cs",
+        }
+        resolved_include = anchored_stubs.get(include, include)
+        if "$" in resolved_include:
+            issues.append(f"unsupported-compile-input-property:{include}")
+            continue
         if Path(include).is_absolute() or "**" in include:
             issues.append(f"unsafe-compile-input:{include}")
             continue
-        matches = sorted(Path(value) for value in glob.glob(str(project_path.parent / include)))
+        matches = sorted(Path(value) for value in glob.glob(str(project_path.parent / resolved_include)))
         if not matches:
             issues.append(f"compile-input-unavailable:{include}")
             continue

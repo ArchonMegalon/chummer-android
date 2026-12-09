@@ -79,7 +79,7 @@ public sealed class SituationalModifiersPage : NativePageBase
         string[] values = Enumerable.Range(0, 101)
             .Select(candidate => candidate.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             AutomationId = automationId,
             Title = label,
@@ -87,7 +87,7 @@ public sealed class SituationalModifiersPage : NativePageBase
             SelectedIndex = value,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(picker);
         return picker;
     }

@@ -43,6 +43,7 @@ OWNER_PACKAGE_SPECS = (
     ("Chummer.Campaign.Contracts", "chummer6-hub"),
     ("Chummer.Play.Contracts", "chummer6-hub"),
     ("Chummer.Run.Contracts", "chummer6-hub"),
+    ("Chummer.Run.Completion", "chummer6-hub"),
     ("Chummer.Hub.Registry.Contracts", "chummer6-hub-registry"),
     ("Chummer.Ui.Kit", "chummer6-ui-kit"),
 )
@@ -285,7 +286,7 @@ def _canonical_owner_package_pins(
     authority_root: Path,
 ) -> list[dict[str, object]]:
     if not isinstance(rows, list) or len(rows) != len(OWNER_PACKAGE_IDS):
-        raise ValueError("package authority must bind the exact five owner package pins")
+        raise ValueError("package authority must bind the exact six owner package pins")
     expected_fields = {
         "package_id", "version", "sha256", "size_bytes", "owner_repository",
         "source_commit", "source_tree", "authority_receipt", "package_inventory",
@@ -383,6 +384,10 @@ def _canonical_dependency_closure(rows: object) -> list[dict[str, object]]:
             raise ValueError(f"owner dependency closure is not canonical for {expected_id}")
         if expected_id == "Chummer.Run.Contracts" and "Chummer.Play.Contracts" not in dependencies:
             raise ValueError("owner dependency closure is missing transitive Chummer.Play.Contracts")
+        if expected_id == "Chummer.Run.Completion" and dependencies != [
+            "Chummer.Application", "Chummer.Run.Contracts",
+        ]:
+            raise ValueError("owner dependency closure must bind exact Completion Application and Run edges")
         result.append({"package_id": expected_id, "dependencies": list(dependencies)})
     return result
 

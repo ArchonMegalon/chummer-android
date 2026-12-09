@@ -1,0 +1,295 @@
+using Chummer.Application.Characters;
+using Chummer.Contracts.Characters;
+using Chummer.Presentation.Creation;
+
+namespace Chummer.Android.Native;
+
+public sealed partial class CreationCompletionPage
+{
+    private CompletionQualityChoiceDraft? _qualityDraft;
+    private string _qualityFilter = string.Empty;
+    private int _qualityPage;
+
+    internal static void RenderQualityContacts(VerticalStackLayout body, CompletionQualityChoiceDraft draft)
+    {
+        var lines = draft.ContactReviewLines((key, fallback, args) => CreationFlowStrings.Format(key, fallback, args));
+        foreach (string line in lines ?? [])
+        {
+            var label = NativeTheme.Body(line);
+            label.AutomationId = "completion-quality-contact-suggestion";
+            body.Add(label);
+        }
+        // Confirm remains disabled if any addition or price could not be rendered.
+        if (lines is not null) draft.MarkContactReviewDisplayed(draft.Snapshot.Status.Quote!.ReviewDigest);
+        else body.Add(NativeTheme.Body(Copy("Quality.ContactReviewUnavailable",
+            "The contact details or price could not be reviewed. Check the original request before confirming."), NativeTheme.Danger));
+    }
+
+    // An authenticated, retained response fails the same validation on every read.
+    // Keep its custody and confirmed choices; offer the existing manual return path.
+    private bool HasInvalidConfirmedQualityResponse()
+    {
+        if (_busy || _aiRunning || _aiRecovering || _proposal is not null
+            || !_blockers.Contains("completion.ooda.response-invalid", StringComparer.Ordinal))
+            return false;
+        var snapshot = Coordinator.CreationCompletionQualitySnapshot();
+        return snapshot is null ? _confirmedQualityRecoveryAvailable
+            : !snapshot.PendingCommand && snapshot.Status.State == "confirmed";
+    }
+
+    private void RenderConfirmedQualityRecovery(long appearance, long render)
+    {
+        if (HasInvalidConfirmedQualityResponse())
+        {
+            _body.Add(NativeTheme.Body(Copy("Quality.InvalidResponse", "Your quality bundle confirmation is kept. The full character proposal could not be verified and was not applied. Continue editing this runner manually in Creation."), NativeTheme.Danger));
+            AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired
+                && x != "completion.ooda.response-invalid"));
+            return;
+        }
+        _body.Add(NativeTheme.Body(Copy("Quality.Confirmed",
+            "Your quality choices are confirmed. Continue to a fresh review of the full character.")));
+        AddAction(_footer, Copy("Quality.Continue", "Continue character review"), "completion-quality-continue",
+            () => RecoverAiAsync(false), appearance, render, !_busy);
+        AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired));
+    }
+
+    private bool RenderQualityChoices(long appearance, long render)
+    {
+        var snapshot = Coordinator.CreationCompletionQualitySnapshot();
+        if (snapshot is null)
+        {
+            if (!_confirmedQualityRecoveryAvailable) return false;
+            _body.Add(NativeTheme.Title(Copy("Quality.Title", "Review qualities"), 22));
+            RenderConfirmedQualityRecovery(appearance, render);
+            return true;
+        }
+        if (_qualityDraft?.Snapshot.Identity != snapshot.Identity)
+        {
+            _qualityDraft = new(snapshot);
+            _qualityPage = 0;
+        }
+        var draft = _qualityDraft;
+        _body.Add(NativeTheme.Title(Copy("Quality.Title", "Review qualities"), 22));
+        _body.Add(NativeTheme.Body(Copy("Quality.Explain",
+            "Keep the suggested qualities, choose your own, or keep only your existing qualities. Review the costs before confirming. Nothing is saved yet."), NativeTheme.Muted));
+        if (snapshot.PendingCommand)
+        {
+            _body.Add(NativeTheme.Body(Copy("Quality.Pending",
+                "Your last choice is awaiting confirmation. Check its status before making another choice.")));
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "completion-quality-status",
+                () => RecoverAiAsync(false), appearance, render, !_busy);
+            return true;
+        }
+        if (snapshot.Status.State == "confirmed")
+        {
+            RenderConfirmedQualityRecovery(appearance, render);
+            return true;
+        }
+        if (snapshot.Status.ExpiresUtc <= DateTimeOffset.UtcNow)
+        {
+            _body.Add(NativeTheme.Body(Copy("Quality.Expired",
+                "This quality review has expired. Check the original request before making another choice. Your character has not changed."), NativeTheme.Danger));
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "completion-quality-status",
+                () => RecoverAiAsync(false), appearance, render, !_busy);
+            return true;
+        }
+        var search = new Entry { Text = _qualityFilter, Placeholder = Copy("Quality.Search", "Find a quality"),
+            AutomationId = "completion-quality-search", MinimumHeightRequest = 48 };
+        _body.Add(search);
+        var options = new VerticalStackLayout { Spacing = 8 };
+        _body.Add(options);
+        search.TextChanged += (_, args) =>
+        {
+            if (!CurrentEditor()) return;
+            _qualityFilter = args.NewTextValue ?? string.Empty;
+            _qualityPage = 0;
+            RenderOptions();
+        };
+        RenderOptions();
+        var quote = snapshot.Status.Quote!;
+        if (quote.Equipment is { } equipment)
+        {
+            _body.Add(NativeTheme.Title(Copy("Equipment.Title", "Review equipment"), 22));
+            foreach (var group in equipment.Ammunition.GroupBy(row => row.WeaponSourceId))
+            {
+                var first = group.First();
+                _body.Add(NativeTheme.Body($"{first.WeaponName} · {first.AmmunitionName} · capacity {first.Capacity} · available {first.AvailableRounds}"));
+                foreach (var option in group)
+                {
+                    bool selected = draft.Selection.Equipment?.AmmunitionOptionIds.Contains(option.Id) == true;
+                    AddAction(_body, (selected ? "✓ " : "") + option.Consequence,
+                        "completion-equipment-ammo-" + option.WeaponSourceId.ToString("D") + "-" + option.Rounds,
+                        () => { if (CurrentEditor() && draft.ChooseEquipment(option.Id)) Refresh(); return Task.CompletedTask; },
+                        appearance, render, draft.CanEdit);
+                }
+            }
+            if (equipment.Vehicles.Count > 0)
+                _body.Add(NativeTheme.Body(Copy("Equipment.Transport", "Transport and drones — select a requirement; buying nothing is allowed.")));
+            foreach (var option in equipment.Vehicles)
+            {
+                bool selected = draft.Selection.Equipment?.VehicleOptionId == option.Id;
+                AddAction(_body, (selected ? "✓ " : "") + option.Name + $" · {option.Cost} ¥ · seats {option.Seats} · pilot {option.Pilot} · slots {option.ModificationSlots}",
+                    option.PurchaseSourceIds.Count == 0 ? "completion-equipment-no-purchase-" + option.Id
+                        : "completion-equipment-vehicle-" + option.PurchaseSourceIds[0].ToString("D"),
+                    () => { if (CurrentEditor() && draft.ChooseEquipment(option.Id)) Refresh(); return Task.CompletedTask; },
+                    appearance, render, draft.CanEdit);
+            }
+            foreach (string consequence in equipment.Consequences) _body.Add(NativeTheme.Body(consequence, NativeTheme.Muted));
+        }
+        if (draft.MatchesQuote)
+        {
+            _body.Add(NativeTheme.Body(Copy("Quality.Costs", "Reviewed quality budgets") + ": "
+                + Copy("Quality.Positive", "Positive") + $" {quote.PositiveBudget.Used}/{quote.PositiveBudget.Total}; "
+                + Copy("Quality.Negative", "Negative") + $" {quote.NegativeBudget.Used}/{quote.NegativeBudget.Total}"));
+            RenderQualityContacts(_body, draft);
+            if (quote.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal))
+            {
+                _body.Add(NativeTheme.Body(Copy("Quality.AuthorityUnavailable",
+                    "The current campaign authority could not be verified. Check the original request before confirming these qualities. Your character has not changed."), NativeTheme.Danger));
+                AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "completion-quality-status",
+                    () => RecoverAiAsync(false), appearance, render, !_busy);
+            }
+            AddBlockers(quote.Blockers.Where(x => x != CharacterCreationCampaignExecutionContext.Blocker));
+        }
+        else _body.Add(NativeTheme.Body(Copy("Quality.Changed", "Your choices changed. Review their costs before confirming."), NativeTheme.Muted));
+        AddAction(_footer, Copy("Quality.Skip", "Keep only existing qualities"), "completion-quality-skip", async () =>
+        {
+            if (CurrentEditor() && draft.Skip()) await SubmitQualityAsync(false);
+        }, appearance, render, !_busy && draft.CanEdit);
+        AddAction(_footer, Copy("Equipment.Review", "Review choices and costs"), "completion-quality-review",
+            () => SubmitQualityAsync(false), appearance, render, !_busy && draft.CanEdit);
+        AddAction(_footer, Copy("Equipment.Confirm", "Confirm these choices"), "completion-quality-confirm",
+            () => SubmitQualityAsync(true), appearance, render, !_busy && draft.CanConfirm);
+        AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired));
+        return true;
+
+        bool CurrentEditor()
+        {
+            if (_busy || !IsCurrentPage(appearance) || render != _render
+                || !ReferenceEquals(_qualityDraft, draft)
+                || !Coordinator.IsCreationCompletionQualityCurrent(snapshot.Identity)) return false;
+            if (draft.CanEdit) return true;
+            // A quote can expire while these controls are still on screen.
+            // Show the recovery state when the player next interacts with it.
+            Refresh();
+            return false;
+        }
+        void RenderOptions()
+        {
+            options.Clear();
+            var selected = draft.Selection.SelectedOptionIds.ToHashSet(StringComparer.Ordinal);
+            var matches = snapshot.Options.Where(x => (x.Selectable || x.Original || selected.Contains(x.Id))
+                    && (string.IsNullOrWhiteSpace(_qualityFilter)
+                        || x.Name.Contains(_qualityFilter, StringComparison.CurrentCultureIgnoreCase)
+                        || x.FollowUp?.Contains(_qualityFilter, StringComparison.CurrentCultureIgnoreCase) == true))
+                .OrderByDescending(x => selected.Contains(x.Id)).ThenBy(x => x.Name, StringComparer.CurrentCulture).ToArray();
+            foreach (var option in matches.Skip(_qualityPage * 32).Take(32))
+            {
+                var card = new VerticalStackLayout { Spacing = 4 };
+                var check = new CheckBox { IsChecked = selected.Contains(option.Id), IsEnabled = draft.CanEdit,
+                    MinimumHeightRequest = 48,
+                    MinimumWidthRequest = 48, AutomationId = "completion-quality-choice-" + option.Id };
+                string name = option.Name + (string.IsNullOrWhiteSpace(option.FollowUp) ? "" : " · " + option.FollowUp)
+                    + (option.Rating > 0 ? " · " + Copy("Quality.Rating", "Rating") + " " + option.Rating : "");
+                var line = new Grid { ColumnSpacing = 8, ColumnDefinitions =
+                    { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
+                line.Add(check, 0, 0); line.Add(NativeTheme.Body(name), 1, 0); card.Add(line);
+                card.Add(NativeTheme.Body((option.Original ? Copy("Quality.Existing", "Existing quality — uncheck to remove")
+                    : option.Type == "Negative" ? Copy("Quality.Negative", "Negative") : Copy("Quality.Positive", "Positive"))
+                    + " · " + Copy("Quality.SourceCost", "Source karma") + " " + option.SourceKarma, NativeTheme.Muted));
+                check.CheckedChanged += (_, args) =>
+                {
+                    if (CurrentEditor() && draft.Choose(option.Id, args.Value)) Refresh();
+                };
+                if (selected.Contains(option.Id) && !option.Original && option.Type == "Negative")
+                {
+                    var consent = new CheckBox { IsChecked = draft.Selection.AcceptedNegativeOptionIds.Contains(option.Id),
+                        IsEnabled = draft.CanEdit,
+                        MinimumHeightRequest = 48, MinimumWidthRequest = 48,
+                        AutomationId = "completion-quality-consent-" + option.Id };
+                    var consentRow = new Grid { ColumnSpacing = 8, ColumnDefinitions =
+                        { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
+                    consentRow.Add(consent, 0, 0); consentRow.Add(NativeTheme.Body(Copy("Quality.Consent", "I accept this disadvantage.")), 1, 0);
+                    card.Add(consentRow);
+                    consent.CheckedChanged += (_, args) =>
+                    {
+                        if (CurrentEditor() && draft.AcceptNegative(option.Id, args.Value)) Refresh();
+                    };
+                }
+                options.Add(card);
+            }
+            if (_qualityPage > 0)
+                AddAction(options, Copy("Quality.Previous", "Previous qualities"), "completion-quality-previous", () =>
+                { if (CurrentEditor()) { _qualityPage--; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
+            if ((_qualityPage + 1) * 32 < matches.Length)
+                AddAction(options, Copy("Quality.More", "More qualities"), "completion-quality-more", () =>
+                { if (CurrentEditor()) { _qualityPage++; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
+            if (matches.Length == 0) options.Add(NativeTheme.Body(Copy("Quality.NoMatches", "No matching qualities.")));
+        }
+    }
+
+    private async Task SubmitQualityAsync(bool confirm)
+    {
+        if (_busy || _qualityDraft is not { } draft) return;
+        if (!draft.CanEdit || confirm && !draft.CanConfirm)
+        {
+            Refresh();
+            return;
+        }
+        long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
+        bool Current() => CurrentInput(appearance, version);
+        var token = ReadToken;
+        bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
+        _busy = true;
+        // Quality submission has no provider round; active round phases require one.
+        var progress = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0), Current, ReadToken);
+        Refresh();
+        try
+        {
+            var result = await Coordinator.SubmitCreationCompletionQualityAsync(draft.Snapshot.Identity,
+                draft.Selection, confirm, WorkerCurrent, token);
+            if (!Current()) return;
+            _blockers = result.Blockers;
+            if (result.Value is { } proposal) await AdoptQualityProposalAsync(proposal, Current, ReadToken);
+            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { if (Current()) _blockers = ["completion.android.original-recovery-required"]; }
+        finally
+        {
+            EndReadAnalysis(progress);
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+    }
+
+    private async Task AdoptQualityProposalAsync(CompletionAssistantProposal proposal, Func<bool> current, CancellationToken ct)
+    {
+        if (!current()) return;
+        _proposal = proposal; _qualityDraft = null; _review = null; _draftReview = null;
+        _roll = string.Empty; _cashSources = []; _cashDigest = null;
+        _blockers = RequiredProposalBlockers(proposal, _blockers);
+        var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, ct);
+        if (!current() || !ReferenceEquals(_proposal, proposal)) return;
+        _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } review, Blockers.Count: 0 }
+            && Coordinator.IsCreationCompletionDraftReviewCurrent(review) ? review : null;
+        if (_draftReview is null)
+        {
+            _blockers = [.. _blockers, .. draft.Blockers];
+            // A failed original-account authority decision ends this Continue.
+            // Do not admit another expensive cash review after that failure.
+            // Keep the proposal and confirmed choices for explicit recovery.
+            if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+        }
+        if (_draftReview is { } currentDraft && Coordinator.GetCreationCompletionDraftStartingCash(currentDraft) is { } computedCash)
+        {
+            _cashSources = [computedCash]; _cashDigest = computedCash.AuthorityDigest;
+            return;
+        }
+        var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, ct);
+        if (!current() || !ReferenceEquals(_proposal, proposal)) return;
+        if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
+        { _cashSources = [source]; _cashDigest = source.AuthorityDigest; }
+        else _blockers = [.. _blockers, .. cash.Blockers];
+    }
+}

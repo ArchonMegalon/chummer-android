@@ -62,7 +62,7 @@ internal static partial class AfterRunAuthorityHarness
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
         await runtime.Coordinator.InitializeAsync();
         await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-        await SeedJournalAccountRuntimeAsync(runtime, owners);
+        await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
         var activationReceipt = await runtime.Coordinator.SwitchWorkspaceAsync(
             runtime.Coordinator.State.OpenWorkspaces.Single(item => item.Id == runtime.Id));
         Require(activationReceipt is { Kind: NativeWorkspaceActivationKind.WorkspaceSwitch }
@@ -158,6 +158,16 @@ internal static partial class AfterRunAuthorityHarness
             {
                 Require(!pending.IsCompleted && actionGate.IsClaimed,
                     "SETUP: actual Confirm callback did not queue behind the native activation barrier.");
+                // Applying now commits off the UI thread. Join that boundary
+                // before changing the owner while Core is queued behind activation.
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < deadline)
+                {
+                    bool ready = await Task.Run(() => store.TryRead(out var pendingJournal, out _)
+                        && pendingJournal?.Phase == Sr5PlaytimeDamageTransactionPhase.Applying);
+                    if (ready && owners.ActiveLeases == 0) break;
+                    await Task.Delay(1);
+                }
                 Require(store.TryRead(out var applying, out blocker)
                         && applying is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying }
                         && applying.Quote == quote && applying.IsExact(),
@@ -167,7 +177,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(applyingReservation.Length > 0, "SETUP: queued Applying has no durable shared reservation.");
                 DamageReviewDispatchRequire(owners.ActiveLeases == 0,
                     "The queued review retained an account lease across await.");
-                if (scenario is "queued-b" or "queued-aba") await ChangeOwnerAsync(scenario == "queued-aba");
+                if (scenario is "queued-b" or "queued-aba") await ChangeOwnerAsync(scenario == "queued-aba", hydrate: false);
                 if (scenario == "departure")
                 {
                     IssuedPageLifecycle(page, "OnDisappearing");
@@ -190,6 +200,11 @@ internal static partial class AfterRunAuthorityHarness
                 gateHeld = false;
             }
             await JoinPendingAsync();
+            // Native activation uses the same barrier as the queued mutation.
+            // Change the real owner while queued, then hydrate only after the
+            // gate is released and the refused callback has joined.
+            if (scenario is "queued-b" or "queued-aba")
+                await HydrateJournalAccountRuntimeAsync(runtime, owners, 1);
             ui.AssertHealthy();
         }
         catch (IssuedPageUnjoinedException) { unjoined = true; throw; }
@@ -276,11 +291,11 @@ internal static partial class AfterRunAuthorityHarness
             try { await JoinIssuedPageAsync(joining); }
             finally { if (joining.IsCompleted) pending = null; }
         }
-        async Task ChangeOwnerAsync(bool aba)
+        async Task ChangeOwnerAsync(bool aba, bool hydrate = true)
         {
             owners.Set(ContactsOwnerB);
             if (aba) owners.Set(ContactsOwnerA);
-            await HydrateJournalAccountRuntimeAsync(runtime, owners, 1);
+            if (hydrate) await HydrateJournalAccountRuntimeAsync(runtime, owners, 1);
             bool staleAccepted = owners.TryAcquire(issuedOwner, out var staleLease);
             staleLease?.Dispose();
             Require(owners.Capture() != issuedOwner && !staleAccepted,

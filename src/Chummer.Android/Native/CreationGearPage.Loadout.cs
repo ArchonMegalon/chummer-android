@@ -29,7 +29,7 @@ public sealed partial class CreationGearPage
 
     private static string LoadoutFailure(IReadOnlyList<string> blockers)
         => blockers.Contains(CharacterCreationResourcesBlockers.InsufficientNuyen)
-            ? LoadoutCopy("InsufficientFunds", "Not enough funds. Remove a new selection or choose something cheaper.")
+            ? LoadoutCopy("CorrectionInsufficientFunds", "Not enough funds. Remove a selection or choose something cheaper.")
             : LoadoutCopy("Changed", "These choices could not be reviewed. Reopen this runner to refresh.");
 
     private void AddLoadout()
@@ -56,6 +56,10 @@ public sealed partial class CreationGearPage
         if (_loadoutSnapshot != state.Inputs.SnapshotDigest)
         {
             _newLoadout.Clear();
+            if (state.Correction is not null)
+                foreach (var row in state.Inputs.OriginalSelections.Weapons.Select(row => (row.OptionId, row.Quantity))
+                    .Concat(state.Inputs.OriginalSelections.Armor.Select(row => (row.OptionId, row.Quantity))))
+                    _newLoadout.Add(row.OptionId, row.Quantity);
             _loadoutOffset = 0;
             _loadoutSnapshot = state.Inputs.SnapshotDigest;
             if (!_loadoutSubmitted && _loadoutPrepared is { } expired)
@@ -70,18 +74,35 @@ public sealed partial class CreationGearPage
             feedback.AutomationId = "creation-loadout-feedback";
             body.Add(feedback);
         }
-        foreach (var line in state.Inputs.PendingDraft?.Lines ?? [])
+        IReadOnlyList<CharacterCreationLoadoutLine> retainedLines = state.Correction is null
+            ? state.Inputs.PendingDraft?.Lines ?? [] : [];
+        foreach (var line in retainedLines)
         {
             var retained = NativeTheme.Body($"{line.Name} × {line.Quantity} · {Nuyen(line.TotalCost)} · "
                 + LoadoutCopy("Retained", "Saved — retained"), NativeTheme.Muted);
             retained.AutomationId = "creation-loadout-retained-" + Token(line.OptionId);
             body.Add(retained);
         }
-        if (state.Inputs.PendingDraft is not null)
+        if (state.Correction is not null)
+            body.Add(NativeTheme.Body(LoadoutCopy("CorrectionHelp", "You can correct these creation purchases. Remove armor before choosing its replacement. Preview and confirm to save changes; imported equipment is protected."), NativeTheme.Muted));
+        else if (state.Inputs.PendingDraft is not null)
             body.Add(NativeTheme.Body(LoadoutCopy("RetainedHelp", "Saved entries will be kept when you finish this character. Only new selections can be removed here."), NativeTheme.Muted));
 
         if (_loadoutPrepared is { } prepared)
         {
+            if (prepared.Preview.Request.Correction is not null)
+            {
+                foreach (var old in state.Inputs.PendingDraft!.Lines)
+                {
+                    int quantity = prepared.Preview.Projection.Lines.SingleOrDefault(row => row.OptionId == old.OptionId)?.Quantity ?? 0;
+                    if (quantity != old.Quantity)
+                        body.Add(NativeTheme.Body($"{old.Name}: {old.Quantity} → {quantity}"));
+                }
+                decimal restored = state.Inputs.PendingDraft.PurchaseCost - prepared.Preview.Projection.PurchaseCost;
+                body.Add(NativeTheme.Body(restored >= 0
+                    ? LoadoutCopy("FundsRestored", "Funds restored on confirmation") + ": " + Nuyen(restored)
+                    : LoadoutCopy("AdditionalCost", "Additional cost on confirmation") + ": " + Nuyen(-restored)));
+            }
             foreach (var line in prepared.Preview.Projection.Lines)
                 body.Add(NativeTheme.Body($"{line.Name} × {line.Quantity} · {Nuyen(line.TotalCost)}"));
             var remaining = NativeTheme.Metric(_copy["Common.Remaining"], Nuyen(prepared.Preview.RemainingNuyen));
@@ -120,8 +141,15 @@ public sealed partial class CreationGearPage
         foreach (var selection in _newLoadout.OrderBy(row => row.Key, StringComparer.Ordinal))
         {
             var option = options.Single(row => row.OptionId == selection.Key);
-            var line = new HorizontalStackLayout { Spacing = 8 };
+            var line = new VerticalStackLayout { Spacing = 8 };
             line.Add(NativeTheme.Body($"{option.Name} × {selection.Value}"));
+            if (selection.Value > 1)
+            {
+                var reduce = NativeTheme.SecondaryButton(LoadoutCopy("ReduceQuantity", "Reduce quantity"));
+                reduce.AutomationId = "creation-loadout-reduce-" + Token(option.OptionId);
+                reduce.Clicked += (_, _) => { if (Current()) { _newLoadout[option.OptionId] = selection.Value - 1; Refresh(); } };
+                line.Add(reduce);
+            }
             var remove = NativeTheme.SecondaryButton(_copy["Gear.Remove"]);
             remove.AutomationId = "creation-loadout-remove-" + Token(option.OptionId);
             remove.Clicked += (_, _) => { if (Current()) { _newLoadout.Remove(option.OptionId); Refresh(); } };
@@ -130,18 +158,20 @@ public sealed partial class CreationGearPage
         }
         var preview = NativeTheme.PrimaryButton(LoadoutCopy("Preview", "Preview weapons and armor"));
         preview.AutomationId = "creation-loadout-preview";
-        preview.IsEnabled = _newLoadout.Count > 0;
+        preview.IsEnabled = state.Correction is not null
+            ? !SameLoadoutChoices(state.Inputs.OriginalSelections, LoadoutChoices(state))
+            : _newLoadout.Count > 0;
         preview.Clicked += async (_, _) => { if (Current()) await RunAsync(() => PreviewLoadoutAsync(state, appearance)); };
         body.Add(preview);
         _loadoutAction = preview;
 
-        var type = new Picker
+        var type = NativeTheme.WithColors(new Picker
         {
             AutomationId = "creation-loadout-type", Title = CreationFlowStrings.Get("Gear.Filter.Type", "Equipment type"),
             ItemsSource = new[] { LoadoutCopy("Weapons", "Weapons"), LoadoutCopy("Armor", "Armor") },
             SelectedIndex = _loadoutKind == CharacterCreationLoadoutKinds.Weapon ? 0 : 1,
             TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         type.SelectedIndexChanged += (_, _) =>
         {
             if (!Current() || type.SelectedIndex < 0) return;
@@ -150,8 +180,8 @@ public sealed partial class CreationGearPage
             Refresh();
         };
         body.Add(type);
-        var search = new SearchBar { AutomationId = "creation-loadout-search", Placeholder = _copy["Gear.Search"],
-            Text = _loadoutFilter, TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface };
+        var search = NativeTheme.WithColors(new SearchBar { AutomationId = "creation-loadout-search", Placeholder = _copy["Gear.Search"],
+            Text = _loadoutFilter, TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         search.SearchButtonPressed += (_, _) =>
         {
             if (!Current()) return;
@@ -166,11 +196,13 @@ public sealed partial class CreationGearPage
             { _loadoutFilter = string.Empty; _loadoutOffset = 0; Refresh(); }
         };
         body.Add(search);
-        var retainedIds = state.Inputs.OriginalSelections.Weapons.Select(row => row.OptionId)
-            .Concat(state.Inputs.OriginalSelections.Armor.Select(row => row.OptionId)).ToHashSet(StringComparer.Ordinal);
+        var retainedIds = state.Correction is null
+            ? state.Inputs.OriginalSelections.Weapons.Select(row => row.OptionId)
+                .Concat(state.Inputs.OriginalSelections.Armor.Select(row => row.OptionId)).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
         // The current typed Core lane admits one armor, quantity one. Do not
         // offer additional rows that are guaranteed to fail its preview.
-        bool armorSelected = state.Inputs.OriginalSelections.Armor.Count > 0
+        bool armorSelected = state.Correction is null && state.Inputs.OriginalSelections.Armor.Count > 0
             || options.Any(row => row.Kind == CharacterCreationLoadoutKinds.Armor && _newLoadout.ContainsKey(row.OptionId));
         var available = options.Where(row => row.Kind == _loadoutKind && !retainedIds.Contains(row.OptionId)
             && (row.Kind != CharacterCreationLoadoutKinds.Armor || !armorSelected)
@@ -206,17 +238,28 @@ public sealed partial class CreationGearPage
         body.Add(pages);
     }
 
-    private async Task PreviewLoadoutAsync(CharacterCreationLoadoutState state, long appearance)
+    private CharacterCreationLoadoutSelections LoadoutChoices(CharacterCreationLoadoutState state)
     {
-        if (_loadoutBusy || _loadedDisplay is not { } display || !Coordinator.IsCreationCatalogDisplayCurrent(display)) return;
-        var weapons = state.Inputs.OriginalSelections.Weapons.ToList();
-        var armor = state.Inputs.OriginalSelections.Armor.ToList();
+        List<CharacterCreationWeaponSelection> weapons = state.Correction is null ? state.Inputs.OriginalSelections.Weapons.ToList() : [];
+        List<CharacterCreationArmorSelection> armor = state.Correction is null ? state.Inputs.OriginalSelections.Armor.ToList() : [];
         foreach (var row in _newLoadout)
         {
             var option = state.Inputs.Authority.Options.Single(option => option.OptionId == row.Key);
             if (option.Kind == CharacterCreationLoadoutKinds.Weapon) weapons.Add(new(row.Key, row.Value));
             else armor.Add(new(row.Key, row.Value));
         }
+        return new(weapons.OrderBy(row => row.OptionId, StringComparer.Ordinal).ToArray(),
+            armor.OrderBy(row => row.OptionId, StringComparer.Ordinal).ToArray());
+    }
+
+    private static bool SameLoadoutChoices(CharacterCreationLoadoutSelections left, CharacterCreationLoadoutSelections right)
+        => left.Weapons.OrderBy(row => row.OptionId, StringComparer.Ordinal).SequenceEqual(right.Weapons)
+            && left.Armor.OrderBy(row => row.OptionId, StringComparer.Ordinal).SequenceEqual(right.Armor);
+
+    private async Task PreviewLoadoutAsync(CharacterCreationLoadoutState state, long appearance)
+    {
+        if (_loadoutBusy || _loadedDisplay is not { } display || !Coordinator.IsCreationCatalogDisplayCurrent(display)) return;
+        var choices = LoadoutChoices(state);
         using var read = new CancellationTokenSource();
         _loadoutRead = read;
         _loadoutBusy = true;
@@ -224,8 +267,7 @@ public sealed partial class CreationGearPage
         try
         {
             var result = await Coordinator.PrepareCreationLoadoutForDisplayAsync(display,
-                new(weapons.OrderBy(row => row.OptionId, StringComparer.Ordinal).ToArray(),
-                    armor.OrderBy(row => row.OptionId, StringComparer.Ordinal).ToArray()), read.Token);
+                choices, read.Token);
             if (!IsCurrentAppearanceGeneration(appearance) || !Coordinator.IsCreationCatalogDisplayCurrent(display))
             { if (result.Prepared is { } departed) Coordinator.CancelCreationLoadout(departed); return; }
             if (result.State?.Inputs.SnapshotDigest != state.Inputs.SnapshotDigest

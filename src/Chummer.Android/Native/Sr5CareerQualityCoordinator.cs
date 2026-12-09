@@ -16,6 +16,10 @@ public interface ISr5CareerQualityPresenter
     Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken cancellationToken)
         => Task.FromResult<CareerQualityAuthoritySnapshot?>(null);
 
+    Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(
+        CharacterCareerQualityPlan plan, CancellationToken cancellationToken)
+        => Task.FromResult<CharacterCareerQualityCommitResult?>(null);
+
     Task<CareerQualityReview> ReviewAsync(
         CareerQualityDraft draft,
         CancellationToken cancellationToken);
@@ -56,6 +60,10 @@ internal sealed class RunnerSessionSr5CareerQualityPresenter(
 
     public Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken cancellationToken)
         => coordinator.ReadCareerQualityRecoverySnapshotAsync(cancellationToken, _owner);
+
+    public Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(
+        CharacterCareerQualityPlan plan, CancellationToken cancellationToken)
+        => coordinator.RecoverCareerQualityReceiptAsync(plan, cancellationToken, _owner);
 
     public Task<CareerQualityReview> ReviewAsync(
         CareerQualityDraft draft,
@@ -251,6 +259,38 @@ public sealed class Sr5CareerQualityCoordinator(
         }
         ValidateEditor(after, editor ?? throw new InvalidOperationException("Quality recovery is unavailable."),
             ownerAuthority.CurrentOwnerId);
+        if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
+            return Unknown(checkpoint, "The quality recovery owner changed during lookup.");
+        if (editor.RuntimeFingerprint != checkpoint.Draft.Review.Draft.ExpectedRuntimeFingerprint
+            && editor.ContentDigest == checkpoint.Draft.Review.Draft.ExpectedContentDigest
+            && checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            && checkpoint.Draft.ExpectedWorkspaceRevision < long.MaxValue
+            && after.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 1
+            && after.SavedRevision == after.ContentRevision)
+        {
+            // Recreate only the exact old request identity for read-only lookup.
+            // Never confirm/replay it against the new binary or rebind its receipt.
+            var draft = checkpoint.Draft;
+            var quote = draft.Review.Quote;
+            if (!CharacterCareerQualityRules.TryPlan(quote, quote.LogicalRevision, quote.SourceRevision,
+                    quote.RuleDigest, quote.Binding.RuntimeFingerprint, quote.Binding.ContentDigest,
+                    draft.ExpectedWorkspaceRevision, draft.ExpectedSavedRevision, true, false,
+                    draft.TransactionId, draft.ExpenseDateLocal, out var plan))
+                return Unknown(checkpoint, "The retained quality request is not coherent.");
+            var recovered = await presenter.RecoverReceiptAsync(plan, cancellationToken).ConfigureAwait(false);
+            if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != draft.OwnerId)
+                return Unknown(checkpoint, "The runner or owner changed during saved receipt recovery.");
+            if (recovered?.Outcome != CharacterCareerQualityCommitOutcome.Replayed)
+                return Unknown(checkpoint, "The saved quality receipt could not be verified under current source authority.");
+            var receipt = CareerQualityWorkflow.ValidateSavedReceiptRecovery(plan, recovered,
+                new(editor.OwnerId, editor.WorkspaceId.Value, editor.WorkspaceRevision, editor.SavedRevision,
+                    editor.RuntimeFingerprint, editor.ContentDigest));
+            if (!ReceiptMatchesDraft(draft, receipt))
+                return Unknown(checkpoint, "The saved quality receipt conflicts with the retained review.");
+            return Sr5CareerQualityRecoveryProof.Create(checkpoint,
+                Sr5CareerQualityRecoveryStatus.AppliedVerified, receipt,
+                "The exact locally saved quality transaction was verified after the app update without replay.");
+        }
         return Resolve(checkpoint, after, editor);
     }
 

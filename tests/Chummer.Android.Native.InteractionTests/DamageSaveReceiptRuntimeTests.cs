@@ -37,18 +37,9 @@ internal static partial class AfterRunAuthorityHarness
         var owners = new ControlledLinkedOwner();
         owners.Set(ContactsOwnerA);
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
-        await runtime.LoadRunnerAsync("""
-            <character><name>Damage save receipt runner</name><gameedition>SR5</gameedition>
-            <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings>
-            <metatype>Human</metatype><buildmethod>Priority</buildmethod>
-            <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
-            <created>True</created><karma>30</karma><nuyen>1000</nuyen>
-            <streetcred>10</streetcred><notoriety>4</notoriety><publicawareness>6</publicawareness>
-            <burntstreetcred>0</burntstreetcred><improvements/><primaryarm>Right</primaryarm>
-            <physicalcm>10</physicalcm><physicalcmoverflow>3</physicalcmoverflow><physicalcmfilled>2</physicalcmfilled>
-            <stuncm>10</stuncm><stuncmfilled>4</stuncmfilled>
-            <contacts/><expenses/><notes>Preserve unrelated data</notes></character>
-            """);
+        // Explicit alternate saved SR5 track with no retained/current capture: the
+        // legacy edit must remain dirty until the explicit original-owner Save.
+        await runtime.LoadRunnerAsync(JournalAccountLegacyRunner(contentRoot));
         var store = new FileWorkspaceStore(runtime.StateDirectory);
         var initial = store.Get(ContactsOwnerA, runtime.Id);
         Require(initial.Success && initial.Value is { ContentRevision: 1, SavedRevision: 1 },
@@ -79,6 +70,9 @@ internal static partial class AfterRunAuthorityHarness
             && monitor.Tracks.Single(track => track.Track == WorkspaceConditionMonitorTrack.Physical)
                 is { Filled: 2, EditableMaximum: >= 3 },
             "SETUP: real issued condition frame is not actionable.");
+        Require(original.ActiveConditionMonitor is { SourceDerivedEditAvailable: false }
+            && original.ActiveConditionMonitor.Tracks.Single(x => x.Track == WorkspaceConditionMonitorTrack.Physical).ActsAsAlternateTrack,
+            "SETUP: legacy save tests require an explicit alternate saved track.");
         var before = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
         int hookCalls = 0;
         int? leasesAtHook = null;

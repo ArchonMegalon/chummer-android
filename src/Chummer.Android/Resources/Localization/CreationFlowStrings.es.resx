@@ -15,8 +15,8 @@
   <data name="Completion.Loss.KnowledgeSkills" xml:space="preserve"><value>Puntos de habilidades de conocimiento</value></data>
   <data name="Completion.Loss.Karma" xml:space="preserve"><value>Karma de creación</value></data>
   <data name="Completion.Loss.Nuyen" xml:space="preserve"><value>Nuyen de creación</value></data>
-  <data name="Completion.Title" xml:space="preserve"><value>Terminar este personaje</value></data>
-  <data name="Completion.Entry" xml:space="preserve"><value>Revisa sugerencias iniciales conservando tus elecciones. Aplica solo tras la revisión final.</value></data>
+  <data name="Completion.Title" xml:space="preserve"><value>Sugerencias iniciales</value></data>
+  <data name="Completion.Entry" xml:space="preserve"><value>Ayuda opcional con puntos sin usar y elecciones iniciales. Revisa antes de aplicar o continúa manualmente.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Las sugerencias iniciales admiten Prioridad y Suma de diez de SR5. Continúa con los pasos normales de este método.</value></data>
   <data name="Completion.Scope" xml:space="preserve"><value>Reparte los puntos libres y recibe sugerencias de contactos, estilo de vida, equipo básico, un arma y armadura. Algunas opciones de equipo y magia aún requieren revisión. Nada cambia hasta aplicar.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Conexión {1}, Lealtad {2}</value></data>
@@ -55,11 +55,13 @@
   <data name="Completion.KarmaAfter" xml:space="preserve"><value>Karma de Carrera</value></data>
   <data name="Completion.NuyenAfter" xml:space="preserve"><value>Nuyen de Carrera</value></data>
   <data name="Completion.Carryover" xml:space="preserve"><value>Los fondos de creación sobrantes se pierden al entrar en Carrera. El dinero inicial se añade después.</value></data>
-  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Aplicar guarda juntos estos cambios revisados y entra en Carrera. Cancelar vuelve a creación sin cambiar tu runner.</value></data>
+  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Descartar deja tu runner sin cambios. Guarda en Creación para seguir editando o entra en Carrera con el dinero y las pérdidas indicados.</value></data>
   <data name="Completion.Apply" xml:space="preserve"><value>Aplicar y entrar en Carrera</value></data>
   <data name="Completion.Saving" xml:space="preserve"><value>Guardando y abriendo Carrera…</value></data>
-  <data name="Completion.Unknown" xml:space="preserve"><value>Hay que comprobar el resultado del guardado. No envíes otra finalización.</value></data>
-  <data name="Completion.CheckResult" xml:space="preserve"><value>Comprobar resultado guardado</value></data>
+  <data name="Completion.Unknown" xml:space="preserve"><value>Aún no se ha confirmado si se guardaron tus últimos cambios. Comprueba el estado de guardado para saberlo.</value></data>
+  <data name="Completion.CheckResult" xml:space="preserve"><value>Comprobar estado de guardado</value></data>
+  <data name="Completion.SaveStatus.Title" xml:space="preserve"><value>Estado de guardado</value></data>
+  <data name="Completion.SaveStatus.Help" xml:space="preserve"><value>Comprueba si se guardaron tus últimos cambios y vuelve a abrir tu runner o borrador guardado.</value></data>
   <data name="Completion.Rejected" xml:space="preserve"><value>Estos cambios no se aplicaron. Vuelve a creación y revisa tus elecciones.</value></data>
   <data name="Completion.Saved" xml:space="preserve"><value>Tus cambios están guardados. Continúa con tu runner guardado en Carrera.</value></data>
   <data name="Completion.Continue" xml:space="preserve"><value>Continuar al runner guardado</value></data>
@@ -405,7 +407,7 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>No se pudieron cargar algunas opciones. Vuelve a cargarlas o abre de nuevo este runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>No se pudieron cargar algunos pasos. Puedes usar los pasos disponibles o volver a cargar los demás.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Volver a cargar</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Bloqueado por los atributos guardados. Continúa con el siguiente paso.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Solo lectura: las prioridades, la herencia y el talento quedan bloqueados por los Atributos guardados. Usa Continuar para el siguiente paso.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>La historia de fondo no se puede editar en esta versión.</value></data>
   <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Revisa este paso antes de continuar. Consulta los detalles técnicos para conocer el motivo exacto.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>La descripción de esta cualidad otorgada aún no está disponible.</value></data>
@@ -2245,6 +2247,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Editar contacto</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Revisar cambios</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Comprobando contacto…</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>No se pudo revisar este contacto. Comprueba sus datos e inténtalo de nuevo. Abre Detalles técnicos para ver el motivo exacto.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Datos del contacto</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Nada se guarda hasta que revises y confirmes el cambio.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>He revisado estos datos y costes y quiero guardar el cambio.</value></data>
@@ -2404,4 +2407,175 @@
   <data name="Completion.Karma.Memory" xml:space="preserve"><value>Ayuda a recordar detalles útiles.</value></data>
   <data name="Completion.Karma.Analysis" xml:space="preserve"><value>Favorece la resolución analítica de problemas.</value></data>
   <data name="Completion.Karma.FirstImpression" xml:space="preserve"><value>Encaja con una función basada en conocer gente.</value></data>
+  <data name="Completion.Karma.Skills" xml:space="preserve"><value>Compras de habilidades con Karma propuestas</value></data>
+  <data name="Completion.Karma.SkillsUnavailable" xml:space="preserve"><value>Las reglas para comprar habilidades con Karma no están disponibles. No se pueden calcular compras con estos datos.</value></data>
+  <data name="Completion.Karma.SkillsLimited" xml:space="preserve"><value>No se pudieron calcular algunas compras de habilidades. Solo se muestran compras revisadas; las elecciones existentes se conservan.</value></data>
+  <data name="Completion.Karma.PurchaseUnavailable" xml:space="preserve"><value>No se pudieron revisar la compra exacta de habilidad y su coste en Karma.</value></data>
+  <data name="Completion.Karma.ActiveSkill" xml:space="preserve"><value>Habilidad activa · {0}</value></data>
+  <data name="Completion.Karma.KnowledgeSkill" xml:space="preserve"><value>Habilidad de conocimiento · {0}</value></data>
+  <data name="Completion.Karma.SkillRating" xml:space="preserve"><value>Compra con Karma: nivel {0} → {1} ({2} niveles pagados con Karma)</value></data>
+  <data name="Completion.Karma.SkillFunding" xml:space="preserve"><value>{0} niveles otorgados; {1} puntos de habilidad</value></data>
+  <data name="Completion.Karma.Specialization" xml:space="preserve"><value>Especialización con Karma: {0}</value></data>
+  <data name="Completion.Karma.SpecializationUnchanged" xml:space="preserve"><value>Especialización sin cambios por esta compra: {0}</value></data>
+  <data name="Completion.Karma.SkillCost" xml:space="preserve"><value>Coste total según las reglas: {0} Karma</value></data>
+  <data name="Completion.Discard" xml:space="preserve"><value>Descartar sugerencias</value></data>
+  <data name="Completion.Draft.Apply" xml:space="preserve"><value>Aplicar y seguir editando</value></data>
+  <data name="Completion.Draft.Help" xml:space="preserve"><value>Guarda las sugerencias revisadas en Creación. Puedes cambiarlas y terminar después; el dinero inicial y las pérdidas de Carrera no se aplican.</value></data>
+  <data name="Completion.Draft.Saving" xml:space="preserve"><value>Guardando y abriendo Creación…</value></data>
+  <data name="Completion.Draft.Saved" xml:space="preserve"><value>Tus sugerencias están guardadas en Creación. Sigue editando el borrador guardado; puedes volver a terminar después.</value></data>
+  <data name="Completion.Draft.Reopened" xml:space="preserve"><value>Tu borrador guardado se ha abierto en Creación.</value></data>
+  <data name="Completion.Draft.ReopenRequired" xml:space="preserve"><value>El borrador está guardado, pero no se pudo abrir. Vuelve a abrirlo para continuar.</value></data>
+  <data name="Completion.Draft.Continue" xml:space="preserve"><value>Seguir editando el borrador guardado</value></data>
+  <data name="Completion.Ai.SettledRetained" xml:space="preserve"><value>El plan anterior de la IA ha terminado. Descártalo antes de solicitar otro. Tu personaje no cambiará.</value></data>
+  <data name="Completion.Ai.DiscardSettled" xml:space="preserve"><value>Descartar el plan anterior</value></data>
+  <data name="Completion.Ai.DiscardFailed" xml:space="preserve"><value>No se pudo descartar el plan anterior de forma segura. Comprueba primero su estado.</value></data>
+  <data name="Completion.Draft.ReopenedAiPending" xml:space="preserve"><value>Tus cambios están guardados. Debe comprobarse la solicitud anterior antes de crear otro plan.</value></data>
+  <data name="Completion.Ai.Cancel" xml:space="preserve"><value>Detener IA y comprobar cancelación</value></data>
+  <data name="Completion.Ai.CanceledLocal" xml:space="preserve"><value>Las sugerencias se descartaron en este dispositivo. Comprueba la solicitud original para confirmar si el servicio la canceló.</value></data>
+  <data name="Completion.Ai.CanceledRemote" xml:space="preserve"><value>El servicio confirmó la cancelación. Las sugerencias se descartaron; la solicitud original sigue registrada.</value></data>
+  <data name="Completion.Ai.CompleteUnavailable" xml:space="preserve"><value>Aún no se pueden verificar todas las reglas y condiciones de campaña. Sigue editando manualmente; no se aceptó ninguna finalización de la IA.</value></data>
+  <data name="Completion.Ai.Consent" xml:space="preserve"><value>Pide a la IA de tu cuenta que revise este runner guardado. Se aplica tu configuración de IA. Revisa las sugerencias antes de guardar.</value></data>
+  <data name="Completion.Ai.Disabled" xml:space="preserve"><value>La IA de la cuenta está desactivada o falta el consentimiento. Revisa tu configuración de IA antes de pedir sugerencias.</value></data>
+  <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>El servicio respondió, pero este dispositivo no puede verificar el historial de la solicitud original. Sigue editando manualmente; la solicitud sigue registrada.</value></data>
+  <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>Esta conexión de IA no puede enviar preferencias o permisos sin guardar. Consérvalos, completa esas elecciones en Creación y vuelve a revisar.</value></data>
+  <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Vincula tu cuenta antes de pedir a la IA que termine este runner.</value></data>
+  <data name="Completion.Ai.Missing" xml:space="preserve"><value>El servicio no encontró la solicitud original. Se conserva su registro; no se enviará otra en su lugar.</value></data>
+  <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>No se encontró ninguna solicitud de IA guardada para este runner.</value></data>
+  <data name="Completion.Ai.Pending" xml:space="preserve"><value>La solicitud original sigue sin resolverse. Comprueba su estado más tarde; no se repetirá ninguna solicitud de pago.</value></data>
+  <data name="Completion.Ai.Preview" xml:space="preserve"><value>Pedir a la IA que termine este personaje</value></data>
+  <data name="Completion.Ai.RecoveryRequired" xml:space="preserve"><value>Comprueba la solicitud original de IA o detén la IA para verificar la cancelación. Reabrir esta página no repetirá la solicitud.</value></data>
+  <data name="Completion.Ai.Retained" xml:space="preserve"><value>Una solicitud anterior de IA sigue registrada. Comprueba su estado; no se enviará una nueva.</value></data>
+  <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>No se pudo verificar el personaje en línea actual. Comprueba la conexión y actualiza los personajes en línea. Si falta su copia en línea o es anterior, guarda y sincroniza este personaje. No se ha cambiado nada.</value></data>
+  <data name="Completion.Ai.Status" xml:space="preserve"><value>Comprobar solicitud original de IA</value></data>
+  <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>El almacenamiento para recuperar solicitudes de IA no está disponible. Conserva los datos de la aplicación y vuelve a abrirla antes de reintentar.</value></data>
+  <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Tus opciones de creación siguen cargándose. Puedes salir de esta página; tus elecciones guardadas no cambian.</value></data>
+  <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Método · {0} · solo lectura</value></data>
+  <data name="Loadout.CorrectionHelp" xml:space="preserve"><value>Puedes modificar estas compras de creación. Retira la armadura antes de elegir otra. Revisa y confirma para guardar los cambios; el equipo importado está protegido.</value></data>
+  <data name="Loadout.CorrectionInsufficientFunds" xml:space="preserve"><value>No hay fondos suficientes. Elimina una selección o elige algo más barato.</value></data>
+  <data name="Loadout.ReduceQuantity" xml:space="preserve"><value>Reducir cantidad</value></data>
+  <data name="Loadout.FundsRestored" xml:space="preserve"><value>Fondos recuperados al confirmar</value></data>
+  <data name="Loadout.AdditionalCost" xml:space="preserve"><value>Coste adicional al confirmar</value></data>
+  <data name="Augmentation.Title" xml:space="preserve"><value>Implantes</value></data>
+  <data name="Augmentation.Help" xml:space="preserve"><value>Elige un implante independiente compatible. Antes de confirmar se comprueban su grado, nivel, coste y Esencia según tus reglas guardadas y los fondos compartidos.</value></data>
+  <data name="Augmentation.Working" xml:space="preserve"><value>Comprobando la compra…</value></data>
+  <data name="Augmentation.Pending" xml:space="preserve"><value>Esta compra se ha enviado. Comprueba si se guardó antes de realizar otra compra.</value></data>
+  <data name="Augmentation.Recover" xml:space="preserve"><value>Comprobar compra guardada</value></data>
+  <data name="Augmentation.Stale" xml:space="preserve"><value>Vuelve a abrir este runner para actualizar sus elecciones guardadas.</value></data>
+  <data name="Augmentation.Load" xml:space="preserve"><value>Cargar implantes</value></data>
+  <data name="Augmentation.Funds" xml:space="preserve"><value>Fondos iniciales: {0}
+Otras compras: {1}
+Implantes: {2}
+Restante: {3}</value></data>
+  <data name="Augmentation.SavedLine" xml:space="preserve"><value>Guardado: {0}
+{1} · nivel {2}
+Coste: {3} · Esencia: {4}</value></data>
+  <data name="Augmentation.ContextLock" xml:space="preserve"><value>Al confirmar se bloquean el método de creación, los atributos, las habilidades, las cualidades y las elecciones de Magia actuales. El equipo, los contactos y los estilos de vida aún pueden usar los fondos compartidos restantes.</value></data>
+  <data name="Augmentation.ReviewChoice" xml:space="preserve"><value>{0}
+{1} · nivel {2}</value></data>
+  <data name="Augmentation.ReviewMoney" xml:space="preserve"><value>Coste: {0}
+Fondos compartidos tras la compra: {1}</value></data>
+  <data name="Augmentation.ReviewEssence" xml:space="preserve"><value>Esencia: {0} → {1}</value></data>
+  <data name="Augmentation.SpecialUnchanged" xml:space="preserve"><value>Magia / Resonancia: sin cambios.</value></data>
+  <data name="Augmentation.SpecialAdjustment" xml:space="preserve"><value>Límites de creación de {0}: ajuste del mínimo {1:+0;-0;0} · del máximo {2:+0;-0;0}</value></data>
+  <data name="Augmentation.Magic" xml:space="preserve"><value>Magia</value></data>
+  <data name="Augmentation.Resonance" xml:space="preserve"><value>Resonancia</value></data>
+  <data name="Augmentation.Confirm" xml:space="preserve"><value>Confirmar compra</value></data>
+  <data name="Augmentation.Back" xml:space="preserve"><value>Volver a las opciones</value></data>
+  <data name="Augmentation.Kind" xml:space="preserve"><value>Tipo de implante</value></data>
+  <data name="Augmentation.Cyberware" xml:space="preserve"><value>Ciberware</value></data>
+  <data name="Augmentation.Bioware" xml:space="preserve"><value>Bioware</value></data>
+  <data name="Augmentation.Grade" xml:space="preserve"><value>Grado</value></data>
+  <data name="Augmentation.RatingRange" xml:space="preserve"><value>Nivel {0}–{1}</value></data>
+  <data name="Augmentation.Rating" xml:space="preserve"><value>Nivel</value></data>
+  <data name="Augmentation.Inputs" xml:space="preserve"><value>Nivel disponible: {0}–{1}. Un implante al precio indicado; sin descuentos negociados ni de Esencia.</value></data>
+  <data name="Augmentation.Review" xml:space="preserve"><value>Revisar implante</value></data>
+  <data name="Augmentation.Search" xml:space="preserve"><value>Buscar implantes</value></data>
+  <data name="Augmentation.Previous" xml:space="preserve"><value>Resultados anteriores</value></data>
+  <data name="Augmentation.More" xml:space="preserve"><value>Más resultados</value></data>
+  <data name="Augmentation.Unknown" xml:space="preserve"><value>Se desconoce el resultado de la compra. Comprueba si se guardó; no la repitas.</value></data>
+  <data name="Augmentation.Saved" xml:space="preserve"><value>Implante guardado. Se instalará al terminar la creación. Vuelve a abrir Equipo para actualizar los fondos compartidos.</value></data>
+  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Elige ciberware o bioware compatibles y revisa los fondos compartidos y la Esencia. Guarda primero las nuevas elecciones de equipo, armas o armadura.</value></data>
+  <data name="Augmentation.Open" xml:space="preserve"><value>Elegir implantes</value></data>
+  <data name="Augmentation.EntryUnsaved" xml:space="preserve"><value>Guarda o descarta las nuevas elecciones de equipo antes de abrir los implantes.</value></data>
+  <data name="Augmentation.EntryUnavailable" xml:space="preserve"><value>Los implantes no están disponibles en esta instalación.</value></data>
+  <data name="Augmentation.ContextLocked" xml:space="preserve"><value>Los aumentos bloquean Atributos, Habilidades, Cualidades y Magia/Resonancia para proteger la compra guardada. Estas elecciones son de solo lectura. Puedes continuar la creación, comprar equipo o volver atrás.</value></data>
+  <data name="Completion.Draft.SavedQualities" xml:space="preserve"><value>Cualidades guardadas en el borrador</value></data>
+  <data name="Completion.Draft.NoSavedQualities" xml:space="preserve"><value>No has seleccionado ninguna cualidad.</value></data>
+  <data name="Completion.Draft.SavedQuality" xml:space="preserve"><value>{0} · Nivel {1}</value></data>
+  <data name="Completion.Draft.SavedQualityUnavailable" xml:space="preserve"><value>Una cualidad guardada no está disponible en el catálogo actual.</value></data>
+  <data name="Completion.Ai.ResumeOriginal" xml:space="preserve"><value>Continuar la solicitud original</value></data>
+  <data name="Completion.Ai.Interrupted" xml:space="preserve"><value>La revisión se interrumpió. Continúa la solicitud original para recuperar el resultado; no se solicitará una nueva generación.</value></data>
+  <data name="Completion.Ai.Superseded" xml:space="preserve"><value>Este resultado ya no coincide con el personaje original o los permisos y no se puede usar.</value></data>
+  <data name="Completion.Quality.Title" xml:space="preserve"><value>Revisar cualidades</value></data>
+  <data name="Completion.Quality.Explain" xml:space="preserve"><value>Puedes aceptar las sugerencias, ajustar la selección o conservar solo tus cualidades actuales. Revisa el coste en karma antes de confirmar.</value></data>
+  <data name="Completion.Quality.Pending" xml:space="preserve"><value>La confirmación de tu última selección sigue pendiente. Comprueba el estado de la solicitud antes de elegir de nuevo.</value></data>
+  <data name="Completion.Quality.Confirmed" xml:space="preserve"><value>Has confirmado la selección. Ahora puedes volver a revisar el personaje completo con estas cualidades.</value></data>
+  <data name="Completion.Quality.Continue" xml:space="preserve"><value>Continuar la revisión del personaje</value></data>
+  <data name="Completion.Quality.Expired" xml:space="preserve"><value>Esta revisión ha caducado. Comprueba la solicitud original antes de volver a elegir.</value></data>
+  <data name="Completion.Quality.Search" xml:space="preserve"><value>Buscar una cualidad</value></data>
+  <data name="Completion.Quality.Costs" xml:space="preserve"><value>Costes de karma revisados</value></data>
+  <data name="Completion.Quality.Positive" xml:space="preserve"><value>Positivas</value></data>
+  <data name="Completion.Quality.Negative" xml:space="preserve"><value>Negativas</value></data>
+  <data name="Completion.Quality.AuthorityUnavailable" xml:space="preserve"><value>No se han podido verificar las reglas actuales de la campaña. Comprueba la solicitud original antes de confirmar la selección.</value></data>
+  <data name="Completion.Quality.Changed" xml:space="preserve"><value>Has cambiado la selección. Vuelve a revisar el coste antes de confirmar.</value></data>
+  <data name="Completion.Quality.Skip" xml:space="preserve"><value>Conservar solo las cualidades actuales</value></data>
+  <data name="Completion.Quality.Review" xml:space="preserve"><value>Revisar el coste en karma</value></data>
+  <data name="Completion.Quality.Confirm" xml:space="preserve"><value>Confirmar cualidades</value></data>
+  <data name="Completion.Quality.Rating" xml:space="preserve"><value>Nivel</value></data>
+  <data name="Completion.Quality.Existing" xml:space="preserve"><value>Ya seleccionada. Desmarca la casilla para quitarla.</value></data>
+  <data name="Completion.Quality.SourceCost" xml:space="preserve"><value>Karma según la fuente</value></data>
+  <data name="Completion.Quality.Consent" xml:space="preserve"><value>Acepto esta desventaja.</value></data>
+  <data name="Completion.Quality.Previous" xml:space="preserve"><value>Cualidades anteriores</value></data>
+  <data name="Completion.Quality.More" xml:space="preserve"><value>Más cualidades</value></data>
+  <data name="Completion.Quality.NoMatches" xml:space="preserve"><value>No hay cualidades que coincidan.</value></data>
+  <data name="Completion.Quality.InvalidResponse" xml:space="preserve">
+    <value>Se conserva tu confirmación del paquete de cualidades. La propuesta completa del personaje no se pudo verificar y no se aplicó. Sigue editando este runner manualmente en la creación de personajes.</value>
+  </data>
+  <data name="Completion.Quality.ReturnToCreation" xml:space="preserve">
+    <value>Volver a la creación manual</value>
+  </data>
+  <data name="Quality.ContactSuggestion" xml:space="preserve"><value>Contacto sugerido: {0} · Conexión {1}, Lealtad {2} · {3} puntos de contacto ({4})</value></data>
+  <data name="Quality.ContactOrdinaryPool" xml:space="preserve"><value>puntos de contacto normales</value></data>
+  <data name="Quality.ContactQualityPool" xml:space="preserve"><value>puntos de esta cualidad</value></data>
+  <data name="Completion.ContactPointPrice" xml:space="preserve"><value> · {0} puntos de contacto de la cualidad</value></data>
+  <data name="Quality.ContactRole" xml:space="preserve"><value>Rol: {0}</value></data>
+  <data name="Quality.ContactLocation" xml:space="preserve"><value>Ubicación: {0}</value></data>
+  <data name="Quality.ContactNotes" xml:space="preserve"><value>Notas: {0}</value></data>
+  <data name="Quality.ContactCustomName" xml:space="preserve"><value>Nombre personalizado: {0}</value></data>
+  <data name="Quality.ContactMetatype" xml:space="preserve"><value>Metatipo: {0}</value></data>
+  <data name="Quality.ContactGender" xml:space="preserve"><value>Género: {0}</value></data>
+  <data name="Quality.ContactAge" xml:space="preserve"><value>Edad: {0}</value></data>
+  <data name="Quality.ContactType" xml:space="preserve"><value>Tipo de contacto: {0}</value></data>
+  <data name="Quality.ContactPayment" xml:space="preserve"><value>Pago preferido: {0}</value></data>
+  <data name="Quality.ContactHobbies" xml:space="preserve"><value>Aficiones/vicios: {0}</value></data>
+  <data name="Quality.ContactPersonalLife" xml:space="preserve"><value>Vida personal: {0}</value></data>
+  <data name="Quality.ContactGroupName" xml:space="preserve"><value>Nombre del grupo: {0}</value></data>
+  <data name="Quality.ContactGroup" xml:space="preserve"><value>Contacto de grupo</value></data>
+  <data name="Quality.ContactFree" xml:space="preserve"><value>Contacto gratuito</value></data>
+  <data name="Quality.ContactFamily" xml:space="preserve"><value>Contacto familiar</value></data>
+  <data name="Quality.ContactBlackmail" xml:space="preserve"><value>Contacto chantajeado</value></data>
+  <data name="Quality.ContactCostSummary" xml:space="preserve"><value>Contactos añadidos: {0} puntos de la cualidad; {1} puntos de contacto normales. Karma total de los contactos tras estas elecciones: {2}.</value></data>
+  <data name="Quality.ContactReviewUnavailable" xml:space="preserve"><value>No se pudieron revisar los detalles o el coste de los contactos. Comprueba la solicitud original antes de confirmar.</value></data>
+  <data name="Contacts.Rebase.Unavailable" xml:space="preserve"><value>Este cambio de contacto no está disponible. Revisa sus datos, sincroniza este runner con la cuenta y campaña actuales y vuelve a abrir Contactos. Resuelve cualquier recuperación de borrador pendiente antes de volver a intentarlo.</value></data>
+  <data name="Contacts.Rebase.WholeDraft" xml:space="preserve"><value>Las demás opciones del personaje se conservan según la revisión. Se guarda el borrador completo de creación.</value></data>
+  <data name="Contacts.Rebase.Recovery" xml:space="preserve"><value>No se pudo verificar el guardado. Abre la recuperación del borrador de este runner antes de hacer otro cambio.</value></data>
+  <data name="Contacts.Rebase.ContextChanged" xml:space="preserve"><value>Tu runner o cuenta ha cambiado. Vuelve a abrir este runner y Contactos para continuar.</value></data>
+  <data name="Augmentation.EntryEmpty" xml:space="preserve"><value>Se permite una cesta de equipo vacía. Pulsa {0} y después {1}. Tras guardar, vuelve a {2} y pulsa {3}.</value></data>
+  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Completa o recupera la revisión de armas y armadura de arriba antes de abrir los aumentos.</value></data>
+  <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Es necesario actualizar las opciones de equipo. Vuelve a abrir este runner antes de revisar el equipo o abrir los aumentos.</value></data>
+  <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Selecciona «Solucionar» para volver a cargar las opciones guardadas. Después, abre de nuevo este paso.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Espera a que termine la operación en curso. Selecciona «Solucionar» para volver a cargar las opciones. Si el paso sigue bloqueado, vuelve a abrir el runner.</value></data>
+  <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Las elecciones anteriores ya no coinciden con las reglas actuales. Revisa y guarda los pasos anteriores antes de editar este.</value></data>
+  <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Sincronizar personaje y reglas</value></data>
+  <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>El personaje o la cuenta ha cambiado. Vuelve a Finish y abre de nuevo la recuperación.</value></data>
+  <data name="Completion.SourceRecovery.Explain" xml:space="preserve"><value>Guarda y sincroniza el paquete completo de reglas de este personaje, incluidos libros activados, ajustes y modificaciones. Si la copia correcta está en otro dispositivo, sincronízala allí y revisa aquí el mismo personaje y sus reglas en Personajes en línea. Conserva ambas copias si hay un conflicto.</value></data>
+  <data name="Completion.SourceRecovery.FreshReview" xml:space="preserve"><value>Vuelve a Finish tras sincronizar para cargar opciones nuevas. No se reutilizan aprobaciones ni propuestas anteriores. Comprueba o cancela cualquier solicitud de IA original pendiente antes de iniciar otra. La sincronización nunca inicia la IA.</value></data>
+  <data name="Completion.SourceRecovery.Save" xml:space="preserve"><value>Guardar y sincronizar este personaje</value></data>
+  <data name="Completion.SourceRecovery.CheckSave" xml:space="preserve"><value>Comprobar el guardado local</value></data>
+  <data name="Completion.SourceRecovery.CheckUpload" xml:space="preserve"><value>Comprobar si se guardó la última carga</value></data>
+  <data name="Completion.SourceRecovery.Online" xml:space="preserve"><value>Personajes en línea y recuperación de reglas</value></data>
+  <data name="Completion.SourceRecovery.Return" xml:space="preserve"><value>Volver a Finish para una nueva revisión</value></data>
+  <data name="Completion.Ai.SourceSyncRequired" xml:space="preserve"><value>Finish no pudo verificar que este dispositivo y chummer.run tengan el mismo personaje guardado y las mismas reglas. Sincroniza este personaje con sus reglas activadas, ajustes y modificaciones y vuelve para una nueva revisión. Tu personaje no ha cambiado.</value></data>
+  <data name="Completion.Ai.OpenSourceSync" xml:space="preserve"><value>Sincronizar este personaje y sus reglas</value></data>
+  <data name="Finalization.ReviewAttributes" xml:space="preserve"><value>Abre Atributos, revisa la distribución y guarda tus elecciones.</value></data>
 </root>

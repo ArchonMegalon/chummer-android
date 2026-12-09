@@ -103,6 +103,23 @@ public sealed partial class RunnerSessionCoordinator
             && CanRetainOriginBookScene(book) && CanRequestOriginChapter(book)
             && _account is IAndroidOriginSceneTransport;
 
+    internal bool CanEnableOriginBookIllustrations(RetainedOriginBook book)
+        => book.Readings is { IllustrationPolicy: null }
+            && book.Chapters.Any(chapter => CanRequestOriginBookScene(book, chapter));
+
+    internal Task<RetainedOriginBook?> EnableOriginBookIllustrationsAsync(RetainedOriginBook book,
+        bool explicitlyConfirmed, Func<bool> isCurrentPage, CancellationToken ct)
+    {
+        if (!explicitlyConfirmed || !isCurrentPage() || !CanEnableOriginBookIllustrations(book))
+            return Task.FromResult<RetainedOriginBook?>(null);
+        var chapter = book.Chapters.First(c => CanRequestOriginBookScene(book, c));
+        // Local consent only. Existing source/selection/owner checks and atomic
+        // reading-store save are shared with the normal new-chapter consent.
+        // No legacy book is upgraded by a read, migration or status request.
+        return RetainOriginChapterSourceAsync(book, chapter, book.AuthoringSource(chapter),
+            recoveredFromHub: false, isCurrentPage, ct, consentToAutomaticIllustrations: true);
+    }
+
     internal async Task<(AndroidOriginSceneResult Result, RetainedOriginBook? Book)> SyncAutomaticOriginBookSceneAsync(
         RetainedOriginBook book, OriginNarrativeChapterProjection chapter, bool allowCreate,
         Func<bool> isCurrentPage, CancellationToken ct, Action? onCreationFenced = null)

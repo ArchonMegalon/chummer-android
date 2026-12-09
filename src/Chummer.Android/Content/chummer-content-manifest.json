@@ -1,7 +1,7 @@
 {
   "schema": "chummer.android.content-bundle/v1",
   "coreRevision": "976619868661166a151cefc986951f169e139044",
-  "bundleDigest": "c6d94edc7657b0e1fac6d6f89c901eb4805909dbb5d539e14d44a9206ef9f59f",
+  "bundleDigest": "97eb868ebc4b33e5f351767b9409dbaeedc20d67d644fabee1459b0b0d755869",
   "files": [
     {
       "path": "customdata/4e Critters Conversion/custom_books.xml",
@@ -522,6 +522,16 @@
       "path": "customdata/Morrissey Alta Availability/manifest.xml",
       "size": 1374,
       "sha256": "f63542c624cfe86dbf7fcdbdce930653967ce08eea4de91858d33353528315a5"
+    },
+    {
+      "path": "customdata/Native SR5 Lifestyle Mechanics v1/amend_lifestyles.xml",
+      "size": 1067,
+      "sha256": "11465b9166712163fa92825021ec8f15f5060fdee8a3c4f0629782ea951d85e2"
+    },
+    {
+      "path": "customdata/Native SR5 Lifestyle Mechanics v1/manifest.xml",
+      "size": 139,
+      "sha256": "7c4253da43bff2a32ce73a53680bc1db7e52967298c6ff340091dd92242f4cc7"
     },
     {
       "path": "customdata/Neon Anarchy Energy Weapon Standardization/amend_energy_weapons.xml",
@@ -1432,6 +1442,16 @@
       "path": "data/settings-all-sources.xml",
       "size": 40826,
       "sha256": "a4e63cbbc09693cbeb14bd08ba3ae717fe0bd15ee5e0f68e30157021174cf338"
+    },
+    {
+      "path": "data/settings-native-sr5-karma-prompts.xml",
+      "size": 11307,
+      "sha256": "8ec8ce99b4f994f0f5e597172de4d3b742b9f4d4ebb8940e2dff772c12da0804"
+    },
+    {
+      "path": "data/settings-native-sr5.xml",
+      "size": 42012,
+      "sha256": "785b5b3a3a9f34643d60c6f1ebb3125e57235d80d724f18034237ad5131a2307"
     },
     {
       "path": "data/settings.xml",

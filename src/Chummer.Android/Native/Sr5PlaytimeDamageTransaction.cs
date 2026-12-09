@@ -6,7 +6,6 @@ using System.Text.Json.Serialization;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
-using Microsoft.Maui.Storage;
 
 namespace Chummer.Android.Native;
 
@@ -38,6 +37,7 @@ public sealed record Sr5PlaytimeDamageSnapshot(
     string SnapshotDigest)
 {
     public const string CurrentContractName = "chummer.android.sr5-playtime-damage-snapshot/v2";
+    public string? SourceAuthorityDigest { get; init; }
 
     public bool IsExact()
         => string.Equals(ContractName, CurrentContractName, StringComparison.Ordinal)
@@ -52,6 +52,7 @@ public sealed record Sr5PlaytimeDamageSnapshot(
            && EditableMaximum > 0
            && Filled <= EditableMaximum
            && Sr5PlaytimeDamageIntegrity.IsDigest(SnapshotDigest)
+           && (SourceAuthorityDigest is null || Sr5PlaytimeDamageIntegrity.IsDigest(SourceAuthorityDigest))
            && Sr5PlaytimeDamageIntegrity.FixedEquals(
                SnapshotDigest,
                Sr5PlaytimeDamageIntegrity.ComputeSnapshotDigest(this));
@@ -201,6 +202,8 @@ public static class Sr5PlaytimeDamageIntegrity
             || !string.IsNullOrWhiteSpace(error)
             || editor is null
             || !editor.CareerEditable
+            || !(editor.LegacySavedEditAvailable || editor.SourceDerivedEditAvailable
+                && !string.IsNullOrWhiteSpace(editor.SourceAuthorityDigest))
             || editor.Tracks is null
             || !IsSupportedTrack(track))
         {
@@ -234,7 +237,8 @@ public static class Sr5PlaytimeDamageIntegrity
             selected.Label.Trim(),
             selected.Filled,
             selected.EditableMaximum,
-            SnapshotDigest: string.Empty);
+            SnapshotDigest: string.Empty)
+        { SourceAuthorityDigest = editor.SourceDerivedEditAvailable ? editor.SourceAuthorityDigest : null };
         snapshot = unsigned with { SnapshotDigest = ComputeSnapshotDigest(unsigned) };
         return snapshot.IsExact();
     }
@@ -470,7 +474,8 @@ public static class Sr5PlaytimeDamageIntegrity
     }
 
     internal static string ComputeSnapshotDigest(Sr5PlaytimeDamageSnapshot snapshot)
-        => Hash(
+    {
+        string legacy = Hash(
             SnapshotSchema,
             snapshot.ContractName,
             snapshot.AccountOwner.NormalizedValue,
@@ -482,6 +487,9 @@ public static class Sr5PlaytimeDamageIntegrity
             snapshot.Label,
             snapshot.Filled.ToString(CultureInfo.InvariantCulture),
             snapshot.EditableMaximum.ToString(CultureInfo.InvariantCulture));
+        return snapshot.SourceAuthorityDigest is null ? legacy
+            : Hash("source-derived-condition/v1", legacy, snapshot.SourceAuthorityDigest);
+    }
 
     internal static string ComputeQuoteDigest(Sr5PlaytimeDamageQuote quote)
         => Hash(
@@ -614,10 +622,10 @@ internal sealed class PreferencesSr5PlaytimeDamageJournalBackend(
         + $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(accountOwner.NormalizedValue)))}."
         + $"{WorkspaceToken(workspaceId)}.v2";
 
-    internal bool HasUnattributedLegacy => !string.IsNullOrEmpty(Preferences.Default.Get(_legacyStorageKey, string.Empty));
-    public string Read() => Preferences.Default.Get(_storageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(_storageKey, payload);
-    public void Remove() => Preferences.Default.Remove(_storageKey);
+    internal bool HasUnattributedLegacy => !string.IsNullOrEmpty(Sr5DurablePreferences.Get(_legacyStorageKey, string.Empty));
+    public string Read() => Sr5DurablePreferences.Get(_storageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(_storageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(_storageKey);
 }
 
 public sealed class Sr5PlaytimeDamageJournalStore

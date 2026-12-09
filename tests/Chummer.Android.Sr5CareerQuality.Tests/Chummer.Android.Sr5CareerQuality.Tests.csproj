@@ -8,6 +8,19 @@
     <ChummerCoreRoot Condition="'$(ChummerCoreRoot)' == ''">../../../chummer-core-engine</ChummerCoreRoot>
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DurabilityModel)' == 'true'">
+    <DefineConstants>$(DefineConstants);ANDROID;DURABILITY_MODEL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DurabilityModel)' == 'true'">
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+    <Compile Include="DurabilityRegression.cs" />
+    <Compile Include="DurabilityCompileStubs.cs" />
+    <Compile Include="../Chummer.Android.Sr5CareerAuthority.Tests/DurabilityPreferences.cs" />
+    <Compile Include="../Chummer.Android.Sr5AfterRunSettlement.Tests/DurabilityModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerQualityWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/QualityCatalogStrings.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
@@ -17,6 +30,7 @@
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerAttributeAdvanceRules.cs" Link="Core/CharacterCareerAttributeAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerKnowledgeSkillAdvanceRules.cs" Link="Core/CharacterCareerKnowledgeSkillAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerQualityRules.cs" Link="Core/CharacterCareerQualityRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerQualityPersistence.cs" Link="Core/CharacterCareerQualityPersistence.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillGroupAdvanceRules.cs" Link="Core/CharacterCareerSkillGroupAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillGroupAdvanceServiceContracts.cs" Link="Core/CharacterCareerSkillGroupAdvanceServiceContracts.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillSpecializationRules.cs" Link="Core/CharacterCareerSkillSpecializationRules.cs" />

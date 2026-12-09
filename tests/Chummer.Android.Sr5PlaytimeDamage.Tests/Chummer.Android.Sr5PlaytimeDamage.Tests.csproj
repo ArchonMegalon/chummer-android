@@ -8,6 +8,21 @@
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(ChummerPresentationRoot)/../chummer-core-engine</ChummerCoreEngineRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DurabilityModel)' == 'true'">
+    <DefineConstants>$(DefineConstants);ANDROID;DURABILITY_MODEL</DefineConstants>
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DurabilityModel)' == 'true'">
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+    <Compile Include="DurabilityRegression.cs" />
+    <Compile Include="DurabilityCompileStubs.cs" />
+    <Compile Include="../Chummer.Android.Sr5CareerAuthority.Tests/DurabilityPreferences.cs" />
+    <Compile Include="../Chummer.Android.Sr5AfterRunSettlement.Tests/DurabilityModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5PlaytimeDamageWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/OwnerContextStamp.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/IOwnerContextLease.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />

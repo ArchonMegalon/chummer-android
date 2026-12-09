@@ -20,6 +20,117 @@ Dictionary<string, string> german = ReadResource(
 Dictionary<string, string> spanish = ReadResource(
     Path.Combine(localization, "Sr5CareerFlowStrings.es.resx"));
 
+// Resource generation treats keys case-insensitively. Check both the stand-alone
+// statuses in the RCC review and the lowercase forms used inside sentences.
+foreach (var (culture, none, inlineNone, unavailable, inlineUnavailable) in new[]
+{
+    ("en-GB", "None", "none", "Unavailable", "unavailable"),
+    ("de-AT", "Keine", "keine", "Nicht verfügbar", "nicht verfügbar"),
+    ("es-MX", "Ninguno", "ninguna", "No disponible", "no disponible")
+})
+{
+    var locale = CultureInfo.GetCultureInfo(culture);
+    foreach (var (source, expected) in new[]
+    {
+        ("None", none), ("none", inlineNone), ("Unavailable", unavailable), ("unavailable", inlineUnavailable)
+    })
+    {
+        var actual = Sr5CareerFlowStrings.Text(source, locale);
+        Assert(actual == expected, $"{culture}: expected '{expected}' for '{source}', got '{actual}'");
+    }
+}
+if (args.Contains("--gear-status", StringComparer.Ordinal))
+{
+    Console.WriteLine("RCC and Career gear statuses passed in English, German and Spanish.");
+    return;
+}
+
+// The case-distinct source aliases are normalized by ReadResource below. Every
+// other neutral key is the friendly English source phrase used by the caller.
+Assert(neutral.All(static pair => pair.Key == pair.Value), "neutral values must equal keys");
+foreach (var (source, de, es) in new[]
+{
+    ("The purchase result is unknown. Check the saved result again. The purchase will not be repeated.",
+        "Das Kaufergebnis ist unklar. Prüfe den gespeicherten Stand erneut. Der Kauf wird nicht wiederholt.",
+        "Se desconoce el resultado de la compra. Vuelve a comprobar el estado guardado. La compra no se repetirá."),
+    ("Check whether settlement was saved", "Prüfen, ob die Abrechnung gespeichert wurde", "Comprobar si se guardó la liquidación"),
+    ("Checking whether settlement was saved…", "Gespeicherte Abrechnung wird geprüft…", "Comprobando si se guardó la liquidación…"),
+    ("No owned programs on this RCC.", "Keine eigenen Programme auf dieser Riggerkonsole.", "No hay programas propios en esta RCC."),
+    ("An owned drone is required to configure the RCC or attack. Owned programs are shown for reference.",
+        "Eine eigene Drohne ist erforderlich, um die Riggerkonsole zu konfigurieren oder anzugreifen. Eigene Programme werden zur Übersicht angezeigt.",
+        "Se necesita un dron propio para configurar la RCC o atacar. Los programas propios se muestran como referencia.")
+})
+{
+    foreach (var (culture, expected) in new[] { ("en-GB", source), ("de-AT", de), ("es-MX", es) })
+        Assert(Sr5CareerFlowStrings.Text(source, CultureInfo.GetCultureInfo(culture)) == expected,
+            $"{culture}: recovery/inventory translation changed for {source}");
+    Assert(Sr5CareerFlowStrings.Text(source, CultureInfo.GetCultureInfo("fr-FR")) == source,
+        $"Unsupported cultures must fall back to the friendly English source: {source}");
+}
+foreach (var (culture, expected) in new[]
+{
+    ("en-GB", "Owned RCC: Targeting · AK-97 · Rating 3 · copy 2"),
+    ("de-AT", "Eigene Riggerkonsole: Targeting · AK-97 · Stufe 3 · Exemplar 2"),
+    ("es-MX", "RCC propio: Targeting · AK-97 · Nivel 3 · copia 2")
+})
+{
+    var locale = CultureInfo.GetCultureInfo(culture);
+    string program = Sr5CareerFlowStrings.Format(locale, "{0} · {1} · Rating {2}", "Targeting", "AK-97", 3);
+    string copy = Sr5CareerFlowStrings.Format(locale, "{0} · copy {1}", program, 2);
+    Assert(Sr5CareerFlowStrings.Format(locale, "Owned RCC: {0}", copy) == expected,
+        $"{culture}: inventory formatting must preserve Core names and copy numbers");
+    Assert(Sr5CareerFlowStrings.Text("Missing.Resource.Key", locale) == "Missing.Resource.Key",
+        $"{culture}: missing resources must fall back to the English source");
+}
+if (args is ["--loadout-recovery"])
+{
+    AssertSameKeys(neutral, german, "de");
+    AssertSameKeys(neutral, spanish, "es");
+    AssertSamePlaceholders(neutral, german, "de");
+    AssertSamePlaceholders(neutral, spanish, "es");
+    AssertSameLayoutTokens(neutral, german, "de");
+    AssertSameLayoutTokens(neutral, spanish, "es");
+    AssertLoadoutRecovery(workspace, neutral, german, spanish);
+    Console.WriteLine("Loadout recovery copy passed (EN/DE/ES, regional fallback, resource parity, literal preset names and isolated outcome renderer). No native UI or Core lookup executed.");
+    return;
+}
+if (args is ["--recovery-inventory"])
+{
+    Console.WriteLine("Career recovery/RCC localization passed (all neutral source identities; EN/DE/ES exact text, regional formatting and fallback).");
+    return;
+}
+
+string[] initialPlayKeys =
+[
+    "Loading saved runner…",
+    "Edge: {0} of {1} available",
+    "Review spending 1 Edge",
+    "Open all Play actions",
+    "Play could not be loaded. Reopen Play to try again."
+];
+foreach (string key in initialPlayKeys)
+{
+    Assert(neutral.GetValueOrDefault(key) == key, $"Missing English initial Play text: {key}");
+    foreach (var (culture, catalog) in new[] { ("de-AT", german), ("es-MX", spanish) })
+    {
+        Assert(catalog.TryGetValue(key, out string? translation)
+            && !string.IsNullOrWhiteSpace(translation) && translation != key,
+            $"Missing {culture} initial Play text: {key}");
+        string actual = Sr5CareerFlowStrings.Text(key, CultureInfo.GetCultureInfo(culture));
+        Assert(actual == translation, $"Initial Play {culture} expected '{translation}', got '{actual}'");
+    }
+}
+const string edgeBalance = "Edge: {0} of {1} available";
+Assert(string.Format(Sr5CareerFlowStrings.Text(edgeBalance, CultureInfo.GetCultureInfo("de-AT")), 2, 5)
+    == "Edge: 2 von 5 verfügbar", "German must show available Edge before the total");
+Assert(string.Format(Sr5CareerFlowStrings.Text(edgeBalance, CultureInfo.GetCultureInfo("es-MX")), 2, 5)
+    == "Edge disponible: 2 de 5", "Spanish must show available Edge before the total");
+if (args is ["--initial-edge"])
+{
+    Console.WriteLine("Initial Play localization passed for en, de-AT and es-MX.");
+    return;
+}
+
 Assert(neutral.Count > 0, "neutral Sr5CareerFlowStrings catalog must not be empty");
 Assert(
     neutral.All(static pair => pair.Key == pair.Value),
@@ -33,6 +144,7 @@ AssertSamePlaceholders(neutral, german, "de");
 AssertSamePlaceholders(neutral, spanish, "es");
 AssertSameLayoutTokens(neutral, german, "de");
 AssertSameLayoutTokens(neutral, spanish, "es");
+AssertLoadoutRecovery(workspace, neutral, german, spanish);
 
 const string rewardContext = "These rewards come from the reviewed run context. This settlement only applies Heat, reputation, contacts and their Karma cost; it does not duplicate the reward ledger.";
 Assert(Sr5CareerFlowStrings.Text(rewardContext, CultureInfo.GetCultureInfo("en-GB"))
@@ -78,28 +190,164 @@ Assert(
         CultureInfo.GetCultureInfo("es-MX")) == "Missing.Resource.Key",
     "missing resources must fail closed to the English source");
 
-HashSet<string> usedKeys = ReadSourceKeys(workspace);
-string[] missingUsedKeys = usedKeys
-    .Except(neutral.Keys, StringComparer.Ordinal)
-    .Order(StringComparer.Ordinal)
-    .ToArray();
-string[] unusedKeys = neutral.Keys
-    .Except(usedKeys, StringComparer.Ordinal)
-    .Order(StringComparer.Ordinal)
-    .ToArray();
-Assert(
-    missingUsedKeys.Length == 0,
+if (args is ["--coverage-regression"])
+{
+    CatalogUsageTests.Run(NativeRoot(workspace));
+    Console.WriteLine("Catalog consumer regressions passed (real helper, aliases, ownership, parameters, whole constants, unused/missing keys and resource casing).");
+    return;
+}
+if (args is ["--diagnose-usage"])
+{
+    var diagnosticUsage = CatalogUsage.Read(NativeRoot(workspace));
+    AddDeclaredSources(diagnosticUsage);
+    AddDeclaredProducers(workspace, diagnosticUsage, ReadCoverageDeclaration(workspace));
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {
+        diagnosticUsage.Dynamic, diagnosticUsage.Calls, diagnosticUsage.CandidateCalls,
+        Missing = diagnosticUsage.Keys.Except(neutral.Keys).Order().ToArray(),
+        Unused = neutral.Keys.Except(diagnosticUsage.Keys).Order().ToArray()
+    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    return;
+}
+CatalogUsageTests.Run(NativeRoot(workspace));
+CatalogUsage usage = CatalogUsage.Read(NativeRoot(workspace));
+HashSet<string> usedKeys = usage.Keys;
+AddDeclaredSources(usage);
+var declaration = ReadCoverageDeclaration(workspace);
+AddDeclaredProducers(workspace, usage, declaration);
+string[] missingUsedKeys = usedKeys.Except(neutral.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+string[] unusedKeys = neutral.Keys.Except(usedKeys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+Assert(missingUsedKeys.Length == 0,
     "resource calls missing from the neutral catalog: " + string.Join(", ", missingUsedKeys));
-Assert(
-    unusedKeys.Length == 0,
-    "unused Sr5CareerFlowStrings keys must be removed: " + string.Join(", ", unusedKeys));
-AssertSourceBoundary(workspace);
+// This fixed inventory preserves inherited translations without pretending they are
+// all live. A new unused entry or an obsolete declaration still fails the suite.
+Assert(unusedKeys.ToHashSet(StringComparer.Ordinal).SetEquals(declaration.RetainedWithoutProvenConsumer),
+    "Unattributed catalog inventory changed; inspect actual consumers. New: " +
+    string.Join(", ", unusedKeys.Except(declaration.RetainedWithoutProvenConsumer)) + "; now resolved: " +
+    string.Join(", ", declaration.RetainedWithoutProvenConsumer.Except(unusedKeys)));
+Assert(usage.Dynamic.ToHashSet(StringComparer.Ordinal).SetEquals(declaration.UnresolvedTemplates),
+    "Computed template boundary changed; declare and review its source ownership. New: " +
+    string.Join(" | ", usage.Dynamic.Except(declaration.UnresolvedTemplates)) + "; now resolved: " +
+    string.Join(" | ", declaration.UnresolvedTemplates.Except(usage.Dynamic)));
+Assert(usedKeys.Contains("No owned programs on this RCC."),
+    "Real RCC consumer outside the old page list must keep its live resource");
+AssertSourceBoundary(workspace, usage);
 AssertSourcesParse(workspace);
-
-Console.WriteLine(
-    $"SR5 career flow localization tests passed ({neutral.Count} parity-checked keys; "
-    + "en-GB/de-AT/es-MX fallback verified)." );
+Console.WriteLine($"SR5 career flow localization tests passed ({neutral.Count} parity-checked keys; "
+    + $"{usedKeys.Count} source-resolved/declared keys; {unusedKeys.Length} inherited keys retained without a proven consumer; "
+    + $"{usage.Dynamic.Distinct().Count()} bounded unresolved expressions; "
+    + $"{usage.CandidateCalls} helper-owned calls with incomplete platform overload binding). "
+    + "en-GB/de-AT/es-MX fallback verified. This is not a full native UI localization proof.");
 return;
+
+static void AssertLoadoutRecovery(string workspace, Dictionary<string, string> neutral,
+    Dictionary<string, string> german, Dictionary<string, string> spanish)
+{
+    string source = File.ReadAllText(Path.Combine(NativeRoot(workspace), "Sr5BeforeRunLoadoutsPage.cs"));
+    var shared = File.ReadAllText(Path.Combine(NativeRoot(workspace), "Sr5BeforeRunGearRecoveryText.cs"));
+    var tree = ParseTree(shared);
+    Assert(!tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error), "Gear recovery text must parse");
+    var usage = CatalogUsage.ReadSources(new Dictionary<string, string>
+    {
+        ["Sr5BeforeRunLoadoutsPage.cs"] = source,
+        ["Sr5BeforeRunGearRecoveryText.cs"] = shared,
+        ["Sr5CareerFlowStrings.cs"] = File.ReadAllText(Path.Combine(NativeRoot(workspace), "Sr5CareerFlowStrings.cs"))
+    });
+    var recovery = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+        .Single(m => m.Identifier.ValueText == "RecoveryResult")
+        .WithModifiers(SyntaxFactory.TokenList(SyntaxFactory.Token(SyntaxKind.PublicKeyword), SyntaxFactory.Token(SyntaxKind.StaticKeyword)));
+    // Execute the actual pure renderer, without a MAUI/Core harness or a native build.
+    var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+        .Append(typeof(Sr5CareerFlowStrings).Assembly.Location).Distinct()
+        .Select(path => MetadataReference.CreateFromFile(path));
+    var compilation = CSharpCompilation.Create("LoadoutRecoveryCopy",
+        [ParseTree("#nullable enable\nusing System; using Chummer.Android.Native; public static class RecoveryCopy { " + recovery.NormalizeWhitespace().ToFullString() + " }")],
+        references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    using var bytes = new MemoryStream();
+    var emitted = compilation.Emit(bytes);
+    Assert(emitted.Success, "Recovery renderer failed to compile: " + string.Join(" | ", emitted.Diagnostics));
+    var render = System.Reflection.Assembly.Load(bytes.ToArray()).GetType("RecoveryCopy")!
+        .GetMethod("RecoveryResult")!.CreateDelegate<Func<bool, bool, string, CultureInfo, string>>();
+    string[] copy =
+    [
+        "Was the preset saved?", "Check preset save", "Was the preset applied?", "Check preset application",
+        "Was the preset renamed?", "Check preset rename", "Was the preset deleted?", "Check preset deletion",
+        "Was the equipment change saved?", "Check equipment change", "Was the preset change completed?", "Check preset change",
+        "Preset: {0}", "New preset name: {0}", "Presets unavailable", "Reload presets",
+        "Equipment could not be loaded. Reload the presets to try again.",
+        "The review or result is unavailable. Reload to inspect the original operation before trying another change.",
+        "Check whether this earlier change completed before making another change.",
+        "This check only reads the result of that earlier change. It cannot submit the change again. You can close this page and check later."
+    ];
+    foreach (var (culture, catalog) in new[] { ("en-GB", neutral), ("de-AT", german), ("es-MX", spanish) })
+    {
+        var locale = CultureInfo.GetCultureInfo(culture);
+        foreach (string key in copy)
+        {
+            Assert(usage.Keys.Contains(key), $"Catalog inventory must discover the recovery consumer of {key}");
+            Assert(catalog.TryGetValue(key, out string? expected) && !string.IsNullOrWhiteSpace(expected), $"{culture}: missing {key}");
+            Assert(Sr5CareerFlowStrings.Text(key, locale) == expected, $"{culture}: resource lookup failed for {key}");
+            Assert(culture == "en-GB" || expected != key, $"{culture}: untranslated {key}");
+            Assert(Sr5CareerFlowStrings.Text(key, CultureInfo.GetCultureInfo("fr-FR")) == key, $"English fallback changed for {key}");
+        }
+        const string name = "Save <A & B> {0} \"für später\"";
+        foreach (string key in new[] { "Preset: {0}", "New preset name: {0}" })
+            Assert(Sr5CareerFlowStrings.Format(locale, key, name) == catalog[key].Replace("{0}", name),
+                $"{culture}: preset name must remain literal data");
+        foreach (var (resolved, applied, message, key) in new[]
+        {
+            (false, false, "untrusted external failure", "The previous result is still unknown. Check again before making another change."),
+            (true, false, "The original operation was rejected before changing Gear. Reopen to review current state.", "The previous change was not completed. Reopen the runner to review its equipment."),
+            (true, true, "Gear Equipped saved. Nuyen and Karma unchanged.", "The previous change was completed. Nuyen and Karma are unchanged."),
+            (true, true, "That equipment change was saved for the original runner. Your current runner is unchanged.", "The previous change was completed for the original runner. Your current runner is unchanged."),
+            (true, false, "That equipment change was not saved. Your current runner is unchanged.", "The previous change was not completed. Your current runner is unchanged."),
+            (true, true, "Gear was saved. Reopen the original runner to refresh.", "The previous change was completed. Reopen the original runner to refresh; do not apply it again."),
+            (true, true, "Gear was saved. The active view changed during refresh.", "The previous change was completed. Reopen the original runner to refresh; do not apply it again."),
+            (true, true, "Gear was saved. Reopen the original runner to refresh; do not reapply.", "The previous change was completed. Reopen the original runner to refresh; do not apply it again.")
+        })
+        {
+            Assert(usage.Keys.Contains(key), $"Catalog inventory must discover the outcome consumer of {key}");
+            Assert(render(resolved, applied, message, locale) == catalog[key], $"{culture}: wrong outcome for {message}");
+        }
+        const string hint = " Already localized sync hint.";
+        Assert(render(true, true, "Gear Equipped saved. Nuyen and Karma unchanged." + hint, locale)
+            == catalog["The previous change was completed. Nuyen and Karma are unchanged."] + hint,
+            $"{culture}: keep the existing sync hint");
+    }
+}
+
+static void AddDeclaredSources(CatalogUsage usage)
+{
+    // Actual product-created rows, including all admitted Before Run branches.
+    foreach (var capability in Sr5CareerRunCapabilityCatalog.BeforeRun
+                 .Concat(Sr5CareerRunCapabilityCatalog.AfterRun)
+                 .Concat(Sr5CareerRunCapabilityCatalog.BeforeRunWithGear(true, true, true, preparationPurchasesAdmitted: true))
+                 .Concat(Sr5CareerRunCapabilityCatalog.BeforeRunWithGear(false, false, false, true)))
+    {
+        usage.Keys.Add(capability.LabelKey);
+        usage.Keys.Add(capability.AuthorityKey);
+    }
+}
+
+static CoverageDeclaration ReadCoverageDeclaration(string workspace)
+    => System.Text.Json.JsonSerializer.Deserialize<CoverageDeclaration>(File.ReadAllText(
+        Path.Combine(workspace, "tests", "Chummer.Android.Sr5CareerFlowLocalization.Tests", "SourceCoverage.json")))!;
+
+static void AddDeclaredProducers(string workspace, CatalogUsage usage, CoverageDeclaration declaration)
+{
+    foreach (var producer in declaration.SourceProducers)
+    {
+        Assert(usage.Dynamic.Contains(producer.Consumer), $"Declared consumer no longer exists: {producer.Consumer}");
+        string source = File.ReadAllText(Path.Combine(NativeRoot(workspace), producer.File));
+        var literals = ParseTree(source).GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>()
+            .Where(literal => literal.IsKind(SyntaxKind.StringLiteralExpression))
+            .Select(literal => literal.Token.ValueText).ToHashSet(StringComparer.Ordinal);
+        foreach (string key in producer.Keys)
+        {
+            Assert(literals.Contains(key), $"Declared producer {producer.File} no longer contains: {key}");
+            usage.Keys.Add(key);
+        }
+    }
+}
 
 static string FindWorkspace()
 {
@@ -126,13 +374,28 @@ static string FindWorkspace()
 }
 
 static Dictionary<string, string> ReadResource(string path)
-    => XDocument.Load(path)
+{
+    var document = XDocument.Load(path);
+    var names = document.Root!.Elements("data").Select(element => (string)element.Attribute("name")!).ToArray();
+    Assert(names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Length,
+        $"{path}: resource keys must also be unique ignoring case (ResGen)");
+    return document
         .Root!
         .Elements("data")
         .ToDictionary(
-            element => (string)element.Attribute("name")!,
+            element => ((string)element.Attribute("name")!) switch
+            {
+                "Standalone.None" => "None",
+                "Standalone.Unavailable" => "Unavailable",
+                "Standalone.Stable" => "Stable",
+                "Standalone.NotStable" => "Not stable",
+                "Inline.Rounds" => "rounds",
+                "Action.LearnKnowledgeSkill" => "Learn a knowledge skill",
+                var key => key
+            },
             element => element.Element("value")?.Value ?? string.Empty,
             StringComparer.Ordinal);
+}
 
 static void AssertSameKeys(
     IReadOnlyDictionary<string, string> neutral,
@@ -213,6 +476,7 @@ static string[] TargetPages()
         "Sr5AfterRunSettlementWizardPage.cs",
         "Sr5DowntimeCalendarWizardPage.cs",
         "Sr5PlaytimeDamageWizardPage.cs",
+        "Sr5LocalPlayPanel.InitialEdge.cs",
         "Sr5TableWizardPage.cs",
         "Sr5CareerCommercePages.cs",
         "Sr5CareerCustomDrugRecipePages.cs",
@@ -220,25 +484,7 @@ static string[] TargetPages()
         "PhoneShellPages.cs"
     ];
 
-static HashSet<string> ReadSourceKeys(string workspace)
-{
-    var result = new HashSet<string>(StringComparer.Ordinal);
-    foreach (string file in TargetPages())
-    {
-        foreach (InvocationExpressionSyntax invocation in ParseInvocations(workspace, file))
-        {
-            foreach (string literal in TemplateLiterals(invocation))
-                result.Add(literal);
-        }
-    }
-
-    foreach (string key in Sr5CareerRunCapabilityCatalog.ResourceKeys)
-        result.Add(key);
-
-    return result;
-}
-
-static void AssertSourceBoundary(string workspace)
+static void AssertSourceBoundary(string workspace, CatalogUsage usage)
 {
     var otherHelpers = new Regex(
         @"\b(WizardStrings|PhoneStrings|CreationFlowStrings|AndroidSurfaceStrings)\b");
@@ -289,7 +535,8 @@ static void AssertSourceBoundary(string workspace)
         {
             ExpressionSyntax template = TemplateExpression(invocation);
             Assert(
-                IsLiteralOrLiteralConditional(template),
+                IsLiteralOrLiteralConditional(template)
+                    || usage.FiniteTemplates.Contains(CatalogUsage.Identity(template, file)),
                 $"{file} passes a non-literal template through Text/Format: {template}");
             Assert(
                 !ContainsCoreProjectedMember(template),
@@ -343,9 +590,6 @@ static ExpressionSyntax TemplateExpression(InvocationExpressionSyntax invocation
         return arguments[1].Expression;
     return first;
 }
-
-static IEnumerable<string> TemplateLiterals(InvocationExpressionSyntax invocation)
-    => StringLiterals(TemplateExpression(invocation));
 
 static IEnumerable<string> StringLiterals(ExpressionSyntax expression)
 {
@@ -438,3 +682,7 @@ static void Assert(bool condition, string message)
     if (!condition)
         throw new InvalidOperationException(message);
 }
+
+internal sealed record SourceProducer(string File, string Consumer, string[] Keys);
+internal sealed record CoverageDeclaration(SourceProducer[] SourceProducers,
+    string[] RetainedWithoutProvenConsumer, string[] UnresolvedTemplates);

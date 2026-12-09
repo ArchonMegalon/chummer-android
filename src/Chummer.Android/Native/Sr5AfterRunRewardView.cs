@@ -17,14 +17,16 @@ public sealed class Sr5AfterRunRewardView : ContentView
     private readonly Func<CancellationToken, Task>? _reviewConsequences;
     private readonly Func<CancellationToken, Task>? _planDowntime;
     private readonly Func<CancellationToken, Task>? _reviewReputation;
+    private readonly Func<string?>? _savedSyncHint;
     private readonly Entry _karma, _nuyen;
     private readonly Editor _reason;
     private readonly DatePicker _date;
     private readonly TimePicker _time;
     private readonly CheckBox _noAward;
     private readonly Label _status, _review, _receipt, _historyPosition, _downtimeBoundary, _consequencesBoundary;
+    private readonly Label _savedSync;
     private readonly ActivityIndicator _working;
-    private readonly Button _preview, _confirm, _change, _recover, _retry, _done, _optionsToggle, _consequences, _downtime, _reputation, _resume, _previous, _next;
+    private readonly Button _preview, _confirm, _change, _recover, _retry, _done, _optionsToggle, _consequences, _downtime, _reputation, _resume, _previous, _next, _reloadPreparation;
     private readonly Picker _history;
     private readonly VerticalStackLayout _inputSection, _reviewSection, _savedSection, _options, _historySection;
     private IReadOnlyList<Sr5AfterRunRewardCheckpoint> _historySource = [];
@@ -39,7 +41,8 @@ public sealed class Sr5AfterRunRewardView : ContentView
         Func<Func<Task>, Task> runAction, Func<Task> finish,
         Func<CancellationToken, Task>? reviewConsequences = null,
         Func<CancellationToken, Task>? planDowntime = null,
-        Func<CancellationToken, Task>? reviewReputation = null)
+        Func<CancellationToken, Task>? reviewReputation = null,
+        Func<string?>? savedSyncHint = null)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _runAction = runAction ?? throw new ArgumentNullException(nameof(runAction));
@@ -47,6 +50,7 @@ public sealed class Sr5AfterRunRewardView : ContentView
         _reviewConsequences = reviewConsequences;
         _planDowntime = planDowntime;
         _reviewReputation = reviewReputation;
+        _savedSyncHint = savedSyncHint;
         VerticalStackLayout body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
         body.Add(NativeTheme.Title(T("AfterRunRewardTitle", "After Run · Rewards")));
         body.Add(NativeTheme.Body(T("AfterRunRewardExperimental",
@@ -54,18 +58,32 @@ public sealed class Sr5AfterRunRewardView : ContentView
         _status = NativeTheme.Body(string.Empty);
         _status.AutomationId = "sr5-reward-status";
         body.Add(_status);
-        _working = new() { AutomationId = "sr5-reward-working", Color = NativeTheme.Success };
+        _working = NativeTheme.WithColors(new ActivityIndicator() { AutomationId = "sr5-reward-working", Color = NativeTheme.Success }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         body.Add(_working);
+        _reloadPreparation = Button("sr5-reward-reload-preparation",
+            T("AfterRunRewardReloadPreparation", "Reload run preparation"),
+            token => _model.InitializeAsync(token), secondary: true);
+        body.Add(_reloadPreparation);
 
         _karma = NativeTheme.TextField("sr5-reward-karma", model.Draft.Karma);
         _nuyen = NativeTheme.TextField("sr5-reward-nuyen", model.Draft.Nuyen);
         _karma.Keyboard = _nuyen.Keyboard = Keyboard.Numeric;
-        _karma.MaxLength = _nuyen.MaxLength = int.MaxValue.ToString(CultureInfo.InvariantCulture).Length;
         _reason = NativeTheme.TextArea("sr5-reward-reason", model.Draft.Reason);
         _reason.MaxLength = CharacterCareerManualKarmaRules.MaximumReasonLength;
-        _date = new() { AutomationId = "sr5-reward-date", Date = model.Draft.Date };
-        _time = new() { AutomationId = "sr5-reward-time", Time = model.Draft.Time };
-        _noAward = new() { AutomationId = "sr5-reward-no-award" };
+        _date = NativeTheme.WithColors(new DatePicker
+        {
+            AutomationId = "sr5-reward-date", Date = model.Draft.Date,
+            BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text
+        }, VisualElement.BackgroundColorProperty, DatePicker.TextColorProperty);
+        _time = NativeTheme.WithColors(new TimePicker
+        {
+            AutomationId = "sr5-reward-time", Time = model.Draft.Time,
+            BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text
+        }, VisualElement.BackgroundColorProperty, TimePicker.TextColorProperty);
+        _noAward = NativeTheme.WithColors(new CheckBox
+        {
+            AutomationId = "sr5-reward-no-award", Color = NativeTheme.Success
+        }, CheckBox.ColorProperty);
         _inputSection = new() { AutomationId = "sr5-reward-input-section", Spacing = 14 };
         _inputSection.Add(NativeTheme.Body(T("AfterRunRewardIntro",
             "Record a local reward for this runner. Review the changes before saving. This does not approve run consequences."), NativeTheme.Muted));
@@ -90,7 +108,8 @@ public sealed class Sr5AfterRunRewardView : ContentView
         _review = NativeTheme.Body(string.Empty);
         _review.AutomationId = "sr5-reward-review";
         _reviewSection.Add(_review);
-        _confirm = Button("sr5-reward-confirm", T("AfterRunRewardConfirm", "Confirm and save this reward"), _model.ConfirmAsync);
+        _confirm = Button("sr5-reward-confirm", T("AfterRunRewardConfirm", "Confirm and save this reward"),
+            token => _model.ConfirmAsync(token, RefreshSavedProgress));
         _reviewSection.Add(_confirm);
         _change = Button("sr5-reward-change", T("AfterRunRewardChange", "Change reward"), _ =>
         {
@@ -99,14 +118,19 @@ public sealed class Sr5AfterRunRewardView : ContentView
         }, secondary: true);
         _reviewSection.Add(_change);
         body.Add(_reviewSection);
-        _recover = Button("sr5-reward-recover", T("AfterRunRewardRecover", "Check saved result"), _model.RecoverAsync);
+        _recover = Button("sr5-reward-recover", T("AfterRunRewardRecover", "Check if the reward was saved"),
+            token => _model.RecoverAsync(token, RefreshSavedProgress));
         body.Add(_recover);
-        _retry = Button("sr5-reward-retry", T("AfterRunRewardRetry", "Retry the same confirmed reward"), _model.RetryAsync);
+        _retry = Button("sr5-reward-retry", T("AfterRunRewardRetry", "Retry the same confirmed reward"),
+            token => _model.RetryAsync(token, RefreshSavedProgress));
         body.Add(_retry);
         _receipt = NativeTheme.Body(string.Empty, NativeTheme.Success);
         _receipt.AutomationId = "sr5-reward-receipt";
         _savedSection = new() { AutomationId = "sr5-reward-saved-section", Spacing = 14 };
         _savedSection.Add(_receipt);
+        _savedSync = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _savedSync.AutomationId = "sr5-reward-saved-sync";
+        _savedSection.Add(_savedSync);
         _done = Button("sr5-reward-done", T("AfterRunRewardDone", "Done · return to Career"), async _ =>
         {
             if (_model.CanContinue) await _finish();
@@ -145,7 +169,11 @@ public sealed class Sr5AfterRunRewardView : ContentView
 
         _historySection = new() { Spacing = 10 };
         _historySection.Add(NativeTheme.FieldLabel(T("AfterRunRewardHistory", "Previously recorded rewards")));
-        _history = new() { AutomationId = "sr5-reward-history", Title = T("AfterRunRewardHistoryChoose", "Choose a recorded reward") };
+        _history = NativeTheme.WithColors(new Picker
+        {
+            AutomationId = "sr5-reward-history", Title = T("AfterRunRewardHistoryChoose", "Choose a recorded reward"),
+            BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted
+        }, VisualElement.BackgroundColorProperty, Picker.TextColorProperty, Picker.TitleColorProperty);
         _history.SelectedIndexChanged += (_, _) => { if (!_rendering) Refresh(); };
         _historySection.Add(_history);
         _historyPosition = NativeTheme.Body(string.Empty, NativeTheme.Muted);
@@ -153,12 +181,12 @@ public sealed class Sr5AfterRunRewardView : ContentView
         _historySection.Add(_historyPosition);
         _previous = Button("sr5-reward-history-previous", T("AfterRunRewardHistoryPrevious", "Previous rewards"), _ =>
         {
-            if (_model.CanEdit && _historyPage > 0) { _historyPage--; BindHistory(force: true); }
+            if (_model.CanReviewHistory && _historyPage > 0) { _historyPage--; BindHistory(force: true); }
             return Task.CompletedTask;
         });
         _next = Button("sr5-reward-history-next", T("AfterRunRewardHistoryNext", "More rewards"), _ =>
         {
-            if (_model.CanEdit && (_historyPage + 1) * HistoryPageSize < _historySource.Count)
+            if (_model.CanReviewHistory && (_historyPage + 1) * HistoryPageSize < _historySource.Count)
             { _historyPage++; BindHistory(force: true); }
             return Task.CompletedTask;
         });
@@ -166,7 +194,7 @@ public sealed class Sr5AfterRunRewardView : ContentView
         {
             int index = _history.SelectedIndex;
             if (index >= 0 && index < _historyItems.Length)
-                await _model.ResumeRecordedRewardAsync(_historyItems[index].Command.OperationId, token);
+                await _model.ResumeRecordedRewardAsync(_historyItems[index].Command.OperationId, token, RefreshSavedProgress);
         });
         _historySection.Add(_previous);
         _historySection.Add(_next);
@@ -228,6 +256,11 @@ public sealed class Sr5AfterRunRewardView : ContentView
         });
     }
 
+    private void RefreshSavedProgress()
+    {
+        if (!_lifetime.IsCancellationRequested) Refresh();
+    }
+
     private void DraftChanged()
     {
         if (_rendering || _actionActive) return;
@@ -245,6 +278,10 @@ public sealed class Sr5AfterRunRewardView : ContentView
         {
             bool busy = _actionActive || _model.IsBusy;
             bool editable = !busy && _model.CanEdit;
+            bool canReviewHistory = !busy && _model.CanReviewHistory;
+            _reloadPreparation.IsVisible = _model.HasCurrentSelection
+                && _model.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable;
+            _reloadPreparation.IsEnabled = !busy && _reloadPreparation.IsVisible;
             bool reviewing = _model.Review is not null && !_model.HasRetainedIntent && _model.HasCurrentSelection;
             bool saved = _model.CanContinue;
             _inputSection.IsVisible = !reviewing && !_model.HasRetainedIntent && _model.HasCurrentSelection;
@@ -257,6 +294,7 @@ public sealed class Sr5AfterRunRewardView : ContentView
             }
             _working.IsVisible = _working.IsRunning = busy || _model.Status == Sr5AfterRunRewardPhoneStatus.Loading;
             _status.Text = StatusText(busy);
+            SemanticProperties.SetDescription(_working, _status.Text);
             _status.IsVisible = busy || !saved;
             // Assign only changed values. Coordinator refreshes cannot replace
             // the native editor or normalize partial user input while typing.
@@ -295,16 +333,18 @@ public sealed class Sr5AfterRunRewardView : ContentView
             _reputation.IsVisible = _reviewReputation is not null && _options.IsVisible;
             _reputation.IsEnabled = !busy && _reputation.IsVisible;
             _receipt.IsVisible = saved;
+            _savedSync.Text = saved ? _savedSyncHint?.Invoke() ?? string.Empty : string.Empty;
+            _savedSync.IsVisible = !string.IsNullOrEmpty(_savedSync.Text);
             _receipt.Text = _model.Handoff is { } handoff
                 ? PhoneStrings.Format("AfterRunRewardSaved", "Saved. Current balance: {0} Karma · {1} Nuyen.",
                     handoff.Snapshot.AvailableKarma.ToString("N0", CultureInfo.CurrentCulture),
                     handoff.Snapshot.AvailableNuyen.ToString("N2", CultureInfo.CurrentCulture)) : string.Empty;
             BindHistory();
             _historySection.IsVisible = _historySource.Count > 0 && _inputSection.IsVisible;
-            _history.IsEnabled = editable;
-            _previous.IsEnabled = editable && _historyPage > 0;
-            _next.IsEnabled = editable && (_historyPage + 1) * HistoryPageSize < _historySource.Count;
-            _resume.IsEnabled = editable && _history.SelectedIndex >= 0;
+            _history.IsEnabled = canReviewHistory;
+            _previous.IsEnabled = canReviewHistory && _historyPage > 0;
+            _next.IsEnabled = canReviewHistory && (_historyPage + 1) * HistoryPageSize < _historySource.Count;
+            _resume.IsEnabled = canReviewHistory && _history.SelectedIndex >= 0;
         }
         finally { _rendering = false; }
     }
@@ -342,6 +382,9 @@ public sealed class Sr5AfterRunRewardView : ContentView
 
     private string StatusText(bool busy)
     {
+        if (busy && _model.Status == Sr5AfterRunRewardPhoneStatus.RefreshRequired
+            && _model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied)
+            return T("AfterRunRewardSavedRefreshing", "Reward saved. Refreshing the runner…");
         if (busy) return T("AfterRunRewardWorking", "Working… Please wait.");
         if (!_model.HasCurrentSelection)
             return T("AfterRunRewardRunnerChanged", "The selected runner changed. Reopen After Run for the current saved runner.");
@@ -354,11 +397,13 @@ public sealed class Sr5AfterRunRewardView : ContentView
             Sr5AfterRunRewardPhoneStatus.Review => T("AfterRunRewardReviewReady", "Check the exact changes below before confirming."),
             Sr5AfterRunRewardPhoneStatus.InvalidInput => T("AfterRunRewardInvalid", "Check the non-negative whole amounts, date and note. For 0 / 0, explicitly select no reward."),
             Sr5AfterRunRewardPhoneStatus.ReviewUnavailable => T("AfterRunRewardReviewUnavailable", "A current reward preview is unavailable. Recheck the saved runner and try reviewing again."),
-            Sr5AfterRunRewardPhoneStatus.Pending => T("AfterRunRewardPending", "An earlier reward is unfinished. Check its saved result before doing anything else."),
+            Sr5AfterRunRewardPhoneStatus.Pending => T("AfterRunRewardPending", "Check your runner’s record to see whether the reward was saved. Checking won’t award it again."),
             Sr5AfterRunRewardPhoneStatus.OutcomeUnknown => T("AfterRunRewardUnknown", "The result is uncertain. Do not enter it again as a new reward. Check the result or explicitly retry this same operation."),
             Sr5AfterRunRewardPhoneStatus.Recorded => T("AfterRunRewardRecorded", "Reward recorded and saved runner reloaded."),
-            Sr5AfterRunRewardPhoneStatus.RefreshRequired => T("AfterRunRewardRefreshRequired", "The reward is retained, but the current result could not be loaded. Check the saved result; do not award it again."),
+            Sr5AfterRunRewardPhoneStatus.RefreshRequired => T("AfterRunRewardRefreshRequired", "Reload the saved reward to see what your runner received."),
             Sr5AfterRunRewardPhoneStatus.RunnerChanged => T("AfterRunRewardRunnerChanged", "The selected runner changed. Reopen After Run for the current saved runner."),
+            Sr5AfterRunRewardPhoneStatus.PreparationUnavailable => T("AfterRunRewardPreparationUnavailable",
+                "Run preparation could not be loaded. Reload it to enter a new reward."),
             _ => T("AfterRunRewardJournalUnavailable", "A pending Career operation or unreadable journal prevents a new reward. Resolve that operation first; nothing has been cleared.")
         };
     }

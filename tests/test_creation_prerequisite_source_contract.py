@@ -6541,6 +6541,87 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
         )
         self.assertEqual([2, 0, 2, 2], grouped_start_viewports)
 
+    def test_human_heritage_family_uses_canonical_id_and_caller_deadline(self) -> None:
+        resource_id = "creation-prerequisite-heritage-option-metatype-human"
+        family = self.canonical_node(resource_id, text="A translated display name")
+        device = mock.Mock()
+        device.wait_exact_resource_id_bidirectional.return_value = family
+        with mock.patch.object(driver.time, "monotonic", return_value=100.0):
+            driver.open_human_heritage_family(device, deadline=220.0)
+        wait = device.wait_exact_resource_id_bidirectional.call_args
+        self.assertEqual((resource_id,), wait.args)
+        self.assertEqual(220.0, wait.kwargs["deadline"])
+        self.assertEqual(0, wait.kwargs["backward_scrolls"])
+        self.assertEqual(40, wait.kwargs["forward_scrolls"])
+        device.shell.assert_called_once_with(
+            "input", "tap", *(str(value) for value in family.center),
+            timeout=15, deadline=220.0,
+        )
+
+    def test_human_heritage_family_rejects_wrong_owner_before_tap(self) -> None:
+        family = self.canonical_node("creation-prerequisite-heritage-option-metatype-human")
+        family.attributes["package"] = "fixture.foreign.owner"
+        device = mock.Mock()
+        device.wait_exact_resource_id_bidirectional.return_value = family
+        with self.assertRaises(RuntimeError):
+            driver.open_human_heritage_family(device, deadline=220.0)
+        device.shell.assert_not_called()
+
+    def test_human_heritage_family_does_not_tap_after_deadline(self) -> None:
+        device = mock.Mock()
+        device.wait_exact_resource_id_bidirectional.return_value = self.canonical_node(
+            "creation-prerequisite-heritage-option-metatype-human",
+        )
+        with mock.patch.object(driver.time, "monotonic", return_value=221.0), self.assertRaises(RuntimeError):
+            driver.open_human_heritage_family(device, deadline=220.0)
+        device.shell.assert_not_called()
+
+    def test_human_leaf_scan_preserves_exact_identity_and_deadline(self) -> None:
+        resource_id = "creation-prerequisite-heritage-option-fixture-core-human"
+        leaf = self.canonical_node(resource_id, text="Human")
+        device = mock.Mock()
+        device.node_has_tappable_bounds.return_value = True
+        scan = driver.StableViewportScan([[leaf]], 0)
+        with mock.patch.object(driver, "rewind_to_stable_start") as rewind, mock.patch.object(
+            driver, "scan_forward_with_receipt", return_value=scan,
+        ) as inventory, mock.patch.object(
+            driver, "rewind_to_exact_resource_id", return_value=(leaf, []),
+        ) as reacquire, mock.patch.object(driver.time, "monotonic", return_value=100.0):
+            actual = driver.tap_enabled_authority_option(
+                device, "creation-prerequisite-heritage-option-", "Human", deadline=220.0,
+            )
+        self.assertEqual(resource_id, actual)
+        for operation in (rewind, inventory, reacquire):
+            self.assertEqual(220.0, operation.call_args.kwargs["deadline"])
+        self.assertEqual(resource_id, reacquire.call_args.args[1])
+        self.assertEqual(0, reacquire.call_args.kwargs["max_swipes"])
+        self.assertEqual(220.0, device.shell.call_args.kwargs["deadline"])
+        device.hierarchy.assert_not_called()
+
+    def test_initial_human_selection_enters_family_and_leaves_it_before_root(self) -> None:
+        source = inspect.getsource(driver.execute)
+        opening = source.index("open_human_heritage_family(device, deadline=typed_authority_deadline)")
+        leaf = source.index('typed_selections["heritage"] = tap_enabled_authority_option(')
+        family = source.index("require_human_heritage_family(device, deadline=typed_authority_deadline)")
+        back = source.index("device.back(deadline=typed_authority_deadline)", family)
+        root = source.index('"creation-prerequisite-page"', back)
+        selection_id = source.index('typed_selection_ids["heritage"] = node_text(', root)
+        self.assertEqual(sorted((opening, leaf, family, back, root, selection_id)),
+                         [opening, leaf, family, back, root, selection_id])
+        self.assertIn("deadline=typed_authority_deadline", source[leaf:family])
+
+    def test_human_family_navigation_row_is_never_a_core_leaf_candidate(self) -> None:
+        family_id = "creation-prerequisite-heritage-option-metatype-human"
+        leaf_id = "creation-prerequisite-heritage-option-fixture-core-human"
+        family = self.canonical_node(family_id, text="Human")
+        leaf = self.canonical_node(leaf_id, text="Human")
+        self.assertEqual([], driver.exact_enabled_authority_option_ids(
+            [family], "creation-prerequisite-heritage-option-", "Human", lambda _node: True,
+        ))
+        self.assertEqual([leaf_id], driver.exact_enabled_authority_option_ids(
+            [family, leaf], "creation-prerequisite-heritage-option-", "Human", lambda _node: True,
+        ))
+
     def test_authority_option_collector_rejects_zero_candidates(self) -> None:
         device = mock.Mock()
         device.hierarchy.return_value = [
@@ -6682,7 +6763,7 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
         talent_option = self.canonical_node(
             talent_option_id,
             text="Exact Talent",
-            **{"content-desc": "Exact Talent; current typed draft selection"},
+            **{"content-desc": "Exact Talent; current selection"},
         )
         grant_digest = "sha256:" + "a" * 64
         selected_option_ids = ("active-skill-pistols",)
@@ -7002,6 +7083,10 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
             return encoded(payload), 4242, {"attempt": attempt}
 
         def back(**_kwargs):
+            self.assertEqual(220.0, _kwargs["deadline"])
+            if device.back.call_count == 1:
+                events.append("back-to-heritage-families")
+                return
             events.append("back")
             returned[0] = True
             ready[0] = False
@@ -7033,7 +7118,7 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
             category = "talent" if "talent" in scan_id else "heritage"
             option = self.canonical_node(
                 f"creation-prerequisite-{category}-option-exact",
-                text="Current typed draft selection",
+                text="Current selection",
             )
             nodes = [option, option] if duplicate and category == "talent" else [option]
             return SimpleNamespace(screens=[nodes], swipes=0)
@@ -7049,6 +7134,16 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
             driver, "rewind_to_exact_resource_id", side_effect=rewind
         ), mock.patch.object(driver, "acquire_stable_start_origin", return_value=self.priority_rank_origin([])), mock.patch.object(
             driver, "scan_forward_with_receipt", side_effect=scan
+        ), mock.patch.object(
+            driver, "open_human_heritage_family",
+            side_effect=lambda _device, **kw: (
+                self.assertEqual(220.0, kw["deadline"]), events.append("human-family-tap")
+            ),
+        ), mock.patch.object(
+            driver, "require_human_heritage_family",
+            side_effect=lambda _device, **kw: (
+                self.assertEqual(220.0, kw["deadline"]), events.append("human-family-observed")
+            ),
         ):
             try:
                 for category in ("heritage", "talent"):
@@ -7060,14 +7155,15 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
                         proof_expectation=expectation(),
                     )
             finally:
-                self.assertEqual(1, device.back.call_count)
+                self.assertEqual(2, device.back.call_count)
                 self.assertEqual(1 if stale_forever else 2, device.shell.call_count)
         return events, observed_rows, fresh_talent
 
     def test_restored_talent_waits_for_fresh_attachment_before_one_current_row_tap(self) -> None:
         events, rows, current = self._restored_attachment_barrier_scenario()
         self.assertEqual([
-            "heritage-tap", "pre-back-proof-9", "back", "post-back-proof-9",
+            "heritage-tap", "human-family-tap", "back-to-heritage-families", "human-family-observed",
+            "pre-back-proof-9", "back", "post-back-proof-9",
             "post-back-proof-10", "parent-accessibility", "fresh-talent", "talent-tap",
         ], events)
         self.assertEqual(1, len(rows))

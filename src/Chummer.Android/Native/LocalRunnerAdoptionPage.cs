@@ -39,7 +39,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
         _body.Add(NativeTheme.Title(PhoneStrings.Get("LocalRunnerAdoptionTitle", "Runners on this device")));
         if (_busy)
         {
-            _body.Add(new ActivityIndicator { AutomationId = "local-runner-adoption-progress", IsRunning = true, Color = NativeTheme.Text });
+            _body.Add(NativeTheme.WithColors(new ActivityIndicator { AutomationId = "local-runner-adoption-progress", IsRunning = true, Color = NativeTheme.Text }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
             _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionWorking", "Keeping your runner and book together…")));
             return;
         }

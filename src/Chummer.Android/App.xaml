@@ -7,13 +7,40 @@
         <ResourceDictionary>
             <Color x:Key="ChummerInk">#102426</Color>
             <Color x:Key="ChummerSignal">#54D6B3</Color>
-            <Color x:Key="ChummerPaper">#F3F7F4</Color>
+            <Color x:Key="ChummerPaper">#F4F7F5</Color>
             <Color x:Key="ChummerSurface">#FFFFFF</Color>
+            <Style x:Key="NativeActionStates" TargetType="Button">
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light=#DCE5E1, Dark=#173234}" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light=#142222, Dark=#B0C3BC}" />
+                                    <Setter Property="BorderColor" Value="{AppThemeBinding Light=#61706E, Dark=#839F94}" />
+                                    <Setter Property="BorderWidth" Value="1" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
+            </Style>
+            <Style x:Key="NativePrimaryActionStates" TargetType="Button" BasedOn="{StaticResource NativeActionStates}">
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light=#102426, Dark=#54D6B3}" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light=#FFFFFF, Dark=#102426}" />
+                <Setter Property="BorderColor" Value="{AppThemeBinding Light=#102426, Dark=#54D6B3}" />
+            </Style>
+            <Style x:Key="NativeSecondaryActionStates" TargetType="Button" BasedOn="{StaticResource NativeActionStates}">
+                <Setter Property="BackgroundColor" Value="Transparent" />
+                <Setter Property="TextColor" Value="{AppThemeBinding Light=#102426, Dark=#E7F1ED}" />
+                <Setter Property="BorderColor" Value="{AppThemeBinding Light=#72867E, Dark=#839F94}" />
+            </Style>
             <!-- Modal wizard stacks do not inherit Shell's navigation colours. -->
             <Style TargetType="NavigationPage">
-                <Setter Property="BarBackgroundColor" Value="{StaticResource ChummerSurface}" />
-                <Setter Property="BarTextColor" Value="{StaticResource ChummerInk}" />
-                <Setter Property="BackgroundColor" Value="{StaticResource ChummerPaper}" />
+                <Setter Property="BarBackgroundColor" Value="{AppThemeBinding Light={StaticResource ChummerSurface}, Dark=#142B2D}" />
+                <Setter Property="BarTextColor" Value="{AppThemeBinding Light={StaticResource ChummerInk}, Dark=#E7F1ED}" />
+                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ChummerPaper}, Dark=#0C1C1E}" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

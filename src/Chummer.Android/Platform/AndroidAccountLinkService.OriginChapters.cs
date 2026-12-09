@@ -20,12 +20,25 @@ public sealed partial class AndroidAccountLinkService : IAndroidOriginChapterTra
     public Task<AndroidOriginChapterResult> RequestChapterAsync(OwnerContextStamp owner,
         OriginChapterSource approvedSource, bool externalProcessingConsent, CancellationToken ct = default,
         OriginChapterPredecessor? previous = null)
-        => externalProcessingConsent ? ChapterRequestAsync(owner, approvedSource, create: true, ct, previous: previous)
+        => externalProcessingConsent ? ObserveChapterNotificationAsync(owner, approvedSource,
+            captured => ChapterRequestAsync(owner, captured, create: true, ct, previous: previous))
             : Task.FromResult(new AndroidOriginChapterResult(AndroidOriginChapterOutcome.Unavailable));
 
     public Task<AndroidOriginChapterResult> ReadChapterAsync(OwnerContextStamp owner,
         OriginChapterSource originalSource, CancellationToken ct = default)
-        => ChapterRequestAsync(owner, originalSource, create: false, ct);
+        => ObserveChapterNotificationAsync(owner, originalSource, async captured =>
+        {
+            try
+            {
+                return await ReadChapterStatusForNotificationAsync(owner, captured, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Preserve the public read result contract while detaching only
+                // this caller from the shared notification/UI status request.
+                return new(AndroidOriginChapterOutcome.Unavailable);
+            }
+        });
 
     private sealed record ReaderAcceptance(string ProviderReceiptDigest, string TextDigest);
     private static string ChapterTextDigest(string text)
@@ -37,8 +50,9 @@ public sealed partial class AndroidAccountLinkService : IAndroidOriginChapterTra
         string providerReceiptDigest, string draftText, bool explicitlyConfirmed, CancellationToken ct = default)
         => explicitlyConfirmed && ChapterHex(providerReceiptDigest) && !string.IsNullOrWhiteSpace(draftText)
             && Encoding.UTF8.GetByteCount(draftText) <= 64 * 1024
-            ? ChapterRequestAsync(owner, originalSource, create: false, ct,
-                new(providerReceiptDigest, ChapterTextDigest(draftText)))
+            ? ObserveChapterNotificationAsync(owner, originalSource,
+                captured => ChapterRequestAsync(owner, captured, create: false, ct,
+                    new(providerReceiptDigest, ChapterTextDigest(draftText))))
             : Task.FromResult(new AndroidOriginChapterResult(AndroidOriginChapterOutcome.Unavailable));
 
     private Task<AndroidOriginChapterResult> ChapterRequestAsync(OwnerContextStamp owner,
@@ -88,6 +102,12 @@ public sealed partial class AndroidAccountLinkService : IAndroidOriginChapterTra
                         providerReceiptDigest = acceptance.ProviderReceiptDigest, textDigest = acceptance.TextDigest,
                         explicitlyConfirmed = true }
                     : new { installationId = grant.InstallationId, requestId };
+            // Save and schedule read-only recovery before any generation proof
+            // can leave this process. A failed/full store must prevent dispatch.
+            if (create && ChapterNotificationPreparing is { } prepare
+                && (NotificationOwner(expected) is not { } notificationOwner
+                    || !await prepare(notificationOwner, captured, ct)))
+                return new(AndroidOriginChapterOutcome.Unavailable);
             var authority = CreateContinuationAuthority(expected, grant, () => proofReleased = true);
             using var response = await _httpTransport.PostJsonAsync(
                 "/api/v2/android/linked/origin/chapters/" + (create ? "request" : acceptance is not null ? "accept" : "read"), payload, authority, ct);

@@ -10,6 +10,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
 {
     private readonly CareerManualNuyenEditorState _editor;
     private readonly Entry _amount;
+    private readonly Label _amountValidation;
     private readonly Entry _percent;
     private readonly Editor _reason;
     private readonly DatePicker _date;
@@ -50,17 +51,24 @@ public sealed class CareerManualNuyenPage : NativePageBase
         body.Add(NativeTheme.Card(summary));
 
         body.Add(NativeTheme.FieldLabel(Text("Amount")));
-        _amount = new Entry
+        _amount = NativeTheme.WithColors(new Entry
         {
             Text = "1",
             Keyboard = Keyboard.Numeric,
             AutomationId = "career-manual-nuyen-amount",
             BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text,
-            MaxLength = CharacterCareerManualNuyenRules.MaximumAmount.ToString(CultureInfo.InvariantCulture).Length
-        };
+            TextColor = NativeTheme.Text
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _amount.TextChanged += (_, _) => RefreshEnabledState();
+        // Preserve the full input for validation; clipping can change a transaction.
         body.Add(_amount);
+        _amountValidation = NativeTheme.Body(
+            Format("Enter a whole amount from {0} to {1}.",
+                CharacterCareerManualNuyenRules.MinimumAmount, CharacterCareerManualNuyenRules.MaximumAmount),
+            NativeTheme.Danger);
+        _amountValidation.AutomationId = "career-manual-nuyen-amount-validation";
+        _amountValidation.IsVisible = false;
+        body.Add(_amountValidation);
 
         body.Add(NativeTheme.FieldLabel(Text("Reason")));
         _reason = NativeTheme.TextArea(
@@ -73,7 +81,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _optionsBody = new VerticalStackLayout { Spacing = 10, IsVisible = false,
             AutomationId = "career-manual-nuyen-options" };
         _optionsBody.Add(NativeTheme.FieldLabel(Text("Percent")));
-        _percent = new Entry
+        _percent = NativeTheme.WithColors(new Entry
         {
             Text = "100",
             Keyboard = Keyboard.Numeric,
@@ -81,12 +89,12 @@ public sealed class CareerManualNuyenPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             MaxLength = 7
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _percent.TextChanged += (_, _) => RefreshEnabledState();
         _optionsBody.Add(_percent);
 
         _optionsBody.Add(NativeTheme.FieldLabel(Text("Date")));
-        _date = new DatePicker
+        _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-manual-nuyen-date",
             Date = DateTime.Today,
@@ -94,15 +102,15 @@ public sealed class CareerManualNuyenPage : NativePageBase
             MaximumDate = new DateTime(9998, 12, 31),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
         _optionsBody.Add(_date);
-        _time = new TimePicker
+        _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-manual-nuyen-time",
             Time = DateTime.Now.TimeOfDay,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
         _optionsBody.Add(_time);
 
         _refund = ToggleRow(_optionsBody, Text("Refund"), "career-manual-nuyen-refund");
@@ -141,11 +149,11 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _spend.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualNuyenAction.Spend));
         body.Add(_spend);
 
-        _progress = new ActivityIndicator
+        _progress = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "career-manual-nuyen-save-progress",
             IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _saveStatus = NativeTheme.Body(Text("Saving entry…"), NativeTheme.Muted);
         _saveStatus.AutomationId = "career-manual-nuyen-save-status";
         _saveStatus.IsVisible = false;
@@ -170,11 +178,11 @@ public sealed class CareerManualNuyenPage : NativePageBase
 
     private static Switch ToggleRow(VerticalStackLayout body, string label, string automationId)
     {
-        Switch toggle = new()
+        Switch toggle = NativeTheme.WithColors(new Switch()
         {
             AutomationId = automationId,
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =
@@ -197,6 +205,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
     private void RefreshEnabledState()
     {
         bool revisionMatches = !_attempted && MatchesRunner();
+        _amountValidation.IsVisible = revisionMatches && !TryReadAmount(out _);
         bool inputsValid = TryReadInputs(out int amount, out decimal percent);
         bool gainValid = inputsValid
             && CharacterCareerManualNuyenRules.TryQuote(
@@ -236,15 +245,18 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _spend.IsEnabled = revisionMatches && spendValid;
     }
 
-    private bool TryReadInputs(out int amount, out decimal percent)
-    {
-        bool amountValid = int.TryParse(
+    private bool TryReadAmount(out int amount)
+        => int.TryParse(
             _amount.Text,
             NumberStyles.None,
             CultureInfo.InvariantCulture,
             out amount)
             && amount is >= CharacterCareerManualNuyenRules.MinimumAmount
                 and <= CharacterCareerManualNuyenRules.MaximumAmount;
+
+    private bool TryReadInputs(out int amount, out decimal percent)
+    {
+        bool amountValid = TryReadAmount(out amount);
         bool percentValid = decimal.TryParse(
             _percent.Text,
             NumberStyles.AllowDecimalPoint,

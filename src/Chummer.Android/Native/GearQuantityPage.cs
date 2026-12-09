@@ -51,18 +51,18 @@ public sealed class GearQuantityPage : NativePageBase
         currentQuantity.AutomationId = $"gear-quantity-current-{targetToken}";
         body.Add(currentQuantity);
 
-        _amount = new Entry
+        _amount = NativeTheme.WithColors(new Entry
         {
             Text = state.MinimumIncrement.ToString(CultureInfo.InvariantCulture),
             Keyboard = Keyboard.Numeric,
             AutomationId = $"gear-quantity-amount-{targetToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Amount"));
         body.Add(_amount);
 
-        _mergeTarget = new Picker
+        _mergeTarget = NativeTheme.WithColors(new Picker
         {
             Title = "Merge into",
             AutomationId = $"gear-quantity-merge-target-{targetToken}",
@@ -72,7 +72,7 @@ public sealed class GearQuantityPage : NativePageBase
             SelectedIndex = state.MergeCandidates.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Merge target"));
         body.Add(_mergeTarget);
 

@@ -11,6 +11,7 @@ internal static class CreationKarmaCopy
     public static string StreamRequired => CreationAllocationStrings.Get("Karma.StreamRequired", "Choose a stream before saving this Resonance draft.");
     public static string Blocker(string code) => code switch
     {
+        "creation-karma-quality-prompt-required" => CreationAllocationStrings.Get("Karma.QualityAnswerRequired", "Enter and review the required detail for each selected quality."),
         CharacterCreationMagicResonanceBlockers.TraditionRequired => TraditionRequired,
         CharacterCreationMagicResonanceBlockers.StreamRequired => StreamRequired,
         CharacterCreationKarmaTalentCatalog.SourceDisabled => CreationAllocationStrings.Get("Karma.TalentSourceDisabled", "This talent's sourcebook is not enabled for this runner."),
@@ -19,7 +20,7 @@ internal static class CreationKarmaCopy
         CharacterCreationLifeModuleTalentCatalog.SelectionInvalid => CreationAllocationStrings.Get("LifeCompletion.TalentSelectionInvalid", "Review this talent and its choices using the currently available options."),
         CharacterCreationLifeModuleResourcesQuote.SelectionRequired => CreationAllocationStrings.Get("LifeCompletion.ResourcesRequired", "Open Resources, choose how much Karma to spend (0 is allowed), then continue."),
         CharacterCreationLifeModuleContactsQuote.SelectionRequired => ReviewOptionalStepFirst(Contacts),
-        CharacterCreationLifeModuleContactsQuote.ContactLimitExceeded => CreationAllocationStrings.Get("LifeCompletion.ContactLimit", "Lower this contact's Connection or Loyalty to fit the current contact limits."),
+        "creation-karma-contact-limit-exceeded" or CharacterCreationLifeModuleContactsQuote.ContactLimitExceeded => CreationAllocationStrings.Get("LifeCompletion.ContactLimit", "Lower this contact's Connection or Loyalty to fit the current contact limits."),
         CharacterCreationContactsBlockers.ContactInvalid => CreationAllocationStrings.Get("LifeCompletion.ContactInvalid", "Check the contact details and ratings. Group contacts need Loyalty 1."),
         CharacterCreationAttributesBlockers.GlobalKarmaExceeded => CreationAllocationStrings.Get("LifeCompletion.KarmaExceeded", "Not enough Karma remains. Lower a purchase before continuing."),
         CharacterCreationLifeModuleGearQuote.SelectionRequired => ReviewOptionalStepFirst(Gear),

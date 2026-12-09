@@ -34,6 +34,15 @@ namespace Chummer.Android
             => Task.FromResult<AndroidImageDocumentCandidate?>(null);
     }
 
+    // Portable managed tests cannot launch Android's native share chooser.
+    // Refuse the operation; this fixture provides no PDF/native acceptance.
+    public sealed class AndroidPdfShareService : IAndroidPdfShareService
+    {
+        public Task<bool> ShareHtmlAsPdfAsync(string html, Func<bool> isOriginalContextCurrent,
+            Func<IDisposable?> acquireOriginalOwnerLease, CancellationToken cancellationToken)
+            => Task.FromResult(false);
+    }
+
     public sealed class AndroidSystemService : IAndroidSystemService
     {
         public Task<bool> OpenUriAsync(Uri uri) => Task.FromResult(false);

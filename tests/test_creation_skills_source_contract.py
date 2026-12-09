@@ -15,7 +15,7 @@ class CreationSkillsSourceContractTests(unittest.TestCase):
         self.assertNotIn("RequiredChoiceNotice", chosen)
         self.assertIn('RequiredChoiceNotice("creation-skills-native-language-required")', missing)
         self.assertIn("TitleColor = NativeTheme.Danger", missing)
-        self.assertIn("if (chosen.Length == 0) border.Stroke", missing)
+        self.assertIn("if (chosen.Length == 0) NativeTheme.BindColor(border, global::Microsoft.Maui.Controls.Border.StrokeProperty, new SolidColorBrush(NativeTheme.Danger))", missing)
         # Selecting an item alone must not clear a required choice before Core preview accepts it.
         selection = missing.split("picker.SelectedIndexChanged +=", 1)[1].split("long renderGeneration", 1)[0]
         self.assertNotIn("IsVisible", selection)
@@ -56,9 +56,23 @@ class CreationSkillsSourceContractTests(unittest.TestCase):
         self.assertIn("androidOwner.RunScheduledRead(owner, read, ct)", coordinator)
         self.assertIn("if (!AttributesDisplayCurrent(original))", coordinator)
         accessor = (NATIVE / "AndroidAccountOwnerContextAccessor.cs").read_text(encoding="utf-8")
-        self.assertIn("finally { _readAdmission = previous; }", accessor)
+        self.assertRegex(accessor, r"finally\s*\{\s*_readAdmission = previous;")
         self.assertIn("read!.Expected != expected", accessor)
-        self.assertIn("IsActiveOnCurrentThread: true", accessor)
+        self.assertIn("lease is not null && lease.IsActiveOnCurrentThread", accessor)
+        self.assertIn("!active.IsActiveOnCurrentThread || active.Stamp != expected", accessor)
+
+    def test_skill_card_shows_core_rank_and_edits_point_allocation(self) -> None:
+        page = (NATIVE / "CreationSkillsPage.cs").read_text(encoding="utf-8")
+        catalog = page.split("private void AddCatalog(", 1)[1].split("private static string SkillDetail(", 1)[0]
+        self.assertIn("(_draft.Preview?.Skills ?? state.Skills).SingleOrDefault", catalog)
+        self.assertIn("detail.Text = SkillDetail(source, projection, selected?.Rating ?? 0)", catalog)
+        self.assertIn("_draft.PointSelection(source)", catalog)
+        self.assertIn("target => _draft.WithSkill(source, target - (CurrentSelection()?.Rating ?? 0))", catalog)
+        detail = page.split("private static string SkillDetail(", 1)[1].split("private void ResetCatalogPagingIfAuthorityChanged", 1)[0]
+        self.assertIn("projection?.Rating ?? 0", detail)
+        self.assertIn("projection?.IsNativeLanguage == true", detail)
+        for key in ("Skills.PointAllocation", "Skills.RanksFromKarma", "Skills.RanksFromGroup"):
+            self.assertIn(key, detail)
 
     def test_phone_stage_consumes_only_core_skills_projections(self) -> None:
         page = (NATIVE / "CreationSkillsPage.cs").read_text(encoding="utf-8")
@@ -123,7 +137,8 @@ class CreationSkillsSourceContractTests(unittest.TestCase):
             "CharacterCreationSkillsDigest.IsValidReceipt(",
             "!receipt.CharacterDocumentChanged",
             "CharacterCreationSkillsBlockers.PostCommitRefreshRequired",
-            "CharacterCreationSkillsDraftIntegrity.IsValidStateProjection(state)",
+            "CharacterCreationSkillsService.IsValidEditorStateProjection(state)",
+            "CharacterCreationSkillsService.MatchesCompositePointSelection(",
             "CharacterCreationSkillsAccessRules.IsSkillAvailable(",
             "CharacterCreationSkillsAccessRules.IsGroupAvailable(",
         ):
@@ -169,10 +184,19 @@ class CreationSkillsSourceContractTests(unittest.TestCase):
         page = (NATIVE / "CreationSkillsPage.cs").read_text(encoding="utf-8")
         for mutation in ("_draft.WithSkill(", "_draft.WithGroup(", "_draft.WithSpecialization("):
             self.assertIn(mutation, page)
-        self.assertIn("await Task.Run(() => Coordinator.ReadCreationAuthority(original,", page)
+        self.assertIn("await Task.Run(() => PrepareSavePreview(state, savingDraft, original, skills, groups))", page)
+        self.assertIn("await Task.Run(() => PrepareSavedDraft(confirmed))", page)
+        preparation = page.split("private PreparedSkillsPreview PrepareSavePreview(", 1)[1].split(
+            "protected override async Task OpenNextStepAsync", 1)[0]
+        self.assertIn("Coordinator.ReadCreationAuthority(original,", preparation)
+        self.assertIn("savingDraft.Matches(state, original)", preparation)
+        self.assertIn("savedDraft.Bind(fresh, Coordinator.State)", preparation)
+        self.assertNotIn("_draft.Bind(", preparation)
+        self.assertNotIn("Coordinator.ConfirmCreationSkillsAsync(", preparation)
+        self.assertIn("Coordinator.IsCreationSkillsDraftDisplayCurrent(prepared.State ?? state)", page)
         self.assertIn("Coordinator.PreviewCreationSkills(state.Binding, skills, groups)", page)
-        self.assertIn("var skills = _draft.Skills.ToArray();", page)
-        self.assertIn("var groups = _draft.Groups.ToArray();", page)
+        self.assertIn("var skills = savingDraft.Skills.ToArray();", page)
+        self.assertIn("var groups = savingDraft.Groups.ToArray();", page)
         self.assertIn("Coordinator.IsCreationSkillsReceiptCurrent(receipt)", page)
         self.assertIn('confirmed.Outcome == "outcome-unknown"', page)
         self.assertNotIn("ActivePointTotal =", page)

@@ -84,6 +84,47 @@ def tap_first_enabled_prefix(
     return None
 
 
+def open_metatype_preview(
+    device: shared.Device,
+    *,
+    selection: tuple[str, str] | None = None,
+) -> tuple[str, str]:
+    """Follow Core's rendered family and leaf IDs; retain both for reopening."""
+    device.tap("creation-foundation-open-metatype", scroll=True, max_scrolls=18)
+    device.wait("creation-metatype-page", timeout=60)
+    device.wait("creation-metatype-budget", timeout=45, scroll=True, max_scrolls=18)
+    shared.reset_scroll_to_top(device, swipes=18)
+    if selection is None:
+        parent_id = tap_first_enabled_prefix(device, "creation-metatype-parent-")
+    else:
+        parent_id = selection[0]
+        device.tap(parent_id, scroll=True, max_scrolls=18)
+    device.wait("creation-metatype-page", timeout=60)
+    shared.reset_scroll_to_top(device, swipes=18)
+    if selection is None:
+        option_id = tap_first_enabled_prefix(device, "creation-metatype-option-")
+    else:
+        option_id = selection[1]
+        device.tap(option_id, scroll=True, max_scrolls=18)
+    device.wait("creation-metatype-preview-page", timeout=60)
+    return parent_id, option_id
+
+
+def cancel_metatype_preview(device: shared.Device, parent_id: str) -> None:
+    device.back()
+    device.wait("creation-metatype-page", timeout=45)
+    device.back()
+    # Both family levels share a page ID. The retained parent row proves the
+    # second Back reached the family list before the final Back to Foundation.
+    device.wait_for_single_exact_resource_id(
+        parent_id, timeout=45, scroll=True, max_scrolls=18,
+        evidence_prefix="creation-metatype-back-to-families",
+        surface_name="Metatype family list after cancelling the leaf preview",
+    )
+    device.back()
+    device.wait("creation-foundation-open-metatype", timeout=45, scroll=True, max_scrolls=18)
+
+
 def wait_for_any(device: shared.Device, *selectors: str, timeout: int = 60) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -192,12 +233,7 @@ def main() -> int:
     )
     device.wait("creation-foundation-budget", timeout=60, scroll=True, max_scrolls=18)
     shared.reset_scroll_to_top(device, swipes=18)
-    device.tap("creation-foundation-open-metatype", scroll=True, max_scrolls=18)
-    device.wait("creation-metatype-page", timeout=60)
-    device.wait("creation-metatype-budget", timeout=45, scroll=True, max_scrolls=18)
-    shared.reset_scroll_to_top(device, swipes=18)
-    metatype_option = tap_first_enabled_prefix(device, "creation-metatype-option-")
-    device.wait("creation-metatype-preview-page", timeout=60)
+    metatype_parent, metatype_option = open_metatype_preview(device)
     device.wait("creation-metatype-preview-selection", timeout=45, scroll=True, max_scrolls=18)
     device.wait("creation-metatype-preview-budget", timeout=45, scroll=True, max_scrolls=18)
     device.tap("creation-metatype-confirm", scroll=True, max_scrolls=18)
@@ -214,13 +250,8 @@ def main() -> int:
         )
 
     # A normal Back from the non-writing preview must preserve the previously confirmed typed ID.
-    device.tap("creation-foundation-open-metatype", scroll=True, max_scrolls=18)
-    device.tap(metatype_option, scroll=True, max_scrolls=18)
-    device.wait("creation-metatype-preview-page", timeout=60)
-    device.back()
-    device.wait("creation-metatype-page", timeout=45)
-    device.back()
-    device.wait("creation-foundation-open-metatype", timeout=45, scroll=True, max_scrolls=18)
+    open_metatype_preview(device, selection=(metatype_parent, metatype_option))
+    cancel_metatype_preview(device, metatype_parent)
     restored_metatype = node_text(
         device,
         "creation-foundation-open-metatype",
@@ -403,6 +434,7 @@ def main() -> int:
             "foundationExactOptionSelection": "pass",
             "foundationMetatypeDeepNavigation": "pass",
             "foundationMetatypeBackRestoration": "pass",
+            "foundationMetatypeParent": metatype_parent,
             "foundationMetatypeOption": metatype_option,
             "foundationNationalityDeepNavigation": "pass",
             "foundationNationalityExplicitDraftConfirm": "pass",

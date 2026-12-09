@@ -4,7 +4,8 @@
 The release build uses a fresh owner-only root.  This tool copies the selected
 Chummer nupkgs through no-follow descriptors, inventories every byte in the
 isolated global-packages and restore-intermediate trees, binds assets/dgspec/
-lock inputs, and proves the selected twelve-package Chummer closure.  Publish
+lock inputs, and proves the thirteen-package owner closure plus separately pinned
+Android diagnostics.  Publish
 may add controlled bin/obj outputs, but may not alter any sealed restore byte.
 """
 
@@ -29,6 +30,8 @@ from typing import Any, Iterable, Mapping
 CONTRACT = "chummer.android.release-restore-consumption/v2"
 DRIFT_DIAGNOSTIC_CONTRACT = "chummer.android.release-restore-drift-diagnostic/v1"
 AUTHORITY_CONTRACT = "chummer.android.release-package-authority/v2"
+DIAGNOSTICS_PACKAGE_ID = "Chummer.Control.Contracts"
+DIAGNOSTICS_AUTHORITY = Path(__file__).resolve().parents[1] / "eng/android-diagnostics-contract.json"
 EXPECTED_SOURCE_PROJECTS = {
     "Chummer.Desktop.Runtime": (
         "1.0.0",
@@ -143,7 +146,7 @@ def _outside(root: Path, workspace: Path) -> None:
     raise ValueError("release restore input root must remain outside the coherent workspace")
 
 
-def _stable_file(path: Path, label: str) -> tuple[bytes, os.stat_result]:
+def _stable_file(path: Path, label: str, *, owner_only: bool = True) -> tuple[bytes, os.stat_result]:
     # O_NONBLOCK makes a rejected FIFO safe to inspect in a diagnostic test;
     # regular-file reads retain the existing descriptor custody semantics.
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
@@ -167,12 +170,14 @@ def _stable_file(path: Path, label: str) -> tuple[bytes, os.stat_result]:
             "device": before.st_dev,
             "inode": before.st_ino,
         }
-        predicates = ("regularFile", "owner", "ownerOnly", "nlink1")
+        predicates = ("regularFile", "owner", "nlink1") + (("ownerOnly",) if owner_only else ())
         if not all(custody[name] for name in predicates):
             raise CustodyError(
-                f"{label} must be an owner-only, singly-linked regular file",
+                f"{label} must be an {'owner-only' if owner_only else 'owner-owned'}, singly-linked regular file",
                 custody,
             )
+        if not owner_only and stat.S_IMODE(before.st_mode) & 0o022:
+            raise CustodyError(f"{label} must not be writable by group or others", custody)
         chunks: list[bytes] = []
         while True:
             chunk = os.read(descriptor, 1024 * 1024)
@@ -356,15 +361,38 @@ def _authority_packages(authority: Mapping[str, Any]) -> list[dict[str, str]]:
         ):
             raise ValueError("release package authority pin identity is malformed")
         rows.append({"packageId": package_id, "version": version, "nupkgSha256": digest})
-    expected_ids = {
+    expected_core_ids = {
         "Chummer.Engine.Contracts", "Chummer.Application", "Chummer.Infrastructure",
         "Chummer.Rulesets.Hosting", "Chummer.Rulesets.Sr4", "Chummer.Rulesets.Sr5",
-        "Chummer.Rulesets.Sr6", "Chummer.Campaign.Contracts", "Chummer.Play.Contracts",
+        "Chummer.Rulesets.Sr6",
+    }
+    expected_owner_ids = {
+        "Chummer.Campaign.Contracts", "Chummer.Play.Contracts", "Chummer.Run.Completion",
         "Chummer.Run.Contracts", "Chummer.Hub.Registry.Contracts", "Chummer.Ui.Kit",
     }
-    if len(rows) != 12 or {row["packageId"] for row in rows} != expected_ids:
-        raise ValueError("release package authority must bind the exact twelve-package Chummer closure")
+    if (
+        len(core) != 7 or {row["package_id"] for row in core} != expected_core_ids
+        or len(owners) != 6 or {row["package_id"] for row in owners} != expected_owner_ids
+    ):
+        raise ValueError("release package authority must bind the exact thirteen-package Chummer closure (seven Core and six owner pins)")
     return sorted(rows, key=lambda row: row["packageId"])
+
+
+def _diagnostics_package() -> dict[str, str]:
+    # This is tracked source, which may be readable in a normal checkout.
+    # Canonical parents prevent a symlink from redirecting its fixed source path.
+    _owned_directory(DIAGNOSTICS_AUTHORITY.parent, "Android diagnostics authority directory")
+    data, _ = _stable_file(DIAGNOSTICS_AUTHORITY, "Android diagnostics authority", owner_only=False)
+    authority = _strict_json_bytes(data, "Android diagnostics authority")
+    version, digest = authority.get("packageVersion"), authority.get("sha256")
+    if (
+        authority.get("packageId") != DIAGNOSTICS_PACKAGE_ID
+        or not isinstance(version, str) or len(version) > 100 or not PACKAGE_VERSION.fullmatch(version)
+        or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or authority.get("fileName") != f"{DIAGNOSTICS_PACKAGE_ID}.{version}.nupkg"
+    ):
+        raise ValueError("Android diagnostics authority identity is malformed")
+    return {"packageId": DIAGNOSTICS_PACKAGE_ID, "version": version, "nupkgSha256": digest}
 
 
 def _feed_identity(info: os.stat_result) -> tuple[int, ...]:
@@ -438,10 +466,15 @@ def _external_packages(data: bytes, owners: list[dict[str, str]]) -> list[dict[s
             if len(digest) != 64 or base64.b64encode(digest).decode() != content_hash:
                 raise ValueError("offline project lock contentHash is malformed")
             value = {"packageId": package_id, "version": version, "contentHash": content_hash}
+            if key == DIAGNOSTICS_PACKAGE_ID.lower():
+                diagnostics = _diagnostics_package()
+                if version != diagnostics["version"]:
+                    raise ValueError("offline project lock differs from Android diagnostics authority")
+                value["nupkgSha256"] = diagnostics["nupkgSha256"]
             if key in selected and selected[key] != value:
                 raise ValueError("offline project lock has conflicting identities")
             selected[key] = value
-            if key.startswith("chummer."):
+            if key.startswith("chummer.") and key != DIAGNOSTICS_PACKAGE_ID.lower():
                 if owner_versions.get(key) != version:
                     raise ValueError("offline project lock differs from Chummer owner authority")
                 seen_owners.add(key)
@@ -633,6 +666,8 @@ def _snapshot_external_feed(source: Path, destination: Path, external: Path, pro
             total += len(data)
             digest = hashlib.sha256(data).hexdigest()
             if is_external:
+                if "nupkgSha256" in row and digest != row["nupkgSha256"]:
+                    raise ValueError("offline Android diagnostics package digest drifted")
                 expanded += _external_archive(data, row)
                 if expanded > FEED_TOTAL_EXPANDED_BYTES:
                     raise ValueError("offline feed exceeds expanded-byte limit")
@@ -846,7 +881,7 @@ def _closure(
     source_projects: dict[str, tuple[str, Mapping[str, Any]]] = {}
     for identity, row in libraries.items():
         malformed_chummer = (
-            isinstance(identity, str) and identity.startswith("Chummer.")
+            isinstance(identity, str) and identity.lower().startswith("chummer.")
             and ("/" not in identity or not isinstance(row, dict))
         )
         if malformed_chummer:
@@ -861,7 +896,7 @@ def _closure(
                     f"project.assets.json duplicates source project identity: {package_id}"
                 )
             source_projects[package_id] = (version, row)
-        elif not package_id.startswith("Chummer."):
+        elif not package_id.lower().startswith("chummer."):
             continue
         elif library_type == "package":
             if package_id in selected:
@@ -872,8 +907,10 @@ def _closure(
         else:
             raise ValueError(f"project.assets.json Chummer library type is invalid: {package_id}")
     expected_by_id = {row["packageId"]: row for row in expected}
+    if DIAGNOSTICS_PACKAGE_ID in selected:
+        expected_by_id[DIAGNOSTICS_PACKAGE_ID] = _diagnostics_package()
     if set(selected) != set(expected_by_id):
-        raise ValueError("project.assets.json does not select the exact twelve-package Chummer closure")
+        raise ValueError("project.assets.json does not select the exact thirteen-package Chummer closure plus pinned Android diagnostics")
     if set(source_projects) != set(EXPECTED_SOURCE_PROJECTS):
         raise ValueError("project.assets.json source project references are not exact")
     expected_project_identities = {
@@ -886,6 +923,16 @@ def _closure(
     for target_name, target in targets.items():
         if not isinstance(target, dict):
             raise ValueError("project.assets.json target is malformed")
+        allowed_chummer = expected_project_identities | {
+            f'{package_id}/{row["version"]}' for package_id, row in expected_by_id.items()
+        }
+        if any(isinstance(identity, str) and identity.lower().startswith("chummer.")
+               and identity not in allowed_chummer for identity in target):
+            raise ValueError("project.assets.json target contains an unexpected Chummer package identity")
+        if DIAGNOSTICS_PACKAGE_ID in expected_by_id:
+            identity = f'{DIAGNOSTICS_PACKAGE_ID}/{expected_by_id[DIAGNOSTICS_PACKAGE_ID]["version"]}'
+            if not isinstance(target.get(identity), dict) or target[identity].get("type", "package") != "package":
+                raise ValueError("project.assets.json target does not select pinned Android diagnostics")
         target_project_identities: set[str] = set()
         for identity, row in target.items():
             if isinstance(row, dict) and row.get("type") == "project":
@@ -911,6 +958,19 @@ def _closure(
         for row in run_target_rows
     ):
         raise ValueError("project.assets.json Run.Contracts does not bind exact Play.Contracts")
+    completion_identity = f'Chummer.Run.Completion/{selected["Chummer.Run.Completion"][0]}'
+    completion_dependencies = {
+        package_id: selected[package_id][0]
+        for package_id in ("Chummer.Application", "Chummer.Run.Contracts")
+    }
+    for target in targets.values():
+        completion = target.get(completion_identity)
+        dependencies = completion.get("dependencies") if isinstance(completion, dict) else None
+        if not isinstance(dependencies, dict) or {
+            package_id: version for package_id, version in dependencies.items()
+            if package_id.startswith("Chummer.")
+        } != completion_dependencies:
+            raise ValueError("project.assets.json Completion does not bind exact Application and Run dependencies in every target")
     result: list[dict[str, str]] = []
     for package_id in sorted(selected):
         version, row = selected[package_id]
@@ -922,6 +982,15 @@ def _closure(
         if not isinstance(sha512, str) or not sha512 or not isinstance(path, str):
             raise ValueError(f"project.assets.json package metadata is incomplete: {package_id}")
         package_path = packages_root / PurePosixPath(path)
+        if package_id == DIAGNOSTICS_PACKAGE_ID:
+            if path != f"{package_id.lower()}/{version.lower()}":
+                raise ValueError("Android diagnostics cache path is not exact")
+            archive, _ = _stable_file(
+                package_path / f"{package_id.lower()}.{version.lower()}.nupkg",
+                "restored Android diagnostics package",
+            )
+            if hashlib.sha256(archive).hexdigest() != expected_row["nupkgSha256"]:
+                raise ValueError("restored Android diagnostics package digest drifted")
         rows = _tree_inventory(package_path, f"selected package directory {package_id}")
         sha_file = package_path / f"{package_id.lower()}.{version}.nupkg.sha512"
         sha_bytes, _ = _stable_file(sha_file, f"selected package sha512 {package_id}")
@@ -1012,7 +1081,8 @@ def materialize_payload(
         "projectLock": lock_row,
         "projectAssets": by_path[PRIMARY_ASSETS],
         "dependencyGraphSpec": by_path[PRIMARY_DGSPEC],
-        "chummerClosure": chummer_closure,
+        "chummerClosure": [row for row in chummer_closure if row["packageId"] != DIAGNOSTICS_PACKAGE_ID],
+        "diagnosticsPackage": next((row for row in chummer_closure if row["packageId"] == DIAGNOSTICS_PACKAGE_ID), None),
         "sourceProjectReferences": source_projects,
         "dependencyGraphProjects": dgspec_projects,
         "ownerFeed": {

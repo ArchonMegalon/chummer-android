@@ -80,6 +80,101 @@ internal static partial class AfterRunAuthorityHarness
                 Application.Current = priorApp!;
             }
         });
+        await RunCareerFamilyEntryLifetimeAsync(contentRoot);
+    }
+
+    private static async Task RunCareerFamilyEntryLifetimeAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync();
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var before = store.Get(runtime.Id).Value!;
+            var loaded = await new RunnerSessionSr5CareerWizardPhoneAuthority(runtime.Coordinator).LoadAsync();
+            Require(loaded.IsReady, "SETUP: real Career family authority unavailable.");
+            var session = new Sr5CareerWizardDesktopSession();
+            session.Bind(loaded.Snapshot!);
+            string? originalSelection = session.State.SelectedActionId;
+            var checkpoints = new Sr5CareerWizardPhoneCheckpointStore(
+                new PreferencesSr5CareerWizardPhoneCheckpointBackend());
+            checkpoints.Clear();
+            var family = new Sr5CareerActionFamilyPage(runtime.Coordinator, session, checkpoints,
+                Sr5CareerWizardFamilyIds.Calendar, runtime.Coordinator.State.DisplayOwnerContext);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(family, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(family, window);
+            await alerts.PreflightAsync();
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(family, "OnAppearing")));
+                Button CalendarButton() => MinimalVisible(family).OfType<Button>()
+                    .Single(x => x.AutomationId == "sr5-career-action-calendar");
+                async Task Click(Button button)
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                void Unchanged(string scenario)
+                {
+                    Require(checkpoints.Read().Status == Sr5CareerWizardPhoneCheckpointReadStatus.Empty
+                        && session.State.SelectedActionId == originalSelection && alerts.Titles.Count == 0,
+                        scenario + ": stale entry wrote a checkpoint/selection or displayed an alert.");
+                    RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                }
+                var retained = CalendarButton();
+                long appearance = IssuedPageField<long>(family, "_appearanceGeneration");
+                foreach (bool modal in new[] { false, true })
+                {
+                    var cover = new ContentPage();
+                    if (modal) await navigation.Navigation.PushModalAsync(cover, animated: false);
+                    else await navigation.PushAsync(cover, animated: false);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(IssuedPageField<long>(family, "_appearanceGeneration") == appearance
+                        && IssuedPageField<int>(family, "_subscribed") != 0,
+                        "SETUP: isolate navigation/modal admission from lifecycle notifications.");
+                    await Click(retained);
+                    Require(navigation.Navigation.NavigationStack.Count == (modal ? 2 : 3)
+                        && ReferenceEquals(navigation.CurrentPage, modal ? family : cover)
+                        && navigation.Navigation.ModalStack.Count == (modal ? 1 : 0)
+                        && (!modal || ReferenceEquals(navigation.Navigation.ModalStack.Last(), cover)),
+                        "Covered Career row opened another destination.");
+                    Unchanged(modal ? "modal" : "navigation");
+                    if (modal) await navigation.Navigation.PopModalAsync(animated: false);
+                    else await navigation.PopAsync(animated: false);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                IssuedPageLifecycle(family, "OnDisappearing");
+                await Click(retained);
+                Require(navigation.Navigation.NavigationStack.Count == 2, "Departed row opened an editor.");
+                Unchanged("departed");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(family, "OnAppearing")));
+                await Click(retained);
+                Require(navigation.Navigation.NavigationStack.Count == 2, "Old appearance row opened an editor.");
+                Unchanged("old appearance");
+
+                await Click(CalendarButton());
+                Require(navigation.CurrentPage is Sr5DowntimeCalendarWizardPage
+                    && navigation.Navigation.NavigationStack.Count == 3
+                    && checkpoints.Read().Status == Sr5CareerWizardPhoneCheckpointReadStatus.Ready
+                    && session.State.SelectedActionId == Sr5CareerWizardActionIds.ManageCalendarEntry
+                    && alerts.Titles.Count == 0,
+                    "Current Career row must still persist its selection and open the real Calendar page once.");
+                RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                ui.AssertHealthy();
+                Console.WriteLine("PASS Career family entry: covered/departed/old-appearance callbacks leave selection, checkpoint and runner unchanged; fresh Calendar entry remains usable.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(family, "OnDisappearing");
+                checkpoints.Clear();
+            }
+        });
     }
 
     private sealed class ObservedCareerQualityWorkspace(AndroidCareerQualityAtomicWorkspace inner)

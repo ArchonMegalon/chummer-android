@@ -102,6 +102,13 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
             account.Add(NativeTheme.Body(Coordinator.Account.Detail, NativeTheme.Muted));
         }
 
+        if (Coordinator.Account.IsLoading)
+            account.Add(NativeTheme.WithColors(new ActivityIndicator
+            {
+                AutomationId = "account-link-progress",
+                IsRunning = true,
+                Color = NativeTheme.Ink
+            }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
         if (Coordinator.Account.IsLinked)
         {
             Button refresh = NativeTheme.SecondaryButton(

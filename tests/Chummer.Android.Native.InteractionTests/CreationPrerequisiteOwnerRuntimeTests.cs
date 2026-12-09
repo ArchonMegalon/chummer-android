@@ -37,8 +37,79 @@ internal static partial class AfterRunAuthorityHarness
                 && options.Any(option => !option.IsEnabled && option.Blockers.Contains(
                     CharacterCreationPrerequisiteBlockers.HeritageSelectionUnsupported)),
                 "SETUP: both supported and unsupported Core choices are required.");
+            var cyclops = options.Single(option => option.IsEnabled && option.Blockers.Count == 0
+                && option.MetatypeName == "Troll" && option.MetavariantName == "Cyclops");
             var before = PrerequisiteColdRows(runtime);
             var previousCulture = System.Globalization.CultureInfo.CurrentUICulture;
+            var navigation = new NavigationPage(new ContentPage { Title = "Heritage origin" });
+            var window = new Window(navigation);
+            string Token(string value) => new(value.Trim().ToLowerInvariant()
+                .Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray());
+            string GroupId(string name) => "creation-prerequisite-heritage-option-metatype-" + Token(name);
+            string LeafId(string id) => "creation-prerequisite-heritage-option-" + Token(id);
+            Button FindButton(Page page, string id) => MinimalVisible(page).OfType<Button>()
+                .Single(button => button.AutomationId == id);
+            Task Click(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            Task Appear(Page page) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => typeof(NativePageBase)
+                .GetMethod("OnAppearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)));
+            void Depart(Page page) => typeof(NativePageBase)
+                .GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            string? Selection() => draft.SelectedHeritage(state, runtime.Coordinator.State)?.SelectionId;
+
+            async Task<CreationPriorityDetailPage> OpenGroup(CreationPriorityDetailPage page, string metatype)
+            {
+                string? selection = Selection();
+                await Click(FindButton(page, GroupId(metatype)));
+                Require(navigation.Navigation.NavigationStack.Last() is CreationPriorityDetailPage child
+                    && !ReferenceEquals(child, page), "Metatype tap did not push a native leaf page.");
+                var leaf = (CreationPriorityDetailPage)navigation.Navigation.NavigationStack.Last();
+                Depart(page);
+                await Appear(leaf);
+                Require(Selection() == selection, "Parent navigation committed a metatype selection.");
+                return leaf;
+            }
+            async Task Back(CreationPriorityDetailPage leaf, CreationPriorityDetailPage parent)
+            {
+                string? selection = Selection();
+                Depart(leaf);
+                await navigation.PopAsync(animated: false);
+                await Appear(parent);
+                Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), parent) && Selection() == selection,
+                    "Native Back changed the draft or failed to return to the metatype list.");
+            }
+            async Task AssertGroups(CreationPriorityDetailPage page,
+                IReadOnlyList<CharacterCreationPriorityHeritageOptionProjection> projected)
+            {
+                foreach (var group in projected.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))
+                {
+                    var parent = MinimalVisible(page).OfType<Button>()
+                        .SingleOrDefault(button => button.AutomationId == GroupId(group.Key));
+                    bool legal = group.Any(option => option.IsEnabled && option.Blockers.Count == 0);
+                    Require(legal ? parent is { IsEnabled: true } : parent is null,
+                        "Parent availability differs from Core's legal leaves: " + group.Key);
+                    Require(group.All(option => !MinimalVisible(page).Any(view => view.AutomationId == LeafId(option.SelectionId))),
+                        "Metatype list still exposes flat heritage leaves.");
+                    if (!legal) continue;
+                    var leaf = await OpenGroup(page, group.Key);
+                    MinimalRequireNoMachineValues(leaf);
+                    foreach (var option in projected)
+                    {
+                        var row = MinimalVisible(leaf).OfType<Button>()
+                            .SingleOrDefault(button => button.AutomationId == LeafId(option.SelectionId));
+                        bool allowed = option.MetatypeName == group.Key && option.IsEnabled && option.Blockers.Count == 0;
+                        Require(allowed ? row is { IsEnabled: true } : row is null,
+                            "Native leaves differ from the exact Core metatype/rank projection.");
+                        if (!option.IsEnabled || option.Blockers.Count != 0)
+                            Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, option.SelectionId),
+                                "A hidden rejected Heritage choice bypassed Core admission.");
+                    }
+                    await Back(leaf, page);
+                    var stack = navigation.Navigation.NavigationStack.ToArray();
+                    await Click(parent!);
+                    Require(navigation.Navigation.NavigationStack.SequenceEqual(stack),
+                        "A departed parent callback navigated after Back and a fresh appearance.");
+                }
+            }
             try
             {
                 foreach (string locale in new[] { "en-GB", "de-AT", "es-MX" })
@@ -46,53 +117,87 @@ internal static partial class AfterRunAuthorityHarness
                     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
                     var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
                         CharacterCreationPriorityCategoryIds.Heritage);
-                    MinimalRender(page);
+                    await navigation.PushAsync(page, animated: false);
+                    using var alerts = new IssuedPageAlerts(page, window);
+                    await alerts.PreflightAsync();
+                    await Appear(page);
                     string text = MinimalVisibleText(page);
                     string explanation = CreationFlowStrings.Get("Priority.Choice.Unsupported", "missing");
                     Require(explanation != "missing" && !text.Contains(explanation)
                         && !text.Contains("creation-prerequisite-"),
-                        "Hidden Heritage choices must not leave explanations or raw blockers in ordinary text/accessibility: " + locale);
+                        "Hidden Heritage choices leaked raw blockers or explanations: " + locale);
                     MinimalRequireNoMachineValues(page);
-                    foreach (var option in options)
-                    {
-                        string token = new(option.SelectionId.Trim().ToLowerInvariant()
-                            .Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray());
-                        var row = MinimalVisible(page).SingleOrDefault(element =>
-                            element.AutomationId == "creation-prerequisite-heritage-option-" + token);
-                        if (option.IsEnabled && option.Blockers.Count == 0)
-                        {
-                            Require(row is { IsEnabled: true },
-                                "An allowed Heritage choice is missing or disabled: " + locale);
-                        }
-                        else
-                        {
-                            Require(row is null,
-                                "A disallowed Heritage choice remains in the selectable list: " + locale);
-                            Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, option.SelectionId),
-                                "A hidden Heritage choice bypassed Core admission.");
-                        }
-                    }
+                    await AssertGroups(page, options);
+
+                    var leaf = await OpenGroup(page, cyclops.MetatypeName);
+                    Button staleLeaf = FindButton(leaf, LeafId(cyclops.SelectionId));
+                    string? originalSelection = Selection();
+                    MinimalRender(leaf);
+                    var stack = navigation.Navigation.NavigationStack.ToArray();
+                    await Click(staleLeaf);
+                    Require(navigation.Navigation.NavigationStack.SequenceEqual(stack) && Selection() == originalSelection,
+                        "An obsolete render selected a variant or popped the current page.");
+                    await Click(FindButton(leaf, LeafId(cyclops.SelectionId)));
+                    Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page)
+                        && Selection() == cyclops.SelectionId, "Real Troll -> Cyclops tap did not select its exact Core leaf.");
+                    Depart(leaf);
+                    await Appear(page);
+                    string current = WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current typed draft selection");
+                    string parentDescription = SemanticProperties.GetDescription(FindButton(page, GroupId(cyclops.MetatypeName)));
+                    Require(parentDescription.Contains(cyclops.MetavariantName!) && parentDescription.Contains(current),
+                        "Metatype parent lost the current variant label.");
+                    leaf = await OpenGroup(page, cyclops.MetatypeName);
+                    Require(SemanticProperties.GetDescription(FindButton(leaf, LeafId(cyclops.SelectionId))).Contains(current),
+                        "Reopened variant leaf lost the current selection indicator.");
+                    await Back(leaf, page);
+
                     var disclosure = MinimalVisible(page).Single(element =>
                         element.AutomationId == "creation-prerequisite-detail-diagnostics");
-                    var toggle = MinimalVisible(disclosure).OfType<Button>().Single();
-                    ((IButtonController)toggle).SendClicked();
+                    await Click(MinimalVisible(disclosure).OfType<Button>().Single());
                     Require(options.SelectMany(option => option.Blockers).All(code => MinimalVisibleText(page).Contains(code)),
                         "Technical details must retain the exact Core blockers.");
                     foreach (string key in new[] { "Priority.Choice.Changed", "Priority.Choice.Unavailable" })
                         Require(CreationFlowStrings.Get(key, "missing") != "missing", "Missing choice guidance: " + locale + "/" + key);
                     Require(CreationFlowStrings.PrerequisiteChoiceBlocker("unknown-choice-blocker")
                             == CreationFlowStrings.Get("Priority.Choice.Unavailable", "missing"),
-                        "Unknown choice blockers must not invent a rule explanation or expose raw codes.");
+                        "Unknown blockers invented a rule explanation or exposed raw codes.");
+                    Depart(page);
+                    await navigation.PopAsync(animated: false);
                 }
+
+                // Rank C, including Dwarf, follows the real projection; no phone-specific eligibility table.
+                Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "C"),
+                    "SETUP: rank C unavailable.");
+                var rankCPage = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                    CharacterCreationPriorityCategoryIds.Heritage);
+                await navigation.PushAsync(rankCPage, animated: false);
+                await Appear(rankCPage);
+                var rankCOptions = draft.HeritageOptions(state, runtime.Coordinator.State);
+                await AssertGroups(rankCPage, rankCOptions);
+                var legalC = rankCOptions.First(option => option.IsEnabled && option.Blockers.Count == 0);
+                var currentLeaf = await OpenGroup(rankCPage, legalC.MetatypeName);
+                Button staleOwnerLeaf = FindButton(currentLeaf, LeafId(legalC.SelectionId));
+                var originalOverview = runtime.Coordinator.State;
+                string? beforeOwnerChange = Selection();
+                var currentStack = navigation.Navigation.NavigationStack.ToArray();
+                owners.Set(ContactsOwnerB);
+                var replacement = new FileWorkspaceStore(runtime.StateDirectory).Get(owners.Current, runtime.Id).Value!;
+                await HydrateFinalizationOwnerAsync(runtime, owners, replacement);
+                await Click(staleOwnerLeaf);
+                Require(navigation.Navigation.NavigationStack.SequenceEqual(currentStack)
+                    && draft.SelectedHeritage(state, originalOverview)?.SelectionId == beforeOwnerChange,
+                    "A stale owner/revision leaf changed selection or navigated under a replacement runner.");
+                Depart(currentLeaf);
+                Depart(rankCPage);
             }
             finally
             {
                 System.Globalization.CultureInfo.CurrentUICulture = previousCulture;
             }
             Require(PrerequisiteColdRows(runtime).All(pair => pair.Value.Digest == before[pair.Key].Digest),
-                "Rendering choice explanations changed saved runner data.");
+                "Hierarchy navigation or local draft selection changed saved runner data.");
             ui.AssertHealthy();
-            Console.WriteLine("PASS actual Core/native Priority choice guidance: EN/DE/ES, allowed-only Heritage rows, hidden-choice admission, exact technical codes, unchanged storage");
+            Console.WriteLine("PASS actual Core/native Heritage hierarchy: EN/DE/ES, parent/leaf taps, Troll/Cyclops, Back/current selection, rank C, stale callbacks, rejected admission, exact diagnostics, unchanged storage");
         });
     }
 
@@ -1288,6 +1393,11 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(pending); pending = null;
             Require(navigation.Navigation.NavigationStack.Last() is CreationPriorityDetailPage
                 { AutomationId: "creation-prerequisite-heritage-page" }, "Actual Heritage tap did not push its detail page.");
+            // The managed navigation has not delivered OnDisappearing yet, so
+            // RunAsync can refresh the parent after the Heritage callback joins.
+            // Observe the current control tree at departure; the earlier Talent
+            // button may already be detached and no longer inherits body state.
+            oldTalent = FindButton("creation-prerequisite-talent-selection");
             Lifecycle("OnDisappearing");
             bool departedDisabled = !body.IsEnabled && !Loading();
             await navigation.PopAsync(animated: false);
@@ -1335,6 +1445,10 @@ internal static partial class AfterRunAuthorityHarness
                 pending = ui.BeginAsyncVoid(() => ((IButtonController)oldTalent).SendClicked());
                 await JoinIssuedPageAsync(pending); pending = null;
                 Require(navigation.Navigation.NavigationStack.SequenceEqual(stack), "Old appearance callback navigated after fresh render.");
+                // RunAsync also refreshes after rejecting the detached callback.
+                // A real tap addresses the newly rendered control, not the one
+                // retained before that callback completed.
+                freshTalent = FindButton("creation-prerequisite-talent-selection");
                 pending = ui.BeginAsyncVoid(() => ((IButtonController)freshTalent).SendClicked());
                 await JoinIssuedPageAsync(pending); pending = null;
                 Require(navigation.Navigation.NavigationStack.Count == stack.Length + 1

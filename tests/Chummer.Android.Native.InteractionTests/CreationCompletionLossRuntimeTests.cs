@@ -5,6 +5,20 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void AssertCompletionAvailableActionLabels(CreationCompletionPage page)
+    {
+        var expected = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
+        {
+            "de" => ("Vorschläge verwerfen", "Übernehmen und weiter bearbeiten", "Übernehmen und Karriere starten"),
+            "es" => ("Descartar sugerencias", "Aplicar y seguir editando", "Aplicar y entrar en Carrera"),
+            _ => ("Discard suggestions", "Apply and keep editing", "Apply and enter Career")
+        };
+        Require(CompletionPageControl<Button>(page, "creation-completion-cancel").Text == expected.Item1
+            && CompletionPageControl<Button>(page, "creation-completion-apply-draft").Text == expected.Item2
+            && CompletionPageControl<Button>(page, "creation-completion-apply").Text == expected.Item3,
+            "The three actual completion actions lost their distinct localized labels.");
+    }
+
     private static void AssertCompletionLossDisclosure(CreationCompletionPage page,
         CharacterCreationCompletionFinalizationProjection actualProjection)
     {

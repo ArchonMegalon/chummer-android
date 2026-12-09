@@ -22,6 +22,9 @@ public sealed class CreationPrerequisitePage : NativePageBase
         AutomationId = "creation-prerequisite-loading",
         HeightRequest = 24
     };
+    private readonly Label _loadingStatus = NativeTheme.Body(
+        WizardStrings.Get("Priority.LoadingChoices", "Loading choices…"), NativeTheme.Muted);
+    private bool _choiceNavigationPending;
     private readonly CreationPrerequisitePhoneDraft _draft = new();
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
     private CharacterCreationPrerequisiteState _revalidationAuthority;
@@ -43,6 +46,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
             ?? throw new ArgumentNullException(nameof(dashboardAuthority));
         Title = WizardStrings.Get("Priority.PageTitle", "Priorities");
         AutomationId = "creation-prerequisite-page";
+        _loadingStatus.AutomationId = "creation-prerequisite-loading-status";
         Content = new ScrollView { Content = _body };
         _body.IsEnabled = false;
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
@@ -58,8 +62,12 @@ public sealed class CreationPrerequisitePage : NativePageBase
         _body.IsEnabled = false;
         _dashboardAuthority = null;
         _appearanceFailure = null;
-        if (!_body.Children.Contains(_loading))
-            _body.Children.Insert(0, _loading);
+        // Retain the disabled parents of old callbacks until Refresh retires
+        // them, while collapsing their content to keep loading visible on return.
+        foreach (View child in _body.Children.OfType<View>()) child.IsVisible = false;
+        if (!_body.Children.Contains(_loading)) _body.Children.Insert(0, _loading);
+        if (!_body.Children.Contains(_loadingStatus)) _body.Children.Insert(1, _loadingStatus);
+        _loading.IsVisible = _loadingStatus.IsVisible = true;
         _loading.IsRunning = true;
         base.OnAppearing();
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
@@ -90,6 +98,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         _appearanceFailure = null;
         _loading.IsRunning = false;
         _body.Children.Remove(_loading);
+        _body.Children.Remove(_loadingStatus);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         _api36ProofRouteAppeared = false;
         _latestApi36ProofReadyState = null;
@@ -103,6 +112,10 @@ public sealed class CreationPrerequisitePage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         try
         {
+            // A rank selection returns here through PopAsync. Give the loading
+            // surface a render turn before synchronous revalidation work starts.
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
             var loaded = await Coordinator.RevalidateCreationPrerequisiteAsync(_revalidationAuthority, cancellationToken,
                 () => IsCurrentAppearanceGeneration(appearance));
             if (!IsCurrentAppearanceGeneration(appearance))
@@ -504,14 +517,9 @@ public sealed class CreationPrerequisitePage : NativePageBase
                             "raw grant {0}",
                             selected.BaseNormalAttributePoints?.ToString(CultureInfo.InvariantCulture))
                         : null);
-            _body.Add(NativeTheme.NavigationRow(
-                label,
-                detail,
-                () => IsCurrentEditor(state, render, appearance) ? Navigation.PushAsync(new CreationPriorityCategoryPage(
-                    Coordinator,
-                    _draft,
-                    state,
-                    category)) : Task.CompletedTask,
+            _body.Add(ChoiceNavigationRow(
+                state, render, appearance, label, detail,
+                () => new CreationPriorityCategoryPage(Coordinator, _draft, state, category),
                 automationId: $"creation-prerequisite-category-{Token(category)}",
                 missingRequired: selected is null));
 
@@ -522,7 +530,8 @@ public sealed class CreationPrerequisitePage : NativePageBase
             {
                 CharacterCreationPriorityHeritageOptionProjection? selectedHeritage =
                     _draft.SelectedHeritage(state, Coordinator.State);
-                _body.Add(NativeTheme.NavigationRow(
+                _body.Add(ChoiceNavigationRow(
+                    state, render, appearance,
                     WizardStrings.Get("Priority.Heritage.Choice", "Heritage choice"),
                     selectedHeritage is null
                         ? WizardStrings.Get(
@@ -531,11 +540,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
                         : JoinDetails(
                             MagicCatalogStrings.MetatypeName(selectedHeritage.MetatypeName),
                             selectedHeritage.MetavariantName),
-                    () => IsCurrentEditor(state, render, appearance) ? Navigation.PushAsync(new CreationPriorityDetailPage(
-                        Coordinator,
-                        _draft,
-                        state,
-                        category)) : Task.CompletedTask,
+                    () => new CreationPriorityDetailPage(Coordinator, _draft, state, category),
                     enabled: selected is not null,
                     automationId: "creation-prerequisite-heritage-selection",
                     missingRequired: selectedHeritage is null));
@@ -561,7 +566,8 @@ public sealed class CreationPrerequisitePage : NativePageBase
                         selectedTalent,
                         _draft.TalentActiveSkillSelectionIds(state, Coordinator.State),
                         _draft.TalentSkillGroupSelectionIds(state, Coordinator.State));
-                _body.Add(NativeTheme.NavigationRow(
+                _body.Add(ChoiceNavigationRow(
+                    state, render, appearance,
                     WizardStrings.Get("Priority.Talent.Choice", "Talent choice"),
                     selectedTalent is null
                         ? WizardStrings.Get(
@@ -571,11 +577,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
                             MagicCatalogStrings.TalentName(selectedTalent.Name),
                             selectedTalent.Value,
                             TalentGrantProgress(selectedTalent, state)),
-                    () => IsCurrentEditor(state, render, appearance) ? Navigation.PushAsync(new CreationPriorityDetailPage(
-                        Coordinator,
-                        _draft,
-                        state,
-                        category)) : Task.CompletedTask,
+                    () => new CreationPriorityDetailPage(Coordinator, _draft, state, category),
                     enabled: selected is not null,
                     automationId: "creation-prerequisite-talent-selection",
                     missingRequired: missingTalentChoice));
@@ -706,7 +708,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         reset.IsEnabled = _draft.Assignments(state, Coordinator.State).Count > 0;
         reset.Clicked += (_, _) =>
         {
-            if (!IsCurrentEditor(state, render, appearance)) return;
+            if (_choiceNavigationPending || !IsCurrentEditor(state, render, appearance)) return;
             _prepareBlockers = [];
             _draft.Reset(state, Coordinator.State);
             Refresh();
@@ -721,6 +723,52 @@ public sealed class CreationPrerequisitePage : NativePageBase
             NativeTheme.Muted);
         scope.AutomationId = "creation-prerequisite-draft-scope";
         _body.Add(scope);
+    }
+
+    private Border ChoiceNavigationRow(
+        CharacterCreationPrerequisiteState state, long render, long appearance,
+        string title, string? detail, Func<Page> destination,
+        string automationId, bool enabled = true, bool missingRequired = false)
+    {
+        Border? row = null;
+        row = NativeTheme.NavigationRow(title, detail,
+            () => RunAsync(async () =>
+            {
+                if (_choiceNavigationPending || render != _renderGeneration
+                    || !IsCurrentAppearanceGeneration(appearance)) return;
+                _choiceNavigationPending = true;
+                bool wasEnabled = _body.IsEnabled;
+                var originalContent = row!.Content;
+                ActivityIndicator spinner = new()
+                {
+                    AutomationId = "creation-prerequisite-navigation-loading",
+                    HeightRequest = 24,
+                    IsRunning = true
+                };
+                Label status = NativeTheme.Body(WizardStrings.Get("Priority.LoadingChoices",
+                    "Loading choices…"), NativeTheme.Muted);
+                status.AutomationId = "creation-prerequisite-navigation-status";
+                VerticalStackLayout feedback = new() { Spacing = 4 };
+                feedback.Add(spinner);
+                feedback.Add(status);
+                try
+                {
+                    row.Content = feedback;
+                    _body.IsEnabled = false;
+                    await Task.Delay(TimeSpan.FromMilliseconds(50));
+                    if (!IsCurrentEditor(state, render, appearance)) return;
+                    await Navigation.PushAsync(destination());
+                }
+                finally
+                {
+                    spinner.IsRunning = false;
+                    row.Content = originalContent;
+                    _choiceNavigationPending = false;
+                    if (render == _renderGeneration && IsCurrentAppearanceGeneration(appearance))
+                        _body.IsEnabled = wasEnabled;
+                }
+            }), enabled, automationId, missingRequired: missingRequired);
+        return row;
     }
 
     private bool IsCurrentEditor(CharacterCreationPrerequisiteState state, long render, long appearance)

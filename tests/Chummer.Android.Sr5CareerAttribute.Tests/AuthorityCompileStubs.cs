@@ -104,6 +104,9 @@ namespace Chummer.Android.Native
         public long SavedRevision { get; init; }
         public bool IsDirty { get; init; }
         public string? Error { get; init; }
+        public object? DisplayOwnerContext { get; init; }
+        public (object? OwnerContext, bool TestOnly) Session { get; init; }
+        public object? ConflictState { get; init; }
     }
 
     public sealed class RunnerSessionCoordinator

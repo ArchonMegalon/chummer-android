@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Resources;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
@@ -164,6 +165,114 @@ internal static partial class AfterRunAuthorityHarness
             karma.ToString("0.##", CultureInfo.CurrentCulture), nuyen.ToString("0.##", CultureInfo.CurrentCulture));
     }
 
+    private static void AssertCompletionSkillKarmaDisplay(CharacterCreationCompletionReviewInputs inputs,
+        CharacterCreationCompletionPlan plan)
+    {
+        Require(inputs.Skills.KarmaPurchasePolicy is not null,
+            "The completion reader must request Core's source-bound skill Karma policy.");
+        string beforeInputs = JsonSerializer.Serialize(inputs), beforePlan = JsonSerializer.Serialize(plan);
+        var selections = plan.Selections;
+        var points = CharacterCreationSkillsService.PreviewCompletionPurchases(inputs.Skills,
+            selections.AttributeAllocations, selections.SkillAllocations, selections.GroupAllocations, []).Value!;
+        Require(points is { Blockers.Count: 0 }, "SETUP: the point/grant allocation must have a Core preview.");
+        var sources = new[]
+        {
+            inputs.Skills.Authority.ActiveSkills.Single(row => row.SourceSkillId == "04e1eb3e-e82d-485b-a7fd-1e677df2a070"),
+            inputs.Skills.Authority.KnowledgeSkills.Single(row => row.SourceSkillId == "0af06344-3637-4160-813b-a33dda2d16aa")
+        };
+        var originalCulture = CultureInfo.CurrentUICulture;
+        var originalNumbers = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var source in sources)
+            {
+                var point = points.Skills.SingleOrDefault(row => row.Kind == source.Kind && row.SourceSkillId == source.SourceSkillId);
+                int pointRating = point?.Rating ?? 0;
+                string? specialization = source.Kind == CharacterCreationSkillKinds.Active
+                    ? source.Specializations.First().OptionId : null;
+                Require(specialization is null || pointRating > 0 && point?.SpecializationOptionId is null,
+                    "SETUP: specialization-only coverage needs an existing point-funded skill without a specialization.");
+                // Test choices only. All prices, levels and specialization flags below
+                // come from the real future Core quote, not a synthetic pricing fixture.
+                foreach (int increase in specialization is null ? new[] { 1 } : new[] { 1, 0 })
+                {
+                    var purchase = new CharacterCreationSkillKarmaPurchase(source.SourceSkillId, source.Kind,
+                        source.SourceNodeDigest, pointRating + increase, specialization);
+                    var quoted = CharacterCreationSkillsService.PreviewCompletionPurchases(inputs.Skills,
+                        selections.AttributeAllocations, selections.SkillAllocations, selections.GroupAllocations, [purchase]);
+                    Require(quoted is { Outcome: CharacterCreationFoundationOutcomes.Success, Value.Blockers.Count: 0 },
+                        "SETUP: Core must quote the display test purchase: " + string.Join(",", quoted.Blockers));
+                    var skill = quoted.Value!.Skills.Single(row => row.Kind == source.Kind && row.SourceSkillId == source.SourceSkillId);
+                    // This detached display fixture does not claim full wallet admission.
+                    var displayedPlan = plan with { Selections = selections with { SkillKarmaPurchases = [purchase] },
+                        Review = plan.Review with { Skills = quoted.Value } };
+                    var delta = new CharacterCreationFinalizationDelta(1, $"skill:{skill.Kind}:{skill.SourceSkillId}",
+                        CharacterCreationFinalizationDeltaKinds.Skill, skill.SourceSkillId, null,
+                        skill.EffectiveRating?.ToString(CultureInfo.InvariantCulture), skill.KarmaCost, 0, skill.SourceAnchorIds);
+                    Require(JsonSerializer.Serialize(points.ActiveSkillPointBudget) == JsonSerializer.Serialize(quoted.Value.ActiveSkillPointBudget)
+                        && skill.PointCost == (point?.PointCost ?? 0) && skill.GrantedRating == (point?.GrantedRating ?? 0)
+                        && JsonSerializer.Serialize(points.KnowledgeSkillPointBudget) == JsonSerializer.Serialize(quoted.Value.KnowledgeSkillPointBudget)
+                        && JsonSerializer.Serialize(points.SkillGroupPointBudget) == JsonSerializer.Serialize(quoted.Value.SkillGroupPointBudget)
+                        && JsonSerializer.Serialize(points.Skills.Where(row => row.IsNativeLanguage))
+                            == JsonSerializer.Serialize(quoted.Value.Skills.Where(row => row.IsNativeLanguage)),
+                        "The purchase quote must preserve point pools, grants and native language.");
+                    foreach (string locale in new[] { "en-US", "de-AT", "es-ES" })
+                    {
+                        CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(locale);
+                        var proposed = CreationCompletionPage.SkillKarmaPurchaseRows(inputs, displayedPlan).Single();
+                        var final = CreationCompletionPage.FinalReviewRows([delta], inputs, displayedPlan).Single();
+                        string rating = CreationFlowStrings.Format("Completion.Karma.SkillRating", "missing",
+                            pointRating, skill.Rating, skill.KarmaLevels);
+                        string funding = CreationFlowStrings.Format("Completion.Karma.SkillFunding", "missing", skill.GrantedRating, skill.PointCost);
+                        string cost = CreationFlowStrings.Format("Completion.Karma.SkillCost", "missing", skill.KarmaCost);
+                        string finalCost = CreationFlowStrings.Format("Completion.Review.Cost", "missing", skill.KarmaCost, 0);
+                        string name = SkillCatalogStrings.SkillName(skill.Kind, skill.SourceSkillId, skill.Name);
+                        Require(proposed.Label.Contains(name, StringComparison.Ordinal) && final.Label == proposed.Label
+                            && proposed.Value.Contains(rating, StringComparison.Ordinal) && final.Value.Contains(rating, StringComparison.Ordinal)
+                            && proposed.Value.Contains(funding, StringComparison.Ordinal) && proposed.Value.Contains(cost, StringComparison.Ordinal)
+                            && final.Value.Contains(finalCost, StringComparison.Ordinal)
+                            && !final.Retained && !proposed.Value.Contains(source.SourceSkillId, StringComparison.Ordinal),
+                            "Proposal and final review must show named, quoted purchases separately from points/grants, including specialization-only purchases.");
+                        if (specialization is not null)
+                        {
+                            string spec = CreationFlowStrings.Format("Completion.Karma.Specialization", "missing",
+                                SkillCatalogStrings.SpecializationName(skill.Kind, skill.SourceSkillId, skill.Name, skill.SpecializationName!));
+                            Require(proposed.Value.Contains(spec, StringComparison.Ordinal) && final.Value.Contains(spec, StringComparison.Ordinal),
+                                "Both review surfaces must name the exact Karma specialization.");
+                        }
+                        string unavailable = CreationCompletionPage.Copy("Karma.PurchaseUnavailable", "missing");
+                        var ambiguousAuthority = inputs.Skills.Authority with
+                        {
+                            ActiveSkills = source.Kind == CharacterCreationSkillKinds.Active
+                                ? inputs.Skills.Authority.ActiveSkills.Concat([source]).ToArray() : inputs.Skills.Authority.ActiveSkills,
+                            KnowledgeSkills = source.Kind == CharacterCreationSkillKinds.Knowledge
+                                ? inputs.Skills.Authority.KnowledgeSkills.Concat([source]).ToArray() : inputs.Skills.Authority.KnowledgeSkills
+                        };
+                        Require(CreationCompletionPage.SkillKarmaPurchaseRows(inputs with
+                            { Skills = inputs.Skills with { KarmaPurchasePolicy = null } }, displayedPlan).Single().Value == unavailable
+                            && CreationCompletionPage.SkillKarmaPurchaseRows(inputs, displayedPlan with
+                                { Review = displayedPlan.Review with { Skills = null } }).Single().Value == unavailable
+                            && CreationCompletionPage.FinalReviewRows([delta with { KarmaCost = delta.KarmaCost + 1 }], inputs, displayedPlan)
+                                .Single().Value.Contains(unavailable, StringComparison.Ordinal),
+                            "Missing policy, missing quote and a mismatched final cost must not show an invented purchase.");
+                        Require(CreationCompletionPage.SkillKarmaPurchaseRows(inputs with
+                            { Skills = inputs.Skills with { Authority = ambiguousAuthority } }, displayedPlan).Single().Value == unavailable
+                            && CreationCompletionPage.SkillKarmaPurchaseRows(inputs, displayedPlan with
+                                { Review = displayedPlan.Review with
+                                    { Skills = quoted.Value with { Skills = quoted.Value.Skills.Concat([skill]).ToArray() } } }).Single().Value == unavailable
+                            && CreationCompletionPage.SkillKarmaPurchaseRows(inputs, displayedPlan with
+                                { Selections = selections with { SkillKarmaPurchases = [purchase with { SourceNodeDigest = "wrong-source" }] } })
+                                .Single().Value == unavailable,
+                            "Ambiguous source/quote identity and a changed source digest must not display the first matching purchase.");
+                    }
+                }
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = originalCulture; CultureInfo.CurrentCulture = originalNumbers; }
+        Require(beforeInputs == JsonSerializer.Serialize(inputs) && beforePlan == JsonSerializer.Serialize(plan),
+            "Purchase rendering must preserve all manual selections and the original proposal.");
+    }
+
     // Explicit filter only; keep the ordinary unfiltered scenario set unchanged.
     private const string InitialCompletionRefreshScenario = "initial-load-refresh-preview239";
     private const string InitialCompletionDepartureScenario = "initial-load-refresh-departure";
@@ -177,6 +286,17 @@ internal static partial class AfterRunAuthorityHarness
 
     internal static async Task RunCreationCompletionPageAsync(string contentRoot, string? scenarioFilter = null)
     {
+        if (scenarioFilter?.StartsWith("cold-", StringComparison.Ordinal) == true)
+        {
+            await RunCreationCompletionColdAsync(contentRoot, scenarioFilter);
+            return;
+        }
+        if (scenarioFilter?.StartsWith("draft-", StringComparison.Ordinal) == true)
+        {
+            await RunCreationCompletionDraftPageAsync(contentRoot, scenarioFilter);
+            return;
+        }
+
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -188,7 +308,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 foreach (string scenario in scenarioFilter is null
-                    ? new[] { "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "apply", "lost-reply", "unknown", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
+                    ? new[] { "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
                     : new[] { scenarioFilter })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario switch
@@ -300,6 +420,12 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Button open = CompletionPageControl<Button>(root, "creation-completion-open");
                     Require(open.IsEnabled, "SETUP: the unfinished Priority runner has no completion entry.");
+                    var dashboardControls = MinimalVisible(root).ToList();
+                    foreach (var manual in dashboardControls.OfType<Button>().Where(x =>
+                        x.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true
+                        || x.AutomationId == "creation-finalization-open-review"))
+                        Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
+                            "Optional starter suggestions displaced the legal manual continuation or final review.");
                     await ClickCompletionControlAsync(ui, open);
                     Require(navigation.NavigationStack.Last() is CreationCompletionPage,
                         "The real Build entry did not open the completion assistant.");
@@ -318,6 +444,8 @@ internal static partial class AfterRunAuthorityHarness
                             && service!.ApplyCalls == 0 && lossConfirmations == 0,
                             "Unexpected or repeated confirmation reached the completion handler.");
                         lossConfirmations++;
+                        if (scenario == "apply-double-tap")
+                            ((IButtonController)CompletionPageControl<Button>(page, "creation-completion-apply")).SendClicked();
                         if (scenario == "loss-owner-aba")
                         {
                             var originalOwner = owners.Capture();
@@ -681,6 +809,7 @@ internal static partial class AfterRunAuthorityHarness
                     var reviewed = (CharacterCreationCompletionApplyReview)typeof(CreationCompletionPage)
                         .GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
                     AssertCompletionLossDisclosure(page, reviewed.Projection);
+                    AssertCompletionAvailableActionLabels(page);
                     AssertCompletionFinalReviewDisplay(inputs, proposal.Evaluation.Value!, reviewed.Projection);
                     int disclosureReads = completionReader!.Calls;
                     var disclosureState = coordinator.State;
@@ -691,10 +820,31 @@ internal static partial class AfterRunAuthorityHarness
                     // The helper deliberately renders again to retire old controls.
                     apply = CompletionPageControl<Button>(page, "creation-completion-apply");
                     AssertCompletionFilesUnchanged(runtime, files);
-                    if (scenario == "optional-karma") AssertBoundedKarmaProposal(page, proposal);
+                    if (scenario == "optional-karma")
+                    {
+                        AssertBoundedKarmaProposal(page, proposal);
+                        AssertCompletionSkillKarmaDisplay(inputs, proposal.Evaluation.Value!);
+                    }
                     int expectedLossConfirmations = CreationCompletionPage.LossItems(reviewed.Projection).Count > 0 ? 1 : 0;
 
-                    if (scenario is "cancel" or "manual-cancel")
+                    if (scenario.StartsWith("career-fallback", StringComparison.Ordinal))
+                        InstallCompletionReturnProbe(page, failures: 1);
+
+                    if (scenario == "discard-owner-aba")
+                    {
+                        var originalOwner = owners.Capture();
+                        owners.Set(ContactsOwnerB);
+                        owners.Set(originalOwner.Owner);
+                        Button cancel = CompletionPageControl<Button>(page, "creation-completion-cancel");
+                        await ClickCompletionControlAsync(ui, cancel);
+                        ((IButtonController)apply).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(ReferenceEquals(navigation.NavigationStack.Last(), page)
+                            && service.ApplyCalls == 0 && lossConfirmations == 0,
+                            "An owner-stale Discard or Apply changed navigation or dispatched a save.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                    }
+                    else if (scenario is "cancel" or "manual-cancel")
                     {
                         Button cancel = CompletionPageControl<Button>(page, "creation-completion-cancel");
                         await ClickCompletionControlAsync(ui, cancel);
@@ -708,6 +858,16 @@ internal static partial class AfterRunAuthorityHarness
                             "A retained disclosure control reacted after leaving the completion page.");
                         ((IButtonController)apply).SendClicked();
                         await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!coordinator.IsCreationCompletionProposalCurrent(proposal)
+                            && !coordinator.IsCreationCompletionReviewCurrent(reviewed),
+                            "Discard left the old proposal or final review current.");
+                        int cashCalls = service!.CashCalls;
+                        var discardedCash = await coordinator.LoadCreationCompletionStartingCashAsync(proposal);
+                        var discardedApply = await coordinator.ApplyCreationCompletionAsync(reviewed,
+                            "discarded-review-must-not-dispatch", explicitlyConfirmed: true);
+                        Require(discardedCash.Value is null && discardedApply.Value is null
+                            && service.CashCalls == cashCalls,
+                            "A discarded review was reused through the coordinator instead of only a stale button.");
                         AssertCompletionFilesUnchanged(runtime, files);
                         Require(service!.ApplyCalls == 0 && coordinator.State.Profile?.Created == false,
                             "A retained Apply control saved after cancellation.");
@@ -734,6 +894,76 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         await ClickCompletionControlAsync(ui, apply);
                         Require(service!.ApplyCalls == 1, "The explicit UI action did not dispatch exactly one Apply.");
+                        if (scenario.StartsWith("career-fallback", StringComparison.Ordinal))
+                        {
+                            var fallback = navigation.NavigationStack.Last() as CreationFinalizationReceiptPage
+                                ?? throw new InvalidOperationException("The failed direct exit did not open the actual receipt page.");
+                            var receipt = DraftPageField<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>>(
+                                page, "_completion").Value!;
+                            object[] custody = CompletionCustody(coordinator);
+                            Require(custody.Length == 1
+                                && coordinator.TryGetPendingCreationCompletion(out _, out var pending, out var key)
+                                && ReferenceEquals(pending, reviewed) && key == service.LastApplyRequest!.IdempotencyKey,
+                                "The fallback lost the original completion operation.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(fallback, "OnAppearing")));
+                            Button openCareer = CompletionPageControl<Button>(fallback, "creation-finalization-open-career");
+                            Require(openCareer.IsEnabled && coordinator.IsCreationFinalizationReceiptCurrent(receipt),
+                                "The actual fallback did not display the confirmed Career receipt.");
+                            var committed = CompletionFiles(runtime);
+                            var fallbackReturn = InstallCompletionReturnProbe(fallback,
+                                failures: scenario == "career-fallback-retry" ? 1 : 0);
+                            var originalOwner = owners.Capture();
+                            if (scenario == "career-fallback-owner")
+                            {
+                                owners.Set(ContactsOwnerB);
+                                await ClickCompletionControlAsync(ui, openCareer);
+                                Require(fallbackReturn.Calls == 0
+                                    && ReferenceEquals(navigation.NavigationStack.Last(), fallback),
+                                    "An unrelated owner navigated from a retained receipt control.");
+                            }
+                            else
+                            {
+                                if (scenario == "career-fallback-owner-during")
+                                    fallbackReturn.AfterReturn = () => owners.Set(ContactsOwnerB);
+                                await ClickCompletionControlAsync(ui, openCareer);
+                                if (scenario == "career-fallback-retry")
+                                {
+                                    Require(ReferenceEquals(navigation.NavigationStack.Last(), fallback)
+                                        && SameCompletionCustody(custody, CompletionCustody(coordinator))
+                                        && coordinator.RetainedCareerCompletion(reviewed)?.Value?.ReceiptDigest == receipt.ReceiptDigest
+                                        && service.ApplyCalls == 1,
+                                        "Failed fallback navigation erased custody or repeated Apply.");
+                                    AssertCompletionFilesUnchanged(runtime, committed);
+                                    await ClickCompletionControlAsync(ui, openCareer);
+                                }
+                                Require(navigation.NavigationStack.Count == 1
+                                    && ReferenceEquals(Shell.Current?.CurrentPage, root),
+                                    "The fallback handler did not actually navigate to Career.");
+                            }
+                            Require(service.ApplyCalls == 1
+                                && DraftPageField<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>>(
+                                    page, "_completion").Value?.ReceiptDigest == receipt.ReceiptDigest,
+                                "Fallback navigation reapplied completion or replaced the receipt.");
+                            AssertCompletionFilesUnchanged(runtime, committed);
+                            if (scenario is "career-fallback-owner" or "career-fallback-owner-during")
+                            {
+                                Require(SameCompletionCustody(custody, CompletionCustody(coordinator))
+                                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                                    && !coordinator.CanDisplayCreationFinalizationReceipt(receipt),
+                                    "Owner-stale fallback disclosed or acknowledged the original operation.");
+                                owners.Set(originalOwner.Owner);
+                                coordinator.CompleteCreationCompletionNavigation(reviewed);
+                                Require(owners.Capture() != originalOwner
+                                    && SameCompletionCustody(custody, CompletionCustody(coordinator))
+                                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                                    "Returning to the account rebound the original completion stamp.");
+                                ui.AssertHealthy();
+                                continue;
+                            }
+                            Require(CompletionCustody(coordinator).Length == 0
+                                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                                "Successful fallback navigation did not release completion custody.");
+                        }
                         if (scenario == "unknown")
                         {
                             Button recover = CompletionPageControl<Button>(page, "creation-completion-check-result");
@@ -763,6 +993,9 @@ internal static partial class AfterRunAuthorityHarness
                             Require(navigation.NavigationStack.Count == 1
                                 && ReferenceEquals(Shell.Current?.CurrentPage, root),
                                 "Completion required an extra Back click instead of entering Career directly.");
+                            Require(!coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                                && CompletionCustody(coordinator).Length == 0,
+                                "A successful direct or fallback Career exit leaked completion custody.");
                             var committed = CompletionFiles(runtime);
                             ((IButtonController)apply).SendClicked();
                             await ui.DrainDispatchedAsyncVoidAsync();
@@ -776,7 +1009,7 @@ internal static partial class AfterRunAuthorityHarness
                         }
                     }
                     Require(owners.ActiveLeases == 0 && alerts.Titles.Count == lossConfirmations
-                        && lossConfirmations == (scenario is "cancel" or "manual-cancel" ? 0 : expectedLossConfirmations),
+                        && lossConfirmations == (scenario is "cancel" or "manual-cancel" or "discard-owner-aba" ? 0 : expectedLossConfirmations),
                         "Completion leaked an owner lease or hid a callback error in an alert.");
                     IssuedPageLifecycle(page, "OnDisappearing");
                     ui.AssertHealthy();
@@ -790,6 +1023,43 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+    }
+
+    private static CompletionReturnProbe InstallCompletionReturnProbe(Page page, int failures)
+    {
+        var proxy = page.Navigation;
+        var inner = proxy.GetType().GetProperty("Inner",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new InvalidOperationException("SETUP: actual MAUI navigation proxy has no Inner seam.");
+        var probe = new CompletionReturnProbe((INavigation)inner.GetValue(proxy)!, failures);
+        inner.SetValue(proxy, probe);
+        return probe;
+    }
+
+    private sealed class CompletionReturnProbe(INavigation inner, int failures) : INavigation
+    {
+        public int Calls { get; private set; }
+        public Action? AfterReturn { get; set; }
+        public IReadOnlyList<Page> NavigationStack => inner.NavigationStack;
+        public IReadOnlyList<Page> ModalStack => inner.ModalStack;
+        public void InsertPageBefore(Page page, Page before) => inner.InsertPageBefore(page, before);
+        public void RemovePage(Page page) => inner.RemovePage(page);
+        public Task PushAsync(Page page) => inner.PushAsync(page);
+        public Task PushAsync(Page page, bool animated) => inner.PushAsync(page, animated);
+        public Task<Page> PopAsync() => inner.PopAsync();
+        public Task<Page> PopAsync(bool animated) => inner.PopAsync(animated);
+        public Task PushModalAsync(Page page) => inner.PushModalAsync(page);
+        public Task PushModalAsync(Page page, bool animated) => inner.PushModalAsync(page, animated);
+        public Task<Page> PopModalAsync() => inner.PopModalAsync();
+        public Task<Page> PopModalAsync(bool animated) => inner.PopModalAsync(animated);
+        public Task PopToRootAsync() => PopToRootAsync(true);
+        public async Task PopToRootAsync(bool animated)
+        {
+            Calls++;
+            if (failures > 0) { failures--; throw new IOException("Synthetic completion receipt navigation failure."); }
+            await inner.PopToRootAsync(animated);
+            AfterReturn?.Invoke();
+        }
     }
 
     private static async Task AssertCompletionDistinctTalentPickerAsync(IssuedPageUiContext ui, NativeRewardRuntime runtime,
@@ -1809,6 +2079,102 @@ internal static partial class AfterRunAuthorityHarness
         await dispatched.Task;
     }
 
+    private static Action<CompletionRoundProgress> CaptureCompletionRoundProgress(CreationCompletionPage page)
+    {
+        object analysis = typeof(CreationCompletionPage).GetField("_analysis", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(page) ?? throw new InvalidOperationException("No active completion analysis.");
+        return (Action<CompletionRoundProgress>)analysis.GetType().GetProperty("ReportRound")!.GetValue(analysis)!;
+    }
+
+    private static async Task DispatchCompletionRoundProgressAsync(IssuedPageUiContext ui,
+        Action<CompletionRoundProgress> report, CompletionRoundProgress status)
+    {
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Task.Run(() =>
+        {
+            report(status);
+            ui.Dispatch(() => dispatched.SetResult());
+        });
+        await dispatched.Task;
+    }
+
+    private static IReadOnlyDictionary<string, string> ReadCompletionRoundLocaleResources(string resourceLocale)
+    {
+        // Use a fresh manager: a prior fallback lookup must not cache the neutral
+        // set under a missing locale. Inspect the exact shipped language, not its parents.
+        var resources = new ResourceManager("Chummer.Android.Resources.Localization.CreationAllocationStrings",
+            typeof(CreationAllocationStrings).Assembly);
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo(resourceLocale);
+            var set = resources.GetResourceSet(culture, createIfNotExists: true, tryParents: false);
+            Require(set is not null, $"Missing exact round-progress resource set: '{resourceLocale}'.");
+            var copy = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string suffix in Enum.GetNames<CompletionRoundPhase>().Concat(new[] { "Unknown", "Round" }))
+            {
+                string key = "Completion.Progress.Round." + suffix;
+                string? value = set!.GetString(key);
+                Require(!string.IsNullOrWhiteSpace(value), $"Missing exact '{resourceLocale}' resource: {key}.");
+                copy.Add(suffix, value!);
+            }
+            Require(copy["Round"].Contains("{0}", StringComparison.Ordinal),
+                "The localized round counter lost its round placeholder.");
+            return copy;
+        }
+        finally { resources.ReleaseAllResources(); }
+    }
+
+    private static void AssertCompletionRoundProjection(IReadOnlyDictionary<string, string> roundCopy)
+    {
+        var progress = new CompletionReadProgress(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 0, 0));
+        Require(progress.TotalRounds is null && progress.EstimatedRemaining is null && progress.Fraction is null
+            && !progress.IsAnalyzing && progress.CountText == roundCopy["Unknown"],
+            "Unknown work must not invent totals, timing or completed work.");
+        Require(!progress.TryReport(new CompletionRoundProgress(CompletionRoundPhase.Queued, 0, 1))
+            && progress.TryReport(new CompletionRoundProgress(CompletionRoundPhase.Queued, 0, 1, ServerQueueAdmitted: true))
+            && !progress.IsAnalyzing && progress.RoundProgress!.Value.Round == 0,
+            "Only a verified admitted queue may be displayed; waiting must not advance analysis.");
+        long sequence = 2;
+        for (int round = 1; round <= 3; round++)
+        {
+            foreach (var phase in new[] { CompletionRoundPhase.Observe, CompletionRoundPhase.Propose,
+                CompletionRoundPhase.CoreEvaluate, CompletionRoundPhase.Compare,
+                CompletionRoundPhase.CoreEvaluate, CompletionRoundPhase.Compare, CompletionRoundPhase.Compare })
+                Require(progress.TryReport(new CompletionRoundProgress(phase, round, sequence++))
+                    && progress.RoundProgress!.Value.Round == round && progress.IsAnalyzing
+                    && progress.Fraction is null && progress.TotalRounds is null && progress.EstimatedRemaining is null,
+                    "Repeated phases or rounds were rejected or invented a work/time estimate.");
+        }
+        var accepted = progress.RoundProgress;
+        foreach (var invalid in new[] { new CompletionRoundProgress(CompletionRoundPhase.Observe, 2, sequence),
+            new CompletionRoundProgress(CompletionRoundPhase.Observe, 3, sequence - 1),
+            new CompletionRoundProgress((CompletionRoundPhase)999, 3, sequence),
+            new CompletionRoundProgress(CompletionRoundPhase.Observe, 0, sequence),
+            new CompletionRoundProgress(CompletionRoundPhase.Observe, -1, sequence),
+            new CompletionRoundProgress(CompletionRoundPhase.Compare, 3, -1),
+            new CompletionRoundProgress(CompletionRoundPhase.Queued, 4, sequence, ServerQueueAdmitted: true),
+            new CompletionRoundProgress(CompletionRoundPhase.Waiting, 4, sequence),
+            new CompletionRoundProgress(CompletionRoundPhase.Reconciling, 4, sequence) })
+            Require(!progress.TryReport(invalid) && progress.RoundProgress == accepted,
+                "A stale/invalid event changed progress or queue waiting advanced a round.");
+        Require(!progress.TryReport(new CompletionAnalysisProgress(CompletionAnalysisStage.FinalReview, 1, 1)),
+            "A delayed deterministic event overwrote round progress.");
+        string count = progress.CountText;
+        foreach (var phase in new[] { CompletionRoundPhase.Waiting, CompletionRoundPhase.Reconciling })
+            Require(progress.TryReport(new CompletionRoundProgress(phase, 3, sequence++))
+                && !progress.IsAnalyzing && progress.Fraction is null && progress.CountText == count,
+                "Waiting or reconciling was counted as analyzed work.");
+        foreach (var phase in Enum.GetValues<CompletionRoundPhase>())
+        {
+            string localized = roundCopy[phase.ToString()];
+            Require(CreationAllocationStrings.Get("Completion.Progress.Round." + phase, "missing-round-progress") == localized
+                && CompletionReadProgress.PhaseText(phase) == localized,
+                "Round progress must use localized, allowlisted copy without provider errors or private IDs.");
+        }
+        Require(count == string.Format(CultureInfo.CurrentUICulture, roundCopy["Round"], 3)
+            && !count.Contains('%') && !count.Contains('{'), "Round count invented a percentage or lost localization.");
+    }
+
     private static async Task<Action<CompletionAnalysisProgress>> ClickCompletionPreviewWithProgressAsync(
         IssuedPageUiContext ui, NativeRewardRuntime runtime, CreationCompletionPage page, Button preview, bool expectFailure)
     {
@@ -1820,6 +2186,22 @@ internal static partial class AfterRunAuthorityHarness
         ProgressBar bar;
         ActivityIndicator spinner;
         Grid progress;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        List<object> progressTimings = [];
+        CompletionAnalysisProgress? lastObservedProgress = null;
+        BindableObject[] progressObservers = [];
+        void ObserveProgress(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName is not (nameof(Label.Text) or nameof(ProgressBar.Progress))) return;
+            object? currentAnalysis = typeof(CreationCompletionPage)
+                .GetField("_analysis", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page);
+            if (currentAnalysis?.GetType().GetProperty("Status")?.GetValue(currentAnalysis)
+                is not CompletionAnalysisProgress status || status.Equals(lastObservedProgress)) return;
+            lastObservedProgress = status;
+            if (progressTimings.Count < 64)
+                progressTimings.Add(new { ElapsedMilliseconds = clock.ElapsedMilliseconds,
+                    Stage = status.Stage.ToString(), status.CompletedStages, status.TotalStages });
+        }
         try
         {
             pending = ui.BeginAsyncVoid(() => ((IButtonController)preview).SendClicked());
@@ -1829,9 +2211,37 @@ internal static partial class AfterRunAuthorityHarness
             progress = CompletionPageControl<Grid>(page, "creation-completion-read-busy");
             Require(bar.Progress == 0 && spinner.IsRunning,
                 "Waiting at the actual workspace gate invented analysis progress.");
+            // Observe existing UI notifications, without polling, delays, or
+            // changing the production callback/30-second join budget.
+            progressObservers = MinimalVisible(page).Where(element => element is Label or ProgressBar)
+                .Cast<BindableObject>().ToArray();
+            foreach (var element in progressObservers) element.PropertyChanged += ObserveProgress;
         }
         finally { gate.Release(); }
-        await JoinIssuedPageAsync(pending!);
+        try
+        {
+            await JoinIssuedPageAsync(pending!);
+        }
+        catch (IssuedPageUnjoinedException)
+        {
+            object? analysis = typeof(CreationCompletionPage)
+                .GetField("_analysis", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page);
+            // Existing bounded phase observations only: no runner, book, account
+            // content or relaxed timeout. Preserve the original failed join.
+            Console.WriteLine("COMPLETION_PREVIEW_TIMEOUT " + JsonSerializer.Serialize(new
+            {
+                observations = page.PreviewObservations,
+                progressTimings,
+                progress = analysis?.GetType().GetProperty("Status")?.GetValue(analysis)
+            }));
+            throw;
+        }
+        finally
+        {
+            foreach (var element in progressObservers) element.PropertyChanged -= ObserveProgress;
+        }
+        Console.WriteLine("COMPLETION_PREVIEW_PHASES " + JsonSerializer.Serialize(page.PreviewObservations));
+        Console.WriteLine("COMPLETION_PREVIEW_PROGRESS_TIMINGS " + JsonSerializer.Serialize(progressTimings));
         double lastProgress = bar.Progress;
         await DispatchCompletionProgressAsync(ui, report,
             new(CompletionAnalysisStage.StartingCash, 8, 8));
@@ -1847,9 +2257,11 @@ internal static partial class AfterRunAuthorityHarness
         CultureInfo originalCulture = CultureInfo.CurrentUICulture;
         try
         {
-            foreach (string locale in new[] { "en-US", "de-AT", "es-ES" })
+            foreach (var (locale, resourceLocale) in new[] { ("en-US", ""), ("de-AT", "de"), ("es-ES", "es") })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                var roundCopy = ReadCompletionRoundLocaleResources(resourceLocale);
+                AssertCompletionRoundProjection(roundCopy);
                 foreach (var stage in Enum.GetValues<CompletionAnalysisStage>())
                 {
                     string localized = CreationAllocationStrings.Get("Completion.Progress." + stage, "missing-progress");
@@ -1876,10 +2288,56 @@ internal static partial class AfterRunAuthorityHarness
                 Require(count.Contains("{0}", StringComparison.Ordinal) && count.Contains("{1}", StringComparison.Ordinal)
                     && !string.Format(CultureInfo.CurrentUICulture, count, 3, 8).Contains('{'),
                     "The localized stage counter lost its completed/total values.");
+                if (resourceLocale == "es") continue; // Exact resources/projection; page handlers run in English and German.
+                CultureInfo dispatcherCulture = await SetProgressUiCultureAsync(CultureInfo.CurrentUICulture);
+                try
+                {
+                    // The preceding page sequence ends with this page disappeared but still on the stack.
+                    if (resourceLocale == "de")
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    await AssertCompletionProgressPageGuardsAsync(ui, runtime, page, roundCopy);
+                }
+                finally { await SetProgressUiCultureAsync(dispatcherCulture); }
             }
         }
         finally { CultureInfo.CurrentUICulture = originalCulture; }
 
+        Task<CultureInfo> SetProgressUiCultureAsync(CultureInfo culture)
+        {
+            // This harness dispatcher queues raw actions without flowing ExecutionContext.
+            // Scope its UI-thread culture as well as the async caller's culture.
+            var changed = new TaskCompletionSource<CultureInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ui.Dispatch(() =>
+            {
+                CultureInfo previous = CultureInfo.CurrentUICulture;
+                CultureInfo.CurrentUICulture = culture;
+                changed.SetResult(previous);
+            });
+            return changed.Task;
+        }
+    }
+
+    private static async Task AssertCompletionProgressPageGuardsAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, CreationCompletionPage page, IReadOnlyDictionary<string, string> roundCopy)
+    {
+        // This fixture puts BuildPage in ShellContent; Shell's stack starts with
+        // a null sentinel, not that page. Retain the owning section's navigation
+        // because Cancel detaches the completion page's navigation proxy.
+        var section = Shell.Current?.CurrentItem?.CurrentItem
+            ?? throw new InvalidOperationException("SETUP: progress guards require the actual Shell section.");
+        var root = section.CurrentItem?.Content as BuildPage
+            ?? throw new InvalidOperationException("SETUP: progress guards require the ShellContent creation dashboard.");
+        var navigation = section.Navigation;
+        Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
+            && navigation.NavigationStack.Count == 2 && navigation.NavigationStack[0] is null
+            && ReferenceEquals(navigation.NavigationStack.Last(), page)
+            && page.Navigation.NavigationStack.SequenceEqual(navigation.NavigationStack),
+            "SETUP: progress guards require the actual completion route.");
+        long retiredAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var retiredToken = ((CancellationTokenSource)typeof(CreationCompletionPage)
+            .GetField("_reads", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page)!).Token;
+        Action<CompletionAnalysisProgress> retiredReport = null!;
+        Action<CompletionRoundProgress> roundReport = null!;
         var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_workspaceActivationGate",
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
         await gate.WaitAsync();
@@ -1888,7 +2346,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             var preview = CompletionPageControl<Button>(page, "creation-completion-preview");
             pending = ui.BeginAsyncVoid(() => ((IButtonController)preview).SendClicked());
-            var report = CaptureCompletionProgress(page);
+            var report = retiredReport = CaptureCompletionProgress(page);
             var bar = CompletionPageControl<ProgressBar>(page, "creation-completion-stage-progress");
             var status = CompletionPageControl<Label>(page, "creation-completion-read-status");
             var cancel = CompletionPageControl<Button>(page, "creation-completion-cancel");
@@ -1909,14 +2367,62 @@ internal static partial class AfterRunAuthorityHarness
             await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Attributes, 3, 8));
             await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 9, 8));
             await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 4, 7));
+            Require(bar.Progress == 3d / 8 && status.Text == lastText,
+                "A regressive or invalid deterministic callback changed the display.");
+            roundReport = CaptureCompletionRoundProgress(page);
+            var spinner = CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress");
+            var count = CompletionPageControl<Label>(page, "creation-completion-stage-count");
+            long sequence = 0;
+            foreach (var phase in new[] { CompletionRoundPhase.Waiting, CompletionRoundPhase.Reconciling })
+            {
+                await DispatchCompletionRoundProgressAsync(ui, roundReport, new(phase, 0, sequence++));
+                Require(status.Text == roundCopy[phase.ToString()] && count.Text == roundCopy["Unknown"]
+                    && !bar.IsVisible && bar.Progress == 0 && !spinner.IsRunning && !spinner.IsVisible,
+                    "Waiting/reconciling labels must use the exact locale without inventing rounds or time.");
+            }
+            for (int round = 1; round <= 2; round++)
+                foreach (var phase in new[] { CompletionRoundPhase.Observe, CompletionRoundPhase.Propose,
+                    CompletionRoundPhase.CoreEvaluate, CompletionRoundPhase.Compare,
+                    CompletionRoundPhase.CoreEvaluate, CompletionRoundPhase.Compare })
+                {
+                    await DispatchCompletionRoundProgressAsync(ui, roundReport, new(phase, round, sequence++));
+                    Require(!bar.IsVisible && bar.Progress == 0 && spinner.IsRunning
+                        && status.Text == roundCopy[phase.ToString()]
+                        && count.Text == string.Format(CultureInfo.CurrentUICulture, roundCopy["Round"], round)
+                        && ReferenceEquals(picker, CompletionPageControl<Picker>(page, "creation-completion-archetype"))
+                        && ReferenceEquals(cancel, CompletionPageControl<Button>(page, "creation-completion-cancel"))
+                        && cancel.IsEnabled,
+                        "Repeated OODA progress invented precision, rebuilt controls or disabled Cancel.");
+                }
+            string roundCount = count.Text;
+            lastText = status.Text;
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Queued, 2, sequence));
+            Require(status.Text == lastText && spinner.IsRunning, "An unadmitted queue changed progress.");
+            await DispatchCompletionRoundProgressAsync(ui, roundReport,
+                new(CompletionRoundPhase.Queued, 2, sequence++, ServerQueueAdmitted: true));
+            Require(!spinner.IsRunning && !spinner.IsVisible && !bar.IsVisible && count.Text == roundCount
+                && status.Text == roundCopy["Queued"],
+                "An admitted queue appeared to analyze work or advanced the round count.");
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Observe, 3, sequence++));
+            Require(status.Text == roundCopy["Observe"]
+                && count.Text == string.Format(CultureInfo.CurrentUICulture, roundCopy["Round"], 3),
+                "The next round did not render its exact localized phase and count.");
+            lastText = status.Text;
+            roundCount = count.Text;
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Compare, 2, sequence++));
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Compare, 3, 0));
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.StartingCash, 8, 8));
             var version = typeof(CreationCompletionPage).GetField("_inputVersion", BindingFlags.NonPublic | BindingFlags.Instance)!;
             version.SetValue(page, (long)version.GetValue(page)! + 1);
             await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 6, 8));
-            Require(bar.Progress == 3d / 8 && status.Text == lastText,
-                "A regressive, invalid or stale-input progress callback changed the display.");
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Propose, 3, sequence++));
+            Require(!bar.IsVisible && bar.Progress == 0 && status.Text == lastText && count.Text == roundCount,
+                "A regressive, duplicate or stale-input round callback changed the display.");
+            MinimalRequireNoMachineValues(page);
             ((IButtonController)cancel).SendClicked();
             await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.StartingCash, 8, 8));
-            Require(bar.Progress == 3d / 8 && status.Text == lastText,
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Compare, 4, sequence++));
+            Require(!spinner.IsRunning && bar.Progress == 0 && status.Text == lastText && count.Text == roundCount,
                 "Canceled progress falsely completed the analysis.");
         }
         finally
@@ -1924,6 +2430,98 @@ internal static partial class AfterRunAuthorityHarness
             gate.Release();
             if (pending is not null) await JoinIssuedPageAsync(pending);
         }
+
+        // Reopen the same page with a fresh read token and appearance generation.
+        // Old callbacks must stay retired even while the new operation is busy.
+        Require(ReferenceEquals(Shell.Current?.CurrentPage, root)
+            && ReferenceEquals(Shell.Current?.CurrentItem?.CurrentItem, section)
+            && ReferenceEquals(section.CurrentItem?.Content, root)
+            && navigation.NavigationStack.Count == 1 && navigation.NavigationStack[0] is null
+            && !navigation.NavigationStack.Contains(page)
+            && retiredToken.IsCancellationRequested,
+            "Cancel did not leave the actual completion route and cancel its read lifetime.");
+        if (IssuedPageField<int>(page, "_subscribed") != 0)
+            IssuedPageLifecycle(page, "OnDisappearing");
+        long departedAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        Require(departedAppearance > retiredAppearance,
+            "The canceled appearance did not retire its generation.");
+        // Hold the gate before PushAsync: Shell may deliver OnAppearing itself.
+        await gate.WaitAsync();
+        pending = null;
+        try
+        {
+            Task reentry = null!;
+            pending = ui.BeginAsyncVoid(async () =>
+            {
+                reentry = PushCompletionProgressPageAsync(section, page, departedAppearance);
+                await reentry;
+            });
+            await reentry;
+            var currentToken = ((CancellationTokenSource)typeof(CreationCompletionPage)
+                .GetField("_reads", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page)!).Token;
+            Require(IssuedPageField<long>(page, "_appearanceGeneration") == departedAppearance + 1
+                && currentToken != retiredToken && !currentToken.IsCancellationRequested
+                && !pending.IsCompleted && page.LoadObservations.Count == 1
+                && page.LoadObservations[0] is { Stage: "completion-inputs", Outcome: null,
+                    AppearanceCurrent: true, DisplayCurrent: true, InputsCurrent: null },
+                "SETUP: reentry must own one current appearance and its gated initial read.");
+            var progress = CompletionPageControl<Grid>(page, "creation-completion-read-busy");
+            var status = CompletionPageControl<Label>(page, "creation-completion-read-status");
+            var bar = CompletionPageControl<ProgressBar>(page, "creation-completion-stage-progress");
+            var spinner = CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress");
+            var count = CompletionPageControl<Label>(page, "creation-completion-stage-count");
+            var cancel = CompletionPageControl<Button>(page, "creation-completion-cancel");
+            string currentText = status.Text;
+            string currentCount = count.Text;
+            await DispatchCompletionProgressAsync(ui, retiredReport, new(CompletionAnalysisStage.StartingCash, 8, 8));
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Compare, 99, 999));
+            Require(status.Text == currentText && count.Text == currentCount && bar.IsVisible && bar.Progress == 0,
+                "A canceled previous appearance changed the reopened page.");
+            var currentReport = CaptureCompletionRoundProgress(page);
+            Require(!ReferenceEquals(currentReport, roundReport),
+                "The reopened page retained the retired progress callback.");
+            await DispatchCompletionRoundProgressAsync(ui, currentReport, new(CompletionRoundPhase.Observe, 1, 0));
+            currentCount = string.Format(CultureInfo.CurrentUICulture, roundCopy["Round"], 1);
+            Require(status.Text == roundCopy["Observe"] && count.Text == currentCount
+                && progress.IsVisible && !bar.IsVisible && bar.Progress == 0 && spinner.IsRunning && spinner.IsVisible
+                && ReferenceEquals(cancel, CompletionPageControl<Button>(page, "creation-completion-cancel"))
+                && cancel.IsEnabled,
+                "The reopened page did not accept its own new progress.");
+            await DispatchCompletionProgressAsync(ui, retiredReport, new(CompletionAnalysisStage.StartingCash, 8, 8));
+            await DispatchCompletionRoundProgressAsync(ui, roundReport, new(CompletionRoundPhase.Compare, 99, 1000));
+            Require(status.Text == roundCopy["Observe"] && count.Text == currentCount
+                && !bar.IsVisible && bar.Progress == 0 && spinner.IsRunning && cancel.IsEnabled,
+                "Retired callbacks overwrote accepted progress in the new appearance.");
+            MinimalRequireNoMachineValues(page);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await DispatchCompletionRoundProgressAsync(ui, currentReport, new(CompletionRoundPhase.Compare, 1, 1));
+            Require(status.Text == roundCopy["Observe"] && count.Text == currentCount
+                && !progress.IsVisible && !spinner.IsRunning
+                && !MinimalVisible(page).Any(x => x.AutomationId == "creation-completion-read-busy"),
+                "A late callback restored progress after the reopened page disappeared.");
+        }
+        finally
+        {
+            gate.Release();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+        }
+    }
+
+    private static async Task PushCompletionProgressPageAsync(ShellSection section,
+        CreationCompletionPage page, long departedAppearance)
+    {
+        var navigation = section.Navigation;
+        await navigation.PushAsync(page, animated: false);
+        Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
+            && ReferenceEquals(Shell.Current?.CurrentItem?.CurrentItem, section)
+            && navigation.NavigationStack.Count == 2 && navigation.NavigationStack[0] is null
+            && ReferenceEquals(navigation.NavigationStack.Last(), page)
+            && page.Navigation.NavigationStack.SequenceEqual(navigation.NavigationStack),
+            "SETUP: reentry did not restore the actual Shell completion route.");
+        // Some managed hosts omit appearance delivery. Supply it only when
+        // navigation did not already start this generation; never open twice.
+        if (IssuedPageField<long>(page, "_appearanceGeneration") == departedAppearance)
+            IssuedPageLifecycle(page, "OnAppearing");
     }
 
     private static void AssertCompletionReadProgress(CreationCompletionPage page)
@@ -1957,6 +2555,17 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class ThrowingCompletionCashService(IOwnerBoundCharacterCreationCompletionService actual)
         : IOwnerBoundCharacterCreationCompletionService
     {
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> ReviewDraft(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
+            CancellationToken cancellationToken = default)
+            => actual.ReviewDraft(owner, workspaceId, proposal, cancellationToken);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request, CancellationToken cancellationToken = default)
+            => actual.ApplyDraft(owner, request, cancellationToken);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> LookupDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftReceiptLookup request, CancellationToken cancellationToken = default)
+            => actual.LookupDraft(owner, request, cancellationToken);
+
         public int CashReads { get; private set; }
 
         public CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource> LoadStartingCash(
@@ -1982,6 +2591,17 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class PausedCompletionReviewService(IOwnerBoundCharacterCreationCompletionService actual,
         CompletionReviewPause pause) : IOwnerBoundCharacterCreationCompletionService
     {
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> ReviewDraft(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
+            CancellationToken cancellationToken = default)
+            => actual.ReviewDraft(owner, workspaceId, proposal, cancellationToken);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request, CancellationToken cancellationToken = default)
+            => actual.ApplyDraft(owner, request, cancellationToken);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> LookupDraft(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftReceiptLookup request, CancellationToken cancellationToken = default)
+            => actual.LookupDraft(owner, request, cancellationToken);
+
         public CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource> LoadStartingCash(
             OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
             CancellationToken cancellationToken = default)

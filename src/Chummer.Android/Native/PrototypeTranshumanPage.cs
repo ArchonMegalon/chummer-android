@@ -52,12 +52,12 @@ public sealed class PrototypeTranshumanPage : NativePageBase
             $"Chummer5 applies this choice to all {semantics.Hierarchy.Count.ToString(CultureInfo.InvariantCulture)} saved item(s) in the selected Bioware hierarchy.",
             NativeTheme.Muted));
 
-        _prototypeTranshuman = new Switch
+        _prototypeTranshuman = NativeTheme.WithColors(new Switch
         {
             IsToggled = semantics.PrototypeTranshuman,
             AutomationId = $"prototype-transhuman-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

@@ -117,7 +117,7 @@
   <data name="Common.Used" xml:space="preserve"><value>Usado</value></data>
   <data name="Common.Value" xml:space="preserve"><value>Valor</value></data>
   <data name="Metatype.AuthoritativeOptions" xml:space="preserve"><value>Opciones autoritativas</value></data>
-  <data name="Metatype.AuthorityUnavailable" xml:space="preserve"><value>Autoridad de metatipo no disponible</value></data>
+  <data name="Metatype.AuthorityUnavailable" xml:space="preserve"><value>La selección de metatipos no está disponible</value></data>
   <data name="Metatype.Cost" xml:space="preserve"><value>{0}: {1} {2}</value></data>
   <data name="Metatype.CurrentSelection" xml:space="preserve"><value>Selección actual</value></data>
   <data name="Metatype.DuplicateOptionId" xml:space="preserve"><value>ID de opción duplicado</value></data>
@@ -125,10 +125,10 @@
   <data name="Metatype.Heading" xml:space="preserve"><value>Elegir un metatipo</value></data>
   <data name="Metatype.NoLegalOptions" xml:space="preserve"><value>No hay opciones legales</value></data>
   <data name="Metatype.NoProjectedCost" xml:space="preserve"><value>Sin coste proyectado</value></data>
-  <data name="Metatype.NoProjectedOptions" xml:space="preserve"><value>La autoridad no proyectó opciones de metatipo.</value></data>
+  <data name="Metatype.NoProjectedOptions" xml:space="preserve"><value>No hay metatipos disponibles con las reglas actuales.</value></data>
   <data name="Metatype.PageTitle" xml:space="preserve"><value>Metatipo</value></data>
-  <data name="Metatype.SelectionStale" xml:space="preserve"><value>La selección de metatipo está obsoleta</value></data>
-  <data name="Metatype.SelectionStaleDetail" xml:space="preserve"><value>El espacio de trabajo de Foundation, la revisión o el digest cambiaron. Regresa y vuelve a cargar antes de seleccionar.</value></data>
+  <data name="Metatype.SelectionStale" xml:space="preserve"><value>Tu runner ha cambiado</value></data>
+  <data name="Metatype.SelectionStaleDetail" xml:space="preserve"><value>Vuelve atrás y abre este paso de nuevo antes de elegir un metatipo.</value></data>
   <data name="MetatypePreview.Confirm" xml:space="preserve"><value>Usar este metatipo</value></data>
   <data name="MetatypePreview.ConfirmationFailed" xml:space="preserve"><value>No se pudo confirmar la selección exacta de metatipo.</value></data>
   <data name="MetatypePreview.ConfirmationScope" xml:space="preserve"><value>Esto solo confirma la selección tipada de metatipo para el asistente del teléfono. Aquí no se escriben datos del personaje; la vista previa de Foundation sigue siendo la autoridad de reglas.</value></data>
@@ -160,6 +160,10 @@
   <data name="Skills.PageTitle" xml:space="preserve"><value>Habilidades</value></data>
   <data name="Skills.RemoveNative" xml:space="preserve"><value>Quitar lengua materna</value></data>
   <data name="Skills.ReviewDraft" xml:space="preserve"><value>Revisar borrador de habilidades</value></data>
+  <data name="Skills.PointAllocation" xml:space="preserve"><value>Asignación de puntos: {0}</value></data>
+  <data name="Skills.PointAllocationFor" xml:space="preserve"><value>Asignación de puntos para {0}</value></data>
+  <data name="Skills.RanksFromKarma" xml:space="preserve"><value>Niveles por karma: {0}</value></data>
+  <data name="Skills.RanksFromGroup" xml:space="preserve"><value>Niveles por grupo de habilidades: {0}</value></data>
   <data name="Skills.SkillDetail" xml:space="preserve"><value>{0} · {1} · nivel {2}</value></data>
   <data name="Skills.SkillGroups" xml:space="preserve"><value>Grupos de habilidades</value></data>
   <data name="SkillsPreview.ActivePointsRemaining" xml:space="preserve"><value>Puntos activos restantes</value></data>
@@ -215,6 +219,7 @@
   <data name="SkillsReReview.None" xml:space="preserve"><value>ninguna</value></data>
   <data name="SkillsReReview.Native" xml:space="preserve"><value>nativo</value></data>
   <data name="SkillsReReview.Check" xml:space="preserve"><value>Revisar las habilidades guardadas con las reglas actuales</value></data>
+  <data name="Skills.CheckAvailability" xml:space="preserve"><value>Comprobar la disponibilidad de Habilidades</value></data>
   <data name="SkillsReReview.Unavailable" xml:space="preserve"><value>No hay ningún borrador anterior de habilidades compatible para este runner. No se ha cambiado nada.</value></data>
   <data name="Creation.BasicsSummary" xml:space="preserve"><value>Consulta la edición y el método de creación de tu runner. Aquí no se pueden cambiar los libros.</value></data>
   <data name="Basics.PageTitle" xml:space="preserve"><value>Reglas y fuentes</value></data>
@@ -860,6 +865,7 @@ Valor de ataque (Muy cerca / Cerca / Media / Lejos / Muy lejos): {3}</value></da
   <data name="LifeDashboard.Budget" xml:space="preserve"><value>Módulos confirmados y metatipo: {0} / {1} Karma · restante antes de las asignaciones finales: {2}</value></data>
   <data name="LifeDashboard.Unavailable" xml:space="preserve"><value>Los datos actuales de los módulos de vida no están disponibles. Vuelve a abrir el runner; no se estima ningún saldo ni la finalización.</value></data>
   <data name="LifeDashboard.Complete" xml:space="preserve"><value>Completar tu runner</value></data>
+  <data name="LifeDashboard.Start" xml:space="preserve"><value>Comenzar tu historia</value></data>
   <data name="LifeDashboard.Continue" xml:space="preserve"><value>Continuar tu historia</value></data>
   <data name="LifeDashboard.Review" xml:space="preserve"><value>Revisa los efectos exactos de Core antes de confirmar cualquier cambio.</value></data>
   <data name="LifeCompletion.ShowDetails" xml:space="preserve"><value>Mostrar cálculos y fuentes</value></data>
@@ -1046,4 +1052,33 @@ Karma restante: {1}</value></data>
 
   <data name="Completion.Progress.FinalReview" xml:space="preserve"><value>Comprobando presupuestos finales y finalización…</value></data>
 
+  <data name="Completion.Progress.Round.Observe" xml:space="preserve"><value>Revisando las elecciones actuales…</value></data>
+  <data name="Completion.Progress.Round.Propose" xml:space="preserve"><value>Preparando una sugerencia…</value></data>
+  <data name="Completion.Progress.Round.CoreEvaluate" xml:space="preserve"><value>Comprobando la sugerencia según las reglas…</value></data>
+  <data name="Completion.Progress.Round.Compare" xml:space="preserve"><value>Comparando las sugerencias revisadas…</value></data>
+  <data name="Completion.Progress.Round.Queued" xml:space="preserve"><value>En la cola del servicio. Esperando para empezar…</value></data>
+  <data name="Completion.Progress.Round.Waiting" xml:space="preserve"><value>Esperando el resultado de la revisión. Puedes salir y volver a abrir esta página. Se desconoce el tiempo restante.</value></data>
+  <data name="Completion.Progress.Round.Reconciling" xml:space="preserve"><value>Comprobando el estado de la solicitud…</value></data>
+  <data name="Completion.Progress.Round.Unknown" xml:space="preserve"><value>Total de rondas y tiempo restante desconocidos.</value></data>
+  <data name="Completion.Progress.Round.Round" xml:space="preserve"><value>Ronda actual: {0}. Total de rondas y tiempo restante desconocidos.</value></data>
+  <data name="Attributes.FoundationLockNotice" xml:space="preserve"><value>Los Atributos se guardan automáticamente. Al guardarlos se bloquean las prioridades, la herencia y el talento. Revisa esas elecciones antes de cambiar un Atributo.</value></data>
+  <data name="Completion.VehiclePreference.Title" xml:space="preserve"><value>Vehículos y drones (opcional)</value></data>
+  <data name="Completion.VehiclePreference.Help" xml:space="preserve"><value>Elige lo que necesita este runner para esta solicitud de IA, o sáltalo. Se mantienen las elecciones existentes.</value></data>
+  <data name="Completion.VehiclePreference.Transport" xml:space="preserve"><value>Transporte</value></data>
+  <data name="Completion.VehiclePreference.Drones" xml:space="preserve"><value>Función de los drones</value></data>
+  <data name="Completion.VehiclePreference.ExternalTransport" xml:space="preserve"><value>Usar otro transporte</value></data>
+  <data name="Completion.VehiclePreference.OwnedTransport" xml:space="preserve"><value>Transporte propio</value></data>
+  <data name="Completion.VehiclePreference.NoDrone" xml:space="preserve"><value>No necesita un dron</value></data>
+  <data name="Completion.VehiclePreference.OwnedDrone" xml:space="preserve"><value>Dron propio</value></data>
+  <data name="Completion.VehiclePreference.Seats" xml:space="preserve"><value>Asientos mínimos</value></data>
+  <data name="Completion.VehiclePreference.Pilot" xml:space="preserve"><value>Piloto mínimo del dron</value></data>
+  <data name="Completion.VehiclePreference.PermitPurchases" xml:space="preserve"><value>Permitir sugerencias de compra de vehículos y drones</value></data>
+  <data name="Completion.VehiclePreference.PurchaseHelp" xml:space="preserve"><value>Desactivado por defecto. Las compras sugeridas deben respetar el presupuesto restante y las reglas. Nada cambia hasta Aplicar.</value></data>
+  <data name="Completion.VehiclePreference.Validation" xml:space="preserve"><value>Elige ambas funciones e introduce mínimos enteros válidos donde corresponda, o sáltalo.</value></data>
+  <data name="Completion.VehiclePreference.Continue" xml:space="preserve"><value>Usar preferencias y continuar</value></data>
+  <data name="Completion.VehiclePreference.Skip" xml:space="preserve"><value>Saltar preferencias de vehículos</value></data>
+  <data name="Completion.VehiclePreference.Cancel" xml:space="preserve"><value>Cancelar solicitud de IA</value></data>
+  <data name="Completion.PrimarySkill.Title" xml:space="preserve"><value>Habilidad principal</value></data>
+  <data name="Completion.PrimarySkill.None" xml:space="preserve"><value>Sin preferencia</value></data>
+  <data name="Completion.PrimarySkill.Help" xml:space="preserve"><value>Enfoque opcional para las sugerencias de IA. Tus elecciones actuales y las reglas tienen prioridad.</value></data>
 </root>

@@ -56,12 +56,12 @@ public sealed class WeaponActiveCommlinkPage : NativePageBase
             }
         }));
 
-        _activeCommlink = new Switch
+        _activeCommlink = NativeTheme.WithColors(new Switch
         {
             IsToggled = semantics.ActiveCommlink,
             AutomationId = $"weapon-active-commlink-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

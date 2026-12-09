@@ -35,7 +35,7 @@ public sealed class CareerActiveSkillAdvancePage : NativePageBase
             NativeTheme.Muted));
 
         body.Add(NativeTheme.FieldLabel("Active skill"));
-        _skills = new Picker
+        _skills = NativeTheme.WithColors(new Picker
         {
             AutomationId = "career-active-skill-picker",
             Title = "Saved active skill",
@@ -43,7 +43,7 @@ public sealed class CareerActiveSkillAdvancePage : NativePageBase
             SelectedIndex = editor.Skills.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _skills.SelectedIndexChanged += (_, _) => SelectSkill();
         body.Add(_skills);
 

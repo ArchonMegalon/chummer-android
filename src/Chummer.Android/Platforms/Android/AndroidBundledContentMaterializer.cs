@@ -1,3 +1,4 @@
+using Chummer.Application.Workspaces;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,63 +16,92 @@ public static class AndroidBundledContentMaterializer
 
     public static string Materialize()
     {
-        AssetManager assets = global::Android.App.Application.Context.Assets
-            ?? throw new InvalidOperationException("Android packaged assets are unavailable.");
-        ContentManifest manifest = LoadAndValidateManifest(assets);
-        string contentContainer = Path.Combine(
-            FileSystem.AppDataDirectory,
-            MaterializedContentDirectory);
-        EnsureRegularDirectory(contentContainer);
-        CleanupInterruptedStaging(contentContainer);
-        string destinationRoot = Path.Combine(contentContainer, manifest.BundleDigest);
-
-        if (Directory.Exists(destinationRoot))
+        RecoveryPhase stage = RecoveryPhase.ContentExceptionAssets;
+        bool recorded = false;
+        void RecordFailure()
         {
-            try
-            {
-                VerifyMaterializedContent(destinationRoot, manifest);
-                return destinationRoot;
-            }
-            catch (InvalidDataException)
-            {
-                QuarantineInvalidGeneration(contentContainer, destinationRoot, manifest.BundleDigest);
-            }
+            if (recorded) return;
+            recorded = true;
+            RecoveryPhaseMeasurement.RecordDenial(stage);
         }
-        else if (File.Exists(destinationRoot))
-        {
-            QuarantineInvalidGeneration(contentContainer, destinationRoot, manifest.BundleDigest);
-        }
-
-        string stagingRoot = Path.Combine(
-            contentContainer,
-            $".staging-{manifest.BundleDigest}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(stagingRoot);
-        RejectReparsePoint(stagingRoot);
         try
         {
-            foreach (ContentManifestFile file in manifest.Files)
-            {
-                CopyAssetFile(assets, file.Path, stagingRoot);
-            }
-            VerifyMaterializedContent(stagingRoot, manifest);
+            AssetManager assets = global::Android.App.Application.Context.Assets
+                ?? throw new InvalidOperationException("Android packaged assets are unavailable.");
+            stage = RecoveryPhase.ContentExceptionManifest;
+            ContentManifest manifest = LoadAndValidateManifest(assets);
+            stage = RecoveryPhase.ContentExceptionContainer;
+            string contentContainer = Path.Combine(
+                FileSystem.AppDataDirectory,
+                MaterializedContentDirectory);
+            EnsureRegularDirectory(contentContainer);
+            CleanupInterruptedStaging(contentContainer);
+            string destinationRoot = Path.Combine(contentContainer, manifest.BundleDigest);
 
+            if (Directory.Exists(destinationRoot))
+            {
+                try
+                {
+                    stage = RecoveryPhase.ContentExceptionExisting;
+                    VerifyMaterializedContent(destinationRoot, manifest);
+                    return destinationRoot;
+                }
+                catch (InvalidDataException)
+                {
+                    stage = RecoveryPhase.ContentExceptionQuarantine;
+                    QuarantineInvalidGeneration(contentContainer, destinationRoot, manifest.BundleDigest);
+                }
+            }
+            else if (File.Exists(destinationRoot))
+            {
+                stage = RecoveryPhase.ContentExceptionQuarantine;
+                QuarantineInvalidGeneration(contentContainer, destinationRoot, manifest.BundleDigest);
+            }
+
+            stage = RecoveryPhase.ContentExceptionStaging;
+            string stagingRoot = Path.Combine(
+                contentContainer,
+                $".staging-{manifest.BundleDigest}-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(stagingRoot);
+            RejectReparsePoint(stagingRoot);
             try
             {
-                Directory.Move(stagingRoot, destinationRoot);
+                stage = RecoveryPhase.ContentExceptionCopy;
+                foreach (ContentManifestFile file in manifest.Files)
+                {
+                    CopyAssetFile(assets, file.Path, stagingRoot);
+                }
+                stage = RecoveryPhase.ContentExceptionVerify;
+                VerifyMaterializedContent(stagingRoot, manifest);
+
+                try
+                {
+                    stage = RecoveryPhase.ContentExceptionPublish;
+                    Directory.Move(stagingRoot, destinationRoot);
+                }
+                catch (IOException) when (Directory.Exists(destinationRoot))
+                {
+                    stage = RecoveryPhase.ContentExceptionPublish;
+                    VerifyMaterializedContent(destinationRoot, manifest);
+                    DeleteOwnedTree(stagingRoot);
+                }
+                return destinationRoot;
             }
-            catch (IOException) when (Directory.Exists(destinationRoot))
+            catch (Exception error)
             {
-                VerifyMaterializedContent(destinationRoot, manifest);
-                DeleteOwnedTree(stagingRoot);
+                // Preserve the first failure even if existing cleanup also throws.
+                if (error is not OperationCanceledException) RecordFailure();
+                if (Directory.Exists(stagingRoot))
+                {
+                    DeleteOwnedTree(stagingRoot);
+                }
+                throw;
             }
-            return destinationRoot;
         }
+        catch (OperationCanceledException) { throw; }
         catch
         {
-            if (Directory.Exists(stagingRoot))
-            {
-                DeleteOwnedTree(stagingRoot);
-            }
+            RecordFailure();
             throw;
         }
     }
@@ -159,7 +189,12 @@ public static class AndroidBundledContentMaterializer
             FileAccess.Write,
             FileShare.None);
         source.CopyTo(destination);
-        destination.Flush(flushToDisk: true);
+        // This is a replaceable cache of packaged assets, not runner state. Flush
+        // managed buffers for the full read-back verification before publication,
+        // without a blocking disk sync for every asset on the startup thread.
+        // A later launch verifies the entire generation again and quarantines it
+        // if a power loss left missing or changed bytes; the APK is the authority.
+        destination.Flush(flushToDisk: false);
     }
 
     private static void VerifyMaterializedContent(

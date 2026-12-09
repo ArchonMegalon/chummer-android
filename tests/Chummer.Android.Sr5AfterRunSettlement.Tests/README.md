@@ -3,16 +3,33 @@
 `AfterRunAuthorityHarness.cs` is shared by two deliberately distinct executables:
 
 - The original standalone `Chummer.Android.Sr5AfterRunSettlement.Tests` compiles
-  selected Core rule sources and compatibility stubs. It is not package proof.
+  selected Android sources and host compatibility stubs against the production
+  Core application/contracts. It references `ChummerCoreRoot` by default; set
+  `ChummerCoreReferenceDirectory` to an existing matching Core assembly directory
+  for offline verification without restoring private feeds. This does not verify
+  Android packaging or the complete native application assembly.
 - `Chummer.Android.Native.InteractionTests` now also executes the same cases
   against the actual `Native.CompileCheck` assembly and its actual Core package
   dependencies. The standalone `AuthorityCompileStubs.cs` is **not included** in
   that executable. Assembly-identity assertions reject source substitution.
 
-The fourteen settlement cases use the actual Core quote/plan/receipt algorithms.
+The eighteen settlement cases use the actual Core quote/plan/receipt algorithms.
 They substitute the presenter and checkpoint/owner storage with explicit memory
 and fault adapters; no real workspace transaction, Android Preferences process
 durability, rendered page, phone lifecycle or Play qualification is claimed.
+
+Manual/guided composition includes the production guided-intake source and uses
+the real owner stamp and workspace/reward contracts. Synthetic saved rewards are
+prepared with Core's preview/build algorithms and checked by its receipt-ledger
+integrity rules. They retain their genuine receipt digests and canonical runner
+identity. Guided cases reject changed owners, saved contexts, identities, awards,
+duplicate/tampered receipts and missing approvals. A lost acknowledgement freezes
+the original submission; fresh-source observation verifies it without another
+write. These facts are test data, not an authenticated GM or live owner lease.
+
+Restart recovery supplies the original receipt through the presenter's read-only
+lookup seam and explicitly requires zero settlement dispatches. Unavailable
+lookup still retains Applying custody and cross-lane ownership.
 
 The receipt-retirement regression was reproduced against the actual native/Core
 assemblies: a failed shared-owner release left an Applied checkpoint, but

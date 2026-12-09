@@ -49,12 +49,12 @@ public sealed class WeaponAccessoryIncludedPage : NativePageBase
             "Included accessories are part of the base weapon configuration and contribute no separate cost or weight.",
             NativeTheme.Muted));
 
-        _includedInWeapon = new Switch
+        _includedInWeapon = NativeTheme.WithColors(new Switch
         {
             IsToggled = includedInWeapon,
             AutomationId = $"weapon-accessory-included-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

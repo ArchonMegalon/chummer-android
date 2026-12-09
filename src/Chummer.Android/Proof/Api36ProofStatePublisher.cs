@@ -4,6 +4,8 @@ using System.Text;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui;
 using Microsoft.Maui.ApplicationModel;
@@ -52,6 +54,150 @@ public sealed class Api36ProofStatePublisher
     private Api36ImportPickerState? _importPicker;
     private Api36ImportStreamState? _importStream;
     private Api36ImportWorkspaceState? _importWorkspace;
+    private Api36ImportPostReadState? _importPostRead;
+    private string _importStage = "picker-launched";
+    private bool _importActivationIssued;
+    private string? _importFailureCode;
+    private static readonly AsyncLocal<PortableImportObservation?> PortableObservation = new();
+
+    public sealed class DocumentImportOperation
+    {
+        internal readonly Api36ProofStatePublisher Publisher;
+        internal readonly string Id;
+        internal readonly long Generation;
+        internal readonly long StartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        internal DocumentImportOperation(Api36ProofStatePublisher publisher, string id, long generation)
+            => (Publisher, Id, Generation) = (publisher, id, generation);
+    }
+
+    // The holder is created in the coordinator's async context before document dispatch.
+    // The Android hook binds it once, inside BeginDocumentImport's existing lock.
+    internal sealed class PortableImportObservation : System.Diagnostics.TraceListener
+    {
+        private readonly PortableImportObservation? _previous = PortableObservation.Value;
+        private readonly object _gate = new();
+        private bool _disposed;
+        internal DocumentImportOperation? Operation { get; set; }
+        internal PortableImportObservation()
+        {
+            try
+            {
+                System.Diagnostics.Trace.Listeners.Add(this);
+                PortableObservation.Value = this;
+            }
+            catch
+            {
+                Dispose();
+                throw; // TryObservePortableImport suppresses diagnostic setup failure.
+            }
+        }
+
+        public override bool IsThreadSafe => true;
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message) { }
+        public override void WriteLine(string? message, string? category)
+        {
+            try
+            {
+                lock (_gate)
+                {
+                    // Task.Run captures this holder's ExecutionContext, including across
+                    // the serialized executor's predecessor await. Never infer ownership
+                    // from a global "current import" or from the emitting thread alone.
+                    if (_disposed || !ReferenceEquals(PortableObservation.Value, this)
+                        || Operation is not { } operation || category != "Chummer.RuleUpdate3120"
+                        || !Api36ImportProofStateContract.IsReviewTimingStage(message)) return;
+                    operation.Publisher.TryForOperation(operation, () =>
+                    {
+                        TryRecordPortableStage(operation, message!);
+                        var publisher = operation.Publisher;
+                        if (publisher._importPostRead is not { } recorded || recorded.Stage != message) return;
+                        // Existing proof JSON retains the original operation/process/build
+                        // binding and digest. Logcat also retains each fixed checkpoint and
+                        // the actual monotonic frequency; no character or exception data.
+                        try
+                        {
+                            global::Android.Util.Log.Info("Chummer.RuleUpdate3120",
+                                FormattableString.Invariant($"stage={message} elapsedTicks={recorded.ElapsedTicks} frequency={System.Diagnostics.Stopwatch.Frequency} operation={operation.Id} pid={Environment.ProcessId} instance={publisher._processInstanceId} build={publisher._build.ProofBuildId}"));
+                        }
+                        catch (Exception) { } // Managed stubs/logcat failure cannot affect Core.
+                    });
+                }
+            }
+            catch (Exception) { } // Observation never changes Core results or lease release.
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                lock (_gate)
+                {
+                    _disposed = true; // Also fences already captured, late worker contexts.
+                    if (ReferenceEquals(PortableObservation.Value, this)) PortableObservation.Value = _previous;
+                }
+            }
+            catch (Exception) { } // Diagnostic disposal must not replace the user's result.
+            finally
+            {
+                try { System.Diagnostics.Trace.Listeners.Remove(this); }
+                catch (Exception) { }
+                try { base.Dispose(disposing); }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    internal static PortableImportObservation? TryObservePortableImport()
+    {
+        try { return AndroidE2EAuthority.Enabled ? new PortableImportObservation() : null; }
+        catch (Exception) { return null; } // Proof must not fail the user action.
+    }
+
+    private void TryForOperation(DocumentImportOperation operation, Action record)
+    {
+        try
+        {
+            lock (_sync)
+            {
+                if (!AndroidE2EAuthority.Enabled || !ReferenceEquals(Current(), this)
+                    || !ReferenceEquals(operation.Publisher, this)
+                    || operation.Id != _importOperationId || operation.Generation != AndroidE2EAuthority.Generation)
+                    return;
+                record();
+            }
+        }
+        catch (Exception) { } // No diagnostic failure changes product control flow.
+    }
+
+    internal static void TryRecordPortableStage(DocumentImportOperation? operation, string stage,
+        bool? result = null, IWorkspaceRuleEnvironmentReview? core = null)
+    {
+        operation?.Publisher.TryForOperation(operation, () =>
+        {
+            var publisher = operation.Publisher;
+            string? outcome = core is null ? publisher._importPostRead?.CoreOutcome : core.Result.Outcome switch
+            {
+                WorkspaceContinuationRestoreOutcome.Available => "available",
+                WorkspaceContinuationRestoreOutcome.Applied => "applied",
+                WorkspaceContinuationRestoreOutcome.Recovered => "recovered",
+                WorkspaceContinuationRestoreOutcome.AlreadyCurrent => "already-current",
+                WorkspaceContinuationRestoreOutcome.Conflict => "conflict",
+                WorkspaceContinuationRestoreOutcome.Rejected => "rejected",
+                WorkspaceContinuationRestoreOutcome.Unavailable => "unavailable",
+                WorkspaceContinuationRestoreOutcome.ReviewConsumed => "review-consumed",
+                WorkspaceContinuationRestoreOutcome.ReviewExpired => "review-expired",
+                WorkspaceContinuationRestoreOutcome.RecoveryProofMissing => "recovery-proof-missing",
+                WorkspaceContinuationRestoreOutcome.Canceled => "canceled",
+                _ => "unknown"
+            };
+            publisher._importPostRead = new(stage,
+                Math.Max(0, System.Diagnostics.Stopwatch.GetTimestamp() - operation.StartedTicks), result, outcome,
+                stage is "cancellation-exit" or "exception-exit" ? publisher._importPostRead?.Stage : null);
+            publisher.PublishImportLocked(publisher._importStage,
+                publisher._importActivationIssued, publisher._importFailureCode);
+        });
+    }
 
     public Api36ProofStatePublisher()
     {
@@ -65,8 +211,11 @@ public sealed class Api36ProofStatePublisher
         DeleteImportObservation();
     }
 
-    public static void TryBeginDocumentImport()
-        => Current()?.BeginDocumentImport();
+    public static DocumentImportOperation? TryBeginDocumentImport()
+    {
+        try { return Current()?.BeginDocumentImport(); }
+        catch (Exception) { return null; }
+    }
 
     public static void TryRecordDocumentPickerCallback(
         int requestCode,
@@ -74,8 +223,12 @@ public sealed class Api36ProofStatePublisher
         global::Android.Net.Uri? uri)
         => Current()?.RecordDocumentPickerCallback(requestCode, resultOk, uri);
 
-    public static void TryRecordDocumentStream(AndroidDocument document)
-        => Current()?.RecordDocumentStream(document);
+    public static void TryRecordDocumentStream(DocumentImportOperation? operation, AndroidDocument document)
+        => operation?.Publisher.TryForOperation(operation, () => operation.Publisher.RecordDocumentStream(document));
+
+    public static void TryRecordDocumentImportFailure(DocumentImportOperation? operation, string failureCode)
+        => operation?.Publisher.TryForOperation(operation,
+            () => operation.Publisher.RecordDocumentImportFailure(failureCode));
 
     public static void TryRecordDocumentWorkspace(
         string expectedPayloadSha256,
@@ -93,20 +246,24 @@ public sealed class Api36ProofStatePublisher
         => IPlatformApplication.Current?.Services
             .GetService(typeof(Api36ProofStatePublisher)) as Api36ProofStatePublisher;
 
-    public void BeginDocumentImport()
+    public DocumentImportOperation? BeginDocumentImport()
     {
         if (!AndroidE2EAuthority.Enabled)
         {
             DeleteImportObservation();
-            return;
+            return null;
         }
         lock (_sync)
         {
             _importOperationId = Guid.NewGuid().ToString("D");
+            var operation = new DocumentImportOperation(this, _importOperationId, AndroidE2EAuthority.Generation);
+            if (PortableObservation.Value is { Operation: null } observation) observation.Operation = operation;
+            _importPostRead = null;
             _importPicker = null;
             _importStream = null;
             _importWorkspace = null;
             PublishImportLocked("picker-launched", activationIssued: false, failureCode: null);
+            return operation;
         }
     }
 
@@ -198,6 +355,9 @@ public sealed class Api36ProofStatePublisher
         string? failureCode)
     {
         string operationId = RequireImportOperation();
+        _importStage = stage;
+        _importActivationIssued = activationIssued;
+        _importFailureCode = failureCode;
         Api36ImportProofState state = Api36ImportProofStateContract.Create(
             checked(++_importSequence),
             Environment.ProcessId,
@@ -210,7 +370,8 @@ public sealed class Api36ProofStatePublisher
             _importStream,
             _importWorkspace,
             activationIssued,
-            failureCode);
+            failureCode,
+            _importPostRead);
         WriteAtomically(
             _importPath,
             _importTemporaryPath,
@@ -569,6 +730,7 @@ public sealed class Api36ProofStatePublisher
             if (File.Exists(_importPath))
                 File.Delete(_importPath);
             _importOperationId = null;
+            _importPostRead = null;
             _importPicker = null;
             _importStream = null;
             _importWorkspace = null;

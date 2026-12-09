@@ -10,44 +10,69 @@ public sealed class CareerKarmaExpensePage : NativePageBase
 {
     private readonly CareerKarmaExpenseEditorState _editor;
     private readonly OwnerContextStamp? _ownerContext;
-    private readonly Picker _expenses;
-    private readonly Entry _amount;
-    private readonly Editor _reason;
-    private readonly DatePicker _date;
-    private readonly TimePicker _time;
-    private readonly Label _amountHint;
-    private readonly Label _saveStatus;
-    private readonly Button _save;
-    private readonly Button _options;
-    private readonly VerticalStackLayout _optionsBody;
-    private readonly ActivityIndicator _progress;
-    private CharacterCareerKarmaExpenseEntry _selected;
+    private readonly Picker _expenses = null!;
+    private readonly Entry _amount = null!;
+    private readonly Editor _reason = null!;
+    private readonly DatePicker _date = null!;
+    private readonly TimePicker _time = null!;
+    private readonly Label _amountHint = null!;
+    private readonly Label _saveStatus = null!;
+    private readonly Button _save = null!;
+    private readonly Button _options = null!;
+    private readonly VerticalStackLayout _optionsBody = null!;
+    private readonly ActivityIndicator _progress = null!;
+    private CharacterCareerKarmaExpenseEntry? _selected;
     private bool _attempted;
     private bool _saving;
     private bool _recorded;
 
     public CareerKarmaExpensePage(
         RunnerSessionCoordinator coordinator,
-        CareerKarmaExpenseEditorState editor) : base(coordinator)
+        CareerKarmaExpenseEditorState editor)
+        : this(coordinator, editor, coordinator.State.DisplayOwnerContext)
+    {
+    }
+
+    internal CareerKarmaExpensePage(
+        RunnerSessionCoordinator coordinator,
+        CareerKarmaExpenseEditorState editor,
+        OwnerContextStamp? expectedOwnerContext) : base(coordinator)
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
-        _ownerContext = coordinator.State.DisplayOwnerContext;
-        _selected = editor.Expenses.First();
-        Title = Text("Edit Karma entry");
+        _ownerContext = expectedOwnerContext;
+        _selected = editor.Expenses.FirstOrDefault();
+        Title = _selected is null ? Text("Karma history") : Text("Edit Karma entry");
         AutomationId = "career-karma-expense-page";
+        if (!MatchesRunner())
+        {
+            _selected = null;
+            RefreshEnabledState();
+            return;
+        }
+
 
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Title(Text("Edit Karma entry")));
+        body.Add(NativeTheme.Title(Title));
         Label balance = NativeTheme.Body(Format("{0} Karma available", editor.AvailableKarma), NativeTheme.Muted);
         balance.AutomationId = "career-karma-expense-balance";
         body.Add(balance);
+        if (_selected is null)
+        {
+            Label empty = NativeTheme.Body(Text("No Karma entries have been recorded for this runner."), NativeTheme.Muted);
+            empty.AutomationId = "career-karma-expense-empty";
+            body.Add(empty);
+            Content = new ScrollView { Content = body };
+            RefreshEnabledState();
+            return;
+        }
+
 
         body.Add(NativeTheme.FieldLabel(Text("Saved entry")));
-        _expenses = new Picker
+        _expenses = NativeTheme.WithColors(new Picker
         {
             AutomationId = "career-karma-expense-picker",
             Title = Text("Saved entry"),
@@ -55,19 +80,19 @@ public sealed class CareerKarmaExpensePage : NativePageBase
             SelectedIndex = 0,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _expenses.SelectedIndexChanged += (_, _) => SelectExpense();
         body.Add(_expenses);
 
         body.Add(NativeTheme.FieldLabel(Text("Amount")));
-        _amount = new Entry
+        _amount = NativeTheme.WithColors(new Entry
         {
             AutomationId = "career-karma-expense-amount",
             Keyboard = Keyboard.Default,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             MaxLength = 32
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         body.Add(_amount);
         _amountHint = NativeTheme.Body(Text("Only manually recorded amounts can be changed."), NativeTheme.Muted);
         _amountHint.AutomationId = "career-karma-expense-amount-hint";
@@ -84,32 +109,32 @@ public sealed class CareerKarmaExpensePage : NativePageBase
             Spacing = 10, IsVisible = false, AutomationId = "career-karma-expense-options"
         };
         _optionsBody.Add(NativeTheme.FieldLabel(Text("Date")));
-        _date = new DatePicker
+        _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-karma-expense-date",
             MinimumDate = CharacterCareerKarmaExpenseEditRules.MinimumDate,
             MaximumDate = CharacterCareerKarmaExpenseEditRules.MaximumDate.Date,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
         _optionsBody.Add(_date);
-        _time = new TimePicker
+        _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-karma-expense-time",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
         _optionsBody.Add(_time);
 
         _save = NativeTheme.PrimaryButton(Text("Save entry"));
         _save.AutomationId = "career-karma-expense-save";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
-        _progress = new ActivityIndicator
+        _progress = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "career-karma-expense-save-progress",
             IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _saveStatus = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _saveStatus.AutomationId = "career-karma-expense-save-status";
         body.Add(_progress);
@@ -156,7 +181,12 @@ public sealed class CareerKarmaExpensePage : NativePageBase
 
     private void LoadSelection()
     {
-        _amount.Text = _selected.Amount.ToString(CultureInfo.InvariantCulture);
+        if (_selected is null)
+        {
+            RefreshEnabledState();
+            return;
+        }
+        _amount.Text = _selected.Amount.ToString(CultureInfo.CurrentCulture);
         _reason.Text = _selected.Reason;
         _date.Date = _selected.ExpenseDateLocal.Date;
         _time.Time = _selected.ExpenseDateLocal.TimeOfDay;
@@ -173,8 +203,15 @@ public sealed class CareerKarmaExpensePage : NativePageBase
 
     private void RefreshEnabledState()
     {
+        if (!MatchesRunner())
+        {
+            Content = NativeTheme.Body(Text("Reopen the runner and check the balance before trying again."), NativeTheme.Muted);
+            return;
+        }
+        if (_selected is null)
+            return;
         bool current = !_attempted && MatchesRunner();
-        bool valid = TryReadEdit(out decimal amount, out DateTime localDate)
+        bool valid = TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             && CharacterCareerKarmaExpenseEditRules.TryEdit(_selected, amount, _reason.Text, localDate, out _);
         _expenses.IsEnabled = current;
         _amount.IsEnabled = current && _selected.AmountEditable;
@@ -194,20 +231,18 @@ public sealed class CareerKarmaExpensePage : NativePageBase
             : "Check the amount, reason and date before saving.");
     }
 
-    private bool TryReadEdit(out decimal amount, out DateTime localDate)
+    private bool TryReadEdit(CharacterCareerKarmaExpenseEntry selected, out decimal amount, out DateTime localDate)
     {
-        bool amountValid = decimal.TryParse(_amount.Text,
-            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out amount);
-        localDate = (_date.Date ?? _selected.ExpenseDateLocal.Date).Date
-            .Add(_time.Time ?? _selected.ExpenseDateLocal.TimeOfDay);
+        bool amountValid = Sr5CareerExpenseAmountInput.TryParse(_amount.Text, out amount);
+        localDate = (_date.Date ?? selected.ExpenseDateLocal.Date).Date
+            .Add(_time.Time ?? selected.ExpenseDateLocal.TimeOfDay);
         return amountValid;
     }
 
     private async Task SaveAsync()
     {
-        if (_attempted || !MatchesRunner()) return;
-        if (!TryReadEdit(out decimal amount, out DateTime localDate)
+        if (_selected is null || _attempted || !MatchesRunner()) return;
+        if (!TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             || !CharacterCareerKarmaExpenseEditRules.TryEdit(
                 _selected, amount, _reason.Text, localDate, out _))
         {

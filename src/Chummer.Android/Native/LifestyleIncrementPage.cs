@@ -52,7 +52,7 @@ public sealed class LifestyleIncrementPage : NativePageBase
         {
             _decrease = null;
             body.Add(NativeTheme.FieldLabel($"{unit} intervals (1–100)"));
-            _creationValue = new Entry
+            _creationValue = NativeTheme.WithColors(new Entry
             {
                 Text = state.Increments.ToString(CultureInfo.InvariantCulture),
                 Keyboard = Keyboard.Numeric,
@@ -60,7 +60,7 @@ public sealed class LifestyleIncrementPage : NativePageBase
                 BackgroundColor = NativeTheme.Surface,
                 TextColor = NativeTheme.Text,
                 MaxLength = 3
-            };
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
             body.Add(_creationValue);
             _primary = ActionButton(
                 "Set intervals",

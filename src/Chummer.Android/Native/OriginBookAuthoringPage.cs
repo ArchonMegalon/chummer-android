@@ -138,8 +138,8 @@ internal sealed class OriginBookAuthoringPage : NativePageBase
         };
         if (stage is not null)
         {
-            var progress = new ProgressBar { Progress = stage.Value / 3d,
-                ProgressColor = NativeTheme.Ink, AutomationId = "origin-authoring-progress" };
+            var progress = NativeTheme.WithColors(new ProgressBar { Progress = stage.Value / 3d,
+                ProgressColor = NativeTheme.Ink, AutomationId = "origin-authoring-progress" }, global::Microsoft.Maui.Controls.ProgressBar.ProgressColorProperty);
             SemanticProperties.SetDescription(progress, _copy.Format("Origin.AuthoringStage", stage.Value));
             status.Add(progress);
             status.Add(NativeTheme.Body(_copy.Format("Origin.AuthoringStage", stage.Value), NativeTheme.Muted));

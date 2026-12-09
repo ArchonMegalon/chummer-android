@@ -42,12 +42,12 @@ public sealed class CreationQualitiesPage : NativePageBase
     private bool _loading = true;
     private bool _checkpointOwnsLane;
     private readonly ScrollView _scroll = new();
-    private readonly VerticalStackLayout _actions = new()
+    private readonly VerticalStackLayout _actions = NativeTheme.WithColors(new VerticalStackLayout()
     {
         Padding = new Thickness(20, 8, 20, 12),
         BackgroundColor = NativeTheme.Paper,
         IsVisible = false
-    };
+    }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
     private HelpReturnPosition? _helpReturn;
     private bool _returnedFromHelp;
     private long _renderGeneration;
@@ -84,7 +84,9 @@ public sealed class CreationQualitiesPage : NativePageBase
         Grid layout = new() { RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)] };
         layout.Add(_scroll, 0, 0);
         layout.Add(_actions, 0, 1);
-        Content = layout;
+        Content = WithReviewNavigation(layout, () => _loaded?.Value is { } state
+            && _draft.SelectedOptionIds.SequenceEqual(
+                (state.PendingDraft?.SelectedOptionIds ?? []).OrderBy(id => id, StringComparer.Ordinal)));
         Refresh();
     }
 
@@ -243,6 +245,7 @@ public sealed class CreationQualitiesPage : NativePageBase
         _catalog.Clear();
         _body.Clear();
         _actions.Clear();
+        SetReviewNavigationNext(null, null);
         _actions.IsVisible = false;
         _technicalDetails.Clear();
         _technicalDetails.IsVisible = false;
@@ -275,6 +278,13 @@ public sealed class CreationQualitiesPage : NativePageBase
         AddBudgets(_draft.Preview ?? state.Preview);
         CharacterCreationQualitiesCheckpoint? checkpoint = AddRecovery(state);
         bool checkpointOwnsLane = checkpoint is not null || HasMalformedCheckpoint();
+        checkpointOwnsLane |= state.IsAugmentationContextLocked;
+        if (state.IsAugmentationContextLocked)
+        {
+            var notice = NativeTheme.Body(CreationFlowStrings.AugmentationContextLockMessage, NativeTheme.Muted);
+            notice.AutomationId = "creation-qualities-augmentation-lock";
+            _body.Add(notice);
+        }
         AddBlockers(_localBlockers);
         AddOptions(state, editor, checkpointOwnsLane);
         AddGranted(state);
@@ -353,7 +363,7 @@ public sealed class CreationQualitiesPage : NativePageBase
                 budget.Total.ToString(CultureInfo.InvariantCulture))));
         Label value = (Label)row.Children[1];
         value.LineBreakMode = LineBreakMode.WordWrap;
-        value.TextColor = budget.Blockers.Count == 0 ? NativeTheme.Text : NativeTheme.Danger;
+        NativeTheme.BindColor(value, global::Microsoft.Maui.Controls.Label.TextColorProperty, budget.Blockers.Count == 0 ? NativeTheme.Text : NativeTheme.Danger);
         row.AutomationId = automationId;
         return row;
     }
@@ -506,7 +516,7 @@ public sealed class CreationQualitiesPage : NativePageBase
         CharacterCreationQualitiesEditorState editor,
         bool checkpointOwnsLane)
     {
-        SearchBar search = new()
+        SearchBar search = NativeTheme.WithColors(new SearchBar()
         {
             AutomationId = "creation-qualities-search",
             Placeholder = CreationFlowStrings.Get("Qualities.Search", "Search qualities"),
@@ -514,7 +524,7 @@ public sealed class CreationQualitiesPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             PlaceholderColor = NativeTheme.Muted
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty);
         search.SearchButtonPressed += (_, _) =>
         {
             if (ReferenceEquals(search.Parent, _body)) ApplyFilter(search.Text);
@@ -540,8 +550,8 @@ public sealed class CreationQualitiesPage : NativePageBase
             RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto)]
         };
         Picker Picker(string id, string title, string[] items, int selected)
-            => new() { AutomationId = id, Title = title, ItemsSource = items, SelectedIndex = selected,
-                TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface };
+            => NativeTheme.WithColors(new Picker() { AutomationId = id, Title = title, ItemsSource = items, SelectedIndex = selected,
+                TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         var polarity = Picker("creation-qualities-polarity", CreationFlowStrings.Get("Qualities.Filter.Type", "Type"),
             [CreationFlowStrings.Get("Qualities.Filter.All", "All (+ / −)"),
              CreationFlowStrings.Get("Qualities.Filter.Positive", "+ Advantages"),
@@ -781,14 +791,14 @@ public sealed class CreationQualitiesPage : NativePageBase
     internal static Picker RatingPicker(IReadOnlyList<CharacterCreationQualitiesDesktopOption> ratings,
         CharacterCreationQualitiesDesktopOption selected, string automationId)
     {
-        var picker = new Picker
+        var picker = NativeTheme.WithColors(new Picker
         {
             AutomationId = automationId,
             Title = CreationFlowStrings.Get("Common.Rating", "Rating"),
             ItemsSource = ratings.Select(RatingLabel).ToArray(),
             SelectedIndex = ratings.ToList().FindIndex(option => option.OptionId == selected.OptionId),
             TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         SemanticProperties.SetDescription(picker, CreationFlowStrings.Get("Common.Rating", "Rating"));
         return picker;
     }
@@ -809,6 +819,11 @@ public sealed class CreationQualitiesPage : NativePageBase
         CharacterCreationQualitiesState state,
         bool checkpointOwnsLane)
     {
+        if (state.IsAugmentationContextLocked)
+        {
+            AddLockedContinue();
+            return;
+        }
         Button review = NativeTheme.PrimaryButton(
             CreationFlowStrings.Format(
                 "Qualities.ReviewSelected",
@@ -816,12 +831,14 @@ public sealed class CreationQualitiesPage : NativePageBase
                 _draft.SelectedOptionIds.Count.ToString(CultureInfo.InvariantCulture)));
         review.AutomationId = "creation-qualities-open-review";
         review.IsEnabled = !checkpointOwnsLane && _canReview;
-        review.Clicked += async (_, _) =>
+        async Task OpenCurrentReviewAsync()
         {
             if (!ReferenceEquals(review.Parent, _actions) || !IsCatalogCurrent()
                 || checkpointOwnsLane || !_canReview) return;
             await RunAsync(() => OpenReviewAsync(state));
-        };
+        }
+        review.Clicked += async (_, _) => await OpenCurrentReviewAsync();
+        SetReviewNavigationNext(review, OpenCurrentReviewAsync);
         _actions.Add(review);
         _actions.IsVisible = true;
         Label finalization = NativeTheme.Body(
@@ -1007,8 +1024,29 @@ public sealed class CreationQualitiesPage : NativePageBase
         VerticalStackLayout card = new() { Spacing = 5 };
         card.Add(NativeTheme.Eyebrow(CreationFlowStrings.Get("Common.CoreBlockers", "Core blockers")));
         foreach (string blocker in normalized)
-            card.Add(NativeTheme.Body($"• {blocker}", NativeTheme.Danger));
+            card.Add(NativeTheme.Body(blocker == CharacterCreationDraftEditBlockers.AugmentationContextLocked
+                ? CreationFlowStrings.AugmentationContextLockMessage : $"• {blocker}", NativeTheme.Danger));
         _body.Add(NativeTheme.Card(card));
+    }
+
+    private void AddLockedContinue()
+    {
+        var next = NativeTheme.PrimaryButton(CreationFlowStrings.Get("Qualities.Review.ContinueNext", "Continue"));
+        next.AutomationId = "creation-qualities-locked-continue";
+        async Task ContinueAsync() => await RunAsync(async () =>
+        {
+            long appearance = CaptureAppearanceGeneration();
+            var display = Coordinator.State;
+            var page = await Coordinator.PrepareCreationAfterLockedQualitiesPageAsync(display, CancellationToken.None);
+            if (page is not null && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.IsCreationCatalogDisplayCurrent(display)
+                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                await Navigation.PushAsync(page, animated: false);
+        });
+        next.Clicked += async (_, _) => await ContinueAsync();
+        SetReviewNavigationNext(next, ContinueAsync);
+        _actions.Add(next);
+        _actions.IsVisible = true;
     }
 
     private void AddDigest(string automationId, string digest)
@@ -1946,7 +1984,50 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
     private CharacterCreationQualitiesState? _confirmedState;
     private CancellationTokenSource? _forwardLifetime;
     private bool _nextStepUnavailable;
+    private bool _stageSelectionUnavailable;
+    private CreationQualitiesContinuationBoundary? _lastForwardRefusal;
+    private bool _choosingStage;
     private bool _acknowledged;
+    private readonly HashSet<string> _removableOptionIds = new(StringComparer.Ordinal);
+    private readonly List<Button> _removeButtons = [];
+    private IReadOnlyList<CharacterCreationGrantedQuality> _grantedQualities = [];
+    private bool _removalRequiresReopen;
+
+    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        _removableOptionIds.Clear();
+        _grantedQualities = [];
+        if (_checkpoint.Phase != CharacterCreationQualitiesCheckpointPhase.Reviewed || _removalRequiresReopen)
+            return;
+        var checkpoint = _checkpoint;
+        long appearance = CaptureAppearanceGeneration();
+        var live = await Coordinator.LoadCreationQualitiesForDisplayAsync(_original, cancellationToken);
+        if (!IsCurrentAppearanceGeneration(appearance) || !ReferenceEquals(checkpoint, _checkpoint)
+            || !Coordinator.IsCreationCatalogDisplayCurrent(_original) || live.Value is not { } state)
+            return;
+        var prepared = await Task.Run(() =>
+        {
+            if (!checkpoint.OwnsExactReview(state, Coordinator.State)
+                || !CreationQualitiesPhoneAuthority.CanConfirmPreview(state, Coordinator.State,
+                    checkpoint.Preview, checkpoint.SelectedOptionIds))
+                return (Valid: false, Removable: Array.Empty<string>());
+            var removable = state.Authority.Options.Where(option => !option.IsFreeOrGranted
+                && checkpoint.SelectedOptionIds.Contains(option.OptionId, StringComparer.Ordinal))
+                .Select(option => option.OptionId).ToArray();
+            return (Valid: true, Removable: removable);
+        }, cancellationToken);
+        if (IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(checkpoint, _checkpoint)
+            && Coordinator.IsCreationCatalogDisplayCurrent(_original))
+        {
+            if (!prepared.Valid)
+            {
+                _blockers = [CharacterCreationQualitiesBlockers.PreviewChanged];
+                return;
+            }
+            _removableOptionIds.UnionWith(prepared.Removable);
+            _grantedQualities = state.Authority.GrantedQualities.ToArray();
+        }
+    }
 
     internal CreationQualitiesReviewPage(
         RunnerSessionCoordinator coordinator,
@@ -1967,7 +2048,8 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
         _apply.Clicked += async (_, _) => await RunAsync(ApplyAsync);
         _applyProgress.AutomationId = "creation-qualities-confirm-progress";
         _applyProgress.IsVisible = false;
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body },
+            () => Volatile.Read(ref _applyStarted) == 0 && _forwardLifetime is null);
     }
 
     protected override void OnDisappearing()
@@ -1981,20 +2063,44 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
     {
         UpdateConfirmationFeedback();
         _body.Clear();
+        _removeButtons.Clear();
+        SetReviewNavigationNext(null, null);
         if (_checkpoint.Phase == CharacterCreationQualitiesCheckpointPhase.Applied)
         {
+            if (!CanContinueSaved())
+            {
+                _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.SavedViewChanged",
+                    "Your qualities are saved. Go back to see the current creation steps."), NativeTheme.Muted));
+                return;
+            }
             _body.Add(NativeTheme.Title(CreationFlowStrings.Get("Qualities.Receipt.Safe", "Draft saved")));
             _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.Boundary",
                 "Your choices are saved with this draft. Their effects are applied when you finish creating your runner.")));
             _body.Add(_applyProgress);
             if (_nextStepUnavailable)
-                _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.NextUnavailable",
-                    "Your qualities are saved. The next step could not be opened. Try Continue again; this will not save twice."), NativeTheme.Muted));
+            {
+                var message = NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.SavedRecovery",
+                    "Your qualities are saved. Try Continue again or choose a creation step."), NativeTheme.Muted);
+                message.AutomationId = $"creation-qualities-saved-refusal-{_lastForwardRefusal}";
+                _body.Add(message);
+            }
+            if (_stageSelectionUnavailable)
+                _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.StageSelectionUnavailable",
+                    "Your qualities are saved. Use Back to return to your runner."), NativeTheme.Muted));
             var next = NativeTheme.PrimaryButton(CreationFlowStrings.Get("Qualities.Review.ContinueNext", "Continue"));
             next.AutomationId = "creation-qualities-continue-next";
             next.IsEnabled = Volatile.Read(ref _applyStarted) == 0 && _forwardLifetime is null && CanContinueSaved();
-            next.Clicked += async (_, _) => await RunAsync(() => ContinueToNextAsync(CaptureAppearanceGeneration()));
+            Task ContinueAsync() => RunAsync(() => ContinueToNextAsync(CaptureAppearanceGeneration()));
+            next.Clicked += async (_, _) => await ContinueAsync();
+            SetReviewNavigationNext(next, ContinueAsync);
             _body.Add(next);
+            var choose = NativeTheme.SecondaryButton(CreationFlowStrings.Get(
+                "Qualities.Review.ChooseStage", "Choose creation step"));
+            choose.AutomationId = "creation-qualities-choose-stage";
+            choose.IsEnabled = next.IsEnabled && CurrentCreationStageSelection() is not null;
+            choose.Clicked += async (_, _) => await RunAsync(() =>
+                ContinueToNextAsync(CaptureAppearanceGeneration(), chooseStage: true));
+            _body.Add(choose);
             return;
         }
         if (!Coordinator.IsCreationCatalogDisplayCurrent(_original))
@@ -2047,10 +2153,36 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
             card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Common.SignedKarma", "Signed Karma"), CreationQualitiesPage.Signed(selection.KarmaCost)));
             if (!string.IsNullOrWhiteSpace(selection.FollowUpChoiceLabel))
                 card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Qualities.FollowUp", "Follow-up"), selection.FollowUpChoiceLabel));
+            if (_removableOptionIds.Contains(selection.OptionId))
+            {
+                var checkpoint = _checkpoint;
+                var remove = NativeTheme.SecondaryButton(CreationFlowStrings.Get("Qualities.Configure.Remove", "Remove from draft"));
+                remove.AutomationId = $"creation-qualities-review-remove-{CreationQualitiesPage.Token(selection.OptionId)}";
+                remove.IsEnabled = Volatile.Read(ref _applyStarted) == 0 && !_removalRequiresReopen;
+                remove.Clicked += async (_, _) => await RunAsync(() => RemoveSelectionAsync(checkpoint, selection.OptionId));
+                _removeButtons.Add(remove);
+                card.Add(remove);
+            }
             technical.Add(NativeTheme.Body(string.Join("\n", selection.SourceAnchorIds), NativeTheme.Muted));
             Border border = NativeTheme.Card(card);
             border.AutomationId = $"creation-qualities-review-selection-{CreationQualitiesPage.Token(selection.OptionId)}";
             _body.Add(border);
+        }
+
+        if (_grantedQualities.Count > 0)
+        {
+            _body.Add(NativeTheme.Eyebrow(CreationFlowStrings.Get("Qualities.Granted", "Granted by earlier choices")));
+            foreach (var grant in _grantedQualities)
+            {
+                var card = new VerticalStackLayout { Spacing = 5 };
+                card.Add(NativeTheme.Title(QualityCatalogStrings.Name(grant.SourceId, grant.Name), 18));
+                card.Add(NativeTheme.Body(CreationFlowStrings.Format("Qualities.GrantedDetail",
+                    "{0} · rating {1} · Karma {2}", grant.Origin,
+                    grant.Rating.ToString(CultureInfo.InvariantCulture), CreationQualitiesPage.Signed(grant.KarmaCost)), NativeTheme.Muted));
+                var border = NativeTheme.Card(card);
+                border.AutomationId = "creation-qualities-review-granted-" + CreationQualitiesPage.Token(grant.GrantId);
+                _body.Add(border);
+            }
         }
 
         foreach (string blocker in preview.Blockers.Concat(_blockers).Distinct(StringComparer.Ordinal))
@@ -2072,25 +2204,92 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
     {
         bool pending = Volatile.Read(ref _applyStarted) != 0;
         bool opening = _forwardLifetime is not null;
+        string openingText = _choosingStage
+            ? CreationFlowStrings.Get("Qualities.Review.OpeningCreate", "Opening creation steps…")
+            : CreationFlowStrings.Get("Qualities.Review.OpeningNext", "Opening the next step…");
         _apply.Text = opening
-            ? CreationFlowStrings.Get("Qualities.Review.OpeningNext", "Opening the next step…")
+            ? openingText
             : pending ? CreationFlowStrings.Get("Qualities.Review.Saving", "Saving…")
             : CreationFlowStrings.Get("Qualities.Review.Confirm", "Save qualities");
         _apply.IsEnabled = !pending
+            && !_removalRequiresReopen
             && _checkpoint.Phase == CharacterCreationQualitiesCheckpointPhase.Reviewed
             && Coordinator.IsCreationCatalogDisplayCurrent(_original)
             && _checkpoint.Preview.CanConfirm
             && _checkpoint.Preview.RequiresExplicitConfirmation
             && _checkpoint.Preview.Blockers.Count == 0;
         _applyProgress.Text = opening
-            ? CreationFlowStrings.Get("Qualities.Review.OpeningNext", "Opening the next step…")
+            ? openingText
             : CreationFlowStrings.Get("Qualities.Review.Confirming", "Checking and saving qualities…");
         _applyProgress.IsVisible = pending || opening;
+        foreach (var remove in _removeButtons)
+            remove.IsEnabled = !pending && !opening && !_removalRequiresReopen
+                && Coordinator.IsCreationCatalogDisplayCurrent(_original);
+    }
+
+    private async Task RemoveSelectionAsync(CharacterCreationQualitiesCheckpoint expected, string optionId)
+    {
+        if (_removalRequiresReopen || Interlocked.CompareExchange(ref _applyStarted, 1, 0) != 0)
+            return;
+        long appearance = CaptureAppearanceGeneration();
+        var stack = Navigation.NavigationStack.ToArray();
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(_checkpoint, expected)
+            && ReferenceEquals(stack.LastOrDefault(), this)
+            && Navigation.NavigationStack.SequenceEqual(stack)
+            && Coordinator.IsCreationCatalogDisplayCurrent(_original);
+        try
+        {
+            UpdateConfirmationFeedback();
+            if (!Current() || expected.Phase != CharacterCreationQualitiesCheckpointPhase.Reviewed)
+                return;
+            var live = await Coordinator.LoadCreationQualitiesForDisplayAsync(_original, CancellationToken.None);
+            var reviewed = await Task.Run(() => Coordinator.ReadCreationAuthority(_original,
+                () => Coordinator.PreviewCreationQualities(expected.Preview.Binding, expected.SelectedOptionIds, _original),
+                CancellationToken.None));
+            if (!Current() || live.Value is not { } state || !expected.OwnsExactReview(state, Coordinator.State)
+                || reviewed.Value is not { } canonical
+                || !CreationQualitiesPhoneAuthority.CanonicallyEquals(expected.Preview, canonical)
+                || !CreationQualitiesPhoneAuthority.TryRemoveReviewedSelection(state, Coordinator.State,
+                    reviewed, optionId, out var retained))
+            {
+                _blockers = reviewed.Blockers.Append(CharacterCreationQualitiesBlockers.PreviewChanged)
+                    .Distinct(StringComparer.Ordinal).ToArray();
+                return;
+            }
+            var proposal = await Task.Run(() => Coordinator.ReadCreationAuthority(_original,
+                () => Coordinator.PreviewCreationQualities(expected.Preview.Binding, retained, _original), CancellationToken.None));
+            if (!Current()) return;
+            if (proposal.Value is not { } preview
+                || !CreationQualitiesPhoneAuthority.CanConfirmPreview(state, Coordinator.State, preview, retained))
+            {
+                _blockers = proposal.Blockers.Count > 0 ? proposal.Blockers : [CharacterCreationQualitiesBlockers.PreviewChanged];
+                return;
+            }
+            var replacement = CharacterCreationQualitiesCheckpoint.CreateReviewed(preview, retained, Guid.NewGuid());
+            if (!_store.TryReplaceReviewed(CharacterCreationQualitiesCheckpointCas.From(expected), replacement,
+                out var stored, out string blocker))
+            {
+                // A failed persistence/read-back is not permission to replay the
+                // proposal or apply the old preview. Reopen the durable owner lane.
+                _removalRequiresReopen = true;
+                _blockers = [blocker];
+                return;
+            }
+            _checkpoint = stored;
+            _removableOptionIds.Remove(optionId);
+            _blockers = [];
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _applyStarted, 0);
+            if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+        }
     }
 
     private async Task ApplyAsync()
     {
-        if (Interlocked.CompareExchange(ref _applyStarted, 1, 0) != 0)
+        if (_removalRequiresReopen || Interlocked.CompareExchange(ref _applyStarted, 1, 0) != 0)
             return;
         long appearance = CaptureAppearanceGeneration();
         var stack = Navigation.NavigationStack.ToArray();
@@ -2184,7 +2383,8 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
         finally
         {
             Interlocked.Exchange(ref _applyStarted, 0);
-            Refresh();
+            if (CurrentReview() && Coordinator.IsCreationQualitiesOwnerCurrent(_original.DisplayOwnerContext))
+                Refresh();
         }
     }
 
@@ -2195,12 +2395,24 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
            && Coordinator.IsCreationQualitiesOwnerCurrent(_original.DisplayOwnerContext)
            && _checkpoint.OwnsRecoveryRevision(Coordinator.State);
 
-    private async Task ContinueToNextAsync(long appearance)
+    private BuildPage? CurrentCreationStageSelection()
+    {
+        // Shell can expose a root sentinel in NavigationStack. Resolve the
+        // selected ShellContent's existing DI-composed page in that case, and
+        // require it to own this exact navigation stack, never another tab.
+        var root = Navigation.NavigationStack.FirstOrDefault() as BuildPage
+            ?? Shell.Current?.CurrentItem?.CurrentItem?.CurrentItem?.Content as BuildPage;
+        return root is not null && root.Navigation.NavigationStack.SequenceEqual(Navigation.NavigationStack)
+            ? root : null;
+    }
+
+    private async Task ContinueToNextAsync(long appearance, bool chooseStage = false)
     {
         if (_forwardLifetime is not null || !CanContinueSaved()) return;
         var navigation = Navigation;
         var stack = navigation.NavigationStack.ToArray();
         var display = Coordinator.State;
+        var stageSelection = chooseStage ? CurrentCreationStageSelection() : null;
         bool Current() => IsCurrentAppearanceGeneration(appearance) && CanContinueSaved()
             && Coordinator.IsCreationCatalogDisplayCurrent(display)
             && ReferenceEquals(stack.LastOrDefault(), this)
@@ -2208,7 +2420,20 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
         if (!Current()) return;
         using var lifetime = new CancellationTokenSource();
         _forwardLifetime = lifetime;
-        _nextStepUnavailable = false;
+        _choosingStage = chooseStage;
+        _stageSelectionUnavailable = false;
+        if (!chooseStage) _nextStepUnavailable = false;
+        var boundary = CreationQualitiesContinuationBoundary.ReceiptIntegrity;
+        void Refused(Exception? error = null)
+        {
+            CreationQualitiesContinuationDiagnostic.Record(boundary, error);
+            if (chooseStage) _stageSelectionUnavailable = true;
+            else
+            {
+                _lastForwardRefusal = boundary;
+                _nextStepUnavailable = true;
+            }
+        }
         UpdateConfirmationFeedback();
         try
         {
@@ -2217,26 +2442,53 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
             bool saved = await Task.Run(() => CreationQualitiesPhoneAuthority.ReceiptMatches(
                 _checkpoint, _checkpoint.Receipt!, _confirmedState!, display), lifetime.Token);
             if (!Current() || lifetime.IsCancellationRequested) return;
-            if (!saved) { _nextStepUnavailable = true; return; }
+            if (!saved) { Refused(); return; }
+            if (chooseStage)
+            {
+                boundary = CreationQualitiesContinuationBoundary.StageSelection;
+                // Return to the existing, fully composed normal dashboard. It
+                // will load current Core stage authority on appearance. Do not
+                // acknowledge/discard a retained claim or submit another save.
+                if (stageSelection is null || !ReferenceEquals(stageSelection, CurrentCreationStageSelection()))
+                { Refused(); return; }
+                await navigation.PopToRootAsync(animated: false);
+                if (Current()) Refused(); // A no-op is not successful recovery.
+                return;
+            }
+            boundary = CreationQualitiesContinuationBoundary.AuthoritativeNextPage;
             var next = await Coordinator.PrepareCreationAfterQualitiesPageAsync(display, lifetime.Token);
             if (!Current() || lifetime.IsCancellationRequested) return;
-            if (next is null) { _nextStepUnavailable = true; return; }
+            if (next is null) { Refused(); return; }
             // Retain the existing durable CAS acknowledgement. A failed read or
             // departed/changed owner must never discard an unacknowledged claim.
+            boundary = CreationQualitiesContinuationBoundary.Acknowledge;
             if (!_acknowledged && !_store.TryAcknowledgeApplied(
                     CharacterCreationQualitiesCheckpointCas.From(_checkpoint), out _))
-            { _nextStepUnavailable = true; return; }
+            { Refused(); return; }
             _acknowledged = true;
+            // The preference backend checks ownership on each access. Check
+            // the whole display/lifetime again before navigation as well.
+            if (!Current() || lifetime.IsCancellationRequested) return;
+            boundary = CreationQualitiesContinuationBoundary.Navigation;
             await navigation.PushAsync(next, animated: false);
-            if (navigation.NavigationStack.SequenceEqual(stack.Append(next))) navigation.RemovePage(this);
+            // A successful push normally ends this appearance. Only that one
+            // departure, the same saved display and the exact stack may remove
+            // the old review; an away/back or owner/revision change may not.
+            if (CaptureAppearanceGeneration() == appearance + 1 && CanContinueSaved()
+                && Coordinator.IsCreationCatalogDisplayCurrent(display)
+                && navigation.NavigationStack.SequenceEqual(stack.Append(next))) navigation.RemovePage(this);
+            else if (Current()) Refused();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
-        { if (Current()) _nextStepUnavailable = true; }
+        {
+            if (Current()) Refused(error);
+            else CreationQualitiesContinuationDiagnostic.Record(boundary, error);
+        }
         finally
         {
             if (ReferenceEquals(_forwardLifetime, lifetime)) _forwardLifetime = null;
-            Refresh();
+            if (Current() && !lifetime.IsCancellationRequested) Refresh();
         }
     }
 

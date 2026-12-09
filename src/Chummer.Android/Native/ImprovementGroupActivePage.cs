@@ -46,7 +46,7 @@ public sealed class ImprovementGroupActivePage : NativePageBase
                 group,
                 $"{group.DisplayName} · {group.Members.Count} custom improvements"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Improvement group",
             ItemsSource = _options,
@@ -55,7 +55,7 @@ public sealed class ImprovementGroupActivePage : NativePageBase
             AutomationId = "improvement-group-active-target",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => RefreshEnabledState();
         body.Add(NativeTheme.FieldLabel("Selected group"));
         body.Add(_target);

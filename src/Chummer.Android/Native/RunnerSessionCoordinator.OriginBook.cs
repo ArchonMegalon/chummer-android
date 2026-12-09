@@ -301,6 +301,7 @@ public sealed partial class RunnerSessionCoordinator
     private readonly OriginBookSceneStore? _originBookScenes;
     private readonly IAndroidImageDocumentService? _originSceneDocuments;
     private readonly ConditionalWeakTable<RetainedOriginBook, CharacterOverviewState> _retainedBooks = new();
+    private readonly SemaphoreSlim _originReaderAcceptanceGate = new(1, 1);
     private readonly ConditionalWeakTable<RetainedOriginBook, CharacterOverviewState> _retainedStoryBooks = new();
     private readonly ConditionalWeakTable<OriginBookReadingState, CharacterOverviewState> _openingStoryDetails = new();
 
@@ -553,32 +554,89 @@ public sealed partial class RunnerSessionCoordinator
                 ? AndroidOriginChapterOutcome.Conflict : read.Outcome };
         // Never accept replacement prose or expose the prior chapter's job as
         // the successor's progress. Both identities must match the saved edition.
-        if (read.Job is not { State: OriginChapterAuthoringStates.ReviewRequired } job
+        if (read.Job is not { } job || !MatchesOriginReadingSelection(job, source, selected)
             || job.RequestId != previous.RequestId || job.SourceDigest != previous.SourceDigest
             || job.ProviderReceiptDigest != previous.ProviderReceiptDigest || job.DraftText != selected.Text
+            || previous.TextDigest != OriginReadingTextDigest(selected.Text)
             || job.ReaderAcceptedTextDigest is not null && job.ReaderAcceptedTextDigest != previous.TextDigest)
             return new(AndroidOriginChapterOutcome.Conflict);
         if (job.ReaderAcceptedTextDigest == previous.TextDigest) return null;
-        return await RecordOriginBookReaderAcceptanceAsync(book, selected, current, ct)
-            ? null : new(AndroidOriginChapterOutcome.Unavailable);
+        var acknowledged = await RecordOriginBookReaderAcceptanceResultAsync(book, selected, current, ct);
+        return acknowledged.Outcome == AndroidOriginChapterOutcome.Available ? null : acknowledged with { Job = null };
     }
 
     internal async Task<bool> RecordOriginBookReaderAcceptanceAsync(RetainedOriginBook book,
+        OriginBookProseDraft draft, Func<bool> isCurrentPage, CancellationToken ct)
+        => (await RecordOriginBookReaderAcceptanceResultAsync(book, draft, isCurrentPage, ct)).Outcome
+            == AndroidOriginChapterOutcome.Available;
+
+    private static string OriginReadingTextDigest(string text)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private static bool MatchesOriginReadingSelection(OriginChapterAuthoringJob job,
+        OriginChapterSource source, OriginBookProseDraft selected)
+        => job.State == OriginChapterAuthoringStates.ReviewRequired && job.Source is not null
+            && job.RequestId == selected.JobId && job.RequestId == OriginChapterSourceIdentity.RequestId(source)
+            && job.SourceDigest == OriginChapterSourceIdentity.Digest(source)
+            && OriginChapterSourceIdentity.Digest(job.Source) == job.SourceDigest
+            && job.ProviderReceiptDigest == selected.ProviderReceiptDigest && job.DraftText == selected.Text;
+
+    private async Task<AndroidOriginChapterResult> RecordOriginBookReaderAcceptanceResultAsync(RetainedOriginBook book,
+        OriginBookProseDraft draft, Func<bool> isCurrentPage, CancellationToken ct)
+    {
+        // Reader selection and scene observation can arrive concurrently. Keep
+        // them off the UI action gate, and re-read after acquiring this gate so
+        // the second caller observes the first acknowledgement instead of
+        // sending it again. The durable selected edition remains the outbox.
+        try { await _originReaderAcceptanceGate.WaitAsync(ct); }
+        catch (OperationCanceledException) { return new(AndroidOriginChapterOutcome.Unauthorized); }
+        try { return await RecordOriginBookReaderAcceptanceCoreAsync(book, draft, isCurrentPage, ct); }
+        finally { _originReaderAcceptanceGate.Release(); }
+    }
+
+    private async Task<AndroidOriginChapterResult> RecordOriginBookReaderAcceptanceCoreAsync(RetainedOriginBook book,
         OriginBookProseDraft draft, Func<bool> isCurrentPage, CancellationToken ct)
     {
         bool Current() => isCurrentPage() && CanRequestOriginChapter(book);
         if (!Current() || !_retainedBooks.TryGetValue(book, out var original)
             || original.DisplayOwnerContext is not { } owner || _account is not IAndroidOriginChapterTransport transport)
-            return false;
+            return new(AndroidOriginChapterOutcome.Unauthorized);
         var chapter = book.Chapters.SingleOrDefault(c => c.ChapterId == draft.ChapterId);
         if (chapter is null || !draft.Matches(chapter, book.Locale)
-            || book.Reading(chapter)?.Selected?.DraftDigest != draft.DraftDigest) return false;
+            || book.Reading(chapter)?.Selected?.DraftDigest != draft.DraftDigest)
+            return new(AndroidOriginChapterOutcome.Conflict);
         var source = book.AuthoringSource(chapter);
-        if (draft.JobId != OriginChapterSourceIdentity.RequestId(source)) return false;
+        if (draft.JobId != OriginChapterSourceIdentity.RequestId(source)) return new(AndroidOriginChapterOutcome.Conflict);
+        var prior = await transport.ReadChapterAsync(owner, source, ct);
+        if (!Current() || ct.IsCancellationRequested) return new(AndroidOriginChapterOutcome.Unauthorized);
+        if (prior.Outcome != AndroidOriginChapterOutcome.Available)
+            return prior with { Job = null, Outcome = prior.Outcome == AndroidOriginChapterOutcome.NotFound
+                ? AndroidOriginChapterOutcome.Conflict : prior.Outcome };
+        if (prior.Job is not { } existing || !MatchesOriginReadingSelection(existing, source, draft)
+            || existing.ReaderAcceptedTextDigest is not null && existing.ReaderAcceptedTextDigest != OriginReadingTextDigest(draft.Text))
+            return new(AndroidOriginChapterOutcome.Conflict);
+        if (existing.ReaderAcceptedTextDigest is not null) return prior;
         var result = await transport.AcceptChapterAsync(owner, source, draft.ProviderReceiptDigest,
             draft.Text, explicitlyConfirmed: true, ct);
-        return Current() && result.Outcome == AndroidOriginChapterOutcome.Available
-            && result.Job?.ReaderAcceptedTextDigest == Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(draft.Text))).ToLowerInvariant();
+        if (!Current() || ct.IsCancellationRequested) return new(AndroidOriginChapterOutcome.Unauthorized);
+        if (result.Outcome != AndroidOriginChapterOutcome.Available)
+        {
+            if (!result.UnknownRemoteOutcome && !result.RetryableReadFailure) return result with { Job = null };
+            // The exact local selection is the existing acceptance outbox. A lost
+            // response is reconciled by ONE authenticated read, never an immediate
+            // second acceptance or a replacement chapter/image request.
+            result = await transport.ReadChapterAsync(owner, source, ct);
+            if (!Current() || ct.IsCancellationRequested) return new(AndroidOriginChapterOutcome.Unauthorized);
+            if (result.Outcome == AndroidOriginChapterOutcome.NotFound) return new(AndroidOriginChapterOutcome.Conflict);
+            if (result.Outcome != AndroidOriginChapterOutcome.Available)
+                return result with { Job = null, UnknownRemoteOutcome = true };
+        }
+        if (result.Job is not { } job || !MatchesOriginReadingSelection(job, source, draft)
+            || job.ReaderAcceptedTextDigest is not null && job.ReaderAcceptedTextDigest != OriginReadingTextDigest(draft.Text))
+            return new(AndroidOriginChapterOutcome.Conflict);
+        if (job.ReaderAcceptedTextDigest is null)
+            return new(AndroidOriginChapterOutcome.Unavailable, UnknownRemoteOutcome: true, RetryableReadFailure: true);
+        return result;
     }
 
     internal async Task<RetainedOriginBook?> LoadRetainedOriginBookAsync(CancellationToken ct, Func<bool> isCurrentPage)

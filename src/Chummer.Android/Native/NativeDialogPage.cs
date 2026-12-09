@@ -22,8 +22,14 @@ public sealed class NativeDialogPage : ContentPage
     private ActivityIndicator? _busyIndicator;
     private Label? _busyLabel;
     private Grid? _busyContainer;
+    private Label? _newRunnerInstruction;
     private bool _interactionBusy;
+    private bool _creatingRunner;
     private long _renderGeneration;
+
+    private string InteractionBusyMessage => _creatingRunner
+        ? PhoneStrings.Get("NewRunnerCreating", "Creating your runner…")
+        : PhoneStrings.Get("DialogApplyingChoice", "Applying your choice… This may take a moment.");
 
     private sealed record PendingTextField(
         NativeDialogFieldBinding Binding,
@@ -36,7 +42,7 @@ public sealed class NativeDialogPage : ContentPage
     public NativeDialogPage(RunnerSessionCoordinator coordinator, DesktopDialogState dialog)
     {
         _coordinator = coordinator;
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         _closeToolbarItem = new ToolbarItem
         {
             Text = PhoneStrings.Get("Close", "Close"),
@@ -58,6 +64,7 @@ public sealed class NativeDialogPage : ContentPage
     {
         _renderGeneration = _interactionGate.BeginRender();
         _renderedDialog = dialog;
+        _newRunnerInstruction = null;
         bool newRunner = string.Equals(dialog.Id, "dialog.new_character", StringComparison.Ordinal);
         string dialogTitle = newRunner
             ? PhoneStrings.Get("NewRunnerTitle", "New runner")
@@ -107,6 +114,8 @@ public sealed class NativeDialogPage : ContentPage
             if (newRunner)
             {
                 dialogMessageLabel.AutomationId = "dialog-selected-build-method";
+                dialogMessageLabel.IsVisible = !_creatingRunner;
+                _newRunnerInstruction = dialogMessageLabel;
             }
             if (AndroidDialogSettingsScope.IsCharacterSettings(dialog))
             {
@@ -152,6 +161,8 @@ public sealed class NativeDialogPage : ContentPage
         int index = 0;
         foreach (DesktopDialogAction action in dialog.Actions)
         {
+            // Android uses the native New runner flow, not the desktop Origin wizard.
+            if (newRunner && action.Id == "start_from_origin") continue;
             string actionLabel = newRunner && action.Id == CreateCharacterActionId
                 ? PhoneStrings.Get("NewRunnerCreate", "Create runner")
                 : newRunner && action.Id == "cancel" && action.Label == "Cancel"
@@ -191,16 +202,16 @@ public sealed class NativeDialogPage : ContentPage
             IsVisible = _interactionBusy,
             VerticalOptions = LayoutOptions.Center
         };
-        _busyIndicator = new ActivityIndicator
+        _busyIndicator = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "dialog-busy-indicator",
             Color = NativeTheme.Signal,
             IsRunning = _interactionBusy,
             IsVisible = _interactionBusy,
             VerticalOptions = LayoutOptions.Center
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _busyLabel = NativeTheme.Body(
-            PhoneStrings.Get("DialogApplyingChoice", "Applying your choice… This may take a moment."),
+            InteractionBusyMessage,
             NativeTheme.Muted);
         _busyLabel.AutomationId = "dialog-busy-label";
         _busyLabel.IsVisible = _interactionBusy;
@@ -253,12 +264,29 @@ public sealed class NativeDialogPage : ContentPage
             return NativeTheme.Card(fieldLayout, new Thickness(14));
         }
 
+        if (string.Equals(dialogId, "dialog.new_character.origin_wizard", StringComparison.Ordinal)
+            && string.Equals(field.Id, "newCharacterOriginSummary", StringComparison.Ordinal)
+            && field.IsReadOnly
+            && field.IsMultiline
+            && string.Equals(field.VisualKind, DesktopDialogFieldVisualKinds.Narrative, StringComparison.Ordinal))
+        {
+            Label help = NativeTheme.Body(
+                "A suggestion from your current choices. This is not a generated or accepted Origin book.");
+            fieldLayout.Add(help);
+            Label summary = NativeTheme.Body(field.Value ?? string.Empty);
+            summary.AutomationId = $"dialog-field-{Token(field.Id)}";
+            summary.LineBreakMode = LineBreakMode.WordWrap;
+            NativeDialogAccessibility.BindFieldLabel(label, summary, $"{scopedField.Label}. {summary.Text}");
+            fieldLayout.Add(summary);
+            return NativeTheme.Card(fieldLayout, new Thickness(14));
+        }
+
         if (string.Equals(field.InputType, "select", StringComparison.OrdinalIgnoreCase))
         {
             IReadOnlyList<DesktopDialogFieldOption> options = scopedField.Options ?? [];
             int selectedIndex = options.ToList().FindIndex(option =>
                 string.Equals(option.Value, field.Value, StringComparison.Ordinal));
-            Picker picker = new()
+            Picker picker = NativeTheme.WithColors(new Picker()
             {
                 AutomationId = $"dialog-field-{Token(field.Id)}",
                 Title = NewRunnerDialogStrings.PickerTitle(dialogId, field, scopedField.Label),
@@ -268,7 +296,7 @@ public sealed class NativeDialogPage : ContentPage
                 BackgroundColor = NativeTheme.Surface,
                 TextColor = NativeTheme.Text,
                 HeightRequest = 52
-            };
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
             NativeDialogAccessibility.BindFieldLabel(label, picker, scopedField.Label);
             TrackInteractive(picker, enabledWhenIdle: !field.IsReadOnly);
             if (!field.IsReadOnly)
@@ -305,7 +333,7 @@ public sealed class NativeDialogPage : ContentPage
 
         if (field.IsMultiline)
         {
-            Editor editor = new()
+            Editor editor = NativeTheme.WithColors(new Editor()
             {
                 AutomationId = $"dialog-field-{Token(field.Id)}",
                 Text = field.Value,
@@ -315,7 +343,7 @@ public sealed class NativeDialogPage : ContentPage
                 MinimumHeightRequest = 110,
                 BackgroundColor = NativeTheme.Surface,
                 TextColor = NativeTheme.Text
-            };
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Editor.TextColorProperty);
             NativeDialogAccessibility.BindFieldLabel(label, editor, scopedField.Label);
             TrackInteractive(editor, enabledWhenIdle: !field.IsReadOnly);
             if (!field.IsReadOnly)
@@ -328,7 +356,7 @@ public sealed class NativeDialogPage : ContentPage
         }
         else
         {
-            Entry entry = new()
+            Entry entry = NativeTheme.WithColors(new Entry()
             {
                 AutomationId = $"dialog-field-{Token(field.Id)}",
                 Text = field.Value,
@@ -339,7 +367,7 @@ public sealed class NativeDialogPage : ContentPage
                 Keyboard = string.Equals(field.InputType, "number", StringComparison.OrdinalIgnoreCase)
                     ? Keyboard.Numeric
                     : Keyboard.Default
-            };
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
             NativeDialogAccessibility.BindFieldLabel(label, entry, scopedField.Label);
             TrackInteractive(entry, enabledWhenIdle: !field.IsReadOnly);
             if (!field.IsReadOnly)
@@ -360,9 +388,15 @@ public sealed class NativeDialogPage : ContentPage
         _interactiveElements.Add(new InteractiveElement(element, enabledWhenIdle));
     }
 
-    private void SetInteractionBusy(bool busy)
+    private void SetInteractionBusy(bool busy, bool creatingRunner = false)
     {
+        bool announceCreation = busy && creatingRunner && !_creatingRunner;
         _interactionBusy = busy;
+        _creatingRunner = busy && creatingRunner;
+        if (_newRunnerInstruction is not null)
+        {
+            _newRunnerInstruction.IsVisible = !_creatingRunner;
+        }
         if (_busyContainer is not null)
         {
             _busyContainer.IsVisible = busy;
@@ -380,7 +414,16 @@ public sealed class NativeDialogPage : ContentPage
         }
         if (_busyLabel is not null)
         {
+            _busyLabel.Text = InteractionBusyMessage;
+            SemanticProperties.SetDescription(_busyLabel, _busyLabel.Text);
             _busyLabel.IsVisible = busy;
+        }
+        if (announceCreation)
+        {
+            // The visual feedback and runner creation also work without a screen reader.
+            try { Microsoft.Maui.Accessibility.SemanticScreenReader.Default.Announce(InteractionBusyMessage); }
+            catch (NotImplementedException) { }
+            catch (FeatureNotSupportedException) { }
         }
     }
 
@@ -612,6 +655,7 @@ public sealed class NativeDialogPage : ContentPage
         DesktopDialogState? active = _coordinator.State.ActiveDialog;
         if (active is null
             || _renderedDialog is null
+            || (active.Id == "dialog.new_character" && binding.ActionId == "start_from_origin")
             || !_interactionGate.IsCurrentRender(binding.RenderGeneration)
             || !DialogShapeMatches(_renderedDialog, active))
         {
@@ -644,6 +688,9 @@ public sealed class NativeDialogPage : ContentPage
 
     private async Task ExecuteAsync(NativeDialogActionBinding binding)
     {
+        using var creationStage = NativeCreationStageTiming.Begin(
+            binding.DialogId == "dialog.new_character" && binding.ActionId == CreateCharacterActionId,
+            NativeCreationStage.UiClick);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(binding.ActionId, "click", binding.RenderGeneration);
 #endif
@@ -658,8 +705,12 @@ public sealed class NativeDialogPage : ContentPage
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(binding.ActionId, "claimed", binding.RenderGeneration);
 #endif
-        SetInteractionBusy(true);
+        bool creatingRunner = string.Equals(binding.DialogId, "dialog.new_character", StringComparison.Ordinal)
+            && string.Equals(binding.ActionId, CreateCharacterActionId, StringComparison.Ordinal)
+            && TryResolveActiveAction(binding, out _);
+        SetInteractionBusy(true, creatingRunner);
         await YieldBusyFrameAsync();
+        creationStage?.Mark(NativeCreationStage.BusyFrameReturned);
         try
         {
             await _interactionGate.RunClaimedActionAsync(
@@ -669,6 +720,7 @@ public sealed class NativeDialogPage : ContentPage
                     Api36ProofStatePublisher.TraceCreationDialogStage(binding.ActionId, "field-flush-start", binding.RenderGeneration);
 #endif
                     await CommitPendingTextFieldsCoreAsync();
+                    creationStage?.Mark(NativeCreationStage.FieldsCommitted);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
                     Api36ProofStatePublisher.TraceCreationDialogStage(binding.ActionId, "field-flush-complete", binding.RenderGeneration);
 #endif
@@ -682,6 +734,7 @@ public sealed class NativeDialogPage : ContentPage
                     }
 
                     await _coordinator.ExecuteDialogActionAsync(action.Id);
+                    creationStage?.Mark(NativeCreationStage.CoordinatorReturned);
                     DesktopDialogState? next = _coordinator.State.ActiveDialog;
                     if (next is null)
                     {
@@ -696,10 +749,12 @@ public sealed class NativeDialogPage : ContentPage
                             && _coordinator.State.WorkspaceId is not null
                             && _coordinator.State.Profile?.Created == false;
                         await CloseCoreAsync(updatePresenter: false);
+                        creationStage?.Mark(NativeCreationStage.DialogClosed);
                         if (routeToCreationWizard
                             && Shell.Current is Chummer.Android.MainShell { UsesTabletComposition: false } shell)
                         {
                             await shell.GoToAsync(PhoneShellRoutes.RunnerAbsolute);
+                            creationStage?.Mark(NativeCreationStage.NavigationReturned);
                         }
                     }
                     else
@@ -707,7 +762,11 @@ public sealed class NativeDialogPage : ContentPage
                         Render(next);
                     }
                 },
-                HandleInteractionFailureAsync);
+                async exception =>
+                {
+                    creationStage?.Mark(NativeCreationStage.UiFailed);
+                    await HandleInteractionFailureAsync(exception);
+                });
         }
         finally
         {

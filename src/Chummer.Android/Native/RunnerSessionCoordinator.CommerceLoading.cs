@@ -20,6 +20,7 @@ public sealed partial class RunnerSessionCoordinator
     // component lists in Core records are not necessarily immutable collections.
     private static string CommerceIdentity(object snapshot) => snapshot switch
     {
+        Sr5CareerAugmentationPurchaseSnapshot augmentation => JsonSerializer.Serialize(augmentation),
         Sr5CareerCyberwarePurchaseSnapshot cyber => JsonSerializer.Serialize(new
         {
             cyber.WorkspaceId, cyber.Preparation?.ContentRevision, cyber.Preparation?.CharacterDigest,

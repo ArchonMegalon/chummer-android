@@ -7,6 +7,11 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal async Task<IDisposable?> PauseCreationReadsForSaveAsync(CancellationToken ct)
+        => _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+            ? await androidOwner.PauseScheduledReadsAsync(ct)
+            : null;
+
     internal T ReadCreationAuthority<T>(CharacterOverviewState original, Func<T> read, CancellationToken ct)
     {
         if (!AttributesDisplayCurrent(original) || original.DisplayOwnerContext is not { } owner)
@@ -225,7 +230,11 @@ public sealed partial class RunnerSessionCoordinator
         _attributeReceipts.GetValue(receipt, _ => original);
         try
         {
-            var committed = await Task.Run(() => service.Load(owner, new(receipt.WorkspaceId)));
+            // Verify the one committed operation through ordinary scheduled-read admission.
+            // Same-owner metadata may hold the gate; waiting must still honor the
+            // original display/owner, cancellation, and canonical receipt checks.
+            var committed = await Task.Run(() => ReadCreationAuthority(original,
+                () => service.Load(owner, new(receipt.WorkspaceId)), ct), ct);
             if (committed.Value is not { } saved
                 || !CreationAttributesPhoneAuthority.ReceiptMatchesBeforeActivation(receipt, canonical, allocations, saved, original)
                 || !IsNativePersistenceOwnerCurrent(owner)

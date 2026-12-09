@@ -1,0 +1,166 @@
+using System.Reflection;
+using System.Xml.Linq;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    public static async Task RunOwnedWeaponSwap10858Async(string contentRoot, string fixture)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousApplication = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            try
+            {
+                var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+                using var gear = new LoadoutGear10819();
+                await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true, beforeRunGearService: gear);
+                gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
+                await runtime.Coordinator.InitializeAsync();
+                var import = XDocument.Parse(fixture);
+                // Supply the saved Career attributes read by the ordinary Before Run wizard.
+                import.Root!.Add(new XElement("attributes",
+                    new[] { "BOD", "AGI", "REA", "STR", "CHA", "INT", "LOG", "WIL", "EDG" }
+                        .Select(name => new XElement("attribute", new XElement("name", name),
+                            new XElement("base", 1), new XElement("karma", 0), new XElement("metatypemin", 1),
+                            new XElement("metatypemax", 6), new XElement("metatypeaugmax", 9), new XElement("totalvalue", 2)))));
+                import.Root.SetElementValue("edgeused", 0);
+                import.Root.SetElementValue("physicalcm", 10);
+                // Windows stores the calculated overflow limit separately from the saved damage counters.
+                import.Root.SetElementValue("physicalcmfilled", 0);
+                import.Root.SetElementValue("stuncm", 10);
+                import.Root.SetElementValue("stuncmfilled", 0);
+                await runtime.LoadRunnerAsync(import.ToString(SaveOptions.DisableFormatting));
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var before = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                async Task<(Sr5TableWizardPage Parent, NavigationPage Navigation)> OpenBeforeRun()
+                {
+                    var parent = new Sr5TableWizardPage(runtime.Coordinator, Sr5TableWizardLane.BeforeRun);
+                    var navigation = new NavigationPage(parent);
+                    window.Page = navigation;
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(parent, "OnDisappearing");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(parent, "OnAppearing")));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    return (parent, navigation);
+                }
+
+                const string tableCheckpoint = "chummer.android.sr5-before-run.review.v1";
+                runtime.Settings.Set(tableCheckpoint, "unreadable test checkpoint");
+                try
+                {
+                    var (blocked, _) = await OpenBeforeRun();
+                    Require(!MinimalVisible(blocked).Any(v => v.AutomationId == "sr5-before-run-weapon-swap"),
+                        "An unreadable prior table operation must block the weapon swap route.");
+                    Require(gear.Commits == 0, "Opening Before Run must not alter equipment.");
+                    IssuedPageLifecycle(blocked, "OnDisappearing");
+                }
+                finally
+                {
+                    runtime.Settings.Remove(tableCheckpoint);
+                }
+
+                async Task<(Sr5BeforeRunWeaponSwapPage Page, NavigationPage Nav, NavigationPage Parent)> Open()
+                {
+                    var (parent, navigation) = await OpenBeforeRun();
+                    var entry = MinimalVisible(parent).OfType<Button>().SingleOrDefault(b =>
+                        b.AutomationId == "sr5-before-run-weapon-swap");
+                    Require(entry is { IsEnabled: true }, "The normal Before Run wizard must expose the mounted weapon swap. " +
+                        string.Join(" | ", IssuedElements(parent).OfType<Label>().Select(x => x.Text)));
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)entry!).SendClicked()));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    var page = navigation.Navigation.NavigationStack.LastOrDefault() as Sr5BeforeRunWeaponSwapPage;
+                    Require(page is not null && navigation.Navigation.NavigationStack.Count == 2,
+                        "The ordinary wizard button must open and load the real swap page.");
+                    return (page!, navigation, navigation);
+                }
+                Button Button(Sr5BeforeRunWeaponSwapPage p, string action) => IssuedElements(p).OfType<Button>().SingleOrDefault(b => b.AutomationId == "weapon-swap-" + action)
+                    ?? throw new InvalidOperationException("Missing " + action + ": " + string.Join(" | ", IssuedElements(p).OfType<Label>().Select(x => x.Text)));
+                async Task Click(Sr5BeforeRunWeaponSwapPage p, string action) => await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Button(p, action)).SendClicked()));
+                var (page, navigation, parentNavigation) = await Open();
+                Require(IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-review" && b.IsEnabled),
+                    "Swap route unavailable: " + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(x => x.Text)));
+                var frame = typeof(Sr5BeforeRunWeaponSwapPage).GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                var cat = (CharacterCareerGearEquipmentCatalog)frame.GetType().GetProperty("Catalog")!.GetValue(frame)!;
+                var limits = IssuedElements(page).OfType<Label>().Single(l => l.AutomationId == "weapon-swap-mount-limits");
+                Require(cat.WeaponSwaps!.Mounts[0].AllowedCategories.All(limits.Text.Contains),
+                    "The ordinary page must disclose the mount restrictions projected by Core.");
+                var inventoryPicker = IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "weapon-swap-inventory");
+                inventoryPicker.SelectedIndex = 1;
+                Require(!Button(page, "review").IsEnabled, "An incompatible owned weapon must not reach confirmation.");
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "weapon-swap-inventory").SelectedIndex = 0;
+                var owner = (OwnerContextStamp)frame.GetType().GetProperty("Owner")!.GetValue(frame)!;
+                var choice = new CharacterOwnedWeaponSwapSelection(cat.WeaponSwaps!.Mounts[0].VehicleId, cat.WeaponSwaps.Mounts[0].MountId,
+                    cat.WeaponSwaps.Mounts[0].Weapons[0].Id, cat.WeaponSwaps.Inventory[0].Id);
+                var req = new CharacterCareerGearEquipmentRequest(runtime.Id, Guid.NewGuid(), new([]), "", false, WeaponSwap: choice);
+                Require(CharacterCareerGearEquipmentTransaction.TryPlan(cat, req, out _), "Native source-bound plan unavailable.");
+                Require(gear.Inner.Preview(owner, cat.Binding, req).Outcome == CharacterCareerGearEquipmentOutcome.Available, "Native source-bound preview unavailable.");
+                await Click(page, "review");
+                var oldConfirm = Button(page, "confirm");
+                await Click(page, "cancel");
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)oldConfirm).SendClicked()));
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Console.WriteLine("PASS real Before Run review, Cancel and detached confirmation leave XML/revision unchanged");
+                await Click(page, "review");
+                var staleConfirm = Button(page, "confirm");
+                var currentState = runtime.Coordinator.State;
+                SetLoadoutState10819(runtime, LoadoutRevision10819(currentState, currentState.ContentRevision + 1, currentState.SavedRevision + 1));
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)staleConfirm).SendClicked()));
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                SetLoadoutState10819(runtime, currentState);
+                await Click(page, "reload");
+                Require(!IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-confirm"), "Stale review resurrected.");
+                Console.WriteLine("PASS real Before Run stale confirmation invalidated before dispatch");
+                await Click(page, "review");
+                gear.LoseCommitReply = true;
+                gear.HideLookup = true;
+                await Click(page, "confirm");
+                Require(gear.Commits == 1, "Confirmation must dispatch the swap exactly once.");
+                Require(IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-check"),
+                    "A lost response must offer lookup instead of another confirmation.");
+                Require(!IssuedElements(page).OfType<Label>().Any(label => label.AutomationId == "weapon-swap-confirmed-result"),
+                    "An unknown outcome was shown as saved.");
+                gear.HideLookup = false;
+                await Click(page, "check");
+                var confirmation = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "weapon-swap-confirmed-result");
+                Require(confirmation.Text.Contains(cat.WeaponSwaps!.Mounts[0].Weapons[0].Name)
+                    && confirmation.Text.Contains(cat.WeaponSwaps.Inventory[0].Name),
+                    "The saved result must identify both weapons from the original swap.");
+                Require(!IssuedElements(page).OfType<Label>().Any(label =>
+                    label.Text == Sr5CareerFlowStrings.Text("Your equipment changed. Choose the weapon again to review this swap.")),
+                    "Refreshing the confirmed swap reported a stale choice.");
+                Require(gear.Commits == 1, "Recovery must look up the original swap without replaying it.");
+                Console.WriteLine("PASS normal wizard entry, incompatible choice, lost-response lookup and exactly one commit");
+                var after = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                Require(after.ContentRevision == before.ContentRevision + 1 && after.SavedRevision == after.ContentRevision,
+                    "Native swap did not persist once: " + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(x => x.Text)));
+                var beforeXml = XDocument.Parse(before.Document.Content); var afterXml = XDocument.Parse(after.Document.Content);
+                var originalMounted = beforeXml.Descendants("weaponmount").Single().Element("weapons")!.Elements().Single();
+                var incoming = beforeXml.Root!.Element("weapons")!.Elements().First();
+                Require(XNode.DeepEquals(incoming, afterXml.Descendants("weaponmount").Single().Element("weapons")!.Elements().Single()), "Mounted subtree changed.");
+                Require(XNode.DeepEquals(originalMounted, afterXml.Root!.Element("weapons")!.Elements().First()), "Returned subtree changed.");
+                Require(beforeXml.Root!.Element("nuyen")!.Value == afterXml.Root!.Element("nuyen")!.Value, "Swap charged Nuyen.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                var reopened = await Open();
+                Require(IssuedElements(reopened.Page).OfType<Picker>().First().Items.Any(x => x.Contains(incoming.Element("name")!.Value)), "Reopened page did not read the installed record.");
+                RequireSameRewardDocument(after, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Console.WriteLine("PASS real retained-rules Core journal confirm, single revision, unchanged costs, full records and page reopen");
+                IssuedPageLifecycle(reopened.Page, "OnDisappearing");
+                GC.KeepAlive(navigation); GC.KeepAlive(parentNavigation); GC.KeepAlive(reopened);
+            }
+            finally { Application.Current = previousApplication; }
+        });
+    }
+}

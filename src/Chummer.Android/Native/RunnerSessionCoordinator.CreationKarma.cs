@@ -22,8 +22,23 @@ internal sealed record CreationKarmaPhoneSelection(
     Guid? StartingLifestyleId = null,
     CharacterCreationMagicResonanceSelections? MagicSelections = null)
 {
+    public IReadOnlyDictionary<string, string>? QualityPromptValues { get; init; }
+
+    public CreationKarmaPhoneSelection WithQualityIds(IReadOnlyList<string> ids, IReadOnlyList<CharacterCreationQualityCatalogOption> options)
+    {
+        if (QualityPromptValues is null || ids.Count == 0)
+            return this with { QualityOptionIds = ids, QualityPromptValues = null };
+        var values = QualityPromptValues.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        foreach (string removed in (QualityOptionIds ?? []).Except(ids, StringComparer.Ordinal))
+            if (options.SingleOrDefault(item => item.OptionId == removed)?.FollowUpChoiceId is { } prompt)
+                values?.Remove(prompt);
+        return this with { QualityOptionIds = ids, QualityPromptValues = values is { Count: > 0 } ? values : null };
+    }
+
     public CreationKarmaPhoneSelection Freeze() => this with
     {
+        QualityPromptValues = QualityPromptValues is null ? null : new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(
+            QualityPromptValues.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)),
         Attributes = Attributes is null ? null : Array.AsReadOnly(Attributes.ToArray()),
         QualityOptionIds = QualityOptionIds is null ? null : Array.AsReadOnly(QualityOptionIds.ToArray()),
         GearSelections = GearSelections is null ? null : Array.AsReadOnly(GearSelections.ToArray()),
@@ -48,7 +63,7 @@ internal sealed record CreationKarmaPhoneSelection(
             ? new CreationKarmaPhoneSelection(command.MetatypeOptionId, command.TalentOptionId,
                 command.AttributeAllocations, command.SkillsSelection, command.ResourceKarmaInvestment, command.QualityOptionIds,
                 command.GearSelections, command.ContactSelections, command.LifestyleSelections, command.StartingLifestyleId,
-                command.MagicSelections).Freeze()
+                command.MagicSelections) { QualityPromptValues = command.QualityPromptValues }.Freeze()
             : null;
 }
 
@@ -216,14 +231,36 @@ public sealed partial class RunnerSessionCoordinator
                 || _ownerBoundKarmaService is not { } service)
                 return KarmaStale<CharacterCreationKarmaMetatypeQuote>();
             _karmaCurrentReview = null;
-            var result = await Task.Run(() => service.Preview(owner, state.Binding, frozen.MetatypeOptionId,
-                frozen.TalentOptionId, frozen.Attributes, frozen.Skills, frozen.ResourceKarmaInvestment, frozen.QualityOptionIds,
-                frozen.GearSelections, frozen.ContactSelections, frozen.LifestyleSelections, frozen.StartingLifestyleId, frozen.MagicSelections), cancellationToken);
+            var result = await Task.Run(() =>
+            {
+                if (frozen.QualityPromptValues is null)
+                    return service.Preview(owner, state.Binding, frozen.MetatypeOptionId,
+                        frozen.TalentOptionId, frozen.Attributes, frozen.Skills, frozen.ResourceKarmaInvestment, frozen.QualityOptionIds,
+                        frozen.GearSelections, frozen.ContactSelections, frozen.LifestyleSelections, frozen.StartingLifestyleId, frozen.MagicSelections);
+                if (frozen.QualityOptionIds is null)
+                    return new CharacterCreationFoundationResult<CharacterCreationKarmaMetatypeQuote>(CharacterCreationFoundationOutcomes.Blocked,
+                        null, [CharacterCreationQualitiesBlockers.InvalidSelection]);
+                var batch = service.PreviewQualitySelections(owner, new(state.Binding, frozen.MetatypeOptionId, [frozen.QualityOptionIds],
+                    frozen.TalentOptionId, frozen.Attributes, frozen.Skills, frozen.ResourceKarmaInvestment, frozen.GearSelections,
+                    frozen.ContactSelections, frozen.LifestyleSelections, frozen.StartingLifestyleId, frozen.MagicSelections)
+                    { QualityPromptValues = [frozen.QualityPromptValues] }, cancellationToken);
+                return batch.Value is { Results.Count: 1 } values ? values.Results[0]
+                    : new CharacterCreationFoundationResult<CharacterCreationKarmaMetatypeQuote>(batch.Outcome, null, batch.Blockers);
+            }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (isCurrentPage?.Invoke() == false || !IsCreationKarmaStateCurrent(state))
                 return KarmaStale<CharacterCreationKarmaMetatypeQuote>();
             return AcceptKarmaPreview(result, state, frozen, original);
         }, cancellationToken);
+    }
+
+    private static bool MatchesKarmaQualityAnswers(CharacterCreationKarmaMetatypeQuote quote, CreationKarmaPhoneSelection selection)
+    {
+        var answered = quote.Qualities?.Selections.Where(item => item.SourceExecutionSchema == CharacterCreationKarmaQualityPrompts.SourceSchema).ToArray() ?? [];
+        return answered.Length == (selection.QualityPromptValues?.Count ?? 0)
+            && answered.All(item => item.FollowUpChoiceId is not null && item.FollowUpChoiceLabel is not null
+                && selection.QualityPromptValues is { } values && values.TryGetValue(item.FollowUpChoiceId, out var answer)
+                && answer == item.FollowUpChoiceLabel);
     }
 
     private CharacterCreationFoundationResult<CharacterCreationKarmaMetatypeQuote> AcceptKarmaPreview(
@@ -250,6 +287,7 @@ public sealed partial class RunnerSessionCoordinator
                     || contacts.Lines.Any(line => line?.Selection is null)
                     || !contacts.Lines.Select(line => line.Selection)
                         .SequenceEqual(frozen.ContactSelections!.OrderBy(item => item.ContactId)))
+                || quote.CanSelect && !MatchesKarmaQualityAnswers(quote, frozen)
                 || !MatchesKarmaLifestyleSelection(quote, frozen)
                 || !MatchesKarmaMagicSelection(quote, frozen)
                 || !CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(quote.QuoteDigest))
@@ -259,7 +297,8 @@ public sealed partial class RunnerSessionCoordinator
             var command = new CharacterCreationKarmaMetatypeConfirmRequest(state.Binding,
                 frozen.MetatypeOptionId, quote.QuoteDigest, Guid.NewGuid(), true,
                 frozen.TalentOptionId, frozen.Attributes, frozen.Skills, frozen.ResourceKarmaInvestment, frozen.QualityOptionIds,
-                frozen.GearSelections, frozen.ContactSelections, frozen.LifestyleSelections, frozen.StartingLifestyleId, frozen.MagicSelections);
+                frozen.GearSelections, frozen.ContactSelections, frozen.LifestyleSelections, frozen.StartingLifestyleId, frozen.MagicSelections)
+                { QualityPromptValues = frozen.QualityPromptValues };
             _karmaReviews.Add(quote, new(state, original, command));
             _karmaCurrentReview = quote;
         }
@@ -370,8 +409,9 @@ public sealed partial class RunnerSessionCoordinator
                 if (cancellationToken.IsCancellationRequested
                     || isCurrentPage?.Invoke() == false || !CanDisplayCreationKarmaCommit(commit)) return SavedNeedsRefresh();
                 var refreshed = State;
-                var loaded = await Task.Run(() => service.Load(owner, commit.Decision.Command.Binding.WorkspaceId,
-                    issued.State.SkillsCatalog is not null), cancellationToken);
+                var loaded = await Task.Run(() => ReadCreationAuthority(refreshed,
+                    () => service.Load(owner, commit.Decision.Command.Binding.WorkspaceId,
+                        issued.State.SkillsCatalog is not null), cancellationToken), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (isCurrentPage?.Invoke() == false || !CanDisplayCreationKarmaCommit(commit)
                     || !IsKarmaDisplayCurrent(refreshed)) return SavedNeedsRefresh();

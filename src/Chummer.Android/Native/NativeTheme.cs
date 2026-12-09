@@ -2,8 +2,13 @@ using Microsoft.Maui.Controls.Shapes;
 
 namespace Chummer.Android.Native;
 
-internal static class NativeTheme
+internal static partial class NativeTheme
 {
+    // TypeUI Blackout geometry, adapted to native phone accessibility. Keep
+    // system font scaling and let controls grow instead of clipping labels.
+    private const double ActionHeight = 52;
+    private const double ControlFontSize = 16;
+
     public static readonly Color Ink = Color.FromArgb("#102426");
     public static readonly Color InkRaised = Color.FromArgb("#173234");
     public static readonly Color Signal = Color.FromArgb("#54D6B3");
@@ -16,31 +21,42 @@ internal static class NativeTheme
     public static readonly Color Danger = Color.FromArgb("#B3261E");
     public static readonly Color Success = Color.FromArgb("#27715E");
 
-    public static Label Eyebrow(string text) => new()
+    public static ActivityIndicator LoadingIndicator(string automationId, string status)
+    {
+        var spinner = new ActivityIndicator
+        {
+            IsRunning = true, Color = Success, AutomationId = automationId,
+            HeightRequest = 32, WidthRequest = 32
+        };
+        SemanticProperties.SetDescription(spinner, status);
+        return WithColors(spinner, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+    }
+
+    public static Label Eyebrow(string text) => WithColors(new Label()
     {
         Text = text.ToUpperInvariant(),
-        FontSize = 11,
-        CharacterSpacing = 1.5,
+        FontSize = 12,
+        CharacterSpacing = 1.2,
         FontAttributes = FontAttributes.Bold,
         TextColor = Success
-    };
+    }, global::Microsoft.Maui.Controls.Label.TextColorProperty);
 
-    public static Label Title(string text, double size = 26) => new()
+    public static Label Title(string text, double size = 26) => WithColors(new Label()
     {
         Text = text,
         FontSize = size,
         FontAttributes = FontAttributes.Bold,
         TextColor = Text,
         LineBreakMode = LineBreakMode.WordWrap
-    };
+    }, global::Microsoft.Maui.Controls.Label.TextColorProperty);
 
-    public static Label Body(string text, Color? color = null) => new()
+    public static Label Body(string text, Color? color = null) => WithColors(new Label()
     {
         Text = text,
-        FontSize = 15,
+        FontSize = ControlFontSize,
         TextColor = color ?? Text,
         LineBreakMode = LineBreakMode.WordWrap
-    };
+    }, global::Microsoft.Maui.Controls.Label.TextColorProperty);
 
     public static Label RequiredChoiceNotice(string automationId)
     {
@@ -64,14 +80,14 @@ internal static class NativeTheme
     {
         var button = SecondaryButton(text);
         button.HeightRequest = -1;
-        button.MinimumHeightRequest = 50;
+        button.MinimumHeightRequest = ActionHeight;
         button.LineBreakMode = LineBreakMode.WordWrap;
         return button;
     }
 
     public static Switch ReadableSwitch()
     {
-        var toggle = new Switch { OnColor = Success, ThumbColor = Ink };
+        var toggle = WithColors(new Switch { OnColor = Success, ThumbColor = Ink }, global::Microsoft.Maui.Controls.Switch.OnColorProperty, global::Microsoft.Maui.Controls.Switch.ThumbColorProperty);
 #if ANDROID
         // Android's default light off-track disappears against our white cards.
         // Keep an explicit off state; do not rely on OnColor (which only sets on).
@@ -80,77 +96,58 @@ internal static class NativeTheme
             if (toggle.Handler?.PlatformView is not global::AndroidX.AppCompat.Widget.SwitchCompat view) return;
             view.TrackTintList = new global::Android.Content.Res.ColorStateList(
                 new[] { new[] { global::Android.Resource.Attribute.StateChecked }, System.Array.Empty<int>() },
-                new[] { global::Android.Graphics.Color.ParseColor("#27715E").ToArgb(),
-                    global::Android.Graphics.Color.ParseColor("#61706E").ToArgb() });
+                new[] { global::Android.Graphics.Color.ParseColor(toggle.OnColor.ToArgbHex()).ToArgb(),
+                    global::Android.Graphics.Color.ParseColor(
+                        (Microsoft.Maui.Controls.Application.Current?.RequestedTheme == AppTheme.Dark ? DarkMuted : Muted).ToArgbHex()).ToArgb() });
         }
         toggle.HandlerChanged += (_, _) => ApplyContrast();
         toggle.Toggled += (_, _) => ApplyContrast();
+        toggle.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(Switch.OnColor)) ApplyContrast();
+        };
 #endif
         return toggle;
     }
 
-    public static Button PrimaryButton(string text) => WithAvailabilityStates(new Button
+    public static Button PrimaryButton(string text) => WithActionStyle(new Button
     {
         Text = text,
-        BackgroundColor = Ink,
-        TextColor = Colors.White,
-        CornerRadius = 10,
-        HeightRequest = 50,
-        Padding = new Thickness(18, 10),
+        CornerRadius = 0,
+        MinimumHeightRequest = ActionHeight,
+        LineBreakMode = LineBreakMode.WordWrap,
+        FontSize = ControlFontSize,
+        Padding = new Thickness(18, 12),
         FontAttributes = FontAttributes.Bold
-    });
+    }, "NativePrimaryActionStates");
 
-    public static Button SecondaryButton(string text) => WithAvailabilityStates(new Button
+    public static Button SecondaryButton(string text) => WithActionStyle(new Button
     {
         Text = text,
-        BackgroundColor = Colors.Transparent,
-        TextColor = Ink,
-        BorderColor = Line,
         BorderWidth = 1,
-        CornerRadius = 10,
-        HeightRequest = 50,
-        Padding = new Thickness(16, 10),
+        CornerRadius = 0,
+        MinimumHeightRequest = ActionHeight,
+        LineBreakMode = LineBreakMode.WordWrap,
+        FontSize = ControlFontSize,
+        Padding = new Thickness(18, 12),
         FontAttributes = FontAttributes.Bold
-    });
+    }, "NativeSecondaryActionStates");
 
-    private static Button WithAvailabilityStates(Button button)
+    private static Button WithActionStyle(Button button, string styleKey)
     {
-        // Do not fade the whole control: inactive actions still need readable
-        // text. Leaving Disabled restores the caller's ordinary local colors.
-        VisualStateManager.SetVisualStateGroups(button, new VisualStateGroupList
-        {
-            new VisualStateGroup
-            {
-                Name = "CommonStates",
-                States =
-                {
-                    new VisualState { Name = "Normal" },
-                    new VisualState
-                    {
-                        Name = "Disabled",
-                        Setters =
-                        {
-                            new Setter { Property = Button.BackgroundColorProperty, Value = Line },
-                            new Setter { Property = Button.TextColorProperty, Value = Text },
-                            new Setter { Property = Button.BorderColorProperty, Value = Muted },
-                            new Setter { Property = Button.BorderWidthProperty, Value = 1d }
-                        }
-                    }
-                }
-            }
-        });
+        button.SetDynamicResource(VisualElement.StyleProperty, styleKey);
         return button;
     }
 
-    public static Border Card(View content, Thickness? padding = null) => new()
+    public static Border Card(View content, Thickness? padding = null) => WithColors(new Border()
     {
         BackgroundColor = Surface,
         Stroke = Line,
         StrokeThickness = 1,
-        StrokeShape = new RoundRectangle { CornerRadius = 12 },
-        Padding = padding ?? new Thickness(16),
+        StrokeShape = new RoundRectangle { CornerRadius = 0 },
+        Padding = padding ?? new Thickness(24),
         Content = content
-    };
+    }, global::Microsoft.Maui.Controls.Border.BackgroundColorProperty, global::Microsoft.Maui.Controls.Border.StrokeProperty);
 
     // Exact machine values remain available for troubleshooting, but do not
     // compete with player choices or get read aloud by default. Never alter
@@ -258,13 +255,13 @@ internal static class NativeTheme
 
     public static Label FieldLabel(string text)
     {
-        Label label = Body(text, Muted);
-        label.FontSize = 13;
+        Label label = Body(text);
+        label.FontSize = 14;
         label.FontAttributes = FontAttributes.Bold;
         return label;
     }
 
-    public static Entry TextField(string automationId, string? value, string placeholder = "") => new()
+    public static Entry TextField(string automationId, string? value, string placeholder = "") => WithColors(new Entry()
     {
         AutomationId = automationId,
         Text = value ?? string.Empty,
@@ -272,10 +269,12 @@ internal static class NativeTheme
         BackgroundColor = Surface,
         TextColor = Text,
         PlaceholderColor = Muted,
+        FontSize = ControlFontSize,
+        MinimumHeightRequest = ActionHeight,
         ClearButtonVisibility = ClearButtonVisibility.WhileEditing
-    };
+    }, global::Microsoft.Maui.Controls.Entry.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty, global::Microsoft.Maui.Controls.Entry.PlaceholderColorProperty);
 
-    public static SearchBar SearchField(string automationId, string? value, string placeholder = "") => new()
+    public static SearchBar SearchField(string automationId, string? value, string placeholder = "") => WithColors(new SearchBar()
     {
         AutomationId = automationId,
         Text = value ?? string.Empty,
@@ -283,10 +282,12 @@ internal static class NativeTheme
         BackgroundColor = Surface,
         TextColor = Text,
         PlaceholderColor = Muted,
+        FontSize = ControlFontSize,
+        MinimumHeightRequest = ActionHeight,
         CancelButtonColor = Text
-    };
+    }, global::Microsoft.Maui.Controls.SearchBar.BackgroundColorProperty, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty, global::Microsoft.Maui.Controls.SearchBar.CancelButtonColorProperty);
 
-    public static Editor TextArea(string automationId, string? value, string placeholder = "") => new()
+    public static Editor TextArea(string automationId, string? value, string placeholder = "") => WithColors(new Editor()
     {
         AutomationId = automationId,
         Text = value ?? string.Empty,
@@ -294,9 +295,10 @@ internal static class NativeTheme
         BackgroundColor = Surface,
         TextColor = Text,
         PlaceholderColor = Muted,
+        FontSize = ControlFontSize,
         AutoSize = EditorAutoSizeOption.TextChanges,
         MinimumHeightRequest = 112
-    };
+    }, global::Microsoft.Maui.Controls.Editor.BackgroundColorProperty, global::Microsoft.Maui.Controls.Editor.TextColorProperty, global::Microsoft.Maui.Controls.Editor.PlaceholderColorProperty);
 
     public static Grid Metric(string label, string value)
     {

@@ -70,7 +70,7 @@
   <data name="Priority.DetailPage.ChooseHeritage" xml:space="preserve"><value>Herkunft auswählen</value></data>
   <data name="Priority.DetailPage.ChooseSkillGroups" xml:space="preserve"><value>{0} Fertigkeitsgruppen auf Stufe {1} auswählen</value></data>
   <data name="Priority.DetailPage.ChooseTalent" xml:space="preserve"><value>Talent auswählen</value></data>
-  <data name="Priority.DetailPage.CurrentSelection" xml:space="preserve"><value>Aktuelle typisierte Auswahl im Entwurf</value></data>
+  <data name="Priority.DetailPage.CurrentSelection" xml:space="preserve"><value>Aktuelle Auswahl</value></data>
   <data name="Priority.DetailPage.Eyebrow" xml:space="preserve"><value>Von Core vorgegebene Auswahl</value></data>
   <data name="Priority.DetailPage.GrantedQualities" xml:space="preserve"><value>Gewährte Vor- und Nachteile {0}</value></data>
   <data name="Priority.DetailPage.GrantProgress" xml:space="preserve"><value>Fortschritt {0} / {1}</value></data>
@@ -177,39 +177,39 @@
   <data name="Career.RequiresRunner" xml:space="preserve"><value>Schließe die Erschaffung eines SR5-Runners ab, um die Karriere zu öffnen.</value></data>
   <data name="Career.Selected" xml:space="preserve"><value>Ausgewählt · </value></data>
   <data name="Career.Family.career.economy.Title" xml:space="preserve"><value>Karma und Nuyen</value></data>
-  <data name="Career.Family.career.economy.Detail" xml:space="preserve"><value>Exakte manuelle Änderungen erfassen oder vorhandene typisierte Ausgaben bearbeiten.</value></data>
+  <data name="Career.Family.career.economy.Detail" xml:space="preserve"><value>Karma und Nuyen anpassen oder gespeicherte Ausgaben bearbeiten.</value></data>
   <data name="Career.Family.career.advancement.Title" xml:space="preserve"><value>Steigerung</value></data>
-  <data name="Career.Family.career.advancement.Detail" xml:space="preserve"><value>Eine exakte SR5-Steigerungsinstanz in ihrem eigenen Assistenten öffnen und prüfen.</value></data>
+  <data name="Career.Family.career.advancement.Detail" xml:space="preserve"><value>Attribute und Fertigkeiten steigern oder Vor- und Nachteile ändern.</value></data>
   <data name="Career.Family.career.calendar.Title" xml:space="preserve"><value>Kalender</value></data>
-  <data name="Career.Family.career.calendar.Detail" xml:space="preserve"><value>Exakt gespeicherte Auszeitwochen anhand ihrer stabilen Identität verwalten.</value></data>
+  <data name="Career.Family.career.calendar.Detail" xml:space="preserve"><value>Trainings- und Auszeitwochen planen.</value></data>
   <data name="Career.Action.career.karma.adjust.Title" xml:space="preserve"><value>Karma erfassen</value></data>
-  <data name="Career.Action.career.karma.adjust.Detail" xml:space="preserve"><value>Den typisierten Editor für manuelles Karma bei dieser exakten Runner-Revision öffnen.</value></data>
+  <data name="Career.Action.career.karma.adjust.Detail" xml:space="preserve"><value>Eine Karma-Anpassung prüfen und erfassen.</value></data>
   <data name="Career.Action.career.nuyen.adjust.Title" xml:space="preserve"><value>Nuyen erfassen</value></data>
-  <data name="Career.Action.career.nuyen.adjust.Detail" xml:space="preserve"><value>Den typisierten Editor für manuelle Nuyen bei dieser exakten Runner-Revision öffnen.</value></data>
+  <data name="Career.Action.career.nuyen.adjust.Detail" xml:space="preserve"><value>Eine Nuyen-Anpassung prüfen und erfassen.</value></data>
   <data name="Career.Action.career.karma-expense.edit.Title" xml:space="preserve"><value>Karmaausgabe bearbeiten</value></data>
-  <data name="Career.Action.career.karma-expense.edit.Detail" xml:space="preserve"><value>Eine stabil gespeicherte Karmaausgabe wählen und nur von Chummer5 erlaubte Felder bearbeiten.</value></data>
+  <data name="Career.Action.career.karma-expense.edit.Detail" xml:space="preserve"><value>Eine gespeicherte Karmaausgabe wählen und unterstützte Angaben bearbeiten.</value></data>
   <data name="Career.Action.career.nuyen-expense.edit.Title" xml:space="preserve"><value>Nuyenausgabe bearbeiten</value></data>
-  <data name="Career.Action.career.nuyen-expense.edit.Detail" xml:space="preserve"><value>Eine stabil gespeicherte Nuyenausgabe wählen und nur von Chummer5 erlaubte Felder bearbeiten.</value></data>
+  <data name="Career.Action.career.nuyen-expense.edit.Detail" xml:space="preserve"><value>Eine gespeicherte Nuyenausgabe wählen und unterstützte Angaben bearbeiten.</value></data>
   <data name="Career.Action.career.attribute.advance.Title" xml:space="preserve"><value>Attribut steigern</value></data>
-  <data name="Career.Action.career.attribute.advance.Detail" xml:space="preserve"><value>Ein exaktes Core-Angebot wählen, Karma und Legalität prüfen und den typisierten Ablauf öffnen.</value></data>
+  <data name="Career.Action.career.attribute.advance.Detail" xml:space="preserve"><value>Ein Attribut wählen und Karma-Kosten sowie Steigerungsvoraussetzungen prüfen.</value></data>
   <data name="Career.Action.career.active-skill.advance.Title" xml:space="preserve"><value>Aktive Fertigkeit steigern</value></data>
-  <data name="Career.Action.career.active-skill.advance.Detail" xml:space="preserve"><value>Eine exakte Fertigkeitsidentität wählen und den vorhandenen Angebots-/Prüf-/Belegablauf öffnen.</value></data>
+  <data name="Career.Action.career.active-skill.advance.Detail" xml:space="preserve"><value>Eine aktive Fertigkeit wählen und ihre Steigerungskosten prüfen.</value></data>
   <data name="Career.Action.career.knowledge-skill.advance.Title" xml:space="preserve"><value>Wissens- oder Sprachfertigkeit steigern</value></data>
-  <data name="Career.Action.career.knowledge-skill.advance.Detail" xml:space="preserve"><value>Eine exakte Identität mit optionaler Quelle wählen und ihren typisierten Steigerungsablauf öffnen.</value></data>
+  <data name="Career.Action.career.knowledge-skill.advance.Detail" xml:space="preserve"><value>Eine Wissens- oder Sprachfertigkeit wählen und ihre Steigerungskosten prüfen.</value></data>
   <data name="Career.Action.career.skill-group.advance.Title" xml:space="preserve"><value>Fertigkeitsgruppe steigern</value></data>
-  <data name="Career.Action.career.skill-group.advance.Detail" xml:space="preserve"><value>Eine exakte InternalId wählen und den Core-gebundenen Gruppenablauf öffnen.</value></data>
+  <data name="Career.Action.career.skill-group.advance.Detail" xml:space="preserve"><value>Eine Fertigkeitsgruppe wählen und ihre Steigerungskosten prüfen.</value></data>
   <data name="Career.Action.career.skill-specialization.learn.Title" xml:space="preserve"><value>Spezialisierung hinzufügen</value></data>
-  <data name="Career.Action.career.skill-specialization.learn.Detail" xml:space="preserve"><value>Eine typisierte Fertigkeitsidentität wählen und den kontrollierten/eigenen Spezialisierungsablauf öffnen.</value></data>
+  <data name="Career.Action.career.skill-specialization.learn.Detail" xml:space="preserve"><value>Eine Fertigkeit und eine Spezialisierung wählen und die Karma-Kosten prüfen.</value></data>
   <data name="Career.Action.career.quality.change.Title" xml:space="preserve"><value>Vor- oder Nachteil ändern</value></data>
-  <data name="Career.Action.career.quality.change.Detail" xml:space="preserve"><value>Eine exakte Quellen-/Identitätsoperation wählen und den atomaren Ablauf öffnen.</value></data>
+  <data name="Career.Action.career.quality.change.Detail" xml:space="preserve"><value>Einen Vor- oder Nachteil wählen und die verfügbaren Änderungen prüfen.</value></data>
   <data name="Career.Action.career.calendar-entry.manage.Title" xml:space="preserve"><value>Kalenderwochen verwalten</value></data>
-  <data name="Career.Action.career.calendar-entry.manage.Detail" xml:space="preserve"><value>Exakt gespeicherte ISO-Wochen anhand stabiler Identität hinzufügen, bearbeiten oder löschen.</value></data>
+  <data name="Career.Action.career.calendar-entry.manage.Detail" xml:space="preserve"><value>Gespeicherte Kalenderwochen hinzufügen, bearbeiten oder entfernen.</value></data>
   <data name="Career.Family.career.table.Title" xml:space="preserve"><value>Am Spieltisch</value></data>
-  <data name="Career.Family.career.table.Detail" xml:space="preserve"><value>Auf einen Run vorbereiten oder beim Spiel exakte spieltischsichere Aktionen verwenden.</value></data>
+  <data name="Career.Family.career.table.Detail" xml:space="preserve"><value>Ausrüstung vorbereiten oder während des Spiels Aktionen ausführen.</value></data>
   <data name="Career.Action.career.before-run.prepare.Title" xml:space="preserve"><value>Vor dem Run</value></data>
-  <data name="Career.Action.career.before-run.prepare.Detail" xml:space="preserve"><value>Eine exakte, revisionsgebundene Edge-Vorbereitungsaktion prüfen.</value></data>
+  <data name="Career.Action.career.before-run.prepare.Detail" xml:space="preserve"><value>Die Edge-Vorbereitung vor einem Run prüfen.</value></data>
   <data name="Career.Action.career.playtime.open.Title" xml:space="preserve"><value>Live / Spielzeit</value></data>
-  <data name="Career.Action.career.playtime.open.Detail" xml:space="preserve"><value>Exakte Edge- oder direkte Waffenfeuer-Aktionen ohne uneingeschränkte Bearbeitung verwenden.</value></data>
+  <data name="Career.Action.career.playtime.open.Detail" xml:space="preserve"><value>Verfügbare Edge- und Waffenfeuer-Aktionen während des Spiels nutzen.</value></data>
   <data name="Priority.CategoryPage.RankAlreadyUsed" xml:space="preserve"><value>Dieser Rang ist bereits in einer anderen Kategorie vergeben. Wähle einen anderen Rang oder ändere zuerst die andere Zuordnung.</value></data>
   <data name="Priority.CategoryPage.TotalUnreachable" xml:space="preserve"><value>Mit diesem Rang können die übrigen Kategorien die benötigte Summe nicht erreichen. Wähle einen anderen Rang oder passe eine andere Kategorie an.</value></data>
   <data name="Priority.CategoryPage.ClearRank" xml:space="preserve"><value>Diesen Rang freigeben</value></data>
@@ -229,4 +229,56 @@
   <data name="Priority.Preview.OpeningAttributes" xml:space="preserve"><value>Attribute werden geöffnet…</value></data>
   <data name="Priority.Preview.ContinueAttributes" xml:space="preserve"><value>Weiter zu den Attributen</value></data>
   <data name="Priority.Preview.NextUnavailable" xml:space="preserve"><value>Zuordnung gespeichert. Die Attribute konnten nicht geladen werden. Tippe auf „Weiter“, um das Laden erneut zu versuchen.</value></data>
+  <data name="Career.CommerceLoadFailed" xml:space="preserve"><value>Käufe konnten nicht geladen werden. Erneut versuchen, um den aktuellen Runner zu prüfen.</value></data>
+  <data name="Creation.Completion.Draft.Opening" xml:space="preserve"><value>Gespeicherten Entwurf öffnen…</value></data>
+  <data name="Creation.Completion.Checking" xml:space="preserve"><value>Deinen letzten Speichervorgang prüfen…</value></data>
+  <data name="Creation.Completion.OpenFailed" xml:space="preserve"><value>Deine Änderungen sind gespeichert, aber das Öffnen wurde nicht abgeschlossen. Versuche „Weiter“ erneut oder prüfe den Speicherstatus.</value></data>
+  <data name="Creation.Completion.Opening" xml:space="preserve"><value>Gespeicherten Runner öffnen…</value></data>
+  <data name="Lifestyles.Recovery.Loading" xml:space="preserve"><value>Lebensstiloptionen werden geladen… Du kannst währenddessen zurückgehen.</value></data>
+  <data name="Lifestyles.Recovery.Unavailable" xml:space="preserve"><value>Einige Lebensstiloptionen konnten nicht geladen werden. Versuche es über „Beheben“ erneut. Nicht verfügbare Optionen bleiben gesperrt.</value></data>
+  <data name="Lifestyles.Recovery.Reopen" xml:space="preserve"><value>Dieser Runner oder das Konto hat sich geändert. Öffne die Lebensstile erneut vom aktuellen Runner aus. Gespeicherte Daten wurden nicht geändert.</value></data>
+  <data name="Lifestyles.Recovery.SaveFirst" xml:space="preserve"><value>Speichere den aktuellen Runner, bevor du einen neuen Entwurf beginnst. Deine lokalen Formulareingaben bleiben erhalten.</value></data>
+  <data name="Lifestyles.Recovery.Fresh" xml:space="preserve"><value>Ein neues lokales Formular wurde aus dem gespeicherten Runner geladen. Gespeicherte Lebensstile und Zahlungen bleiben unverändert.</value></data>
+  <data name="Lifestyles.Recovery.Reloaded" xml:space="preserve"><value>Optionen neu geladen. Passende lokale Eingaben bleiben erhalten. Prüfe unten die weiterhin nicht verfügbaren Optionen.</value></data>
+  <data name="Lifestyles.Recovery.Fix" xml:space="preserve"><value>Beheben</value></data>
+  <data name="Lifestyles.Recovery.FixLabel" xml:space="preserve"><value>Lebensstiloptionen reparieren</value></data>
+  <data name="Lifestyles.Recovery.Scope" xml:space="preserve"><value>„Neuen Entwurf beginnen“ löscht nur ungespeicherte Eingaben in diesem Formular. Deine gespeicherten Lebensstile und dein Charakter bleiben unverändert.</value></data>
+  <data name="Lifestyles.Recovery.Reload" xml:space="preserve"><value>Optionen neu laden</value></data>
+  <data name="Lifestyles.Recovery.New" xml:space="preserve"><value>Neuen Entwurf beginnen</value></data>
+  <data name="Lifestyles.Recovery.Cancel" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="Lifestyles.Recovery.ChooseForm" xml:space="preserve"><value>Wähle zuerst einen Lebensstil zum Hinzufügen oder Bearbeiten aus, um einen neuen lokalen Entwurf zu beginnen. Diese Liste kann Optionen neu laden.</value></data>
+  <data name="Lifestyles.Recovery.RestartUnavailable" xml:space="preserve"><value>Dieses Formular kann nicht neu begonnen werden, weil der gespeicherte Lebensstil oder die Quellenauswahl nicht verfügbar ist. Lade die Optionen neu oder kehre zur Liste zurück. Deine lokalen Eingaben bleiben erhalten.</value></data>
+  <data name="Creation.Dashboard.FixIt" xml:space="preserve">
+    <value>Beheben</value>
+  </data>
+  <data name="Creation.Dashboard.FixItDetail" xml:space="preserve">
+    <value>Auswahl neu laden. Deine gespeicherte Auswahl bleibt erhalten.</value>
+  </data>
+  <data name="Creation.Dashboard.LifestylesRecovery" xml:space="preserve">
+    <value>Lebensstil-Auswahl öffnen oder neu laden.</value>
+  </data>
+  <data name="Career.NavigationUnavailable" xml:space="preserve">
+    <value>Öffne einen SR5-Charakter und löse bestehende Konflikte, um die Karriere zu öffnen.</value>
+  </data>
+  <data name="Career.LazyNavigation" xml:space="preserve">
+    <value>Wähle eine Aktion. Verfügbarkeit, Auswahl und Kosten werden beim Öffnen geprüft.</value>
+  </data>
+  <data name="Career.MagicNavigation" xml:space="preserve">
+    <value>Magie und Resonanz</value>
+  </data>
+  <data name="Career.MagicNavigationDetail" xml:space="preserve">
+    <value>Verfügbare Kräfte, Initiation oder Wandlung prüfen.</value>
+  </data>
+  <data name="Career.PreparingAction" xml:space="preserve">
+    <value>Aktuelle Auswahl wird geladen und Quellen werden geprüft… Mit Zurück kannst du abbrechen.</value>
+  </data>
+  <data name="Career.ActionUnavailable" xml:space="preserve">
+    <value>Aktion nicht verfügbar</value>
+  </data>
+  <data name="Career.ActionUnavailableDetail" xml:space="preserve">
+    <value>Keine aktuelle Auswahl verfügbar, oder der Charakter bzw. die Quellen haben sich geändert. Öffne die Aktion erneut, um dies zu prüfen.</value>
+  </data>
+  <data name="Priority.Preview.Loading" xml:space="preserve">
+    <value>Zuordnungsübersicht wird vorbereitet…</value>
+  </data>
 </root>

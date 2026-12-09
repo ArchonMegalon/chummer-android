@@ -273,12 +273,12 @@ public sealed class CreationContactPreviewPage : NativePageBase
             return;
         }
 
-        CheckBox explicitConfirm = new()
+        CheckBox explicitConfirm = NativeTheme.WithColors(new CheckBox()
         {
             AutomationId = "creation-contact-explicit-confirm",
             IsChecked = _explicitlyConfirmed,
             Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.CheckBox.ColorProperty);
         Label explicitLabel = NativeTheme.Body(
             Copy("ConfirmHelp", "I have reviewed these details and costs and want to save this change."));
         Grid explicitRow = new()

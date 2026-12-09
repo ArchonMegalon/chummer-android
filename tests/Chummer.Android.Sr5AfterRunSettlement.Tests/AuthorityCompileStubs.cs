@@ -3,11 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Chummer.Contracts.Characters;
 
-namespace Chummer.Contracts.Workspaces
-{
-    public readonly record struct CharacterWorkspaceId(string Value);
-}
-
 namespace Microsoft.Maui.Storage
 {
     public interface IPreferences
@@ -28,7 +23,11 @@ namespace Microsoft.Maui.Storage
 
     public static class Preferences
     {
+#if DURABILITY_MODEL
+        public static IPreferences Default { get; } = new global::Android.Content.PreferenceMemoryModel.MauiAdapter();
+#else
         public static IPreferences Default { get; } = new MemoryPreferences();
+#endif
     }
 }
 
@@ -206,6 +205,11 @@ namespace Chummer.Android.Native
 
         public Task<CharacterAfterRunSettlementResult?> SettleAfterRunAsync(
             CharacterAfterRunSettlementCommand command,
+            CancellationToken cancellationToken)
+            => Task.FromResult<CharacterAfterRunSettlementResult?>(null);
+
+        public Task<CharacterAfterRunSettlementResult?> LookupAfterRunAsync(
+            CharacterAfterRunSettlementCommand original,
             CancellationToken cancellationToken)
             => Task.FromResult<CharacterAfterRunSettlementResult?>(null);
     }

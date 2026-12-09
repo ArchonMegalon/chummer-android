@@ -2748,13 +2748,161 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS book read lease: cancellation while excluded, post-wait owner ABA rejection, non-reentrancy and no network");
     }
 
-    private static void SeedNativeLifeStory(NativeRewardRuntime runtime, CharacterWorkspaceId id, int? stopAfterDecisions = null)
+    internal static async Task ExportAssassinLanguageUnreadAsync(string contentRoot, string destination)
+    {
+        Require(Path.IsPathFullyQualified(destination) && !Path.Exists(destination) && Path.GetFullPath(destination) == destination,
+            "Use a fresh private synthetic-fixture directory.");
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            CultureInfo.CurrentUICulture = new("en-US");
+            var owners = new ControlledLinkedOwner();
+            var account = DispatchProxy.Create<IAndroidAccountLinkService, OriginAuthoringPageAccount>();
+            var accountProbe = (OriginAuthoringPageAccount)account;
+            accountProbe.Status = AndroidAccountLinkStatus.Unlinked;
+            await using var runtime = new NativeRewardRuntime(contentRoot, creationBootstrap: true,
+                productionCreationOverview: true, linkedOwners: owners, accountService: account,
+                lifeCompletionDecorator: actual => actual);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.Coordinator.CreateRunnerAsync();
+            await runtime.Presenter.UpdateDialogFieldAsync("newCharacterName", "SYNTHETIC Assassin language UI", default);
+            await runtime.Presenter.UpdateDialogFieldAsync("newCharacterBuildMethod", CharacterCreationBuildMethods.LifeModules, default);
+            await runtime.Coordinator.ExecuteDialogActionAsync("create_character");
+            var id = runtime.Coordinator.State.WorkspaceId!.Value;
+            await runtime.Coordinator.SaveAsync();
+
+            // The existing helper uses real Core load/preview/confirm operations.
+            // Its first four decisions stop before Real Life; do not finish selection.
+            await Task.Run(() => SeedNativeLifeStory(runtime, id, stopAfterDecisions: 4, locale: "en-US"));
+            await runtime.Presenter.LoadAsync(id, default);
+            var opened = await runtime.Coordinator.OpenSr5LifeModuleOriginAsync();
+            Require(opened.IsSuccess && !opened.Completed && opened.StoryCheckpoint is not null,
+                "Core refused to reopen the synthetic prefix: " + string.Join(", ", opened.Blockers));
+            var checkpoint = opened.StoryCheckpoint!;
+            Require(checkpoint.OwnerId == "local-single-user" && checkpoint.PendingPreview is null
+                && checkpoint.Projection.CurrentTurn.Locale == "en-US"
+                && checkpoint.Projection.CanonicalLayer.AcceptedDecisionIds.Count == 4,
+                "Unexpected owner, locale, pending preview or story prefix.");
+            const string module = "469157a3-d76d-46d9-9562-031a48baa2be";
+            string[] promptIds = [module + ":effect:17:follow-up:1", module + ":effect:18:follow-up:1"];
+            var choice = checkpoint.Projection.CurrentTurn.LegalChoices.Single(row =>
+                row.SourceAnchorIds.Any(anchor => anchor.Contains("lifemodules.xml#module:" + module, StringComparison.Ordinal)));
+            Require(choice.IsLegal && choice.Blockers.Count == 0 && choice.FollowUps is { Count: 2 },
+                "Actual Assassin's Apprentice is not an admitted two-language decision.");
+            Require(choice.FollowUps!.Select(p => p.PromptId).SequenceEqual(promptIds)
+                && choice.FollowUps.All(p => p.Label == "Language" && p.InputKind == "text" && p.Options.Count == 0
+                    && p.AnswerReuse is { Key: "spoken-language" } reuse
+                    && reuse.Sources.Any(s => s.PromptId == p.PromptId && s.Label == p.Label
+                        && s.SourceAnchorIds.SequenceEqual(p.SourceAnchorIds))),
+                "The proposed fixture is not the source-backed repeated-language route.");
+            var catalog = new Chummer.Infrastructure.Xml.XmlLifeModulesCatalogService(Path.Combine(contentRoot, "data", "lifemodules.xml"));
+            var sourceModule = catalog.GetOptionProjections().Single(m => m.ModuleId == module);
+            var languagePrompts = sourceModule.FollowUps.Where(p => p.Label == "Language").ToArray();
+            Require(languagePrompts.Length == 2 && sourceModule.Effects
+                .Where(e => languagePrompts.Any(p => p.EffectId == e.EffectId))
+                .Select(e => e.Parameters["val"]).SequenceEqual(new[] { "2", "3" }),
+                "Source language pool amounts changed.");
+
+            var book = (await runtime.Coordinator.LoadRetainedOriginBookAsync(default, () => true))!;
+            Require(book is not null && book.OpeningSetupComplete && !book.HasReadCurrentStory
+                && book.Readings is { Owner: "local-single-user", Chapters.Count: 0 },
+                "Only a new, unread local fixture may be exported.");
+            string canonical = JsonSerializer.Serialize(book.Projection.CanonicalLayer);
+            var rows = new List<object>();
+            foreach (var chapter in book.Chapters.Where(c => !book.IsOpeningSetup(c) && !book.IsSelectionFinish(c)).OrderBy(c => c.Sequence).ToArray())
+            {
+                // This schema slot is synthetic, not a provider receipt. The request
+                // identity is derived from real source solely to exercise the local
+                // reader's binding checks. Never link/sync this fixture to an account.
+                string requestId = Chummer.Run.Contracts.Community.OriginChapterSourceIdentity.RequestId(book.AuthoringSource(chapter));
+                string receipt = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes("SYNTHETIC-UI-ONLY:" + requestId))).ToLowerInvariant();
+                string text = $"SYNTHETIC UI FIXTURE — chapter {chapter.Sequence}. This short passage is test-authored, not generated by a provider. Read it with the app control to exercise the local reading gate.";
+                var draft = OriginBookProseDraft.Create(chapter, book.Locale, requestId, receipt, text);
+                book = (await runtime.Coordinator.StageOriginBookProseDraftAsync(book, draft, () => true, default))!;
+                Require(book is not null && book.Reading(chapter)?.Selected is null
+                    && book.Reading(chapter)?.Pending?.DraftDigest == draft.DraftDigest && !book.HasReadCurrentStory,
+                    "Staging failed or preaccepted a chapter.");
+                rows.Add(new { sequence = chapter.Sequence, chapterId = chapter.ChapterId,
+                    draftDigest = draft.DraftDigest, requestId, syntheticReceiptDigest = receipt, text });
+            }
+            Require(rows.Count == 3 && book.Readings!.Chapters.All(c => c.Selected is null && c.Pending is not null)
+                && JsonSerializer.Serialize(book.Projection.CanonicalLayer) == canonical,
+                "Staging changed canonical history or reading completion.");
+            Require(book.Readings!.Chapters.All(c => c.Pending!.JobId ==
+                Chummer.Run.Contracts.Community.OriginChapterSourceIdentity.RequestId(
+                    book.AuthoringSource(book.Chapters.Single(chapter => chapter.ChapterId == c.ChapterId)))),
+                "Staged prose lost its source identity; do not export it.");
+            Require(accountProbe.Reads == 0 && accountProbe.Requests == 0 && accountProbe.Acceptances == 0
+                && accountProbe.SceneReads == 0 && accountProbe.SceneRequests == 0
+                && accountProbe.SceneDecisions == 0 && accountProbe.AutomaticSceneRequests == 0 && accountProbe.LinkStarts == 0,
+                "The fixture exporter attempted an account/provider operation.");
+
+            var transportCounters = new Dictionary<string, int>
+            {
+                ["chapterReads"] = accountProbe.Reads, ["chapterRequests"] = accountProbe.Requests,
+                ["chapterAcceptances"] = accountProbe.Acceptances, ["sceneReads"] = accountProbe.SceneReads,
+                ["sceneRequests"] = accountProbe.SceneRequests, ["sceneDecisions"] = accountProbe.SceneDecisions,
+                ["automaticSceneRequests"] = accountProbe.AutomaticSceneRequests, ["linkStarts"] = accountProbe.LinkStarts
+            };
+            Require(owners.Capture().Owner == OwnerScope.LocalSingleUser
+                && account.Snapshot.Status == AndroidAccountLinkStatus.Unlinked
+                && transportCounters.Values.All(count => count == 0), "Only an unlinked zero-transport fixture is allowed.");
+            string harnessAssemblySha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                File.ReadAllBytes(typeof(AfterRunAuthorityHarness).Assembly.Location))).ToLowerInvariant();
+            var runtimeAssemblySha256 = new[] { typeof(CharacterCreationFoundationLifeModuleDecisionAuthority).Assembly,
+                typeof(LifeModuleOriginDossierInteractionService).Assembly,
+                typeof(Chummer.Infrastructure.Xml.XmlLifeModulesCatalogService).Assembly }
+                .Distinct().ToDictionary(a => a.GetName().Name!, a => Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(a.Location))).ToLowerInvariant());
+            var contentFileSha256 = new[] { "lifemodules.xml", "metatypes.xml" }.ToDictionary(name => name,
+                name => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    File.ReadAllBytes(Path.Combine(contentRoot, "data", name)))).ToLowerInvariant());
+            Directory.CreateDirectory(destination);
+            string exportedState = Path.Combine(destination, "state");
+            Directory.CreateDirectory(exportedState);
+            var files = new List<object>();
+            // Existing smoke export mechanism: exact fresh runtime JSON files,
+            // preserving workspace/source/checkpoint storage without editing JSON.
+            foreach (string file in Directory.EnumerateFiles(runtime.StateDirectory, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                string relative = Path.GetRelativePath(runtime.StateDirectory, file).Replace('\\', '/');
+                // Deliberately export only local workspace, story checkpoint and reading JSON.
+                // Never copy preferences, linked-account state, custody, journals or credentials.
+                bool workspaceFile = relative == "workspaces/" + id.Value + ".json";
+                bool storyFile = relative.StartsWith("origin-dossier-drafts/", StringComparison.Ordinal);
+                bool readingFile = relative.StartsWith("origin-reading-editions/", StringComparison.Ordinal);
+                if (!workspaceFile && !storyFile && !readingFile) continue;
+                string target = Path.Combine(exportedState, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target, overwrite: false);
+                files.Add(new { stateRelativePath = relative, sha256 = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant() });
+            }
+            Require(files.Count == 3, "Expected exactly one local workspace, story checkpoint and reading edition; inspect storage instead of widening the fixture.");
+            File.WriteAllText(Path.Combine(destination, "manifest.json"), JsonSerializer.Serialize(new
+            {
+                status = "SYNTHETIC_UNREAD_FIXTURE_EXPORTED", synthetic = true, nativeAccepted = false,
+                providerCalls = transportCounters.Values.Sum(), providerTransportCounters = transportCounters,
+                accountStatus = "Unlinked", providerProvenance = false, fullGenerationAccepted = false,
+                syntheticProviderReceiptDigestIsTestData = true, harnessAssemblySha256, runtimeAssemblySha256, contentFileSha256,
+                nativeImportAccepted = false, runnerName = "SYNTHETIC Assassin language UI",
+                owner = checkpoint.OwnerId, workspace = id.Value, locale = "en-US", acceptedPrefixCount = 4,
+                targetModule = module, promptIds, sourcePoolAmounts = new[] { "2", "3" },
+                chapters = rows, files
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            Console.WriteLine("EXPORTED SYNTHETIC UNREAD INPUT ONLY " + id.Value);
+        });
+    }
+
+    private static void SeedNativeLifeStory(NativeRewardRuntime runtime, CharacterWorkspaceId id, int? stopAfterDecisions = null, string locale = "de-DE")
     {
         var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(
             new CharacterCreationFoundationLifeModuleDecisionAuthority(
                 runtime.Services.GetRequiredService<IWorkspaceStore>(),
                 runtime.Services.GetRequiredService<ICharacterCreationFoundationService>(),
-                runtime.Services.GetRequiredService<ICharacterFileQueries>(), () => "de-DE")));
+                runtime.Services.GetRequiredService<ICharacterFileQueries>(), () => locale)));
         var start = interaction.Start(id.Value);
         Require(start.Value is not null, "Story setup failed: " + string.Join(", ", start.Blockers));
         var checkpoint = start.Value!;
@@ -2815,6 +2963,9 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class LifeCompletionNativeProbe(IOwnerBoundCharacterCreationLifeModuleFinalizationService inner)
         : IOwnerBoundCharacterCreationLifeModuleFinalizationService
     {
+        public CharacterCreationLifeModuleCatalogProjection? LoadSuggestionCatalog(OwnerContextStamp owner,
+            CharacterCreationFoundationState foundation, string? expectedEnvironmentDigest = null)
+            => inner.LoadSuggestionCatalog(owner, foundation, expectedEnvironmentDigest);
         public Action? AfterLoad, AfterPreview, BeforeConfirm, AfterConfirm;
         public int ConfirmCalls, PreviewCalls;
         public CharacterCreationFoundationResult<CharacterCreationFoundationState> Load(OwnerContextStamp owner, CharacterWorkspaceId id)

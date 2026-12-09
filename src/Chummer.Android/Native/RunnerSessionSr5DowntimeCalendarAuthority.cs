@@ -12,6 +12,8 @@ internal sealed record Sr5DowntimeCalendarPhoneLoadResult(
 
 /// <summary>
 /// Loads the typed Calendar projection between two identical saved-document authority reads.
+/// One invocation reuses Core's display evaluation; every read still admits the live owner,
+/// document, continuation and frozen rule sources. No observation survives this load.
 /// This seam is read-only; it grants no mutation authority and exposes no compatibility fallback.
 /// </summary>
 internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
@@ -20,6 +22,26 @@ internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
     public async Task<Sr5DowntimeCalendarPhoneLoadResult> LoadAsync(
         CancellationToken cancellationToken = default)
     {
+        try
+        {
+            return await coordinator.ObserveSr5CareerWizardDisplayAsync(LoadObservedAsync, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return new(null, null, "The typed SR5 Downtime Calendar authority is unavailable.");
+        }
+    }
+
+    private async Task<Sr5DowntimeCalendarPhoneLoadResult> LoadObservedAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var owner = coordinator.State.DisplayOwnerContext;
         if (coordinator.State.Profile?.Created != true
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(
                 characterCreated: true,
@@ -34,8 +56,9 @@ internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
         }
 
         NativeWorkspaceAuthoritySnapshot? before =
-            await coordinator.CaptureSr5CareerWizardWorkspaceAuthorityAsync(cancellationToken)
+            await coordinator.CaptureSr5CareerWizardWorkspaceAuthorityAsync(cancellationToken, owner)
                 .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (before is null || !before.Matches(coordinator.State))
             return Unavailable();
 
@@ -55,8 +78,9 @@ internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
         }
 
         NativeWorkspaceAuthoritySnapshot? after =
-            await coordinator.CaptureSr5CareerWizardWorkspaceAuthorityAsync(cancellationToken)
+            await coordinator.CaptureSr5CareerWizardWorkspaceAuthorityAsync(cancellationToken, owner)
                 .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (editor is null
             || after is null
             || after != before

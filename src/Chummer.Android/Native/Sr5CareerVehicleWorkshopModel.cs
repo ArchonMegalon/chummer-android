@@ -11,6 +11,7 @@ public static class Sr5CareerVehicleWorkshopSchemas
 public static class Sr5CareerVehicleWorkshopNotices
 {
     public const string DraftRestored = "vehicle-workshop-draft-restored";
+    public const string ConfirmationExpired = "vehicle-workshop-confirmation-expired";
     public const string ReviewStale = "vehicle-workshop-review-stale";
     public const string ReviewReady = "vehicle-workshop-review-ready";
     public const string CommitApplied = "vehicle-workshop-commit-applied";

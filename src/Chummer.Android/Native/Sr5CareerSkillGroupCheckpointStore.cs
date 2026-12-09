@@ -70,17 +70,14 @@ internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
         return checkpoint.Phase switch
         {
             Sr5CareerCheckpointPhase.Reviewed =>
-                binding.ContentRevision == expected
-                && binding.SavedRevision == expected,
+                binding.ContentRevision >= expected
+                && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerCheckpointPhase.Applying =>
-                binding.ContentRevision == expected
-                    && binding.SavedRevision == expected
-                || expected < long.MaxValue
-                    && binding.ContentRevision == expected + 1
+                binding.ContentRevision >= expected
                     && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerCheckpointPhase.Applied =>
                 expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
+                && binding.ContentRevision > expected
                 && binding.SavedRevision == binding.ContentRevision,
             _ => false
         };
@@ -109,11 +106,11 @@ internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
         {
             Sr5CareerSkillGroupRecoveryStatus.AppliedVerified =>
                 expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
-                && binding.SavedRevision == expected + 1,
+                && binding.ContentRevision > expected
+                && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified =>
-                binding.ContentRevision == expected
-                && binding.SavedRevision == expected,
+                binding.ContentRevision >= expected
+                && binding.SavedRevision == binding.ContentRevision,
             _ => false
         };
     }
@@ -158,9 +155,9 @@ internal sealed class PreferencesSr5CareerSkillGroupCheckpointBackend :
 {
     private const string StorageKey = "sr5.career.skill-group.draft.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    public string Read() => Sr5DurablePreferences.Get(StorageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(StorageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(StorageKey);
 }
 
 public sealed record Sr5CareerSkillGroupCheckpointCas(
@@ -499,7 +496,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                             out Sr5CareerSkillGroupCheckpoint current,
                             out casBlocker)
                         || _authority is null
-                        || !_authority.OwnsReviewed(current))
+                        || !_authority.OwnsCurrentRunner(current))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
                             ? "Only the exact current owner may abandon this Reviewed skill-group checkpoint."

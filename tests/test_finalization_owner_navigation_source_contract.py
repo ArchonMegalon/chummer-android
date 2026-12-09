@@ -10,6 +10,76 @@ NATIVE = Path(__file__).resolve().parents[1] / "src" / "Chummer.Android" / "Nati
 
 
 class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
+    def test_discard_retires_only_undispatched_review_and_checks_original_owner_before_navigation(self):
+        source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
+        cancel = source.split("private void AddCancel(", 1)[1].split("private Button AddAction", 1)[0]
+        dispatch = cancel.index("await Coordinator.DiscardCreationCompletionExplicitAsync(proposal, Current, ReadToken)")
+        navigation = cancel.index("Navigation.PopAsync()")
+        self.assertLess(dispatch, navigation)
+        for guard in ("!IsCurrentPage(appearance)", "render != _render", "_leaving || _discarding",
+                      "_applyStarted && !afterRejection", "!Coordinator.CanReturnFromCreationCompletion(original)"):
+            self.assertIn(guard, cancel[:dispatch])
+        refusal = cancel[dispatch:].split("if (!Current()) return;", 1)[0]
+        self.assertIn("if (!await Coordinator.DiscardCreationCompletionExplicitAsync", cancel)
+        self.assertIn('Copy("Ai.DiscardFailed"', refusal)
+        self.assertIn("return;", refusal)
+        self.assertNotIn("Navigation.", refusal)
+        current = cancel.split("bool Current() =>", 1)[1].split(";", 1)[0]
+        for guard in ("IsCurrentPage(appearance)", "render == _render", "!_applyStarted"):
+            self.assertIn(guard, current)
+        custody = cancel.index("await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken)")
+        self.assertIn("if (!Current()) return;", cancel[dispatch:custody])
+        self.assertIn("if (!Current()) return;", cancel[custody:navigation])
+        assignment = cancel.index("_aiRecoveryAvailable = recoveryAvailable;")
+        self.assertLess(custody, assignment)
+        self.assertIn("if (!Current()) return;", cancel[custody:assignment])
+        self.assertIn("catch (OperationCanceledException) { return; }", cancel)
+        self.assertLess(cancel.index("_inputVersion++;"), navigation)
+        self.assertIn("=> _applyStarted || _leaving || base.OnBackButtonPressed()", source)
+        coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
+        owner = coordinator.split("internal bool CanReturnFromCreationCompletion(", 1)[1].split(";", 1)[0]
+        for guard in ("IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)",
+                      "State.WorkspaceId == original.WorkspaceId",
+                      "State.DisplayOwnerContext == original.DisplayOwnerContext",
+                      "State.Session.OwnerContext == original.DisplayOwnerContext"):
+            self.assertIn(guard, owner)
+        discard = coordinator.split("internal bool DiscardCreationCompletion(", 1)[1].split(
+            "private static bool CompletionSessionCurrentForDisplay(", 1)[0]
+        self.assertIn("issued.Mode != CompletionOperationMode.None", discard)
+        self.assertIn("issued.Mode = CompletionOperationMode.Discarded", discard)
+        self.assertIn("issued.Session?.Invalidate()", discard)
+        for forbidden in ("service.Apply", "SaveAsync", "LoadAsync", "Restore", "Commit", "RetireSettledCompletionRound"):
+            self.assertNotIn(forbidden, discard)
+        disposition = (NATIVE / "RunnerSessionCoordinator.CompletionRoundDisposition.cs").read_text(encoding="utf-8")
+        explicit = disposition.split("internal Task<bool> DiscardCreationCompletionExplicitAsync(", 1)[1].split(
+            "internal bool CanDiscardRecoveredCreationCompletionAi(", 1)[0]
+        for guard in ("WithWorkspaceActivationGateAsync", "ct.ThrowIfCancellationRequested();", "lock (issued)",
+                      "isCurrentPage() && !ct.IsCancellationRequested", "issued.Mode == CompletionOperationMode.None",
+                      "State.Profile?.Created == false", "CanReturnFromCreationCompletion(issued.Display)",
+                      "if (!Current()) return Task.FromResult(false);"):
+            self.assertIn(guard, explicit)
+        self.assertRegex(explicit, r"!RetireSettledCompletionRound\(settled, CompletionRoundDisposition.Discarded, Current\)\)\s*"
+                         r"return Task.FromResult\(false\);")
+        self.assertLess(explicit.index("if (!Current())"), explicit.index("DiscardCreationCompletion(proposal)"))
+        # Page/render currentness alone does not reject an owner change during either await.
+        owner_guard = "Coordinator.CanReturnFromCreationCompletion(original)"
+        self.assertTrue(owner_guard in current or f"if (!{owner_guard}) return;" in cancel[custody:navigation],
+                        "Discard must recheck the original owner after async work and before navigation.")
+
+    def test_career_confirmation_and_dispatch_share_one_consumed_proposal(self):
+        source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
+        apply = source.split("private async Task ApplyAsync(", 1)[1].split("internal static IReadOnlyList", 1)[0]
+        self.assertIn("_busy || _confirming", apply)
+        self.assertLess(apply.index("_confirming = true;"), apply.index("await DisplayAlertAsync"))
+        self.assertIn("finally { _confirming = false; }", apply)
+        coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
+        dispatch = coordinator.split("private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyIssued", 1)[1].split(
+            "private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> Recover", 1)[0]
+        self.assertLess(dispatch.index("issued.Proposal.Mode = CompletionOperationMode.Career"), dispatch.index("service.Apply(owner"))
+        self.assertLess(dispatch.index("issued.Session?.Invalidate()"), dispatch.index("service.Apply(owner"))
+        self.assertIn("issued.Proposal.Mode != CompletionOperationMode.None", dispatch)
+
+
     def test_completion_magic_identity_picker_is_visible_guarded_and_keeps_original_choices(self):
         source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
         choices = source.split("private void RenderChoices(", 1)[1].split("private void InvalidateProposal()", 1)[0]
@@ -31,12 +101,12 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("picker.SelectedIndex >= choices.Length", handler)
         self.assertLess(handler.index("!Current(appearance, render)"), handler.index("select(choices["))
         self.assertIn("InvalidateProposal();", handler)
-        invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private async Task BuildAsync()", 1)[0]
+        invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private Task BuildAsync()", 1)[0]
         for retired in ("_inputVersion++;", "_proposal = null;", "_review = null;", '_roll = string.Empty;'):
             self.assertIn(retired, invalidation)
         self.assertNotIn("_preferredTradition =", invalidation)
         self.assertNotIn("_preferredStream =", invalidation)
-        build = source.split("private async Task BuildAsync()", 1)[1].split("private void RenderProposal()", 1)[0]
+        build = source.split("private async Task BuildAsync(bool useAi)", 1)[1].split("private void RenderProposal()", 1)[0]
         self.assertIn("PreferredTradition = inputs.Magic.Selections.Tradition is null ? _preferredTradition : null", build)
         self.assertIn("PreferredStream = inputs.Magic.Selections.Stream is null ? _preferredStream : null", build)
         self.assertNotIn("DesiredTotalMysticAdeptPowerPoints", source)
@@ -72,7 +142,12 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn('"completion.remaining.attribute-choice-intent" => Copy("AttributeChoiceIntent"', source)
         coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
         proposal = coordinator.split("BuildCreationCompletionProposalAsync(", 1)[1].split("ReviewCreationCompletionAsync(", 1)[0]
-        self.assertIn("CompletionRecommendationBuilder.BuildMissingOnly(inputs, intent, cancellationToken)", proposal)
+        self.assertIn("CompletionRecommendationBuilder.BuildMissingOnly(inputs, intent, cancellationToken, status =>", proposal)
+        progress = proposal.split("cancellationToken, status =>", 1)[1].split("progress?.Invoke(status);", 1)[0]
+        for guard in ("cancellationToken.ThrowIfCancellationRequested()", "CompletionDisplayCurrent(issued.Display)",
+                      "intent.OwnerContext == issued.Display.DisplayOwnerContext",
+                      "intent.InputsSnapshotDigest == issued.SnapshotDigest", "inputs.SnapshotDigest == issued.SnapshotDigest"):
+            self.assertIn(guard, progress)
         self.assertIn("CompletionDisplayCurrent(issued.Display)", proposal)
         self.assertIn("intent.OwnerContext != issued.Display.DisplayOwnerContext", proposal)
         self.assertIn("intent.InputsSnapshotDigest != issued.SnapshotDigest", proposal)
@@ -87,27 +162,50 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("InvalidateProposal();", cash)
         self.assertNotIn("Random", source)
 
+    def assert_completion_request_capture_guards(self, source):
+        current = source.split("private bool CompletionProposalCurrent(", 1)[1].split(
+            "private bool TryCaptureCompletionRequest(", 1)[0]
+        for guard in ("issued.Mode == CompletionOperationMode.None", "CompletionDisplayCurrent(issued.Display)",
+                      "proposal.Intent.OwnerContext == issued.Display.DisplayOwnerContext",
+                      "proposal.ProposalDigest == issued.ProposalDigest",
+                      "CompletionAssistantRules.ComputeProposalDigest(proposal) == issued.ProposalDigest",
+                      "issued.Session.CreateReviewRequest().Value is not null"):
+            self.assertIn(guard, current)
+        capture = source.split("private bool TryCaptureCompletionRequest(", 1)[1].split(
+            "public Task<CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource>>", 1)[0]
+        for guard in ("cancellationToken.ThrowIfCancellationRequested();",
+                      "_completionProposals.TryGetValue(proposal, out issued!) || !CompletionProposalCurrent(proposal, issued)",
+                      "FreezeCompletionValue(proposal)", "OwnerContext = proposal.Intent.OwnerContext",
+                      "CompletionAssistantRules.ComputeProposalDigest(frozen) != issued.ProposalDigest",
+                      "frozen.Evaluation.Value is not { } plan", "request = issued.Session is { } session",
+                      "? session.CreateReviewRequest(cancellationToken).Value!",
+                      ": FreezeCompletionValue(plan.Review.Request)", "reviewDigest = plan.Review.ReviewDigest",
+                      "request is not null && request.InputsSnapshotDigest == frozen.Intent.InputsSnapshotDigest",
+                      "CharacterCreationFinalizationDigest.Compute(request) == CharacterCreationFinalizationDigest.Compute(plan.Review.Request)"):
+            self.assertIn(guard, capture)
+        self.assertLess(capture.index("!CompletionProposalCurrent(proposal, issued)"), capture.index("FreezeCompletionValue(proposal)"))
+        self.assertLess(capture.index("request = issued.Session"), capture.index("&& CompletionProposalCurrent(proposal, issued)"))
+        self.assertNotIn("new CharacterCreationCompletionReviewRequest", capture)
+        self.assertNotIn("plan.Selections", capture)
+
     def test_completion_starting_cash_read_retains_exact_proposal_owner_and_source_guards(self):
         source = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
+        self.assert_completion_request_capture_guards(source)
         cash = source.split("LoadCreationCompletionStartingCashAsync(", 1)[1].split(
             "ReviewCreationCompletionAsync(", 1)[0]
         dispatch = cash.index("service.LoadStartingCash(owner, workspaceId, request, cancellationToken)")
         before, after = cash[:dispatch], cash[dispatch:]
         for guard in ("WithWorkspaceActivationGateAsync", "cancellationToken.ThrowIfCancellationRequested()",
-                      "_completionProposals.TryGetValue(proposal, out var issued)",
-                      "!CompletionDisplayCurrent(issued.Display)",
+                      "!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out _)",
+                      "!CompletionProposalCurrent(proposal, issued)",
                       "issued.Display.DisplayOwnerContext is not { } owner",
                       "issued.Display.WorkspaceId is not { } workspaceId",
-                      "FreezeCompletionValue(proposal)",
-                      "OwnerContext = proposal.Intent.OwnerContext",
-                      "frozen.ProposalDigest != issued.ProposalDigest",
-                      "CompletionAssistantRules.ComputeProposalDigest(frozen) != issued.ProposalDigest",
-                      "frozen.Intent.OwnerContext != owner", "frozen.Evaluation.Value is not { } plan",
-                      "new CharacterCreationCompletionReviewRequest(frozen.Intent.InputsSnapshotDigest, plan.Selections)",
+                      "ReviewNativeProposalAsync(issued, request",
                       "ReadCreationAuthority(issued.Display"):
             self.assertIn(guard, before)
-        self.assertIn("!CompletionDisplayCurrent(issued.Display)", after)
-        self.assertIn("CompletionAssistantRules.ComputeProposalDigest(proposal) != issued.ProposalDigest", after)
+        self.assertIn("service.LoadStartingCashWithCampaign(owner, workspaceId, request, live, cancellationToken)", after)
+        self.assertRegex(after, r"if \(!CompletionProposalCurrent\(proposal, issued\)\)\s*"
+                         r"return CompletionUnavailable<CharacterCreationStartingNuyenSource>\(\);")
         self.assertIn("result.Outcome != CharacterCreationFoundationOutcomes.Success", after)
         self.assertIn("!CharacterCreationKarmaFinalizationBudgetRules.IsValidStartingCashSource(source)", after)
         self.assertNotIn("new CharacterCreationStartingNuyenSource", cash)
@@ -117,8 +215,19 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
 
     def test_completion_page_uses_current_proposal_cash_and_clears_stale_fallback_on_failure(self):
         source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
-        build = source.split("private async Task BuildAsync()", 1)[1].split("private void RenderProposal()", 1)[0]
-        invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, ReadToken)")
+        self.assertIn("private Task BuildAsync() => BuildAsync(useAi: false);", source)
+        ai = source.split("private async Task BuildAiAsync()", 1)[1].split("private void RetireAiRead(", 1)[0]
+        self.assertIn("if (CurrentInput(appearance, version)) await BuildAsync(useAi: true);", ai)
+        build = source.split("private async Task BuildAsync(bool useAi)", 1)[1].split("private void RenderProposal()", 1)[0]
+        invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken)")
+        token = build.index("CancellationToken readToken = useAi ? _aiReads!.Token : ReadToken;")
+        self.assertLess(build.index("if (useAi) _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);"), token)
+        self.assertLess(token, build.index("var result = useAi"))
+        self.assertLess(token, invocation)
+        self.assertIn("? await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,\n"
+                      "                    WorkerPageCurrent, analysis.ReportRound, readToken)", build)
+        self.assertIn(": await Coordinator.BuildCreationCompletionProposalAsync(inputs, intent, readToken,", build)
+        self.assertIn("bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;", build)
         self.assertLess(build.index("if (!CurrentInput(appearance, version)) return;"), invocation)
         self.assertLess(build.index("_proposal = result.Value;"), invocation)
         before = build[:invocation]
@@ -141,8 +250,10 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertNotIn("_cashDigest =", build.split("catch (OperationCanceledException)", 1)[1])
         self.assertIn('_roll = string.Empty;', build)
         self.assertNotIn("LoadCreationFinalizationInBackground", build)
-        self.assertIn("private bool CurrentInput(long appearance, long version) => IsCurrentPage(appearance)"
-                      " && version == _inputVersion && InputsCurrent();", source)
+        current_input = source.split("private bool CurrentInput(", 1)[1].split(";", 1)[0]
+        for guard in ("IsCurrentPage(appearance)", "!_leaving", "!ReadToken.IsCancellationRequested",
+                      "version == _inputVersion", "InputsCurrent()"):
+            self.assertIn(guard, current_input)
         self.assertIn("Coordinator.IsCreationCompletionInputsCurrent(_inputs)", source)
         review = source.split("private async Task ReviewAsync()", 1)[1].split("private void RenderFinalReview", 1)[0]
         self.assertIn("!InputsCurrent()", review)
@@ -178,7 +289,8 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
     def test_completion_loadout_read_keeps_owner_revision_and_snapshot_guards(self):
         source = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
         read = source.split("LoadCreationCompletionInputsAsync(", 1)[1].split("BuildCreationCompletionProposalAsync(", 1)[0]
-        dispatch = read.index("reader.LoadCompletionInputsWithLoadout(owner, new(workspaceId), cancellationToken)")
+        dispatch = read.index("reader.LoadCompletionInputsWithLoadout(owner,")
+        self.assertIn("new(workspaceId) { IncludeKarmaPurchasePolicy = true }, cancellationToken)", read[dispatch:])
         before, after = read[:dispatch], read[dispatch:]
         for guard in ("WithWorkspaceActivationGateAsync", "cancellationToken.ThrowIfCancellationRequested()",
                       "!CompletionDisplayCurrent(original)", "original.DisplayOwnerContext is not { } owner",
@@ -211,9 +323,48 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
                           ("armor-choices", "ArmorNeeded")):
             self.assertIn(f'"completion.remaining.{task}" => Copy("{key}"', source)
         coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
+        self.assert_completion_request_capture_guards(coordinator)
         review = coordinator.split("ReviewCreationCompletionAsync(", 1)[1].split("ApplyCreationCompletionAsync(", 1)[0]
-        self.assertIn("new CharacterCreationCompletionReviewRequest(frozen.Intent.InputsSnapshotDigest, plan.Selections)", review)
-        self.assertIn("service.Review(owner, workspaceId, request, startingCash, cancellationToken)", review)
+        dispatch = review.index("service.Review(owner, workspaceId, request, cash, cancellationToken)")
+        before, after = review[:dispatch], review[dispatch:]
+        for guard in ("WithWorkspaceActivationGateAsync", "cancellationToken.ThrowIfCancellationRequested();",
+                      "!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out var reviewDigest)",
+                      "var cash = FreezeCompletionValue(startingCash);",
+                      "string requestDigest = CharacterCreationFinalizationDigest.Compute(request);",
+                      "!CompletionProposalCurrent(proposal, issued)",
+                      "issued.Display.DisplayOwnerContext is not { } owner", "issued.Display.WorkspaceId is not { } workspaceId",
+                      "ReviewNativeProposalAsync(issued, request", "ReadCreationAuthority(issued.Display"):
+            self.assertIn(guard, before)
+        self.assertIn("service.ReviewWithCampaign(owner, workspaceId, request, cash, live, cancellationToken)", after)
+        self.assertIn("if (!CompletionProposalCurrent(proposal, issued)) return CompletionUnavailable<CharacterCreationCompletionApplyReview>();", after)
+        retained = after.split("_completionReviews.GetValue(", 1)[0]
+        for guard in ("projection.Binding.WorkspaceId != workspaceId",
+                      "projection.Binding.ContentRevision != issued.Display.ContentRevision",
+                      "projection.Binding.SavedRevision != issued.Display.SavedRevision",
+                      "projection.InputsSnapshotDigest != request.InputsSnapshotDigest",
+                      "projection.ReviewDigest != reviewDigest", "projection.StartingCash.Choice != cash",
+                      "CharacterCreationFinalizationDigest.Compute(retained.Proposal) != requestDigest",
+                      "projection.ProjectionDigest != CharacterCreationCompletionFinalizationRules.ComputeProjectionDigest(projection)"):
+            self.assertIn(guard, retained)
+        self.assertNotIn("new CharacterCreationCompletionReviewRequest", review)
+        draft_source = (NATIVE / "RunnerSessionCoordinator.CreationCompletionDraft.cs").read_text(encoding="utf-8")
+        draft = draft_source.split("ReviewCreationCompletionDraftAsync(", 1)[1].split("ApplyCreationCompletionDraftAsync(", 1)[0]
+        dispatch = draft.index("service.ReviewDraft(owner, workspace, request, cancellationToken)")
+        for guard in ("!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out var reviewDigest)",
+                      "WithWorkspaceActivationGateAsync", "cancellationToken.ThrowIfCancellationRequested();",
+                      "!CompletionProposalCurrent(proposal, issued)", "ReadCreationAuthority(issued.Display"):
+            self.assertIn(guard, draft[:dispatch])
+        for guard in ("!CompletionProposalCurrent(proposal, issued)",
+                      "frozen.OwnerScopeDigest != CharacterCreationFinalizationDigest.Compute(owner.Owner)",
+                      "frozen.OwnerStampDigest != CharacterCreationFinalizationDigest.Compute(owner)",
+                      "frozen.Binding.WorkspaceId != workspace",
+                      "frozen.Binding.ContentRevision != issued.Display.ContentRevision",
+                      "frozen.Binding.SavedRevision != issued.Display.SavedRevision",
+                      "frozen.Review.ReviewDigest != reviewDigest",
+                      "CharacterCreationFinalizationDigest.Compute(frozen.Review) != CharacterCreationFinalizationDigest.Compute(selected)",
+                      "CharacterCreationFinalizationDigest.Compute(frozen.Review.Request) != CharacterCreationFinalizationDigest.Compute(request)"):
+            self.assertIn(guard, draft[dispatch:])
+        self.assertNotIn("new CharacterCreationCompletionReviewRequest", draft)
 
     def test_completion_retains_known_receipt_and_only_recovers_returned_unknown_outcomes(self):
         source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
@@ -237,16 +388,31 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         dashboard = (NATIVE / "BuildPage.cs").read_text(encoding="utf-8")
         keys = {"Completion." + key for key in re.findall(r'\bCopy\("([^"]+)"', source + dashboard)}
         keys.update({"Completion.Rating", "Completion.ContactAddition", "Completion.LoadoutLine"})
+        # Include direct formatted lookups, not only the page's Copy shorthand.
+        for path in NATIVE.glob("*.cs"):
+            lookups = re.findall(r'CreationFlowStrings\.(?:Get|Format)\(([^)]*)', path.read_text(encoding="utf-8"))
+            for arguments in lookups:
+                keys.update(re.findall(r'"(Completion\.[^"]+)"', arguments))
         # BuildPage contains other copy helpers; only this page and its named entry use this prefix.
         keys = {key for key in keys if key != "Completion.Receipt"}
         resources = NATIVE.parent / "Resources" / "Localization"
+        allocation_keys = set(re.findall(r'CreationAllocationStrings.Get\("(Completion\.[^"]+)"\s*,', source))
+        stage_text = source.split("internal static string AnalysisStageText(", 1)[1].split("private void RenderChoices(", 1)[0]
+        stages = re.findall(r'CompletionAnalysisStage\.(\w+)\s*=>', stage_text)
+        self.assertTrue(stages)
+        self.assertIn('CreationAllocationStrings.Get("Completion.Progress." + stage, stage switch', stage_text)
+        allocation_keys.update("Completion.Progress." + stage for stage in stages)
         for suffix in ("", ".de", ".es"):
             root = ET.parse(resources / f"CreationFlowStrings{suffix}.resx").getroot()
-            values = {entry.attrib["name"]: entry.findtext("value") for entry in root.findall("data")}
-            for key in keys:
-                self.assertTrue(values.get(key), (suffix, key))
+            for key in sorted(keys):
+                with self.subTest(language=suffix or "en", key=key):
+                    entries = [entry for entry in root.findall("data") if entry.attrib["name"] == key]
+                    self.assertEqual(1, len(entries), (suffix, key))
+                    value = (entries[0].findtext("value") or "").strip()
+                    self.assertTrue(value, (suffix, key))
+                    self.assertNotRegex(value, r"(?:Completion\.|completion\.(?:android|round)|completion-)")
             allocation = ET.parse(resources / f"CreationAllocationStrings{suffix}.resx").getroot()
-            for key in re.findall(r'CreationAllocationStrings.Get\("(Completion\.[^"]+)"', source):
+            for key in allocation_keys:
                 entries = [entry for entry in allocation.findall("data") if entry.attrib["name"] == key]
                 self.assertEqual(1, len(entries), (suffix, key))
                 self.assertTrue(entries[0].findtext("value"), (suffix, key))

@@ -1,3 +1,4 @@
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 
 namespace Chummer.Contracts.Workspaces
@@ -30,7 +31,30 @@ namespace Chummer.Presentation.Overview
         IReadOnlyList<CharacterCareerKnowledgeSkillAdvanceQuote> Skills,
         int OmittedSkillCount,
         IReadOnlyList<CharacterCareerKnowledgeSkillAdvanceReceipt> RecoverableReceipts,
-        int OmittedReceiptCount);
+        int OmittedReceiptCount)
+    {
+        public IReadOnlyList<CharacterCareerKnowledgeSkillLearningChoice> LearningSkills { get; init; } = [];
+        public IReadOnlyList<string> CustomLearningCategories { get; init; } = [];
+        internal Func<string, string, CharacterCareerKnowledgeSkillLearningChoice?>? NamedLearningQuote { get; init; }
+        internal Func<CharacterCareerKnowledgeSkillLearningIntent, CharacterCareerKnowledgeSkillLearningChoice?>? LearningQuote { get; init; }
+
+        public bool TryCreateNamedLearning(string name, string category, out CharacterCareerKnowledgeSkillLearningChoice choice)
+        {
+            choice = NamedLearningQuote?.Invoke(name, category)!;
+            return choice is not null;
+        }
+
+        // Re-resolves from this editor's saved XML and source resolver, including cold
+        // retained selections absent from the finite catalog-picker choices.
+        public bool TryResolveLearning(CharacterCareerKnowledgeSkillLearningIntent intent,
+            out CharacterCareerKnowledgeSkillLearningChoice choice)
+        {
+            choice = LearningQuote is not null ? LearningQuote(intent)!
+                : LearningSkills.SingleOrDefault(x => x.Intent == intent)!;
+            return choice is not null;
+        }
+
+    }
 
     public sealed record CareerKnowledgeSkillAdvanceRequest(
         CharacterWorkspaceId WorkspaceId,
@@ -42,7 +66,13 @@ namespace Chummer.Presentation.Overview
         string ExpectedRuleDigest,
         bool Confirmed,
         Guid ExpenseId,
-        DateTime ExpenseDateLocal);
+        DateTime ExpenseDateLocal)
+    {
+        public CharacterCareerKnowledgeSkillLearningIntent? LearningIntent { get; init; }
+    }
+
+
+
 }
 
 namespace Microsoft.Maui.Storage
@@ -98,6 +128,9 @@ namespace Chummer.Android.Native
 
     public sealed class RunnerSessionStateStub
     {
+        public object? DisplayOwnerContext { get; set; }
+        public (object? OwnerContext, bool TestOnly) Session { get; set; }
+        public object? ConflictState { get; set; }
         public RunnerSessionProfileStub? Profile { get; init; }
         public RunnerSessionRulesStub? Rules { get; init; }
         public CharacterWorkspaceId? WorkspaceId { get; init; }
@@ -120,5 +153,29 @@ namespace Chummer.Android.Native
             CancellationToken cancellationToken)
             => Task.FromResult(false);
     }
+
+}
+
+// Signature-only learning contracts copied from the frozen Application source.
+// Normal advancement tests do not qualify learning/source resolution.
+namespace Chummer.Application.Characters
+{
+public sealed record CharacterCareerKnowledgeSkillLearningIntent(Guid SkillId, Guid SourceSkillId)
+{
+    // Null/null preserves the original catalog-picker contract. Typed selections
+    // retain both values even when their exact name resolves to a real source row.
+    public string? Name { get; init; }
+    public string? Category { get; init; }
+    public bool MatchesQuote(CharacterCareerKnowledgeSkillAdvanceQuote quote)
+        => SkillId != Guid.Empty && quote.Identity.SkillId == SkillId
+            && quote.Identity.SourceSkillId == (SourceSkillId == Guid.Empty ? (Guid?)null : SourceSkillId)
+            && (Name is null && Category is null ? SourceSkillId != Guid.Empty
+                : !string.IsNullOrWhiteSpace(Name) && !string.IsNullOrWhiteSpace(Category)
+                    && Name == quote.Name && Category == quote.SkillType && Category == quote.SkillCategory);
+}
+
+public sealed record CharacterCareerKnowledgeSkillLearningChoice(
+    CharacterCareerKnowledgeSkillLearningIntent Intent,
+    CharacterCareerKnowledgeSkillAdvanceQuote Quote);
 
 }

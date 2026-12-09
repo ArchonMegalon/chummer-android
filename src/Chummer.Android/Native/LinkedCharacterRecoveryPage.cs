@@ -18,7 +18,7 @@ public sealed class LinkedCharacterRecoveryPage : ContentPage
         _coordinator = coordinator;
         // Recovery deliberately bypasses NativePageBase initialization, but its
         // dark text still needs the same explicit light surface in dark mode.
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         Title = PhoneStrings.Get("LinkedRecoveryTitle", "Linked file diagnostics");
         AutomationId = "linked-runner-recovery-page";
         Content = new ScrollView { Content = _body };

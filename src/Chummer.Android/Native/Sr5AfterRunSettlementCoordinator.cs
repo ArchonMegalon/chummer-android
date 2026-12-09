@@ -36,6 +36,11 @@ public interface ISr5AfterRunSettlementPresenter
     Task<Sr5AfterRunSettlementEditorState> LoadAsync(
         CancellationToken cancellationToken);
 
+    // Older hosts fail closed until the read-only recovery adapter is composed.
+    Task<CharacterAfterRunSettlementResult?> LookupAsync(
+        CharacterAfterRunSettlementCommand original, CancellationToken cancellationToken)
+        => Task.FromResult<CharacterAfterRunSettlementResult?>(null);
+
     Task<CharacterAfterRunSettlementResult?> SettleAsync(
         CharacterAfterRunSettlementCommand command,
         CancellationToken cancellationToken);
@@ -94,6 +99,10 @@ internal sealed class RunnerSessionSr5AfterRunSettlementPresenter(
     public Task<Sr5AfterRunSettlementEditorState> LoadAsync(
         CancellationToken cancellationToken)
         => coordinator.PrepareAfterRunSettlementAsync(cancellationToken);
+
+    public Task<CharacterAfterRunSettlementResult?> LookupAsync(
+        CharacterAfterRunSettlementCommand original, CancellationToken cancellationToken)
+        => coordinator.LookupAfterRunAsync(original, cancellationToken);
 
     public Task<CharacterAfterRunSettlementResult?> SettleAsync(
         CharacterAfterRunSettlementCommand command,
@@ -177,7 +186,7 @@ public sealed class Sr5AfterRunSettlementCoordinator(
         {
             resolution = Unknown(
                 applyingCheckpoint,
-                "The atomic Core After Run result is unavailable. Keep the Applying lock and resolve only by replaying this exact command.");
+                "The settlement result is still unknown. Check the saved result to see whether it was saved. A new settlement cannot start until this result is resolved.");
         }
 
         return resolution.Status switch
@@ -227,35 +236,21 @@ public sealed class Sr5AfterRunSettlementCoordinator(
                 "The After Run recovery checkpoint does not belong to this owner and runner.");
         }
 
-        if (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
-            && checkpoint.Receipt is { } persistedReceipt
-            && before.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 1
-            && before.SavedRevision == before.ContentRevision
-            && !before.IsDirty
-            && string.IsNullOrWhiteSpace(before.Error)
-            && ReceiptMatchesDraft(checkpoint.Draft, persistedReceipt))
-        {
-            return Sr5AfterRunSettlementRecoveryProof.Create(
-                checkpoint,
-                Sr5AfterRunSettlementRecoveryStatus.AppliedVerified,
-                persistedReceipt,
-                "The durable Applied checkpoint contains the exact validated Core After Run receipt.");
-        }
+        if (checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied))
+            throw new InvalidOperationException("Only an Applying or Applied original settlement can be observed.");
 
-        if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying)
-        {
-            throw new InvalidOperationException(
-                "Only an exact Applying After Run checkpoint can retry its atomic Core command.");
-        }
-
-        using IDisposable lease = await checkpointStore.AcquireDurableApplyingLeaseAsync(
-            checkpoint,
-            cancellationToken).ConfigureAwait(false);
+        using IDisposable? lease = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            ? await checkpointStore.AcquireDurableApplyingLeaseAsync(checkpoint, cancellationToken).ConfigureAwait(false)
+            : null;
         try
         {
             CharacterAfterRunSettlementResult? result = await presenter
-                .SettleAsync(checkpoint.Draft.ToCommand(), cancellationToken)
+                .LookupAsync(checkpoint.Draft.ToCommand(), cancellationToken)
                 .ConfigureAwait(false);
+            // A missing/refused lookup cannot prove an uncertain dispatch never
+            // happened. Retain custody; only the exact durable receipt resolves it.
+            if (result?.Outcome is not (CharacterAfterRunSettlementServiceOutcome.Applied or CharacterAfterRunSettlementServiceOutcome.Replayed))
+                return Unknown(checkpoint, "The original settlement receipt is not available. Keep the Applying lock; do not redispatch.");
             return ResolveServiceResult(checkpoint, presenter.Binding, result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -266,7 +261,7 @@ public sealed class Sr5AfterRunSettlementCoordinator(
         {
             return Unknown(
                 checkpoint,
-                "The atomic Core command could not be resolved. Keep the Applying lock; no generic mutation was attempted.");
+                "The original Core settlement could not be observed. Keep the Applying lock; no command was dispatched.");
         }
     }
 

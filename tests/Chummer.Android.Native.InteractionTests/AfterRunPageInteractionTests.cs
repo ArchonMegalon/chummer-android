@@ -5,10 +5,13 @@ using Chummer.Android.Platform;
 using Chummer.Android.Sr5AfterRunReward.Tests;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Shell;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Internals;
+using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -130,22 +133,319 @@ internal static partial class AfterRunAuthorityHarness
         void Check(bool busy)
         {
             var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
-            var container = body.Children.OfType<HorizontalStackLayout>()
+            var container = body.Children.OfType<Grid>()
                 .Single(item => item.AutomationId == "dialog-busy");
             var indicator = container.Children.OfType<ActivityIndicator>().Single();
             var label = container.Children.OfType<Label>().Single();
+            Require(container.ColumnDefinitions.Count == 2
+                    && container.ColumnDefinitions[0].Width.IsAuto
+                    && container.ColumnDefinitions[1].Width.IsStar
+                    && Grid.GetColumn(indicator) == 0 && Grid.GetColumn(label) == 1,
+                "Busy text must receive the remaining phone width beside its indicator.");
             Require(container.IsVisible == busy && indicator.IsVisible == busy
                     && indicator.IsRunning == busy && label.IsVisible == busy,
                 "Busy feedback must have a visible parent and running children only during the action.");
-            Require(body.Children.OfType<Grid>().Single().Children.OfType<Button>()
-                    .All(button => button.IsEnabled == !busy)
+            var actions = body.Children.OfType<Grid>()
+                .SelectMany(item => item.Children.OfType<Button>()).ToArray();
+            Require(actions.Select(button => button.AutomationId).SequenceEqual(
+                    new[] { "dialog-action-create-character", "dialog-action-cancel" }),
+                "Native dialog must render both expected actions independently of the busy grid.");
+            Require(actions.All(button => button.IsEnabled == !busy)
                     && page.ToolbarItems.Single().IsEnabled == !busy,
                 "Native dialog actions and Close must follow the busy interaction state.");
         }
     }
 
+    // Managed MAUI controls and real click/lifecycle callbacks over the saved
+    // Core reward/proposal/quote path. This does not claim Android handler proof.
+    public static async Task RunManualProposalProgressAsync()
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var setPreferences = typeof(Preferences).GetMethod("SetDefault",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!;
+            var priorPreferences = Preferences.Default;
+            setPreferences.Invoke(null, [new RuntimePreferences()]);
+            try
+            {
+                foreach (string outcome in new[] { "refused", "rejected", "revision-changed", "canceled-read", "departed-publish", "unknown", "success" })
+                {
+                    var id = new CharacterWorkspaceId(Guid.NewGuid().ToString("N"));
+                    using var saved = new RealAfterRunRewardFixture(workspaceId: id);
+                    var preview = saved.Service.Preview(new(id, Guid.NewGuid(), Guid.NewGuid(), 8, 12500,
+                        new DateTime(2078, 9, 6, 18, 30, 0), "Progress fixture run"));
+                    var reward = saved.Service.Commit(preview.Preview!.Command with { ExplicitlyConfirmed = true });
+                    Require(reward.Receipt is not null, "SETUP: recorded reward missing.");
+                    var owners = new ControlledLinkedOwner();
+                    var owner = owners.Capture();
+                    var snapshots = new AndroidAfterRunWorkspaceSnapshotSource(saved.Store, owners);
+                    Require(snapshots.TryRead(id, out var snapshot, out var blocker), blocker);
+                    var originalRunner = saved.Store.Get(id).Value!;
+                    var backend = new ManualProposalBackend();
+                    var source = new Sr5AfterRunManualProposalSource(snapshots, backend);
+                    var catalog = new PendingProposalCatalog(source);
+                    var initial = Program.NewCreationOverview(id, snapshot.ContentRevision, snapshot.SavedRevision);
+                    var state = initial with
+                    {
+                        DisplayOwnerContext = owner,
+                        Session = initial.Session with { OwnerContext = owner },
+                        Profile = initial.Profile! with { Created = true },
+                        Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, [])
+                    };
+                    var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, _) =>
+                        method == "CaptureOwnerContext" ? owner
+                            : throw new InvalidOperationException("Unexpected manual progress client call: " + method));
+                    using var coordinator = new RunnerSessionCoordinator(
+                        StrictPageProxy.Create<ICharacterOverviewPresenter>(() => state), client,
+                        null!, null!, null!, null!, null!, StrictPageProxy.Create<IShellPresenter>(
+                            () => ShellState.Empty with { OwnerContext = owner, ActiveWorkspaceId = id }),
+                        null!, null!, null!, null!, null!, StrictPageProxy.Create<IAndroidAccountLinkService>(), null!, null!,
+                        afterRunProposalCatalog: catalog,
+                        afterRunSettlementService: new CharacterAfterRunSettlementService(
+                            new WorkspaceCharacterAfterRunSettlementWorkspace(saved.Store, source, owners)));
+                    var page = new Sr5AfterRunManualProposalPage(coordinator, id, snapshot.ContentRevision);
+                    var navigation = new ProposalProgressNavigation(page);
+                    ((NavigationProxy)page.Navigation).Inner = navigation;
+                    using var lifetime = new CancellationTokenSource();
+                    typeof(Sr5AfterRunManualProposalPage).GetField("_lifetime", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, lifetime);
+                    await InvokePageActionAsync(page, "LoadRewardsAsync");
+                    T Control<T>(string name) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == name);
+                    Control<Picker>("sr5-after-run-entry-receipt").SelectedIndex = 0;
+                    Control<CheckBox>("sr5-after-run-entry-completed").IsChecked = true;
+                    foreach (string name in new[] { "current-heat", "heat-delta", "street-cred-delta", "notoriety-delta", "public-awareness-delta" })
+                        Control<Entry>("sr5-after-run-entry-" + name).Text = "0";
+                    foreach (string name in new[] { "maximum-heat", "maximum-reputation", "maximum-connection", "maximum-loyalty", "contact-karma-rate" })
+                        Control<Entry>("sr5-after-run-entry-" + name).Text = name is "maximum-heat" or "maximum-reputation" ? "100" : "6";
+                    foreach (string name in new[] { "allow-reward-contacts", "allow-purchased-contacts", "calculate-awareness" })
+                        Control<Picker>("sr5-after-run-entry-" + name).SelectedIndex = 0;
+                    Control<Entry>("sr5-after-run-entry-gm-name").Text = "GM fixture";
+                    Control<Entry>("sr5-after-run-entry-owner-name").Text = "Owner fixture";
+                    Control<CheckBox>("sr5-after-run-entry-gm-approved").IsChecked = true;
+                    Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked = true;
+                    var next = Control<Button>("sr5-after-run-entry-next");
+                    for (int step = 0; step < 3; step++) ((IButtonController)next).SendClicked();
+                    var publish = Control<Button>("sr5-after-run-entry-publish");
+                    var indicator = Control<ActivityIndicator>("sr5-after-run-entry-proposal-working");
+                    var progress = Control<Label>("sr5-after-run-entry-proposal-progress");
+                    var status = Control<Label>("sr5-after-run-entry-status");
+                    string title = Control<Entry>("sr5-after-run-entry-title").Text;
+                    Require(publish.IsEnabled && publish.IsVisible, "SETUP: manual proposal is not ready.");
+                    CheckProgress(null);
+                    using var read = new PendingProposalDependency();
+                    using var write = new PendingProposalDependency();
+                    using var load = new PendingProposalDependency();
+                    catalog.BeforeRead = read.Wait;
+                    catalog.BeforePublish = write.Wait;
+                    catalog.BeforeLoad = load.Wait;
+                    catalog.RefuseRead = outcome == "refused";
+                    catalog.Reject = outcome == "rejected";
+                    catalog.Unknown = outcome == "unknown";
+                    var click = ui.BeginAsyncVoid(() => ((IButtonController)publish).SendClicked());
+                    try
+                    {
+                        // This assertion runs before any dependency is released.
+                        CheckProgress("Preparing run consequence review…");
+                        await read.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(!click.IsCompleted && !Control<Label>("sr5-after-run-entry-loading").IsVisible,
+                            "Proposal work was mislabeled as loading saved rewards or completed early.");
+                        if (outcome == "revision-changed")
+                        {
+                            var changed = Program.NewCreationOverview(id, snapshot.ContentRevision + 1, snapshot.SavedRevision + 1);
+                            state = state with { OpenWorkspaces = changed.OpenWorkspaces, Session = changed.Session with { OwnerContext = owner } };
+                        }
+                        if (outcome == "canceled-read") { Depart(); CheckProgress(null); }
+                        read.Release.Set();
+                        if (outcome is "rejected" or "departed-publish" or "unknown" or "success")
+                        {
+                            await write.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            CheckProgress("Saving run proposal…");
+                            ((IButtonController)publish).SendClicked();
+                            Require(catalog.PublishCalls == 1, "A second tap redispatched the proposal.");
+                            if (outcome == "departed-publish") { Depart(); CheckProgress(null); }
+                            write.Release.Set();
+                            if (outcome == "success")
+                            {
+                                await load.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                                CheckProgress("Loading run consequence review…");
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        read.Release.Set(); write.Release.Set(); load.Release.Set();
+                        await click.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                    CheckProgress(null);
+                    Require(Control<Entry>("sr5-after-run-entry-title").Text == title
+                        && Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked
+                        && saved.Store.Get(id).Value!.ContentRevision == snapshot.ContentRevision
+                        && !IssuedPageField<NativePageActionGate>(page, "_actionGate").IsClaimed,
+                        "Completion changed input, mutated the runner or retained the page gate.");
+                    RequireSameRewardDocument(originalRunner, saved.Store.Get(id).Value!);
+                    if (outcome is "refused" or "revision-changed" or "canceled-read")
+                        Require(catalog.PublishCalls == 0 && backend.Payload.Length == 0 && navigation.Pops == 0,
+                            "Refused or canceled read published or navigated.");
+                    if (outcome == "refused") Require(publish.IsEnabled && status.Text == "Controlled saved-read refusal.", "Read refusal did not restore the editable action and outcome.");
+                    if (outcome == "rejected") Require(publish.IsEnabled && publish.Text == Sr5CareerFlowStrings.Text("Review run consequences")
+                        && status.Text == "Controlled proposal rejection." && backend.Payload.Length == 0 && navigation.Pops == 0,
+                        "Known no-write rejection did not restore editable input and the idle review action.");
+                    if (outcome == "success") Require(navigation.Pops == 1 && navigation.NavigationStack.Last() is Sr5AfterRunSettlementWizardPage, "Successful publication did not open its review.");
+                    if (outcome == "departed-publish") Require(backend.Payload.Length > 0 && navigation.Pops == 0
+                        && publish.Text == Sr5CareerFlowStrings.Text("Check original saved proposal"),
+                        "Departure accepted a late review or erased the admitted publication.");
+                    if (outcome == "unknown")
+                    {
+                        var original = catalog.Submitted!;
+                        Require(publish.IsEnabled && publish.Text == Sr5CareerFlowStrings.Text("Check original saved proposal"), "Uncertain publication did not expose read-only recovery.");
+                        Require(source.Publish(original).Published, "SETUP: original proposal was not saved.");
+                        string persisted = backend.Payload;
+                        using var observe = new PendingProposalDependency();
+                        catalog.BeforeRead = null;
+                        catalog.BeforeObserve = observe.Wait;
+                        var recovery = ui.BeginAsyncVoid(() => ((IButtonController)publish).SendClicked());
+                        try
+                        {
+                            CheckProgress("Checking original saved proposal…");
+                            await observe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            Require(!recovery.IsCompleted && ReferenceEquals(catalog.Submitted, original)
+                                && catalog.PublishCalls == 1 && backend.Payload == persisted,
+                                "Recovery replaced or republished the original proposal.");
+                        }
+                        finally { observe.Release.Set(); await recovery.WaitAsync(TimeSpan.FromSeconds(10)); }
+                        CheckProgress(null);
+                        Require(catalog.ObserveCalls == 1 && catalog.PublishCalls == 1 && backend.Payload == persisted && navigation.Pops == 1,
+                            $"Original proposal recovery did not settle: observe={catalog.ObserveCalls}, publish={catalog.PublishCalls}, sameBytes={backend.Payload == persisted}, pops={navigation.Pops}, status={status.Text}");
+                    }
+                    Console.WriteLine("PASS actual manual proposal progress/cleanup " + outcome);
+
+                    void Depart() => typeof(Sr5AfterRunManualProposalPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                    void CheckProgress(string? text)
+                    {
+                        bool working = text is not null;
+                        Require(indicator.IsVisible == working && indicator.IsRunning == working && progress.IsVisible == working
+                            && progress.Text == (working ? Sr5CareerFlowStrings.Text(text!) : string.Empty)
+                            && (publish.Text == Sr5CareerFlowStrings.Text("Review run consequences")
+                                || publish.Text == Sr5CareerFlowStrings.Text("Check original saved proposal"))
+                            && (!working || !publish.IsEnabled && !next.IsEnabled),
+                            outcome + ": proposal progress did not match the current operation.");
+                    }
+                }
+            }
+            finally { setPreferences.Invoke(null, [priorPreferences]); }
+        });
+    }
+
+    private sealed class PendingProposalDependency : IDisposable
+    {
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly ManualResetEventSlim Release = new();
+        public void Wait() { Entered.TrySetResult(); if (!Release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Pending proposal fixture was not released."); }
+        public void Dispose() => Release.Dispose();
+    }
+
+    private sealed class PendingProposalCatalog(Sr5AfterRunManualProposalSource source) : IManualEntryCatalog, ISr5AfterRunGuidedIntakeSource
+    {
+        public Action? BeforeRead, BeforePublish, BeforeObserve, BeforeLoad;
+        public bool RefuseRead, Reject, Unknown;
+        public int PublishCalls, ObserveCalls;
+        public Sr5AfterRunManualProposalSubmission? Submitted;
+        public bool TryReadIntake(CharacterWorkspaceId id, out Sr5AfterRunWorkspaceSnapshot snapshot, out string blocker)
+        {
+            BeforeRead?.Invoke();
+            if (RefuseRead) { snapshot = null!; blocker = "Controlled saved-read refusal."; return false; }
+            return source.TryReadIntake(id, out snapshot, out blocker);
+        }
+        public Sr5AfterRunManualProposalPublishResult Publish(Sr5AfterRunManualProposalSubmission submission)
+        {
+            PublishCalls++; Submitted = submission; BeforePublish?.Invoke();
+            if (Reject) return new(false, false, null, "Controlled proposal rejection.");
+            return Unknown ? new(false, false, null, "Controlled uncertain publication.") { OutcomeUnknown = true } : source.Publish(submission);
+        }
+        public Sr5AfterRunManualProposalPublishResult ObservePublished(Sr5AfterRunManualProposalSubmission submission)
+        { ObserveCalls++; Submitted = submission; BeforeObserve?.Invoke(); return source.ObservePublished(submission); }
+        public Sr5AfterRunProposalCatalogResult Load(CharacterWorkspaceId id)
+        { BeforeLoad?.Invoke(); return source.Load(id); }
+    }
+
+    private sealed class ProposalProgressNavigation(Page page) : INavigation
+    {
+        private readonly List<Page> _stack = [new ContentPage(), page];
+        public int Pops;
+        public IReadOnlyList<Page> NavigationStack => _stack;
+        public IReadOnlyList<Page> ModalStack => [];
+        public void InsertPageBefore(Page inserted, Page before) => _stack.Insert(_stack.IndexOf(before), inserted);
+        public void RemovePage(Page removed) => _stack.Remove(removed);
+        public Task<Page> PopAsync()
+        {
+            Pops++; _stack.Remove(page);
+            typeof(Sr5AfterRunManualProposalPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            return Task.FromResult(page);
+        }
+        public Task<Page> PopAsync(bool animated) => PopAsync();
+        public Task PushAsync(Page pushed) => throw new NotSupportedException();
+        public Task PushAsync(Page pushed, bool animated) => throw new NotSupportedException();
+        public Task PushModalAsync(Page pushed) => throw new NotSupportedException();
+        public Task PushModalAsync(Page pushed, bool animated) => throw new NotSupportedException();
+        public Task<Page> PopModalAsync() => throw new NotSupportedException();
+        public Task<Page> PopModalAsync(bool animated) => throw new NotSupportedException();
+        public Task PopToRootAsync() => throw new NotSupportedException();
+        public Task PopToRootAsync(bool animated) => throw new NotSupportedException();
+    }
+
+    public static async Task RunSettlementApplyFeedbackAsync()
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var fixture = new PageFixture(staleCatalog: false);
+            var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var response = new TaskCompletionSource<CharacterAfterRunSettlementResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int dispatches = 0;
+            var presenter = new FakePresenter(Binding(41))
+            {
+                SettleAsyncHandler = _ =>
+                {
+                    dispatches++;
+                    received.TrySetResult();
+                    return response.Task;
+                }
+            };
+            var review = new Sr5AfterRunSettlementReviewPage(
+                fixture.Coordinator, fixture.EditorState, Draft(fixture.EditorState), fixture.Checkpoint,
+                new Sr5AfterRunSettlementCoordinator(presenter, fixture.Dependencies.Owner),
+                fixture.Store, fixture.Dependencies.CheckpointAuthority);
+            var body = (VerticalStackLayout)((ScrollView)review.Content!).Content;
+            var apply = PageButton(review, "sr5-after-run-confirm");
+            var saving = body.Children.OfType<ActivityIndicator>().Single(x => x.AutomationId == "sr5-after-run-saving");
+            var status = body.Children.OfType<Label>().Single(x => x.AutomationId == "sr5-after-run-review-status");
+            string readyText = apply.Text;
+            string initialStatus = status.Text;
+            Require(apply.IsEnabled && !saving.IsVisible && !saving.IsRunning, "The review must start idle.");
+            var click = ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked());
+            try
+            {
+                await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(!click.IsCompleted && !apply.IsEnabled && saving.IsVisible && saving.IsRunning
+                    && apply.Text == Sr5CareerFlowStrings.Text("Saving run settlement…"),
+                    "A pending settlement must show visible progress and prevent another confirmation.");
+            }
+            finally
+            {
+                response.TrySetResult(null);
+                await click;
+            }
+            Require(dispatches == 1 && !saving.IsVisible && !saving.IsRunning && apply.Text == readyText
+                && !apply.IsEnabled && !string.IsNullOrWhiteSpace(status.Text) && status.Text != initialStatus,
+                "An uncertain result must stop progress, show the outcome and keep confirmation disabled.");
+        });
+    }
+
     public static async Task RunNativePageCasesAsync()
     {
+        await RunSavedSettlementExpensesAsync();
+        await RunManualProposalProgressAsync();
+        await RunSettlementApplyFeedbackAsync();
         await DiscardDialogKeepsOrDeletesOnlyTheReviewedJournalAsync();
         await DepartedDiscardDialogCannotDeleteReviewAsync();
         await ChangedRunnerDialogCannotDeleteReviewAsync();
@@ -158,8 +458,9 @@ internal static partial class AfterRunAuthorityHarness
         await ManualPublicationDoesNotAcceptResultAfterDisposalAsync();
         await NativeEntryFactoryRejectsChangedOrCanceledObservationAsync();
         await NativeEntryFactoryPreservesPendingRewardBesideSettlementAsync();
+        await NativeEntryShowsJustSavedSettlementReceiptAsync();
         await NativeEntryFactoryKeepsApplyingSettlementPriorityAsync();
-        Console.WriteLine("PASS 13 native After Run page/dialog/entry cases");
+        Console.WriteLine("PASS native After Run page/dialog/entry and saved expense cases");
     }
 
     private static async Task DiscardDialogKeepsOrDeletesOnlyTheReviewedJournalAsync()
@@ -309,7 +610,8 @@ internal static partial class AfterRunAuthorityHarness
         Require(reward is Sr5AfterRunRewardWizardPage
                 && reward.AutomationId == "sr5-after-run-local-reward-page",
             "Missing catalog and empty journals did not route to the actual local reward page.");
-        var view = (Sr5AfterRunRewardView)((ScrollView)((ContentPage)reward).Content!).Content;
+        var rewardBody = (VerticalStackLayout)((ScrollView)((ContentPage)reward).Content!).Content;
+        var view = rewardBody.Children.OfType<Sr5AfterRunRewardView>().Single();
         Require(RewardElement<Button>(view, "sr5-reward-preview").IsEnabled
                 && !RewardElement<Button>(view, "sr5-reward-confirm").IsEnabled,
             "Factory did not hand its prepared editable model to the actual native reward controls.");
@@ -585,6 +887,38 @@ internal static partial class AfterRunAuthorityHarness
             "Explicit governed entry hid the read-only historical receipt.");
         Require(source.Service.Read(WorkspaceId).Snapshot!.AvailableKarma == 30,
             "Read-only entry committed the earlier reward.");
+    }
+
+    private static async Task NativeEntryShowsJustSavedSettlementReceiptAsync()
+    {
+        using var fixture = new PageFixture(staleCatalog: false);
+        var checkpoint = fixture.Checkpoint with
+        {
+            Version = 3,
+            Phase = Sr5CareerCheckpointPhase.Applied,
+            Receipt = Receipt(fixture.Checkpoint.Draft)
+        };
+        fixture.Backend.Payload = JsonSerializer.Serialize(checkpoint);
+        string originalJournal = fixture.Backend.Payload;
+        long revision = checkpoint.Draft.ExpectedWorkspaceRevision + 1;
+        var saved = fixture.State.ActiveWorkspace! with { ContentRevision = revision, SavedRevision = revision };
+        fixture.State = fixture.State with { OpenWorkspaces = [saved], Session = new(WorkspaceId, [saved], [WorkspaceId]) };
+        var editor = Sr5AfterRunSettlementEditorState.Unavailable(WorkspaceId, revision, "No current catalog.");
+        Require(fixture.Store.TryReadOwnedRecovery(out var owned, out _) && owned.Phase == Sr5CareerCheckpointPhase.Applied,
+            "Expected the saved transaction to belong to this runner at its exact successor revision.");
+
+        foreach (bool governed in new[] { false, true })
+        {
+            Page page = await fixture.EnterAsync(editor, requestGovernedProposal: governed);
+            Require(page is Sr5AfterRunSettlementReceiptPage,
+                "Reopening the completed run should display its receipt even when there is no new proposal.");
+            Require(IssuedElements(page).OfType<Sr5AfterRunExpenseView>().Single().IsVisible
+                    && IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-after-run-receipt-expense-total").Text
+                    == Sr5AfterRunExpenseSummary.FromReceipt(checkpoint.Receipt).Total,
+                "The just-saved checkpoint receipt did not show Core's recorded expense.");
+            Require(fixture.Backend.Payload == originalJournal && fixture.ServiceCalls == 0,
+                "Opening a saved settlement changed the journal or issued another Core action.");
+        }
     }
 
     private static async Task NativeEntryFactoryKeepsApplyingSettlementPriorityAsync()

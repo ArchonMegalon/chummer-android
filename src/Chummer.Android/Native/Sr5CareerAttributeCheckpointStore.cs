@@ -8,6 +8,8 @@ namespace Chummer.Android.Native;
 internal interface ISr5CareerAttributeCheckpointAuthority :
     ISr5CareerCheckpointOwnerAuthority
 {
+    Sr5CareerCheckpointScope? Scope => null;
+    bool MayReconcileResolved(Sr5CareerAttributeCheckpoint checkpoint) => false;
     bool OwnsReviewed(Sr5CareerAttributeCheckpoint checkpoint);
     bool OwnsCurrentRunner(Sr5CareerAttributeCheckpoint checkpoint);
     bool OwnsResolution(
@@ -18,7 +20,8 @@ internal interface ISr5CareerAttributeCheckpointAuthority :
 internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerAttributeAdvanceEditorState editor,
-    Func<Sr5CareerRunnerBinding> currentBinding) :
+    Func<Sr5CareerRunnerBinding> currentBinding,
+    RunnerSessionCoordinator? coordinator = null) :
     ISr5CareerAttributeCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -28,7 +31,40 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
-    public Guid CurrentOwnerId => _ownerAuthority.CurrentOwnerId;
+    private readonly Guid _boundOwner = ownerAuthority.CurrentOwnerId;
+    private readonly string _boundWorkspace = editor.WorkspaceId.Value;
+    private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator);
+
+    // The issuing runner/account is immutable. Switching away never retargets a
+    // retained page/store; reopening constructs fresh authority for that runner.
+    private static Func<bool>? CaptureAccount(RunnerSessionCoordinator? coordinator)
+    {
+        if (coordinator is null) return null; // Explicit managed-test composition.
+        var issued = coordinator.State;
+        return () => issued.DisplayOwnerContext is not null
+            && coordinator.State.DisplayOwnerContext == issued.DisplayOwnerContext
+            && coordinator.State.Session.OwnerContext == issued.Session.OwnerContext
+            && coordinator.State.ConflictState is null;
+    }
+
+    private bool IsBoundCurrent()
+        => _boundOwner != Guid.Empty && _ownerAuthority.CurrentOwnerId == _boundOwner
+            && (_accountIsCurrent?.Invoke() ?? true)
+            && _currentBinding().WorkspaceId?.Value == _boundWorkspace;
+
+    public Guid CurrentOwnerId => IsBoundCurrent() ? _boundOwner : Guid.Empty;
+    public Sr5CareerCheckpointScope Scope => new(_boundOwner, _boundWorkspace, IsBoundCurrent);
+
+    public bool MayReconcileResolved(Sr5CareerAttributeCheckpoint checkpoint)
+    {
+        if (!OwnsCurrentRunner(checkpoint) || checkpoint.Version < 3) return false;
+        var applying = checkpoint with { Phase = Sr5CareerCheckpointPhase.Applying, Version = checkpoint.Version - 1 };
+        var resolved = Sr5CareerAttributeCoordinator.Resolve(applying, _currentBinding(), _editor);
+        return checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
+            ? OwnsReviewed(checkpoint) && resolved.Status == Sr5CareerAttributeRecoveryStatus.NotAppliedVerified
+            : checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                && resolved.Status == Sr5CareerAttributeRecoveryStatus.AppliedVerified;
+    }
 
     public bool OwnsReviewed(Sr5CareerAttributeCheckpoint checkpoint)
     {
@@ -115,14 +151,55 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
     }
 }
 
-internal sealed class PreferencesSr5CareerAttributeCheckpointBackend :
+internal sealed class PreferencesSr5CareerAttributeCheckpointBackend(Sr5CareerCheckpointScope scope) :
     ISr5CareerCheckpointBackend
 {
     private const string StorageKey = "sr5.career.attribute.draft.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    private static Sr5CareerAttributeCheckpoint Parse(string payload)
+    {
+        var checkpoint = JsonSerializer.Deserialize<Sr5CareerAttributeCheckpoint>(payload);
+        if (checkpoint is null || !checkpoint.IsStructurallyValid())
+            throw new InvalidOperationException("The attribute checkpoint is unreadable and remains replay-blocking.");
+        return checkpoint;
+    }
+
+    private void RequireScope(string payload)
+    {
+        var checkpoint = Parse(payload);
+        if (!scope.Matches(checkpoint.Draft.OwnerId, checkpoint.Draft.WorkspaceId.Value))
+            throw new InvalidOperationException("The attribute checkpoint belongs to another owner or runner.");
+    }
+
+    private string Key()
+    {
+        scope.RequireCurrent();
+        string scopedKey = StorageKey + ".workspace." + scope.Key;
+        string legacy = Sr5DurablePreferences.Get(StorageKey, string.Empty);
+        string scoped = Sr5DurablePreferences.Get(scopedKey, string.Empty);
+        // Established Creation checkpoint policy: no migration on a read or
+        // navigation. Only the original runner continues the legacy slot.
+        if (!string.IsNullOrEmpty(legacy))
+        {
+            var old = Parse(legacy); // Unknown ownership is a lock, never absence.
+            if (scope.Matches(old.Draft.OwnerId, old.Draft.WorkspaceId.Value))
+            {
+                if (!string.IsNullOrEmpty(scoped))
+                    throw new InvalidOperationException("Conflicting attribute checkpoints require recovery; neither was changed.");
+                return StorageKey;
+            }
+        }
+        if (!string.IsNullOrEmpty(scoped)) RequireScope(scoped);
+        return scopedKey;
+    }
+
+    public string Read() => Sr5DurablePreferences.Get(Key(), string.Empty);
+    public void Write(string payload)
+    {
+        RequireScope(payload);
+        Sr5DurablePreferences.Set(Key(), payload);
+    }
+    public void Remove() => Sr5DurablePreferences.Remove(Key());
 }
 
 public sealed record Sr5CareerAttributeCheckpointCas(
@@ -194,9 +271,12 @@ public sealed class Sr5CareerAttributeCheckpointStore
     internal static Sr5CareerAttributeCheckpointStore CreateDefault(
         ISr5CareerAttributeCheckpointAuthority authority)
         => new(
-            new PreferencesSr5CareerAttributeCheckpointBackend(),
+            new PreferencesSr5CareerAttributeCheckpointBackend(RequireScope(authority)),
             authority ?? throw new ArgumentNullException(nameof(authority)),
-            Sr5CareerMutationOwnerStore.CreateDefault());
+            Sr5CareerMutationOwnerStore.CreateDefault(RequireScope(authority)));
+
+    private static Sr5CareerCheckpointScope RequireScope(ISr5CareerAttributeCheckpointAuthority authority)
+        => authority?.Scope ?? throw new InvalidOperationException("A bound attribute checkpoint authority is required.");
 
     public bool TryRead(
         out Sr5CareerAttributeCheckpoint checkpoint,
@@ -212,6 +292,13 @@ public sealed class Sr5CareerAttributeCheckpointStore
             TryReconcileResolvedOwner(checkpoint);
         }
         return found;
+    }
+
+    // Display-only inspection must not reconcile (and remove) a resolved
+    // mutation-owner journal as the ordinary recovery read intentionally does.
+    internal bool TryReadForDisplay(out Sr5CareerAttributeCheckpoint checkpoint, out string blocker)
+    {
+        lock (Gate) return TryReadLocked(out checkpoint, out blocker);
     }
 
     internal async Task<IDisposable> AcquireDurableApplyingLeaseAsync(
@@ -740,7 +827,8 @@ public sealed class Sr5CareerAttributeCheckpointStore
 
     private void TryReconcileResolvedOwner(Sr5CareerAttributeCheckpoint checkpoint)
     {
-        if (checkpoint.Version < 3
+        if (_authority is null || !_authority.MayReconcileResolved(checkpoint)
+            || checkpoint.Version < 3
             || checkpoint.Phase is not (Sr5CareerCheckpointPhase.Reviewed
                 or Sr5CareerCheckpointPhase.Applied))
         {
@@ -762,7 +850,8 @@ public sealed class Sr5CareerAttributeCheckpointStore
                 lock (Gate)
                 {
                     return TryReadLocked(out Sr5CareerAttributeCheckpoint current, out _)
-                        && DurablyEquivalent(current, checkpoint);
+                        && DurablyEquivalent(current, checkpoint)
+                        && _authority.MayReconcileResolved(current);
                 }
             },
             out _);

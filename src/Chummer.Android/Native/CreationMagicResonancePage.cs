@@ -58,7 +58,10 @@ public sealed class CreationMagicResonancePage : NativePageBase
         _pendingBudgetId = budgetId;
         Title = CreationFlowStrings.Get("Magic.PageTitle", "Magic / Resonance");
         AutomationId = "creation-magic-resonance-page";
-        Content = _scroll = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(_scroll = new ScrollView { Content = _body },
+            () => _editor is { } editor && CharacterCreationMagicResonanceDigest.EqualsFixedTime(
+                CharacterCreationMagicResonanceDigest.Compute(_draft.Selections),
+                CharacterCreationMagicResonanceDigest.Compute(editor.Selections)));
         _scroll.SizeChanged += (_, _) => QueueBudgetFocus();
         _scroll.PropertyChanged += (_, args) =>
         {
@@ -212,17 +215,49 @@ public sealed class CreationMagicResonancePage : NativePageBase
         CharacterCreationMagicResonanceReview? review = _draft.Review;
         CharacterCreationMagicResonanceCheckpoint? checkpoint = AddRecovery(editor, original);
         bool laneLocked = checkpoint is not null || HasMalformedCheckpoint();
+        laneLocked |= load.Value?.IsAugmentationContextLocked == true;
+        if (load.Value?.IsAugmentationContextLocked == true)
+        {
+            var notice = NativeTheme.Body(CreationFlowStrings.AugmentationContextLockMessage, NativeTheme.Muted);
+            notice.AutomationId = "creation-magic-resonance-augmentation-lock";
+            _body.Add(notice);
+            // Disabled edit routes must not hide the runner's saved selections.
+            foreach (var option in editor.Traditions.Concat(editor.Streams).Concat(editor.AdeptPowers)
+                .Concat(editor.Spells).Concat(editor.ComplexForms).Where(option => _draft.IsSelected(option.Identity)))
+                _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Common.SelectedPrefix", "Selected · ")
+                    + MagicCatalogStrings.OptionName(option.Identity.Kind, option.Identity.SourceId, option.Name)));
+        }
         // Do not scroll past a recovery or unsupported-profile explanation.
         if (laneLocked || load.Value is { } state && HasUnsupportedSeparateMagicProfile(state))
             _pendingBudgetId = null;
         AddMysticPowerPoints(editor, laneLocked);
         AddCatalogRoutes(editor, laneLocked);
         AddReview(editor, laneLocked);
+        if (load.Value?.IsAugmentationContextLocked == true) AddLockedContinue();
         AddBlockers(editor.Blockers
             .Concat(review?.Preview.Blockers ?? [])
             .Concat(_localBlockers));
         _body.Add(NativeTheme.TechnicalDetails(_technicalDetails, "creation-magic-resonance-details"));
         QueueBudgetFocus();
+    }
+
+    private void AddLockedContinue()
+    {
+        var next = NativeTheme.PrimaryButton(CreationFlowStrings.Get("Magic.Review.ContinueNext", "Continue to Resources"));
+        next.AutomationId = "creation-magic-resonance-locked-continue";
+        async Task ContinueAsync() => await RunAsync(async () =>
+        {
+            long appearance = CaptureAppearanceGeneration();
+            var display = Coordinator.State;
+            var page = await Coordinator.PrepareCreationAfterLockedMagicPageAsync(display, CancellationToken.None);
+            if (page is not null && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.IsCreationCatalogDisplayCurrent(display)
+                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                await Navigation.PushAsync(page, animated: false);
+        });
+        next.Clicked += async (_, _) => await ContinueAsync();
+        SetReviewNavigationNext(next, ContinueAsync);
+        _body.Add(next);
     }
 
     internal static bool HasUnsupportedSeparateMagicProfile(CharacterCreationMagicResonanceState state) =>
@@ -579,6 +614,7 @@ public sealed class CreationMagicResonancePage : NativePageBase
         open.AutomationId = "creation-magic-resonance-open-review";
         open.IsEnabled = !laneLocked && editor.CanEdit;
         open.Clicked += async (_, _) => await RunAsync(() => OpenReviewAsync(editor));
+        SetReviewNavigationNext(open);
         _body.Add(open);
         if (review is { Preview.CanConfirm: false })
         {
@@ -1012,7 +1048,7 @@ public sealed class CreationMagicResonanceCatalogPage : NativePageBase
         bool IsCurrent() => render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
             && _ready && display is not null && ReferenceEquals(display, _display)
             && Coordinator.IsCreationCatalogDisplayCurrent(display);
-        SearchBar search = new()
+        SearchBar search = NativeTheme.WithColors(new SearchBar()
         {
             AutomationId = "creation-magic-resonance-catalog-search",
             Placeholder = CreationFlowStrings.Get("Magic.Catalog.Search", "Search names or source books"),
@@ -1020,7 +1056,7 @@ public sealed class CreationMagicResonanceCatalogPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             PlaceholderColor = NativeTheme.Muted
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty);
         var rows = new VerticalStackLayout { Spacing = 12 };
         void ApplyFilter(string? text)
         {
@@ -1418,7 +1454,7 @@ public sealed class CreationMagicResonanceReviewPage : NativePageBase
         }
         Title = CreationFlowStrings.Get("Magic.Review.PageTitle", "Review Magic / Resonance");
         AutomationId = "creation-magic-resonance-review-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
         _confirmProgress.AutomationId = "creation-magic-resonance-confirm-progress";
         _confirmProgress.IsVisible = false;
         _confirm = NativeTheme.PrimaryButton(string.Empty);
@@ -1452,6 +1488,7 @@ public sealed class CreationMagicResonanceReviewPage : NativePageBase
             next.AutomationId = "creation-magic-resonance-continue-next";
             next.IsEnabled = Volatile.Read(ref _confirmStarted) == 0 && _forwardLifetime is null && CanContinueSaved();
             next.Clicked += async (_, _) => await RunAsync(() => ContinueToNextAsync(CaptureAppearanceGeneration()));
+            SetReviewNavigationNext(next);
             _body.Add(next);
             return;
         }

@@ -44,12 +44,12 @@ public sealed class VehicleHomeNodePage : NativePageBase
             "A runner can have one Home Node. Enabling this vehicle clears the saved Home Node flag from every other device.",
             NativeTheme.Muted));
 
-        _homeNode = new Switch
+        _homeNode = NativeTheme.WithColors(new Switch
         {
             IsToggled = homeNode,
             AutomationId = $"vehicle-home-node-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

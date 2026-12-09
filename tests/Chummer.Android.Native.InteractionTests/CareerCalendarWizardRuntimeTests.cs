@@ -25,12 +25,19 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageAlerts? alerts = null;
             bool accept = false, departDuringConfirmation = false;
 
-            async Task OpenAsync()
+            async Task OpenAsync(Page? parent = null)
             {
                 alerts?.Dispose();
                 if (page is not null) IssuedPageLifecycle(page, "OnDisappearing");
                 page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
-                window.Page = page;
+                if (parent is null)
+                    window.Page = page;
+                else
+                {
+                    var navigation = new NavigationPage(parent);
+                    window.Page = navigation;
+                    await navigation.PushAsync(page);
+                }
                 await ui.DrainDispatchedAsyncVoidAsync();
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
@@ -62,9 +69,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!CalendarField<Entry>(page!, "_week").IsEnabled
                     && !CalendarField<Picker>(page!, "_operation").IsEnabled,
                     "Reviewed form remains interactive.");
-                Require(MinimalVisible(page!).OfType<Button>().Select(x => x.AutomationId).Order()
-                        .SequenceEqual(new[] { "sr5-downtime-calendar-apply", "sr5-downtime-calendar-edit-review" }),
-                    "Review should expose only Save change and Change preview.");
+                var actions = MinimalVisible(page!).OfType<Button>().Select(x => x.AutomationId).Order().ToArray();
+                Require(actions.SequenceEqual(new[] { "sr5-downtime-calendar-apply", "sr5-downtime-calendar-edit-review" }),
+                    "Unexpected Calendar review actions: " + string.Join(", ", actions));
                 MinimalRequireNoMachineValues(page!);
             }
 
@@ -76,15 +83,33 @@ internal static partial class AfterRunAuthorityHarness
                     "Empty status cards are still displayed.");
                 Require(!MinimalVisible(page!).OfType<Label>().Any(x => x.Text is "Saved week" or "Notes color"),
                     "Labels for unavailable fields remain visible.");
-                CalendarField<Entry>(page!, "_year").Text = "2078";
-                CalendarField<Entry>(page!, "_week").Text = "12";
+                Entry year = CalendarField<Entry>(page!, "_year");
+                Entry week = CalendarField<Entry>(page!, "_week");
+                foreach (var (typedYear, typedWeek) in new[] { ("20780", "12"), ("2078", "120") })
+                {
+                    Require(year.MaxLength >= typedYear.Length && week.MaxLength >= typedWeek.Length,
+                        "A pasted date would be truncated into a different campaign week.");
+                    year.Text = typedYear;
+                    week.Text = typedWeek;
+                    int alertCount = alerts!.Titles.Count;
+                    await ClickAsync("sr5-downtime-calendar-review");
+                    Require(alerts.Titles.Count == alertCount + 1 && alerts.Titles.Last() == "Preview unavailable",
+                        "An invalid campaign date must explain why it cannot be reviewed.");
+                    Require(year.Text == typedYear && week.Text == typedWeek
+                        && !CalendarField<Sr5DowntimeCalendarDesktopSession>(page!, "_session").State.CanApply,
+                        "Invalid campaign dates must remain editable without opening a confirmation.");
+                    RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                }
+                year.Text = "2078";
+                week.Text = "12";
                 await ClickAsync("sr5-downtime-calendar-review");
                 RequireReview();
                 var old = CalendarField<Sr5DowntimeCalendarJournal>(page!, "_journal");
                 RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                int alertsBeforeCancel = alerts!.Titles.Count;
                 await ClickAsync("sr5-downtime-calendar-apply"); // Cancel the actual MAUI confirmation.
                 Require(!CalendarField<Sr5DowntimeCalendarDesktopSession>(page!, "_session").State.CanApply
-                    && alerts!.Titles.Count == 1, "Cancel retained confirmation or did not show a dialog.");
+                    && alerts!.Titles.Count == alertsBeforeCancel + 1, "Cancel retained confirmation or did not show a dialog.");
                 RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
 
                 await ClickAsync("sr5-downtime-calendar-edit-review");
@@ -148,6 +173,17 @@ internal static partial class AfterRunAuthorityHarness
                 Require(MinimalVisible(page!).OfType<Button>().Single().AutomationId == "sr5-downtime-calendar-clear-applied",
                     "Applied receipt reopen offers another save or an editable form.");
                 RequireSameRewardDocument(deleted, store.Get(runtime.Id).Value!);
+
+                var parent = new ContentPage();
+                await OpenAsync(parent);
+                var receipt = CalendarField<Sr5DowntimeCalendarJournal>(page!, "_journal");
+                await ClickAsync("sr5-downtime-calendar-leave");
+                Require(window.Page is NavigationPage navigation && ReferenceEquals(navigation.CurrentPage, parent),
+                    "Leaving a saved calendar did not return to the page that opened it.");
+                Require(Sr5DowntimeCalendarJournalStore.CreateDefault().TryRead(out var retained, out _)
+                    && retained.ActionId == receipt.ActionId && retained.Phase == Sr5DowntimeCalendarJournalPhase.Applied,
+                    "Leaving the calendar cleared or replaced its saved operation.");
+                RequireSameRewardDocument(deleted, store.Get(runtime.Id).Value!);
                 ui.AssertHealthy();
                 Console.WriteLine("PASS actual Calendar buttons: staged form/review, cancel, edit/review replacement, reopen/reconfirm, exact add/edit/delete, departed-dialog rejection, single saved receipt and no machine identifiers.");
             }
@@ -158,6 +194,583 @@ internal static partial class AfterRunAuthorityHarness
                 app.CloseWindow(window);
                 Application.Current = previousApp!;
                 CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
+        await CheckTrainingScreenAfterRunnerSwitchAsync(contentRoot);
+        await CheckUnavailableTrainingAttributesAsync(contentRoot);
+        await CheckCalendarReadFeedbackAsync(contentRoot);
+        await CheckTrainingPlanFeedbackAsync(contentRoot);
+        await CheckTrainingReadRetryAsync(contentRoot);
+        await CheckTrainingCompletionReviewIntentAsync(contentRoot);
+    }
+
+    internal static async Task CheckTrainingPlanFeedbackAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue;
+            var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+            typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page, plans);
+            _ = new Window(new NavigationPage(page));
+            T Find<T>(string name) where T : Element => IssuedElements(page).OfType<T>().Single(e => e.AutomationId == "sr5-training-" + name);
+            var progress = Find<ActivityIndicator>("action-progress");
+            var review = Find<Button>("review");
+            var save = Find<Button>("save");
+            var cancel = Find<Button>("cancel");
+            var goal = Find<Entry>("goal");
+            async Task Click(Button button)
+            {
+                Require(button.IsEnabled && button.IsVisible, "Training action unavailable.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            var busyLabels = new List<string>();
+            progress.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName != nameof(progress.IsRunning) || !progress.IsRunning) return;
+                var button = save.IsVisible ? save : review;
+                Require(!button.IsEnabled && !cancel.IsEnabled && progress.IsVisible, "Training action still accepts input during its read.");
+                busyLabels.Add(button.Text);
+                if (button == review) goal.Text = "Late edit";
+            };
+            try
+            {
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                goal.Text = "Practice Body";
+                Require(goal.MaxLength == 256 && Find<Entry>("authority").MaxLength == 1024,
+                    "Training descriptive text limits must remain bounded.");
+                Find<Entry>("authority").Text = "GM approved";
+                foreach (var (field, pasted) in new[]
+                {
+                    ("start", "2080-04-059"), ("start", "2080-04-05x"),
+                    ("end", "2080-04-129"), ("end", "2080-04-12x"),
+                    ("start", "2081-02-29"), ("end", "2080-4-12")
+                })
+                {
+                    Find<Entry>("start").Text = "2080-04-05";
+                    Find<Entry>("end").Text = "2080-04-12";
+                    var input = Find<Entry>(field);
+                    PasteTrainingDate(input, pasted);
+                    await Click(review);
+                    var persisted = plans.Read(owner, runtime.Id.Value);
+                    Require(input.Text == pasted && input.IsEnabled && persisted.Count == 0 && busyLabels.Count == 0
+                        && !save.IsVisible && !Find<Label>("preview").IsVisible
+                        && Find<Label>("status").Text.Contains("YYYY-MM-DD", StringComparison.Ordinal),
+                        $"Invalid training {field} paste must stay editable with ISO correction before review: input={input.Text}, plans={persisted.Count}.");
+                    RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                }
+                Find<Entry>("start").Text = "2080-04-05";
+                Find<Entry>("end").Text = "2080-04-04";
+                await Click(review);
+                Require(busyLabels.Count == 0 && plans.Read(owner, runtime.Id.Value).Count == 0
+                    && Find<Label>("status").Text == Sr5CareerFlowStrings.Text("Enter a goal, scheduling authority and valid game dates, with the end after the start."),
+                    "Invalid dates should give immediate feedback before loading the runner.");
+                Find<Entry>("end").Text = "2080-04-12";
+                await Click(review);
+                var pending = plans.Read(owner, runtime.Id.Value).Single();
+                Require(pending.Goal == "Practice Body" && pending.Phase == Sr5TrainingPlanPhase.Review && !progress.IsRunning,
+                    "The review must bind the inputs from the original tap.");
+                Require(pending.StartsOn == new DateOnly(2080, 4, 5) && pending.EndsBefore == new DateOnly(2080, 4, 12)
+                    && Find<Label>("preview").IsVisible && save.IsVisible,
+                    "Corrected full dates must open the real training preview with exactly the chosen range.");
+                await Click(save);
+                var saved = plans.Read(owner, runtime.Id.Value).Single();
+                Require(saved.OperationId == pending.OperationId && saved.Goal == pending.Goal && saved.Phase == Sr5TrainingPlanPhase.Planned
+                    && busyLabels.SequenceEqual(new[] { Sr5CareerFlowStrings.Text("Checking training plan…"), Sr5CareerFlowStrings.Text("Saving training plan…") })
+                    && !progress.IsVisible && !progress.IsRunning && review.IsEnabled,
+                    "The original review must save once and restore the form.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                Console.WriteLine("PASS training scheduling dates: digit/character suffixes retained and rejected, invalid ISO/order rejected without writes, corrected range reviewed and confirmed once.");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        });
+    }
+
+    internal static async Task CheckTrainingReadRetryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            var workspaceStore = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = workspaceStore.Get(runtime.Id).Value!;
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;
+            var binding = (await new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator).LoadAsync()).Binding!;
+            using var backend = new TrainingRetryBackend();
+            var plans = new Sr5DowntimeTrainingStore(backend);
+            var review = plans.Review(owner.Owner.NormalizedValue, binding, Sr5TrainingSubject.Attribute,
+                "Original Body plan", new DateOnly(2080, 4, 5), new DateOnly(2080, 4, 12), "Original GM agreement");
+            string reviewedPayload = backend.Payload;
+            backend.FailReads = true;
+            var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore", flags)!.SetValue(page, plans);
+            _ = new Window(new NavigationPage(page));
+            T Find<T>(string id) where T : Element =>
+                IssuedElements(page).OfType<T>().Single(e => e.AutomationId == "sr5-training-" + id);
+            var retry = Find<Button>("retry-read");
+            var progress = Find<ActivityIndicator>("action-progress");
+            var status = Find<Label>("status");
+            var goal = Find<Entry>("goal");
+            goal.Text = "Keep this next goal";
+            Find<Entry>("start").Text = "2080-05-01";
+            Find<Entry>("end").Text = "2080-05-08";
+            Find<Entry>("authority").Text = "Keep this next authority";
+            void AssertInputs() => Require(goal.Text == "Keep this next goal"
+                && Find<Entry>("start").Text == "2080-05-01" && Find<Entry>("end").Text == "2080-05-08"
+                && Find<Entry>("authority").Text == "Keep this next authority", "Read retry lost the current form inputs.");
+            async Task Click(Button button)
+            {
+                Require(button.IsVisible && button.IsEnabled, "Expected an available training action.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            void FailRead()
+            {
+                backend.FailReads = true;
+                typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlans", flags)!.Invoke(page, null);
+                RefreshCalendar(page);
+                backend.FailReads = false;
+            }
+            async Task<Task> BeginPausedRetry()
+            {
+                backend.PauseNextRead();
+                Task click = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                await backend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                return click;
+            }
+            try
+            {
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(retry.IsVisible && retry.IsEnabled && !Find<Button>("save").IsEnabled,
+                    "A failed ledger read must offer its own retry without confirmation.");
+                int writes = backend.Writes;
+                await Click(retry); // Still unavailable: do not replace the ledger with an empty one.
+                Require(retry.IsEnabled && !progress.IsRunning && backend.Writes == writes
+                    && backend.Payload == reviewedPayload && !status.Text.Contains("PRIVATE", StringComparison.Ordinal),
+                    "A failed retry must retain storage, hide raw errors and allow another read.");
+                AssertInputs();
+                backend.FailReads = false;
+                var calendarLoad = CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load");
+                var calendarJournal = CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal");
+                Task reading = await BeginPausedRetry();
+                try
+                {
+                    int reads = backend.Reads;
+                    Require(progress.IsVisible && progress.IsRunning && !retry.IsEnabled
+                        && retry.Text == Sr5CareerFlowStrings.Text("Loading training plans…")
+                        && status.Text == retry.Text && !Find<Button>("review").IsEnabled
+                        && !Find<Button>("save").IsEnabled && !Find<Button>("cancel").IsEnabled,
+                        "Training reads must show progress and disable duplicate actions.");
+                    ((IButtonController)retry).SendClicked(); // Deliberately dispatch a duplicate despite the disabled view.
+                    Require(backend.Reads == reads && backend.Writes == writes
+                        && PageButton(page, "sr5-downtime-calendar-review").IsEnabled,
+                        "A duplicate training read was admitted or calendar actions were coupled to it.");
+                }
+                finally { backend.ReleaseRead(); }
+                await reading.WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(!retry.IsVisible && !progress.IsRunning && Find<Button>("save").IsEnabled
+                    && Find<Label>("preview").Text.Contains(review.Goal, StringComparison.Ordinal)
+                    && plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == review
+                    && backend.Payload == reviewedPayload && backend.Writes == writes,
+                    "Retry must recover the exact original review without a write.");
+                Require(ReferenceEquals(calendarLoad, CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load"))
+                    && calendarJournal == CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal"),
+                    "Training retry replaced calendar state.");
+                AssertInputs();
+                backend.LoseNextWriteResponse = true;
+                await Click(Find<Button>("save"));
+                var saved = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single();
+                string savedPayload = backend.Payload;
+                Require(saved.OperationId == review.OperationId && saved.Phase == Sr5TrainingPlanPhase.Planned
+                    && backend.Writes == writes + 1 && retry.IsEnabled && !Find<Button>("save").IsEnabled,
+                    "The lost-response fixture must have committed exactly one original confirmation.");
+                writes = backend.Writes;
+                await Click(retry);
+                Require(plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == saved
+                    && backend.Payload == savedPayload && backend.Writes == writes
+                    && Find<Label>("saved").Text.Contains(saved.Goal, StringComparison.Ordinal)
+                    && !Find<Button>("save").IsVisible,
+                    "Read recovery replayed confirmation or lost the committed plan.");
+                AssertInputs();
+                backend.Payload = "{broken training ledger";
+                FailRead();
+                await Click(retry);
+                Require(retry.IsEnabled && backend.Payload == "{broken training ledger" && backend.Writes == writes
+                    && !Find<Label>("preview").IsVisible && !Find<Label>("saved").Text.Contains(saved.Goal, StringComparison.Ordinal),
+                    "A corrupt ledger was replaced or stale details were presented as a successful read.");
+                backend.Payload = savedPayload;
+                await Click(retry);
+                Require(plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == saved,
+                    "Restoring the original ledger must restore the same saved plan.");
+
+                FailRead();
+                reading = await BeginPausedRetry();
+                IssuedPageLifecycle(page, "OnDisappearing");
+                IssuedPageLifecycle(page, "OnAppearing");
+                backend.ReleaseRead();
+                await reading.WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(!CalendarField<bool>(page, "_trainingLoaded"), "A departed appearance published its late read.");
+                await Click(retry);
+                AssertInputs();
+
+                FailRead();
+                reading = await BeginPausedRetry();
+                try
+                {
+                    await account.LinkAsync("training-retry-owner", "training-retry-test-grant"); // In-process fixture transport.
+                    Require(account.Owner.Capture() != owner, "The owner fixture did not change its authority.");
+                    RefreshCalendar(page);
+                    Require(!retry.IsVisible && string.IsNullOrEmpty(goal.Text)
+                        && string.IsNullOrEmpty(Find<Label>("saved").Text)
+                        && string.IsNullOrEmpty(Find<Label>("preview").Text), "Prior owner's training details remained visible.");
+                }
+                finally { backend.ReleaseRead(); }
+                await reading.WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(!CalendarField<bool>(page, "_trainingLoaded") && !retry.IsVisible
+                    && backend.Payload == savedPayload && backend.Writes == writes,
+                    "A late owner-bound read was adopted or wrote training storage.");
+                RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+                Console.WriteLine("PASS training read retry: transient failure, original review/committed plan, inputs, duplicate taps, corrupt storage, appearance and owner guards; runner revision unchanged.");
+            }
+            finally { backend.ReleaseRead(); IssuedPageLifecycle(page, "OnDisappearing"); }
+        });
+    }
+
+    private sealed class TrainingRetryBackend : ISr5CareerCommandJournalBackend, IDisposable
+    {
+        internal string Payload = string.Empty;
+        internal int Reads, Writes;
+        internal bool FailReads, LoseNextWriteResponse;
+        private bool _pause;
+        private readonly ManualResetEventSlim _release = new(true);
+        internal TaskCompletionSource ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void PauseNextRead()
+        {
+            ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _release.Reset();
+            _pause = true;
+        }
+        internal void ReleaseRead() { _pause = false; _release.Set(); }
+        public string Read()
+        {
+            Interlocked.Increment(ref Reads);
+            if (FailReads) throw new IOException("PRIVATE read failure");
+            if (_pause)
+            {
+                ReadStarted.TrySetResult();
+                if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Fixture read was not released.");
+            }
+            return Payload;
+        }
+        public void Write(string payload)
+        {
+            ++Writes;
+            Payload = payload;
+            if (!LoseNextWriteResponse) return;
+            LoseNextWriteResponse = false;
+            throw new IOException("PRIVATE committed write response lost");
+        }
+        public void Dispose() => _release.Dispose();
+    }
+
+    internal static async Task CheckCalendarReadFeedbackAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            var authority = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+            Require((await authority.LoadAsync()).IsReady, "The initial saved fixture must admit Calendar.");
+            var runnerPath = Path.Combine(runtime.StateDirectory, "workspaces", runtime.Id.Value + ".json");
+            byte[] saved = File.ReadAllBytes(runnerPath);
+            var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+            typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(page, Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory));
+            T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            var spinner = Element<ActivityIndicator>("sr5-downtime-calendar-loading");
+            var status = Element<Label>("sr5-downtime-calendar-status");
+            var retry = Element<Button>("sr5-downtime-calendar-retry-load");
+            var training = Element<Border>("sr5-downtime-training-card");
+            var body = (VerticalStackLayout)((ScrollView)page.Content).Content;
+            Require(spinner.IsVisible && spinner.IsRunning && !string.IsNullOrWhiteSpace(status.Text)
+                && !training.IsVisible && body.Children.IndexOf(spinner) < body.Children.IndexOf(retry)
+                && body.Children.IndexOf(retry) < body.Children.IndexOf(training),
+                $"Loading feedback and retry must precede training inputs (spinner={spinner.IsVisible}/{spinner.IsRunning}, status={status.Text}, training={training.IsVisible}, order={body.Children.IndexOf(spinner)}/{body.Children.IndexOf(retry)}/{body.Children.IndexOf(training)}).");
+
+            string offlinePath = runnerPath + ".offline";
+            File.Move(runnerPath, offlinePath);
+            try
+            {
+                _ = new Window(new NavigationPage(page));
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(!spinner.IsVisible && !spinner.IsRunning && !training.IsVisible && retry.IsVisible
+                    && retry.IsEnabled && !string.IsNullOrWhiteSpace(status.Text), "A failed read must offer recovery.");
+                File.Move(offlinePath, runnerPath);
+                Require((await authority.LoadAsync()).IsReady, "Restoring the fixture must restore Calendar authority.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var review = Element<Button>("sr5-training-review");
+                Require(training.IsVisible && !spinner.IsVisible && !retry.IsVisible && review.IsEnabled,
+                    $"Recovered training fields must accept input (training={training.IsVisible}, spinner={spinner.IsVisible}, retry={retry.IsVisible}, review={review.IsEnabled}, status={status.Text}, plans={Element<Label>("sr5-training-status").Text}).");
+                Require(saved.SequenceEqual(File.ReadAllBytes(runnerPath)), "Retry changed the saved runner.");
+            }
+            finally
+            {
+                if (File.Exists(offlinePath)) File.Move(offlinePath, runnerPath);
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+        });
+    }
+
+    internal static async Task CheckTrainingCompletionReviewIntentAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync("""
+                <character><name>Training review fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><magenabled>False</magenabled><resenabled>False</resenabled><adept>False</adept><magician>False</magician>
+                <attributes><attribute><name>BOD</name><base>1</base><karma>0</karma><metatypemin>1</metatypemin>
+                <metatypemax>6</metatypemax><metatypeaugmax>9</metatypeaugmax><totalvalue>2</totalvalue></attribute></attributes>
+                <karma>30</karma><nuyen>1000</nuyen><improvements/><contacts/><expenses/></character>
+                """);
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue;
+            var binding = (await new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator).LoadAsync(default)).Binding!;
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            var start = new DateOnly(2080, 1, 1);
+            var plan = plans.Confirm(plans.Review(owner, binding, Sr5TrainingSubject.Attribute, "Body training",
+                start, start.AddDays(7), "GM approved schedule"), owner, binding);
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            var page = new Sr5DowntimeTrainingCompletionPage(runtime.Coordinator, plans, plan);
+            _ = new Window(new NavigationPage(page));
+            T Find<T>(string id) where T : Element =>
+                IssuedElements(page).OfType<T>().Single(e => e.AutomationId == "sr5-training-completion-" + id);
+            var picker = Find<Picker>("attribute");
+            var gm = Find<Entry>("gm");
+            Require(gm.MaxLength == 1024, "The GM completion decision must retain its descriptive text limit.");
+            var review = Find<Button>("review");
+            async Task Open()
+            {
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                picker.SelectedIndex = Enumerable.Range(0, picker.Items.Count).Single(i =>
+                    picker.Items[i].Contains("BOD:", StringComparison.Ordinal));
+                Find<Entry>("date").Text = "2080-01-08";
+                gm.Text = "GM approved Body";
+                Require(review.IsEnabled && review.IsVisible, "Body review must be available.");
+            }
+            try
+            {
+                await Open();
+                foreach (string pasted in new[] { "2080-01-089", "2080-01-08x", "2081-02-29", "2080-1-08", "2079-12-31" })
+                {
+                    var date = Find<Entry>("date");
+                    PasteTrainingDate(date, pasted);
+                    await ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    Require(date.Text == pasted && date.IsEnabled && plans.Read(owner, runtime.Id.Value).Single().Digest == plan.Digest
+                        && !Find<Button>("apply").IsVisible && !string.IsNullOrWhiteSpace(Find<Label>("status").Text),
+                        $"Invalid completion paste must preserve the plan without an advancement preview: input={date.Text}.");
+                    if (pasted != "2079-12-31")
+                        Require(Find<Label>("status").Text.Contains("YYYY-MM-DD", StringComparison.Ordinal),
+                            "Malformed completion dates need a useful ISO correction before review.");
+                    RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                }
+                Find<Entry>("date").Text = "2080-01-08";
+                ((IButtonController)review).SendClicked();
+                Require(Find<ActivityIndicator>("progress").IsRunning, "The review must be waiting on its runner.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(plans.Read(owner, runtime.Id.Value).Single().Digest == plan.Digest,
+                    "Leaving the training screen during review must keep the saved plan unlinked.");
+                await Open();
+                ((IButtonController)review).SendClicked();
+                Require(Find<ActivityIndicator>("progress").IsRunning, "The second review must be in progress.");
+                picker.SelectedIndex = -1;
+                gm.Text = "A later edit";
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var link = plans.Read(owner, runtime.Id.Value).Single().AttributeAdvancement;
+                Require(link is not null && link.GmDecision == "GM approved Body"
+                    && link.CompletedOn == new DateOnly(2080, 1, 8)
+                    && link.Checkpoint.Draft.Quote.Identity.Abbreviation == "BOD",
+                    "A delayed picker or note update changed the advancement the player reviewed.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+
+                var cancel = Find<Button>("cancel");
+                Require(cancel.IsEnabled, "The unchanged reviewed attribute must remain cancellable.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var retained = plans.Read(owner, runtime.Id.Value).Single();
+                Require(retained.AttributeAdvancement is null && retained.OperationId == plan.OperationId
+                    && retained.Goal == plan.Goal && retained.StartsOn == plan.StartsOn
+                    && retained.EndsBefore == plan.EndsBefore && retained.SchedulingAuthority == plan.SchedulingAuthority,
+                    "Cancel must remove only the advancement review and preserve the original training plan.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                await Open();
+                await ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var apply = Find<Button>("apply");
+                Require(apply.IsEnabled && apply.IsVisible, "The corrected full completion date must allow confirmation.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var completed = plans.Read(owner, runtime.Id.Value).Single().AttributeAdvancement;
+                var saved = store.Get(runtime.Id).Value!;
+                Require(completed is { Receipt: not null } && completed.CompletedOn == new DateOnly(2080, 1, 8)
+                    && saved.ContentRevision == original.ContentRevision + 1
+                    && runtime.Coordinator.State.SavedRevision == saved.ContentRevision
+                    && !apply.IsEnabled,
+                    "Confirm must save the corrected-date advancement once and retain its receipt.");
+                Console.WriteLine("PASS training completion dates: suffixes and malformed/order dates rejected without plan/runner writes; corrected full date preview, cancel and one confirmed saved advancement.");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        });
+    }
+
+    private static void PasteTrainingDate(Entry entry, string pasted)
+    {
+        // Model the native MAUI input filter; the Linux runner has no platform text handler.
+        entry.Text = pasted[..Math.Min(pasted.Length, entry.MaxLength)];
+    }
+
+    internal static async Task CheckUnavailableTrainingAttributesAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.LoadRunnerAsync("""
+                <character><name>Incomplete attribute training fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings>
+                <metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><karma>30</karma><nuyen>1000</nuyen>
+                <streetcred>10</streetcred><notoriety>4</notoriety><publicawareness>6</publicawareness>
+                <burntstreetcred>0</burntstreetcred><improvements/>
+                <contacts/><expenses/><notes>Retain unrelated data</notes></character>
+                """);
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue;
+            var calendar = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+            var binding = (await calendar.LoadAsync(default)).Binding!;
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            var plan = plans.Confirm(plans.Review(owner, binding, Sr5TrainingSubject.Attribute, "Body training",
+                new DateOnly(2080, 1, 1), new DateOnly(2080, 1, 8), "Approved by GM"), owner, binding);
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            var page = new Sr5DowntimeTrainingCompletionPage(runtime.Coordinator, plans, plan);
+            _ = new Window(new NavigationPage(page));
+            T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            try
+            {
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var reload = Element<Button>("sr5-training-reload-attributes");
+                Require(reload.IsVisible && reload.IsEnabled, "An incomplete runner needs an inline reload.");
+                Require(Element<Label>("sr5-training-completion-summary").Text.Contains(plan.Goal),
+                    "A saved plan must remain readable while its attributes are unavailable.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(reload.IsVisible && reload.IsEnabled && !Element<Button>("sr5-training-completion-apply").IsEnabled,
+                    "Reload must settle without offering an unverified advancement.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+                Require(plans.Read(owner, runtime.Id.Value).Single().Digest == plan.Digest,
+                    "Reload changed the saved plan.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+        });
+    }
+
+    internal static async Task CheckTrainingScreenAfterRunnerSwitchAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.LoadRunnerAsync();
+            var original = runtime.Id;
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;
+            var authority = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+            var binding = (await authority.LoadAsync(default)).Binding!;
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            var review = plans.Review(owner.Owner.NormalizedValue, binding, Sr5TrainingSubject.SkillGroup,
+                "First runner's private training", new DateOnly(2080, 1, 1), new DateOnly(2080, 1, 8), "First runner's GM");
+            var plan = plans.Confirm(review, owner.Owner.NormalizedValue, binding);
+            var page = new Sr5DowntimeTrainingCompletionPage(runtime.Coordinator, plans, plan);
+            var navigation = new NavigationPage(page);
+            _ = new Window(navigation);
+            var progress = IssuedElements(page).OfType<ActivityIndicator>().Single(
+                x => x.AutomationId == "sr5-training-completion-progress");
+            bool observedLoading = false;
+            progress.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(progress.IsRunning) && progress.IsRunning)
+                    observedLoading = true;
+            };
+            try
+            {
+                IssuedPageLifecycle(page, "OnAppearing");
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(observedLoading && !progress.IsRunning, "Training did not indicate and finish its initial load.");
+                Require(IssuedElements(page).OfType<Label>().Any(label => label.Text?.Contains(plan.Goal) == true),
+                    "Expected the original runner's training to be visible.");
+                await runtime.LoadRunnerAsync();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(runtime.Id != original && runtime.Coordinator.State.DisplayOwnerContext == owner,
+                    "The second runner must belong to the same owner.");
+                Require(page.Content?.AutomationId == "sr5-training-completion-expired"
+                    && !IssuedElements(page).OfType<Label>().Any(label => label.Text?.Contains(plan.Goal) == true),
+                    "The previous runner's private training remained on screen.");
+                Require(plans.Read(owner.Owner.NormalizedValue, original.Value).Single().Digest == plan.Digest,
+                    "Changing runners altered the saved training plan.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
             }
         });
     }

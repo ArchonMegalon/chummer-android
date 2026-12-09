@@ -80,14 +80,14 @@ public sealed class CampaignPage : NativePageBase
     private void AddGroupPicker()
     {
         string[] names = Coordinator.Groups.Select(static group => group.Name).ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = "Group",
             ItemsSource = names,
             SelectedIndex = Math.Max(0, Coordinator.Groups.ToList().FindIndex(group =>
                 string.Equals(group.GroupId, Coordinator.SelectedGroup?.GroupId, StringComparison.Ordinal))),
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         picker.SelectedIndexChanged += async (_, _) =>
         {
             if (picker.SelectedIndex >= 0)
@@ -189,14 +189,14 @@ public sealed class CampaignPage : NativePageBase
             string.Equals(project.ChronicleProjectId, _selectedChronicleId, StringComparison.Ordinal))
             ?? Coordinator.Chronicles[0];
         _selectedChronicleId = selected.ChronicleProjectId;
-        Picker projects = new()
+        Picker projects = NativeTheme.WithColors(new Picker()
         {
             Title = "Campaign book",
             ItemsSource = Coordinator.Chronicles.Select(static project => project.Title).ToArray(),
             SelectedIndex = Math.Max(0, Coordinator.Chronicles.ToList().FindIndex(project =>
                 string.Equals(project.ChronicleProjectId, selected.ChronicleProjectId, StringComparison.Ordinal))),
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         projects.SelectedIndexChanged += (_, _) =>
         {
             if (projects.SelectedIndex >= 0)
@@ -391,16 +391,16 @@ internal sealed class ChronicleEditorPage : ContentPage
         _group = group;
         _project = project;
         Title = project is null ? "New campaign book" : "Edit campaign book";
-        BackgroundColor = NativeTheme.Paper;
-        _title = new Entry
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        _title = NativeTheme.WithColors(new Entry
         {
             Text = project?.Title ?? string.Empty,
             Placeholder = "Book title",
             MaxLength = 160,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
-        _summary = new Editor
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
+        _summary = NativeTheme.WithColors(new Editor
         {
             Text = project?.SourceSummary ?? string.Empty,
             Placeholder = "What should the book cover?",
@@ -409,7 +409,7 @@ internal sealed class ChronicleEditorPage : ContentPage
             AutoSize = EditorAutoSizeOption.TextChanges,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Editor.TextColorProperty);
         _book = Picker(BookLabels, IndexOf(BookValues, project?.BookKind, 0), "Book type");
         _audience = Picker(AudienceLabels, IndexOf(AudienceValues, project?.Audience, 0), "Audience");
         _model = Picker(ModelLabels, IndexOf(ModelValues, project?.ModelKey, 0), "Writing model");
@@ -529,16 +529,16 @@ internal sealed class ChronicleEditorPage : ContentPage
     }
 
     private static Picker Picker(string[] labels, int selectedIndex, string title)
-        => new()
+        => NativeTheme.WithColors(new Picker()
         {
             Title = title,
             ItemsSource = labels,
             SelectedIndex = selectedIndex,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
 
-    private static Switch Toggle(bool value) => new() { IsToggled = value, OnColor = NativeTheme.Signal };
+    private static Switch Toggle(bool value) => NativeTheme.WithColors(new Switch() { IsToggled = value, OnColor = NativeTheme.Signal }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
 
     private static Grid ToggleRow(string label, Switch toggle)
     {
@@ -591,33 +591,33 @@ internal sealed class ChronicleActionPage : ContentPage
         _kind = kind;
         bool artifact = kind == ChronicleActionKind.Artifact;
         Title = artifact ? "Add finished export" : "Approve generation";
-        BackgroundColor = NativeTheme.Paper;
-        _primary = new Entry
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        _primary = NativeTheme.WithColors(new Entry
         {
             Placeholder = artifact ? "HTTPS or Chummer artifact URL" : "AIWriteBook project reference",
             Text = artifact ? project.ArtifactUrl : project.ExternalProjectRef,
             MaxLength = artifact ? 2048 : 256,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _sha256 = artifact
-            ? new Entry
+            ? NativeTheme.WithColors(new Entry
             {
                 Placeholder = "SHA-256",
                 Text = project.ArtifactSha256,
                 MaxLength = 64,
                 BackgroundColor = NativeTheme.Surface,
                 TextColor = NativeTheme.Text
-            }
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty)
             : null;
         _format = artifact
-            ? new Picker
+            ? NativeTheme.WithColors(new Picker
             {
                 Title = "Export format",
                 ItemsSource = new[] { "PDF", "EPUB", "DOCX" },
                 SelectedIndex = FormatIndex(project.ExportFormat),
                 BackgroundColor = NativeTheme.Surface
-            }
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty)
             : null;
 
         VerticalStackLayout fields = new()
@@ -710,22 +710,22 @@ internal sealed class GroupEditorPage : ContentPage
         _coordinator = coordinator;
         _group = group;
         Title = group is null ? "Create group" : "Edit group";
-        BackgroundColor = NativeTheme.Paper;
-        _name = new Entry
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        _name = NativeTheme.WithColors(new Entry
         {
             Text = group?.Name ?? string.Empty,
             Placeholder = "Group name",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             MaxLength = 120
-        };
-        _visibility = new Picker
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
+        _visibility = NativeTheme.WithColors(new Picker
         {
             Title = "Visibility",
             ItemsSource = new[] { "Private", "Group members", "Unlisted" },
             SelectedIndex = VisibilityIndex(group?.Visibility),
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
 
         Button save = NativeTheme.PrimaryButton(group is null ? "Create group" : "Save changes");
         save.Clicked += async (_, _) => await SaveAsync();
@@ -792,7 +792,7 @@ internal sealed class InvitePage : ContentPage
     public InvitePage(RunnerSessionCoordinator coordinator, string groupName, Uri invite)
     {
         Title = "Invite players";
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         Label link = NativeTheme.Body(invite.ToString());
         link.LineBreakMode = LineBreakMode.CharacterWrap;
         Button copy = NativeTheme.PrimaryButton("Copy link");

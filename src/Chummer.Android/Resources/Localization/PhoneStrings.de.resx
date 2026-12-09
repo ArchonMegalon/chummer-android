@@ -4,8 +4,8 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="ShellRunners" xml:space="preserve"><value>Runner</value></data>
-  <data name="ShellRunner" xml:space="preserve"><value>Runner</value></data>
+  <data name="ShellRunners" xml:space="preserve"><value>Runnerliste</value></data>
+  <data name="ShellRunner" xml:space="preserve"><value>Charakter</value></data>
   <data name="ShellStories" xml:space="preserve"><value>Geschichten</value></data>
   <data name="ShellMore" xml:space="preserve"><value>Mehr</value></data>
   <data name="HomeYourRunners" xml:space="preserve"><value>Deine Runner</value></data>
@@ -16,6 +16,8 @@
   <data name="RunnerNoticeRestoredOne" xml:space="preserve"><value>1 Runner-Dossier wiederhergestellt.</value></data>
   <data name="RunnerNoticeRestoredMany" xml:space="preserve"><value>{0} Runner-Dossiers wiederhergestellt.</value></data>
   <data name="RunnerNoticeSaved" xml:space="preserve"><value>Gespeichert.</value></data>
+  <data name="RunnerNoticeDamageUpdated" xml:space="preserve"><value>Schadensmonitor aktualisiert. Diese Änderung ist noch nicht gespeichert. Speichere diesen Runner, um sie zu behalten.</value></data>
+  <data name="RunnerNoticeDamageUnverified" xml:space="preserve"><value>Die Schadensänderung für den ursprünglichen Runner konnte nicht überprüft werden. Öffne denselben Runner erneut und prüfe das Ergebnis, bevor du es noch einmal versuchst.</value></data>
   <data name="RunnerNoticeSettingsSaved" xml:space="preserve"><value>Einstellungen gespeichert.</value></data>
   <data name="RunnerNoticeAccountRecovery" xml:space="preserve"><value>Die Kontowiederherstellung wird noch abgeschlossen.</value></data>
   <data name="RunnerNoticeVerificationUnavailable" xml:space="preserve"><value>Der Arbeitsstand konnte nicht überprüft werden. Die Zuordnung zur zuletzt geöffneten Datei wurde nicht gespeichert.</value></data>
@@ -125,6 +127,7 @@
   <data name="Close" xml:space="preserve"><value>Schließen</value></data>
   <data name="RunnerSetup" xml:space="preserve"><value>Runner-Erstellung</value></data>
   <data name="DialogApplyingChoice" xml:space="preserve"><value>Deine Auswahl wird übernommen… Das kann einen Moment dauern.</value></data>
+  <data name="NewRunnerCreating" xml:space="preserve"><value>Dein Runner wird erstellt…</value></data>
   <data name="CharacterSettingsCustomDataScope" xml:space="preserve"><value>Verzeichnisse für benutzerdefinierte Daten sind nur auf dem Desktop verfügbar und auf Android ausgeblendet. Ihre gespeicherten Werte bleiben im Einstellungsprofil unverändert.</value></data>
   <data name="CharacterSettingsRulesScope" xml:space="preserve"><value>Jede hier angezeigte Einstellung wird von einem aktuellen Android-Assistenten auf dem Smartphone verwendet.</value></data>
   <data name="CharacterSettingsUnsupportedScope" xml:space="preserve"><value>Dieser Einstellungsbereich ist auf Android nicht verfügbar. Seine gespeicherten Werte bleiben im Profil erhalten.</value></data>
@@ -177,7 +180,7 @@
   <data name="AfterRunRewardReviewStale" xml:space="preserve"><value>Der Runner wurde geändert. Wähle „Belohnung ändern“ und prüfe die aktuellen Werte vor dem Speichern.</value></data>
   <data name="AfterRunRewardOptions" xml:space="preserve"><value>Weitere Möglichkeiten</value></data>
   <data name="AfterRunRewardHideOptions" xml:space="preserve"><value>Möglichkeiten ausblenden</value></data>
-  <data name="AfterRunRewardRecover" xml:space="preserve"><value>Gespeichertes Ergebnis prüfen</value></data>
+  <data name="AfterRunRewardRecover" xml:space="preserve"><value>Prüfen, ob die Belohnung gespeichert wurde</value></data>
   <data name="AfterRunRewardRetry" xml:space="preserve"><value>Dieselbe bestätigte Belohnung erneut versuchen</value></data>
   <data name="AfterRunRewardDone" xml:space="preserve"><value>Fertig · zurück zur Karriere</value></data>
   <data name="AfterRunRewardDowntime" xml:space="preserve"><value>Downtime planen</value></data>
@@ -194,16 +197,17 @@
   <data name="AfterRunRewardHistoryItem" xml:space="preserve"><value>{0} · {1} · {2} Karma / {3} Nuyen</value></data>
   <data name="AfterRunRewardHistoryPosition" xml:space="preserve"><value>Seite {0} von {1}</value></data>
   <data name="AfterRunRewardPreviewSummary" xml:space="preserve"><value>Karma: {0} → {1}&#10;Nuyen: {2} → {3}&#10;{4} · {5}</value></data>
+  <data name="AfterRunRewardSavedRefreshing" xml:space="preserve"><value>Belohnung gespeichert. Runner wird aktualisiert…</value></data>
   <data name="AfterRunRewardWorking" xml:space="preserve"><value>Wird bearbeitet… Bitte warten.</value></data>
   <data name="AfterRunRewardLoading" xml:space="preserve"><value>Gespeicherte Belohnungen werden geprüft…</value></data>
   <data name="AfterRunRewardEditing" xml:space="preserve"><value>Belohnung eingeben und anschließend prüfen.</value></data>
   <data name="AfterRunRewardReviewReady" xml:space="preserve"><value>Prüfe die folgenden Änderungen vor dem Bestätigen.</value></data>
   <data name="AfterRunRewardInvalid" xml:space="preserve"><value>Prüfe die nicht negativen ganzen Beträge, das Datum und die Notiz. Wähle bei 0 / 0 ausdrücklich keine Belohnung.</value></data>
   <data name="AfterRunRewardReviewUnavailable" xml:space="preserve"><value>Eine aktuelle Belohnungsvorschau ist nicht verfügbar. Prüfe den gespeicherten Runner und fordere die Vorschau erneut an.</value></data>
-  <data name="AfterRunRewardPending" xml:space="preserve"><value>Eine frühere Belohnung ist noch offen. Prüfe zuerst ihr gespeichertes Ergebnis.</value></data>
+  <data name="AfterRunRewardPending" xml:space="preserve"><value>Prüfe im Verlauf deines Runners, ob die Belohnung gespeichert wurde. Beim Prüfen wird sie kein zweites Mal vergeben.</value></data>
   <data name="AfterRunRewardUnknown" xml:space="preserve"><value>Das Ergebnis ist unklar. Erfasse es nicht erneut als neue Belohnung. Prüfe das Ergebnis oder versuche ausdrücklich denselben Vorgang erneut.</value></data>
   <data name="AfterRunRewardRecorded" xml:space="preserve"><value>Belohnung erfasst und gespeicherten Runner neu geladen.</value></data>
-  <data name="AfterRunRewardRefreshRequired" xml:space="preserve"><value>Die Belohnung bleibt erhalten, aber das aktuelle Ergebnis konnte nicht geladen werden. Prüfe das gespeicherte Ergebnis; vergib sie nicht erneut.</value></data>
+  <data name="AfterRunRewardRefreshRequired" xml:space="preserve"><value>Lade die gespeicherte Belohnung neu, um zu sehen, was dein Runner erhalten hat.</value></data>
   <data name="AfterRunRewardRunnerChanged" xml:space="preserve"><value>Der ausgewählte Runner wurde gewechselt. Öffne Nach dem Run für den aktuell gespeicherten Runner erneut.</value></data>
   <data name="AfterRunRewardJournalUnavailable" xml:space="preserve"><value>Ein offener Karrierevorgang oder ein nicht lesbares Buchungsjournal verhindert eine neue Belohnung. Kläre zuerst diesen Vorgang; nichts wurde gelöscht.</value></data>
   <data name="AfterRunEntryDetail" xml:space="preserve"><value>Erfasse lokale Belohnungen oder prüfe eine freigegebene Run-Abrechnung. Kläre zuerst jeden noch offenen Vorgang.</value></data>
@@ -220,9 +224,9 @@
   <data name="ReputationWizardPreview" xml:space="preserve"><value>Manuelle Änderungen prüfen</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Straßenruf verbrennen · Vorschau</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Diese Änderung bestätigen und speichern</value></data>
-  <data name="ReputationWizardRecover" xml:space="preserve"><value>Gespeichertes Ergebnis prüfen</value></data>
+  <data name="ReputationWizardRecover" xml:space="preserve"><value>Gespeicherten Ruf prüfen</value></data>
   <data name="ReputationWizardRetry" xml:space="preserve"><value>Dieselbe bestätigte Änderung erneut versuchen</value></data>
-  <data name="ReputationWizardCloseSuperseded" xml:space="preserve"><value>Ursprünglichen Auftrag nur bei veralteter Revision abschließen</value></data>
+  <data name="ReputationWizardCloseSuperseded" xml:space="preserve"><value>Überholte Änderung schließen</value></data>
   <data name="ReputationWizardReload" xml:space="preserve"><value>Gespeicherten Kontext neu laden</value></data>
   <data name="ReputationWizardDone" xml:space="preserve"><value>Fertig · zurück zur Karriere</value></data>
   <data name="ReputationWizardHistory" xml:space="preserve"><value>Ruf-Verlauf</value></data>
@@ -252,7 +256,7 @@ Noch wurde nichts gespeichert.</value></data>
   <data name="ReputationWizardReviewUnavailable" xml:space="preserve"><value>Diese Auswahl lässt sich derzeit nicht bestätigen. Passe sie an oder lade den gespeicherten Kontext neu.</value></data>
   <data name="ReputationWizardUnavailable" xml:space="preserve"><value>Der gespeicherte Kontext oder das Karriere-Journal ist nicht verfügbar. Neu laden oder den ursprünglichen offenen Auftrag klären; nichts wurde gelöscht.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>Ein ursprünglicher bestätigter Auftrag muss wiederhergestellt werden. Prüfe zuerst das gespeicherte Ergebnis.</value></data>
-  <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Das Ergebnis ist unbekannt. Behalte den ursprünglichen Auftrag und prüfe vor einem erneuten Versuch sein Ergebnis. Ein Abschluss ist nur möglich, wenn Core Nichtanwendung und eine veraltete Revision bestätigt.</value></data>
+  <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Prüfe, ob deine Rufänderung gespeichert wurde. Dabei liest die App den gespeicherten Runner. Eine überholte Änderung kannst du schließen, sobald feststeht, dass sie nie angewendet wurde.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Gespeichert; der gespeicherte Runner wurde neu geladen.</value></data>
   <data name="ReputationWizardSuperseded" xml:space="preserve"><value>Nicht angewendet · ursprüngliche Revision überholt.</value></data>
   <data name="ReputationWizardRefreshRequired" xml:space="preserve"><value>Das ursprüngliche Ergebnis bleibt erhalten, aber der aktuelle Runner konnte nicht neu geladen werden. Prüfe das gespeicherte Ergebnis; lege keinen Ersatzauftrag an.</value></data>
@@ -437,4 +441,1100 @@ Noch wurde nichts gespeichert.</value></data>
   <data name="CreationAutosaveReopen" xml:space="preserve"><value>Speichern konnte nicht bestätigt werden. Öffne diesen Runner vor weiteren Änderungen erneut.</value></data>
   <data name="CreationAutosaveFailed" xml:space="preserve"><value>Nicht gespeichert. Prüfe deine Auswahl und versuche es erneut.</value></data>
   <data name="CreationSkillsSearch" xml:space="preserve"><value>Fertigkeiten und Gruppen suchen</value></data>
+  <data name="CheckSavedRestore" xml:space="preserve"><value>Frühere Wiederherstellung prüfen</value></data>
+  <data name="CheckingSavedRestore" xml:space="preserve"><value>Frühere Wiederherstellung wird geprüft…</value></data>
+  <data name="HomeRestoreLoading" xml:space="preserve"><value>Suche nach einem unvollständigen Import oder einer Wiederherstellung…</value></data>
+  <data name="HomeRestoreDetail" xml:space="preserve"><value>Prüfe, ob ein früherer Import oder eine Wiederherstellung abgeschlossen wurde. Der Runner wird dabei nicht erneut importiert.</value></data>
+  <data name="HomeRestoreUnavailable" xml:space="preserve"><value>Unvollständige Importe oder Wiederherstellungen konnten nicht geprüft werden. Deine gespeicherten Daten bleiben unverändert.</value></data>
+  <data name="HomeRestoreReload" xml:space="preserve"><value>Wiederherstellungsstatus neu laden</value></data>
+  <data name="HomeRestoreNone" xml:space="preserve"><value>Kein früherer Import und keine Wiederherstellung muss geprüft werden.</value></data>
+  <data name="HomeRestoreChecked" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung wurde geprüft. Öffne den lokalen Runner mit seinem neuesten Speicherstand. Deine aktuelle Ansicht bleibt unverändert.</value></data>
+  <data name="HomeRestoreCheckFailed" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung konnte nicht geprüft werden. Behalte die gespeicherten Daten dieses Geräts und versuche es im ursprünglichen lokalen Modus oder Konto erneut. Wiederhole den Import oder die Wiederherstellung nicht.</value></data>
+  <data name="HomeRestoreUnknown" xml:space="preserve"><value>Prüfe die frühere Wiederherstellung im ursprünglichen lokalen Modus oder Konto. Behalte die gespeicherten Daten dieses Geräts. Das Ergebnis ist noch unbekannt; wiederhole den Import oder die Wiederherstellung nicht.</value></data>
+  <data name="ResumeInterruptedImport" xml:space="preserve"><value>Unterbrochenen Import fortsetzen</value></data>
+  <data name="ResumingInterruptedImport" xml:space="preserve"><value>Unterbrochener Import wird fortgesetzt…</value></data>
+  <data name="HomeImportRecoveryDetail" xml:space="preserve"><value>Setze den ursprünglichen Import mit den Daten auf diesem Gerät fort oder prüfe, ob eine frühere Wiederherstellung abgeschlossen ist.</value></data>
+  <data name="HomeImportRecoveryNone" xml:space="preserve"><value>Kein unterbrochener Import und keine Wiederherstellung muss fortgesetzt werden.</value></data>
+  <data name="HomeImportRecoveryProgress" xml:space="preserve"><value>Der ursprüngliche unterbrochene Import wird fortgesetzt…</value></data>
+  <data name="HomeImportRecoveryRecorded" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung ist geklärt. Öffne deinen Runner auf der Startseite.</value></data>
+  <data name="HomeImportRecoveryUnresolved" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung ist noch ungeklärt. Behalte die gespeicherten Daten dieses Geräts und versuche die Wiederherstellung im ursprünglichen lokalen Modus oder Konto erneut. Importiere die Datei nicht noch einmal.</value></data>
+  <data name="HomeImportRecoveryFailed" xml:space="preserve"><value>Die Wiederherstellung konnte nicht abgeschlossen werden. Behalte die gespeicherten Daten dieses Geräts und versuche sie im ursprünglichen lokalen Modus oder Konto erneut.</value></data>
+  <data name="SavingRunnerSync" xml:space="preserve"><value>Runner wird gespeichert…</value></data>
+  <data name="SyncSavedLocal" xml:space="preserve"><value>Auf diesem Gerät gespeichert.</value></data>
+  <data name="SyncSavedOnline" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Online-Speicherung in deinem Konto bestätigt.</value></data>
+  <data name="SyncSavedConflict" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Die Online-Kopie steht im Konflikt mit diesem Runner. Behalte beide Kopien und prüfe den Online-Runner.</value></data>
+  <data name="SyncSavedPending" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Der letzte Upload ist noch nicht bestätigt. Öffne diesen Runner mit dem ursprünglichen Konto und wähle „Prüfen, ob der letzte Upload gespeichert wurde“, sobald du verbunden bist.</value></data>
+  <data name="SyncSavedUnavailable" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Die Online-Speicherung konnte nicht bestätigt werden. Behalte deinen lokalen Runner und prüfe, ob der letzte Upload gespeichert wurde, sobald du verbunden bist.</value></data>
+  <data name="CheckPendingSync" xml:space="preserve"><value>Prüfen, ob der letzte Upload gespeichert wurde</value></data>
+  <data name="CheckingPendingSync" xml:space="preserve"><value>Es wird geprüft, ob der letzte Upload gespeichert wurde…</value></data>
+  <data name="HomePendingSyncDetail" xml:space="preserve"><value>Wurde der letzte Upload des geöffneten Runners in deinem Konto gespeichert? Prüfe hier mit dem ursprünglichen Konto und Runner, sobald du verbunden bist. Diese Prüfung lädt ihn nicht erneut hoch.</value></data>
+  <data name="PendingSyncOpenRunner" xml:space="preserve"><value>Verknüpfe das ursprüngliche Konto und öffne den Runner mit ausstehender Synchronisierung. Prüfe dann erneut.</value></data>
+  <data name="PendingSyncVerified" xml:space="preserve"><value>Der letzte Upload wurde online gespeichert. Dieser Runner ist mit deinem Konto synchronisiert.</value></data>
+  <data name="PendingSyncConflict" xml:space="preserve"><value>Die Online-Kopie steht im Konflikt mit diesem Runner. Behalte beide Kopien und prüfe den Online-Runner vor der nächsten Synchronisierung.</value></data>
+  <data name="PendingSyncUnavailable" xml:space="preserve"><value>Die Online-Speicherung dieses Runners ist nicht bestätigt. Behalte deine lokalen Daten. Öffne diesen Runner mit dem ursprünglichen Konto und prüfe erneut, ob der letzte Upload gespeichert wurde, sobald du verbunden bist. Neuere Änderungen müssen eventuell noch mit „Speichern“ synchronisiert werden.</value></data>
+  <data name="AccountUnlinkingDevice" xml:space="preserve"><value>Verknüpfung dieses Geräts wird aufgehoben…</value></data>
+  <data name="AccountLinking" xml:space="preserve"><value>Konto wird verknüpft…</value></data>
+  <data name="AccountCheckingApproval" xml:space="preserve"><value>Deine Bestätigung im Browser wird geprüft. Bitte warten.</value></data>
+  <data name="AccountLinkCheckPaused" xml:space="preserve"><value>Die Prüfung wurde angehalten. Kehre zu Chummer zurück, um die Verknüpfung fortzusetzen.</value></data>
+  <data name="RunnerDisplayUnavailableTitle" xml:space="preserve"><value>Runner nicht verfügbar</value></data>
+  <data name="RunnerDisplayBack" xml:space="preserve"><value>Zurück zu gespeicherten Runnern</value></data>
+  <data name="RunnerDisplayObservationEnded" xml:space="preserve"><value>Diese Ansicht wurde beendet. Kehre zu den gespeicherten Runnern zurück und wähle den Runner erneut aus, um eine neue Prüfung ohne Änderungen zu starten.</value></data>
+  <data name="RunnerDisplayProjectionIncomplete" xml:space="preserve"><value>Die Details dieses Runners konnten nicht angezeigt werden. Behalte den gespeicherten Runner. Suche in den Einstellungen nach einem App-Update. Wenn das Problem weiterhin besteht, nutze „Problem melden“.</value></data>
+  <data name="RunnerDisplayUnavailable" xml:space="preserve"><value>Dieser Runner konnte für das aktuelle Konto und die Regeln nicht geprüft werden. Prüfe dein Konto in den Einstellungen. Fehlen Regeln, öffne ihn auf dem Quellgerät mit seinen ursprünglichen Regeln und übertrage ihn erneut. Behalte den gespeicherten Runner.</value></data>
+  <data name="CharacterPdfShareAction" xml:space="preserve">
+    <value>Charakterbogen als PDF teilen</value>
+  </data>
+  <data name="CharacterPdfRetryAction" xml:space="preserve">
+    <value>PDF erneut teilen</value>
+  </data>
+  <data name="CharacterPdfCancelAction" xml:space="preserve">
+    <value>PDF-Vorbereitung abbrechen</value>
+  </data>
+  <data name="CharacterPdfPreparing" xml:space="preserve">
+    <value>PDF wird auf diesem Gerät vorbereitet…</value>
+  </data>
+  <data name="CharacterPdfChooserOpened" xml:space="preserve">
+    <value>Auswahl zum Teilen geöffnet.</value>
+  </data>
+  <data name="CharacterPdfChooserFailed" xml:space="preserve">
+    <value>Die Auswahl zum Teilen konnte nicht geöffnet werden. Kehre zum Charakterbogen zurück und versuche es erneut.</value>
+  </data>
+  <data name="CharacterPdfCancelled" xml:space="preserve">
+    <value>PDF-Vorbereitung abgebrochen. Du kannst es erneut versuchen.</value>
+  </data>
+  <data name="CharacterPdfRetention" xml:space="preserve">
+    <value>Temporäre PDF-Kopien können nach 7 Tagen entfernt werden. Noch nicht geöffnete Links funktionieren dann möglicherweise nicht mehr. Teile den Charakterbogen erneut, um eine neue PDF zu erstellen.</value>
+  </data>
+  <data name="CharacterPdfCapacity" xml:space="preserve">
+    <value>Der Speicher für geteilte PDFs ist voll. Temporäre Kopien werden 7 Tage aufbewahrt. Versuche es erneut, wenn ältere Kopien abgelaufen sind. Abgelaufene Kopien werden beim App-Start oder beim nächsten Teilen automatisch entfernt.</value>
+  </data>
+  <data name="CharacterPdfBusy" xml:space="preserve">
+    <value>Eine andere PDF wird noch fertiggestellt. Versuche es in Kürze erneut.</value>
+  </data>
+  <data name="CharacterPdfUnavailable" xml:space="preserve">
+    <value>Das Teilen von PDFs ist auf diesem Gerät nicht verfügbar. Kehre zum Charakterbogen zurück und versuche es erneut.</value>
+  </data>
+  <data name="CharacterPdfPreparationFailed" xml:space="preserve">
+    <value>Der aktuelle Charakterbogen konnte nicht vorbereitet werden. Versuche es erneut.</value>
+  </data>
+  <data name="CharacterPdfStorageFull" xml:space="preserve">
+    <value>Der Gerätespeicher ist voll. Gib Speicherplatz frei und versuche dann erneut, die PDF zu teilen.</value>
+  </data>
+  <data name="CharacterPdfDocumentLabel" xml:space="preserve">
+    <value>Charakterbogen als PDF</value>
+  </data>
+  <data name="OpeningSavedRunner" xml:space="preserve">
+    <value>Gespeicherter Runner wird geöffnet…</value>
+  </data>
+  <data name="HomeImportRecorded" xml:space="preserve"><value>Der Import wurde gespeichert. Öffne den Runner auf der Startseite, um den letzten Spielstand zu sehen. Importiere die Datei nicht erneut.</value></data>
+  <data name="HomeImportRulesUnsupported" xml:space="preserve"><value>Die Regeln oder die Edition dieser Datei werden nicht unterstützt. Aktualisiere beide Apps auf kompatible Versionen und exportiere den Runner erneut.</value></data>
+  <data name="HomeImportReviewExpired" xml:space="preserve"><value>Die Vorschau ist abgelaufen. Öffne dieselbe Datei erneut und prüfe sie, bevor du den Import bestätigst.</value></data>
+  <data name="HomeImportTargetChanged" xml:space="preserve"><value>Der lokale Runner hat sich seit der Vorschau geändert. Behalte die Datei und den lokalen Runner. Aktualisiere die Runner-Liste auf der Startseite und prüfe den letzten Spielstand, bevor du die Datei erneut öffnest.</value></data>
+  <data name="HomeImportRuleHistory" xml:space="preserve"><value>Für diese Datei und den lokalen Runner lässt sich kein gemeinsamer Regelstand belegen. Behalte beide Versionen und vergleiche die Regeländerungen, bevor du dich für eine Version entscheidest.</value></data>
+  <data name="HomeImportFinalCheck" xml:space="preserve"><value>Der Import wurde beim letzten Prüfschritt angehalten. Behalte die Datei und deine lokalen Spielstände. Prüfe auf der Startseite, ob du im richtigen Konto oder im lokalen Modus bist. Aktualisiere die Runner-Liste, bevor du die Datei erneut öffnest.</value></data>
+  <data name="HomeImportUnconfirmed" xml:space="preserve"><value>Der Import konnte nicht bestätigt werden. Behalte die Datei und deine lokalen Spielstände. Aktualisiere die Runner-Liste auf der Startseite, bevor du die Datei erneut öffnest.</value></data>
+  <data name="HomeImportIncompletePackages" xml:space="preserve"><value>Der Charakter oder seine gespeicherten Regelpakete sind unvollständig, inkompatibel oder nicht verfügbar. Behalte die Originaldatei. Stelle auf dem Quellgerät die benötigten Pakete und Einstellungen wieder her und exportiere den vollständigen Runner erneut.</value></data>
+  <data name="HomeImportRecordedRecoveryPending" xml:space="preserve"><value>Der Import wurde lokal gespeichert, aber die Wiederherstellungsprüfung ist noch nicht abgeschlossen. Setze den unterbrochenen Import auf der Startseite fort, bevor du erneut importierst.</value></data>
+  <data name="HomeImportKeptRecoveryPending" xml:space="preserve"><value>Der aktuelle Runner wurde beibehalten, aber die Wiederherstellungsprüfung ist noch nicht abgeschlossen. Setze den unterbrochenen Import auf der Startseite fort, bevor du erneut importierst.</value></data>
+  <data name="HomeImportRecoveryMixed" xml:space="preserve"><value>Die Wiederherstellungsprüfungen sind abgeschlossen. Einige Importe wurden gespeichert; andere Vorgänge haben den aktuellen Runner beibehalten. Öffne lokale Runner auf der Startseite, um ihre neuesten Speicherstände zu laden.</value></data>
+  <data name="HomeImportRecoveryKept" xml:space="preserve"><value>Die Wiederherstellungsprüfungen sind abgeschlossen. Der aktuelle Runner wurde beibehalten; es wurde kein eingehender Ersatz angewendet.</value></data>
+  <data name="HomePortableImport" xml:space="preserve">
+    <value>Portablen Runner importieren (.chummer-runner)</value>
+  </data>
+  <data name="HomePortableImportReviewing" xml:space="preserve">
+    <value>Portable Runner-Datei auswählen…</value>
+  </data>
+  <data name="HomePortableImportValidating" xml:space="preserve">
+    <value>Charakter und festgeschriebene Regeln werden geprüft…</value>
+  </data>
+  <data name="HomePortableImportWait" xml:space="preserve">
+    <value>Importiere die Datei nicht erneut, solange dieser Vorgang läuft.</value>
+  </data>
+  <data name="PortableRunnerTitle" xml:space="preserve">
+    <value>Portabler Runner</value>
+  </data>
+  <data name="PortableRunnerReviewTitle" xml:space="preserve">
+    <value>Portablen Runner prüfen</value>
+  </data>
+  <data name="PortableRunnerPreviousSources" xml:space="preserve">
+    <value>Vorherige Quellen</value>
+  </data>
+  <data name="PortableRunnerNextSources" xml:space="preserve">
+    <value>Nächste Quellen</value>
+  </data>
+  <data name="PortableRunnerCharacterUnavailable" xml:space="preserve">
+    <value>Charaktervorschau nicht verfügbar. Der Import kann nicht bestätigt werden.</value>
+  </data>
+  <data name="PortableRunnerCharacter" xml:space="preserve">
+    <value>{0} · {1}
+{2} · {3}
+{4} · Karma {5} · Nuyen {6}</value>
+  </data>
+  <data name="PortableRunnerCareer" xml:space="preserve">
+    <value>Karriere</value>
+  </data>
+  <data name="PortableRunnerIdentity" xml:space="preserve">
+    <value>Edition: {0}
+Inhaltsrevision {1}; Speicherrevision {2}.
+{3}</value>
+  </data>
+  <data name="PortableRunnerLocalOwner" xml:space="preserve">
+    <value>Besitzer: lokal auf diesem Gerät. Der Runner bleibt lokal; ein Konto ist nicht erforderlich.</value>
+  </data>
+  <data name="PortableRunnerAccountOwner" xml:space="preserve">
+    <value>Besitzer: dein aktuelles Konto. Der Runner bleibt diesem Konto zugeordnet.</value>
+  </data>
+  <data name="PortableRunnerAlreadyCurrent" xml:space="preserve">
+    <value>Dieser Runner und seine Regelumgebung sind bereits exakt so gespeichert. Mit der Bestätigung öffnest du den aktuellen Speicherstand.</value>
+  </data>
+  <data name="PortableRunnerExistingTarget" xml:space="preserve">
+    <value>Vorhandener lokaler Runner: Inhaltsrevision {0}; Speicherrevision {1}. </value>
+  </data>
+  <data name="PortableRunnerReplaceTarget" xml:space="preserve">
+    <value>Mit der Bestätigung ersetzt du ihn durch diesen geprüften Stand.</value>
+  </data>
+  <data name="PortableRunnerCompareTarget" xml:space="preserve">
+    <value>Vergleiche im nächsten Schritt die Änderungen und prüfe die Sicherung des aktuellen Zweigs, bevor du die eingehenden Regeln übernimmst.</value>
+  </data>
+  <data name="PortableRunnerNewTarget" xml:space="preserve">
+    <value>Mit der Bestätigung wird der Runner mit seinem ursprünglichen Charakter, seinen Einstellungen, der exakten Quellenreihenfolge und den festgeschriebenen Regelpaketen hinzugefügt. Es wird keine Standard-Regelumgebung eingesetzt.</value>
+  </data>
+  <data name="PortableRunnerInventoryUnavailable" xml:space="preserve">
+    <value>Liste der festgeschriebenen Regelquellen nicht verfügbar.</value>
+  </data>
+  <data name="PortableRunnerEnvironment" xml:space="preserve">
+    <value>Profil: {0}
+Kompatibilität: {1}
+Quellenreihenfolge: {2}
+Pakete: {3}; Quelldateien: {4}.</value>
+  </data>
+  <data name="PortableRunnerPackage" xml:space="preserve">
+    <value>Paket {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerRequiredSource" xml:space="preserve">
+    <value>Erforderliche Quelle {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerCustomSource" xml:space="preserve">
+    <value>Eigene Quelle an Position {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerImportOpen" xml:space="preserve">
+    <value>Importieren und öffnen</value>
+  </data>
+  <data name="PortableRunnerCompareChanges" xml:space="preserve">
+    <value>Änderungen vergleichen</value>
+  </data>
+  <data name="PortableRunnerKeepCancel" xml:space="preserve">
+    <value>Aktuellen Stand behalten / abbrechen</value>
+  </data>
+  <data name="PortableRunnerNoSources" xml:space="preserve">
+    <value>Keine Quellenliste mitgeliefert.</value>
+  </data>
+  <data name="PortableRunnerSourcePosition" xml:space="preserve">
+    <value>Quellen {0}–{1} von {2}</value>
+  </data>
+  <data name="PortableRunnerCloseFailed" xml:space="preserve">
+    <value>Die Prüfung konnte nicht geschlossen werden. Es wurde keine Entscheidung angewendet. Schließe sie erneut, um fortzufahren.</value>
+  </data>
+  <data name="PortableRunnerCloseReview" xml:space="preserve">
+    <value>Prüfung schließen</value>
+  </data>
+  <data name="PortableRunnerReviewRetired" xml:space="preserve">
+    <value>Diese Prüfung ist nicht mehr aktuell. Schließe sie und prüfe die Datei erneut.</value>
+  </data>
+  <data name="PortableImportPreparing" xml:space="preserve">
+    <value>Runner-Import wird vorbereitet…</value>
+  </data>
+  <data name="PortableImportWaiting" xml:space="preserve">
+    <value>Runner-Import wartet…</value>
+  </data>
+  <data name="PortableImportCheckingEarlier" xml:space="preserve">
+    <value>Früherer Import wird geprüft…</value>
+  </data>
+  <data name="PortableImportResolvingEarlier" xml:space="preserve">
+    <value>Früherer Import wird geklärt…</value>
+  </data>
+  <data name="PortableImportOpening" xml:space="preserve">
+    <value>Runner auf diesem Gerät gespeichert. Er wird mit seinen festgeschriebenen Regeln geöffnet…</value>
+  </data>
+  <data name="PortableImportUpdatingList" xml:space="preserve">
+    <value>Runner-Liste wird aktualisiert…</value>
+  </data>
+  <data name="PortableImportPreparingSave" xml:space="preserve">
+    <value>Speichern des Runners wird vorbereitet…</value>
+  </data>
+  <data name="PortableImportCheckingSaving" xml:space="preserve">
+    <value>Festgeschriebene Regeln werden geprüft und der Runner lokal gespeichert…</value>
+  </data>
+  <data name="PortableImportFinishing" xml:space="preserve">
+    <value>Lokaler Import wird abgeschlossen…</value>
+  </data>
+  <data name="PortableImportOpened" xml:space="preserve">
+    <value>Portabler Runner mit den geprüften festgeschriebenen Regeln geöffnet.</value>
+  </data>
+  <data name="PortableImportStored" xml:space="preserve">
+    <value>Der Runner ist lokal gespeichert. Öffne ihn auf der Startseite, um mit dem neuesten Speicherstand fortzufahren. Wiederhole den Import nicht.</value>
+  </data>
+  <data name="PortableImportStoreNotReady" xml:space="preserve">
+    <value>Der lokale Runner-Speicher ist noch nicht bereit. Öffne die Startseite erneut und versuche es noch einmal.</value>
+  </data>
+  <data name="PortableImportResolveCurrent" xml:space="preserve">
+    <value>Speichere den aktuellen Runner oder kläre seinen Konflikt, bevor du eine andere Datei prüfst.</value>
+  </data>
+  <data name="PortableImportWrongOwner" xml:space="preserve">
+    <value>Diese Datei gehört einem anderen Besitzer. Öffne kontogebundene Dateien mit dem ursprünglichen Konto. Öffne gerätelokale Dateien im lokalen Modus und übertrage sie dann ausdrücklich über „Runner auf diesem Gerät“ in ein Konto. Die Datei wird nicht automatisch neu zugeordnet.</value>
+  </data>
+  <data name="PortableImportInvalid" xml:space="preserve">
+    <value>Der portable Runner kann nicht importiert werden. Charakter, Edition, Einstellungen oder festgeschriebene Pakete sind ungültig, unvollständig oder werden nicht unterstützt. Behalte die Originaldatei, aktualisiere bei Bedarf beide Apps und exportiere ein vollständiges Paket vom Quellgerät. Es wurden keine Standardregeln ausgewählt.</value>
+  </data>
+  <data name="HomeImportRuleInterpretationChanged" xml:space="preserve">
+    <value>Dieses Gerät kann die im Export gespeicherten Regeln nicht mit demselben Ergebnis anwenden. Behalte die Datei und deinen lokalen Runner. Aktualisiere Chummer auf beiden Geräten. Öffne den ursprünglichen Runner auf dem Gerät, das ihn exportiert hat, prüfe seine aktiven Regelpakete und exportiere eine neue Kopie.</value>
+  </data>
+  <data name="HomeImportRulesUnverified" xml:space="preserve">
+    <value>Die App kann diesen Runner lesen, aber nicht prüfen, welche Regeln für diesen Charakter gelten. Behalte die Datei. Öffne den ursprünglichen Charakter auf dem Gerät, das ihn exportiert hat, prüfe dort die aktivierten Regelpakete und exportiere den portablen Runner erneut.</value>
+  </data>
+  <data name="OpenChum5File" xml:space="preserve">
+    <value>Charakter-XML öffnen (.chum5)</value>
+  </data>
+  <data name="HomePortableExport" xml:space="preserve">
+    <value>Portablen Runner mit festgeschriebenen Regeln exportieren</value>
+  </data>
+  <data name="HomePortableExportPreparing" xml:space="preserve">
+    <value>Export wird vorbereitet…</value>
+  </data>
+  <data name="HomePortableExportWaitingForRunner" xml:space="preserve">
+    <value>Warte, bis der aktuelle Runner-Vorgang abgeschlossen ist…</value>
+  </data>
+  <data name="HomePortableExportPreparingRules" xml:space="preserve">
+    <value>Gespeicherten Runner prüfen und eingefrorene Regeln zusammenstellen… Große Regelpakete können mehrere Minuten benötigen. Du kannst die Vorbereitung abbrechen.</value>
+  </data>
+  <data name="HomePortableExportPreparingFile" xml:space="preserve">
+    <value>Die Runner-Datei wird vorbereitet. Anschließend öffnet sich die Android-Dateiauswahl.</value>
+  </data>
+  <data name="HomePortableExportPreparingDetail" xml:space="preserve">
+    <value>Export wird vorbereitet… Wähle einen Speicherort, wenn sich die Android-Dateiauswahl öffnet.</value>
+  </data>
+  <data name="HomePortableExportDestination" xml:space="preserve">
+    <value>Speichern über die Android-Dateiauswahl…</value>
+  </data>
+  <data name="HomePortableExportStopping" xml:space="preserve">
+    <value>Exportvorbereitung wird abgebrochen…</value>
+  </data>
+  <data name="HomePortableExportStopped" xml:space="preserve">
+    <value>Exportvorbereitung abgebrochen.</value>
+  </data>
+  <data name="HomePortableExportCanceled" xml:space="preserve">
+    <value>Der portable Export wurde abgebrochen oder der Runner hat sich geändert. Prüfe die ausgewählte Datei, bevor du es erneut versuchst.</value>
+  </data>
+  <data name="HomePortableExportFailed" xml:space="preserve">
+    <value>Der portable Export konnte nicht abgeschlossen werden. Prüfe die ausgewählte Datei und versuche den Export erneut. Falls sich der Runner geändert hat, öffne ihn zuerst erneut.</value>
+  </data>
+  <data name="HomePortableExportBusy" xml:space="preserve">
+    <value>Eine andere Aktion läuft noch. Schließe sie ab, bevor du einen portablen Runner exportierst.</value>
+  </data>
+  <data name="HomePortableExportOpenRunner" xml:space="preserve">
+    <value>Öffne einen gespeicherten Runner, um seine festgeschriebenen Regeln zu exportieren.</value>
+  </data>
+  <data name="HomePortableExportSaveRunner" xml:space="preserve">
+    <value>Speichere den aktuellen Runner oder kläre seine offenen Probleme, bevor du seine festgeschriebenen Regeln exportierst. Öffne den aktuellen Runner, um fortzufahren.</value>
+  </data>
+  <data name="HomePortableExportRetry" xml:space="preserve">
+    <value>Portablen Export erneut versuchen</value>
+  </data>
+  <data name="HomeRefreshLocalRunners" xml:space="preserve">
+    <value>Lokale Runner aktualisieren</value>
+  </data>
+  <data name="HomeRefreshUnsavedRunner" xml:space="preserve">
+    <value>Speichere die Änderungen an diesem Runner und aktualisiere dann die Runnerliste.</value>
+  </data>
+  <data name="HomeRefreshRunnerConflict" xml:space="preserve">
+    <value>Löse den Synchronisierungskonflikt für diesen Runner und aktualisiere dann die Runnerliste.</value>
+  </data>
+  <data name="HomeRefreshCanceled" xml:space="preserve">
+    <value>Aktualisierung abgebrochen. Du kannst die Runnerliste erneut aktualisieren.</value>
+  </data>
+  <data name="HomeRefreshFailed" xml:space="preserve">
+    <value>Die Runnerliste konnte nicht aktualisiert werden. Tippe auf „Lokale Runner aktualisieren“, um es erneut zu versuchen.</value>
+  </data>
+  <data name="HomeRefreshLocalRunnersProgress" xml:space="preserve">
+    <value>Lokale Runner werden aktualisiert…</value>
+  </data>
+  <data name="HomeRefreshLocalRunnersExportWait" xml:space="preserve">
+    <value>Lokale Runner werden aktualisiert… Nach der Aktualisierung ist der Export wieder verfügbar.</value>
+  </data>
+  <data name="RuleReviewContextChanged" xml:space="preserve">
+    <value>Dieser Vergleich ist nicht mehr aktuell. Schließe die Ansicht und öffne den Regelvergleich erneut.</value>
+  </data>
+  <data name="HomeImportRetirementBusy" xml:space="preserve">
+    <value>Eine andere lokale Aktion läuft noch. Warte, bis sie abgeschlossen ist, und prüfe dann die gespeicherten Importe. Importiere die Datei nicht erneut.</value>
+  </data>
+  <data name="HomeImportRetirementOwner" xml:space="preserve">
+    <value>Der ursprüngliche lokale Modus oder das Konto ist nicht mehr verfügbar. Kehre dorthin zurück und prüfe die gespeicherten Importe. Importiere die Datei nicht erneut.</value>
+  </data>
+  <data name="HomeImportRetirementIdentity" xml:space="preserve">
+    <value>Der gespeicherte Wiederherstellungsdatensatz passt nicht zu diesem Import. Bewahre die gespeicherten Daten dieses Geräts und die Originaldatei auf. Importiere sie nicht erneut.</value>
+  </data>
+  <data name="HomeImportRetirementStorage" xml:space="preserve">
+    <value>Dieses Gerät konnte das Speichern des Wiederherstellungsdatensatzes nicht abschließen. Bewahre die gespeicherten Daten auf und prüfe die gespeicherten Importe erneut. Importiere die Datei nicht erneut.</value>
+  </data>
+  <data name="HomeImportRetirementFailed" xml:space="preserve">
+    <value>Die lokale Wiederherstellungsprüfung konnte nicht abgeschlossen werden. Bewahre die gespeicherten Daten dieses Geräts auf und prüfe die gespeicherten Importe erneut. Importiere die Datei nicht erneut.</value>
+  </data>
+  <data name="SavedImportCheck" xml:space="preserve"><value>Prüfen, ob der Runner gespeichert wurde</value></data>
+  <data name="SavedImportChecking" xml:space="preserve"><value>Es wird geprüft, ob dieser Runner auf dem Gerät gespeichert wurde…</value></data>
+  <data name="SavedImportSelection" xml:space="preserve"><value>{0} · Lokaler Speicherstand unbestätigt</value></data>
+  <data name="SavedImportReference" xml:space="preserve"><value>Importreferenz: {0}</value></data>
+  <data name="SavedImportLegacy" xml:space="preserve"><value>Für einen früheren Import fehlt die genaue gespeicherte Prüfzuordnung. Bewahre die Daten auf diesem Gerät und die Originaldatei für den Support auf. Importiere die Datei nicht erneut.</value></data>
+  <data name="SavedImportVerified" xml:space="preserve"><value>Dieser ursprüngliche Import ist verifiziert. Falls der Runner fehlt, wähle auf der Startseite „Lokale Runner aktualisieren“ und öffne ihn anschließend, um mit dem neuesten Speicherstand fortzufahren. Dein aktueller Runner und Entwurf bleiben unverändert.</value></data>
+  <data name="SavedImportRetirementPending" xml:space="preserve"><value>Der ursprüngliche gespeicherte Import wurde verifiziert, aber die lokale Wiederherstellung konnte nicht abgeschlossen werden. Bewahre die Gerätedaten auf und prüfe denselben Import im ursprünglichen lokalen Modus oder Konto erneut. Importiere die Datei nicht erneut.</value></data>
+  <data name="SavedImportUnavailable" xml:space="preserve"><value>Dieser genaue gespeicherte Import kann nicht verifiziert werden. Bewahre die Gerätedaten auf und prüfe ihn im ursprünglichen lokalen Modus oder Konto erneut. Falls die Prüfung weiterhin nicht möglich ist, bewahre die Originaldatei für den Support auf. Importiere sie nicht erneut.</value></data>
+  <data name="HomeOnlineRunnerRange" xml:space="preserve"><value>Runner {0}–{1} von {2}</value></data>
+  <data name="HomePreviousRunners" xml:space="preserve"><value>Vorherige Runner</value></data>
+  <data name="HomeNextRunners" xml:space="preserve"><value>Nächste Runner</value></data>
+  <data name="HomeOnlineReviewing" xml:space="preserve"><value>Runner und Regeln werden geprüft…</value></data>
+  <data name="HomeOnlineDownloading" xml:space="preserve"><value>Regeln werden heruntergeladen: {0:N0} / {1:N0} Bytes
+{2:N0} / {3:N0} Blöcke</value></data>
+  <data name="HomeOnlineVerifying" xml:space="preserve"><value>Runner und eingefrorene Regeln werden verifiziert…</value></data>
+  <data name="HomeOnlineUpdating" xml:space="preserve"><value>Lokaler Stand wird gesichert und aktualisiert…</value></data>
+  <data name="HomeOnlineOpening" xml:space="preserve"><value>Runner wird geöffnet…</value></data>
+  <data name="AfterRunChooseRecordedReward" xml:space="preserve"><value>Wähle die gespeicherte Belohnung für diesen Run.</value></data>
+  <data name="AfterRunRecordFirstReward" xml:space="preserve"><value>Erfasse die Belohnung für diesen Run oder wähle „Keine Belohnung“. Kehre anschließend hierher zurück.</value></data>
+  <data name="AfterRunLastSavedSettlement" xml:space="preserve"><value>Letzte Abrechnung gespeichert. Karma nach der Abrechnung: {0}. Heat: {1}. Erfasse erst für einen neuen Run wieder eine Belohnung.</value></data>
+  <data name="CareerLifestylesLoadFailed" xml:space="preserve"><value>Die gespeicherten Lebensstile konnten nicht geladen werden.</value></data>
+  <data name="CareerLifestylesReload" xml:space="preserve"><value>Lebensstile neu laden</value></data>
+  <data name="CareerLifestylesReloading" xml:space="preserve"><value>Gespeicherte Lebensstile werden geladen…</value></data>
+  <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Verknüpfe das ursprüngliche Konto, bevor du prüfst, ob der letzte Upload gespeichert wurde.</value></data>
+  <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>Ein früherer Upload wurde unterbrochen. Öffne den ursprünglichen Runner mit dem ursprünglichen Konto und wähle „Prüfen, ob der letzte Upload gespeichert wurde“. Behalte neuere Änderungen auf diesem Gerät; erstelle keine weitere Online-Kopie.</value></data>
+  <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>Der letzte Upload konnte nicht geprüft werden. Behalte die gespeicherten Daten auf diesem Gerät und prüfe erneut mit dem ursprünglichen Konto.</value></data>
+  <data name="RoamingSyncPreparing" xml:space="preserve"><value>Gespeicherter Runner und Regeln werden für die Synchronisierung vorbereitet (1 von 4).</value></data>
+  <data name="RoamingSyncNoOriginalUpload" xml:space="preserve"><value>Für diesen Runner konnte kein früherer Upload bestätigt werden. Öffne den Runner mit dem unterbrochenen Upload und prüfe erneut mit dem ursprünglichen Konto.</value></data>
+  <data name="RoamingSyncRestorePending" xml:space="preserve"><value>Prüfe die gespeicherte Wiederherstellung mit dem ursprünglichen Konto vor der Synchronisierung. Behalte den Runner auf diesem Gerät; wiederhole die Wiederherstellung nicht.</value></data>
+  <data name="RoamingSyncSavedRunnerUnavailable" xml:space="preserve"><value>Der vollständige gespeicherte Runner und seine Regeln sind nicht verfügbar. Öffne den Runner auf diesem Gerät erneut, bevor du synchronisierst.</value></data>
+  <data name="RoamingSyncSavedRunnerChanged" xml:space="preserve"><value>Der gespeicherte Runner hat sich geändert. Prüfe beim aktuellen Runner, ob der letzte Upload gespeichert wurde.</value></data>
+  <data name="RoamingSyncCheckingDevice" xml:space="preserve"><value>Gespeicherter Runner auf diesem Gerät wird geprüft (2 von 4).</value></data>
+  <data name="RoamingSyncStorageUnverified" xml:space="preserve"><value>Der gespeicherte Runner auf diesem Gerät konnte nicht bestätigt werden. Behalte ihn und öffne ihn erneut, bevor du synchronisierst.</value></data>
+  <data name="RoamingSyncCheckingBranch" xml:space="preserve"><value>Gespeicherte Version des Runners wird geprüft (3 von 4).</value></data>
+  <data name="RoamingSyncBranchConflict" xml:space="preserve"><value>Der gespeicherte Runner stimmt nicht mehr mit seiner ursprünglichen Version überein. Prüfe die Online-Kopie; deine Daten auf diesem Gerät bleiben erhalten.</value></data>
+  <data name="RoamingSyncCheckingOnline" xml:space="preserve"><value>Es wird geprüft, ob der letzte Upload in deinem Konto gespeichert wurde (4 von 4). Dein lokaler Runner bleibt auf diesem Gerät.</value></data>
+  <data name="RoamingSyncOriginalBranchUnverified" xml:space="preserve"><value>Der frühere Upload konnte der gespeicherten Version dieses Runners nicht zugeordnet werden. Behalte beide Kopien und prüfe den ursprünglichen Runner.</value></data>
+  <data name="RoamingSyncNotSent" xml:space="preserve"><value>Der Upload wurde online nicht bestätigt. Behalte deine gespeicherten Daten auf diesem Gerät. Wähle „Gespeicherten Runner synchronisieren“, sobald du verbunden bist, um weiter zu synchronisieren.</value></data>
+  <data name="RoamingSyncEarlierUploadRefused" xml:space="preserve"><value>Der frühere Upload wurde online nicht gespeichert. Deine Änderungen auf diesem Gerät bleiben erhalten; prüfe die Online-Kopie vor der nächsten Synchronisierung.</value></data>
+  <data name="RoamingSyncEarlierUploadUnresolved" xml:space="preserve"><value>Es ist noch nicht bestätigt, ob der frühere Upload online gespeichert wurde. Behalte deinen lokalen Runner und prüfe erneut mit dem ursprünglichen Konto; lade ihn nicht erneut hoch und erstelle keine weitere Kopie.</value></data>
+  <data name="RoamingSyncProofConflict" xml:space="preserve"><value>Die gespeicherten Upload-Bestätigungen widersprechen sich. Behalte den Runner und seine Wiederherstellungsdaten auf diesem Gerät.</value></data>
+  <data name="RoamingSyncChangedDuringCheck" xml:space="preserve"><value>Der frühere Upload wurde geprüft, aber dieser Runner hat sich während der Prüfung geändert. Behalte deine Änderungen und prüfe erneut, ob der letzte Upload gespeichert wurde.</value></data>
+  <data name="RoamingSyncCurrentOnlineUnavailable" xml:space="preserve"><value>Der frühere Upload wurde online gespeichert, aber die aktuelle Online-Kopie konnte nicht geprüft werden. Deine lokalen Änderungen bleiben erhalten; prüfe erneut, sobald du verbunden bist.</value></data>
+  <data name="RoamingSyncDuplicateOnline" xml:space="preserve"><value>Mehrere Online-Kopien haben die Kennung dieses Runners. Prüfe die Kopien in deinem Konto, bevor du synchronisierst.</value></data>
+  <data name="RoamingSyncOnlineIdentityMissing" xml:space="preserve"><value>Die Online-Kopie konnte für die Synchronisierung nicht vollständig zugeordnet werden. Lade sie neu und prüfe sie vor der Synchronisierung.</value></data>
+  <data name="RoamingSyncOnlineChanged" xml:space="preserve"><value>Der Online-Runner wurde geändert oder gelöscht und ersetzt. Behalte deinen lokalen Runner und prüfe die Online-Kopie vor der Synchronisierung.</value></data>
+  <data name="RoamingSyncNewerEditsLocal" xml:space="preserve"><value>Der frühere Upload wurde online gespeichert. Deine neueren Änderungen sind weiterhin nur auf diesem Gerät. Wähle „Gespeicherten Runner synchronisieren“, sobald du verbunden bist, um sie zu synchronisieren.</value></data>
+  <data name="RoamingSyncOriginalUnverified" xml:space="preserve"><value>Es ist noch nicht bestätigt, ob der letzte Upload online gespeichert wurde. Behalte den lokalen Runner und prüfe erneut mit dem ursprünglichen Konto.</value></data>
+  <data name="RoamingSyncLocalChanged" xml:space="preserve"><value>Der Runner auf diesem Gerät hat sich während der Synchronisierung geändert. Behalte die lokale Kopie und prüfe erneut, ob der letzte Upload gespeichert wurde.</value></data>
+  <data name="RoamingSyncNoConfirmedBase" xml:space="preserve"><value>Der Online-Runner und der lokale Runner unterscheiden sich; ihre gemeinsame gespeicherte Version konnte nicht bestätigt werden. Prüfe den Online-Runner vor der Synchronisierung.</value></data>
+  <data name="RoamingSyncMissingOnline" xml:space="preserve"><value>Dieser Runner war zuvor online gespeichert, aber diese Kopie fehlt. Prüfe seinen Kontoverlauf vor der Synchronisierung; die Kopie wird nicht automatisch neu erstellt.</value></data>
+  <data name="RoamingSyncUploadInterrupted" xml:space="preserve"><value>Der Upload wurde unterbrochen, bevor sein Ergebnis bestätigt werden konnte. Öffne diesen Runner mit dem ursprünglichen Konto und wähle „Prüfen, ob der letzte Upload gespeichert wurde“. Diese Prüfung lädt ihn nicht erneut hoch.</value></data>
+  <data name="RoamingSyncChangedBeforeUpload" xml:space="preserve"><value>Der Online-Runner hat sich vor dem Upload geändert. Deine Änderungen sind auf diesem Gerät gespeichert; prüfe die Online-Kopie vor der nächsten Synchronisierung.</value></data>
+  <data name="RoamingSyncUploadUnconfirmed" xml:space="preserve"><value>Es ist nicht bestätigt, ob der letzte Upload online gespeichert wurde. Behalte den lokalen Runner und prüfe erneut mit dem ursprünglichen Konto.</value></data>
+  <data name="RoamingSyncCheckUnavailable" xml:space="preserve"><value>Es konnte nicht bestätigt werden, ob der letzte Upload online gespeichert wurde. Behalte die gespeicherten Daten auf diesem Gerät. Öffne den ursprünglichen Runner mit dem ursprünglichen Konto und prüfe erneut, sobald du verbunden bist. Wiederhole die Wiederherstellung nicht und erstelle keinen weiteren Upload.</value></data>
+  <data name="HomePortableSavedOpening" xml:space="preserve">
+    <value>Auf diesem Gerät gespeichert. Das Öffnen mit den festgeschriebenen Regeln läuft noch.</value>
+  </data>
+  <data name="HomePortableOpenSaved" xml:space="preserve">
+    <value>Gespeicherten Runner öffnen</value>
+  </data>
+  <data name="Sr5SustainedTitle" xml:space="preserve"><value>Vor dem Run · aufrechterhaltene Zauber</value></data>
+  <data name="Sr5SustainedLoadCancelled" xml:space="preserve"><value>Laden abgebrochen. Lade den gespeicherten Stand neu, bevor du einen Zauber prüfst.</value></data>
+  <data name="Sr5SustainedHeading" xml:space="preserve"><value>Bereits aufrechterhaltenen Zauber erfassen</value></data>
+  <data name="Sr5SustainedIntro" xml:space="preserve"><value>Wähle einen erlernten Zauber und gib seine bestehende Kraftstufe und Nettoerfolge ein. Prüfe die Angaben und bestätige dann das Speichern. Eingabe und Vorschau speichern nichts.</value></data>
+  <data name="Sr5SustainedBoundary" xml:space="preserve"><value>Dies erfasst einen aufrechterhaltenen Zauber. Der Zauber wird nicht gewirkt, Entzug wird nicht abgewickelt und Zauberwirkungen werden nicht angewendet.</value></data>
+  <data name="Sr5SustainedStatus" xml:space="preserve"><value>Zauberstatus</value></data>
+  <data name="Sr5SustainedStale" xml:space="preserve"><value>Runner oder Konto haben sich geändert. Kehre zu „Vor dem Run“ zurück und öffne die aufrechterhaltenen Zauber erneut.</value></data>
+  <data name="Sr5SustainedWorkingHeading" xml:space="preserve"><value>Zauberangaben werden geprüft</value></data>
+  <data name="Sr5SustainedWorking" xml:space="preserve"><value>Der Zauber wird geprüft oder gespeichert. Bitte warten.</value></data>
+  <data name="Sr5SustainedWaitBoundary" xml:space="preserve"><value>Falls das Speichern begonnen hat, prüfe vor einem neuen Versuch das ursprüngliche Ergebnis. Das Abbrechen des Wartens wiederholt die Aktion nicht.</value></data>
+  <data name="Sr5SustainedCancelWait" xml:space="preserve"><value>Warten abbrechen</value></data>
+  <data name="Sr5SustainedCancelWaitHint" xml:space="preserve"><value>Beendet das Warten. Falls das Speichern begonnen hat, muss das ursprüngliche Ergebnis noch geprüft werden.</value></data>
+  <data name="Sr5SustainedOriginalHeading" xml:space="preserve"><value>Ursprüngliche Zauberaktion prüfen</value></data>
+  <data name="Sr5SustainedOriginalSpell" xml:space="preserve"><value>Ursprünglicher Zauber: {0}
+Kraftstufe: {1:N0} · Nettoerfolge: {2:N0}</value></data>
+  <data name="Sr5SustainedOriginalQuickening" xml:space="preserve"><value>Ursprüngliche Intensivierung: {0:N0} Karma. Geprüfter Stand: {1:N0} → {2:N0}. Prüfe das Ergebnis, bevor du erneut Karma ausgibst.</value></data>
+  <data name="Sr5SustainedOriginalHelp" xml:space="preserve"><value>Prüfe, ob die ursprüngliche Aktion gespeichert wurde. Dabei wird nur ihr Ergebnis gelesen, die Aktion wird nie wiederholt. Du kannst diese Seite schließen und später zurückkehren.</value></data>
+  <data name="Sr5SustainedCheckOriginal" xml:space="preserve"><value>Ursprüngliches Ergebnis prüfen</value></data>
+  <data name="Sr5SustainedAbandonHelp" xml:space="preserve"><value>Verwirf die ursprüngliche Aktion nur, wenn du sie nicht mehr möchtest. Ein gespeichertes Ergebnis bleibt erhalten; eine noch nicht gespeicherte Aktion wird dauerhaft verhindert. Nur das Warten abzubrechen verwirft sie nicht.</value></data>
+  <data name="Sr5SustainedAbandon" xml:space="preserve"><value>Ursprüngliche Aktion verwerfen</value></data>
+  <data name="Sr5SustainedUnavailableHeading" xml:space="preserve"><value>Zauber kann nicht erfasst werden</value></data>
+  <data name="Sr5SustainedRecoveryHeading" xml:space="preserve"><value>{0:N0} Regeländerungen prüfen</value></data>
+  <data name="Sr5SustainedRecoveryIntro" xml:space="preserve"><value>Prüfe alle unterstützten Abweichungen von den installierten Regeln gemeinsam. Bestätige installierte Definitionen und erzeugte Ausrüstungswerte nur, wenn du diese Regeln verwenden möchtest. Dies erstellt eine separate lokale Charakterdatei; Kampagnenregeln und Originaldatei bleiben unverändert. Brich ab, wenn eine Änderung eine andere Auswahl erfordert.</value></data>
+  <data name="Sr5SustainedRecoveryItem" xml:space="preserve"><value>{0}: {1} · {2} {3}</value></data>
+  <data name="Sr5SustainedRecoveryBefore" xml:space="preserve"><value>Vorher: gespeicherte Werte und Effekte</value></data>
+  <data name="Sr5SustainedRecoveryAfter" xml:space="preserve"><value>Nachher: ausgewählte installierte Werte und Effekte</value></data>
+  <data name="Sr5SustainedPendingChoice" xml:space="preserve"><value>Benötigt eine gesonderte Auswahlprüfung: {0} · {1} {2}</value></data>
+  <data name="Sr5SustainedPendingHelp" xml:space="preserve"><value>Die Auswahlregeln weichen ab. Diese Kopie behält die bestehende Auswahl und ihre Effekte; diese Bestätigung klärt die Auswahl nicht.</value></data>
+  <data name="Sr5SustainedRetainedEffects" xml:space="preserve"><value>Beibehaltene Effekte</value></data>
+  <data name="Sr5SustainedUnappliedRules" xml:space="preserve"><value>Installierte Auswahlregeln — nicht angewendet</value></data>
+  <data name="Sr5SustainedDrugItem" xml:space="preserve"><value>{0} · {1} {2}</value></data>
+  <data name="Sr5SustainedNoDrugEffects" xml:space="preserve"><value>Für diese Kopie gelten keine Drogen- oder Nachwirkungen</value></data>
+  <data name="Sr5SustainedNoDrugEffectsHelp" xml:space="preserve"><value>Ausgewählt: keine aktiven, ausstehenden, Crash- oder sonstigen Drogennachwirkungen. Dies wird in den Charakternotizen der neuen Kopie vermerkt. Keine Dosis wird verbraucht, Mengen bleiben gleich. Behalte das Original, falls Wirkungen bestehen oder der Zeitpunkt unklar ist.</value></data>
+  <data name="Sr5SustainedKeepDrugOriginal" xml:space="preserve"><value>Wirkungen bestehen oder Zeitpunkt unklar — Original behalten</value></data>
+  <data name="Sr5SustainedDrugUnresolved" xml:space="preserve"><value>Drogenwirkungen und Zeitpunkte benötigen unterstützte Regeln und einen gespeicherten Stand, bevor diese Spielauswahl verfügbar ist. Es wurde keine Kopie exportiert; das Original ist unverändert.</value></data>
+  <data name="Sr5SustainedRecoveryScope" xml:space="preserve"><value>Nur die aufgeführten Änderungen gelten, einschließlich ausdrücklich genannter Kapazitäten und verknüpfter Effekte. Objektidentitäten, Auswahlen, Karma und andere Daten bleiben erhalten. Beim Bestätigen werden die Änderungen erneut geprüft. Andere Regeln müssen nach dem Öffnen der Kopie eventuell noch geprüft werden.</value></data>
+  <data name="Sr5SustainedApproveCopy" xml:space="preserve"><value>Aufgeführte Änderungen in neuer lokaler Datei bestätigen</value></data>
+  <data name="Sr5SustainedKeepRules" xml:space="preserve"><value>Ursprüngliche Regeln behalten</value></data>
+  <data name="Sr5SustainedReviewImported" xml:space="preserve"><value>Importierte Einträge anhand installierter Regeln prüfen</value></data>
+  <data name="Sr5SustainedRecoveryUnavailable" xml:space="preserve"><value>Eine eindeutige lokale Wiederherstellung ist nicht verfügbar. Behalte die Originaldateien und kläre die verbleibenden Regeln mit ihrem Autor.</value></data>
+  <data name="Sr5SustainedReload" xml:space="preserve"><value>Gespeicherten Zauberstand neu laden</value></data>
+  <data name="Sr5SustainedQuickeningReview" xml:space="preserve"><value>Intensivierung prüfen · kostet Karma</value></data>
+  <data name="Sr5SustainedSustainingReview" xml:space="preserve"><value>Aufrechterhaltenen Zauber prüfen · keine Karmakosten</value></data>
+  <data name="Sr5SustainedQuickeningPreview" xml:space="preserve"><value>Intensiviere {0} für {1:N0} Karma. Karma: {2:N0} → {3:N0}. Der Zauber muss danach nicht mehr aufrechterhalten werden. Beenden erstattet kein Karma. SR5 S. 326.</value></data>
+  <data name="Sr5SustainedSustainingPreview" xml:space="preserve"><value>Nur Vorschau: Prüfe, ob die Angaben einem bereits aufrechterhaltenen Zauber entsprechen. Das Erfassen kostet kein Karma. Bestätige unten zum Speichern.</value></data>
+  <data name="Sr5SustainedBefore" xml:space="preserve"><value>Vor dem Speichern</value></data>
+  <data name="Sr5SustainedAfter" xml:space="preserve"><value>Nach dem Speichern · Vorschau</value></data>
+  <data name="Sr5SustainedAddedSpell" xml:space="preserve"><value>{0} · Kraftstufe {1:N0} · Nettoerfolge {2:N0} · Selbst aufrechterhalten · Eintrag {3:N0}</value></data>
+  <data name="Sr5SustainedQuickeningSaveHelp" xml:space="preserve"><value>Bestätige, um das geprüfte Karma auszugeben und die Intensivierung zu speichern. Brich die Prüfung ab, um ohne Ausgabe zur Eingabe zurückzukehren.</value></data>
+  <data name="Sr5SustainedSustainingSaveHelp" xml:space="preserve"><value>Bestätige, um diesen aufrechterhaltenen Zauber zu speichern. Brich die Prüfung ab, um ohne Speichern zur Eingabe zurückzukehren.</value></data>
+  <data name="Sr5SustainedSaveQuickening" xml:space="preserve"><value>Karma ausgeben, intensivieren und speichern</value></data>
+  <data name="Sr5SustainedSaveSustaining" xml:space="preserve"><value>Aufrechterhaltenen Zauber bestätigen und speichern</value></data>
+  <data name="Sr5SustainedCancelReview" xml:space="preserve"><value>Prüfung abbrechen · zurück zur Eingabe</value></data>
+  <data name="Sr5SustainedCurrentState" xml:space="preserve"><value>Gespeicherte aufrechterhaltene Zauber</value></data>
+  <data name="Sr5SustainedQuickeningHeading" xml:space="preserve"><value>Gespeicherten aufrechterhaltenen Zauber intensivieren</value></data>
+  <data name="Sr5SustainedQuickeningIntro" xml:space="preserve"><value>Intensivierung wird im Karriere-Modus durch Initiation erlernt. Ihre Anwendung kostet gesondert Karma: mindestens 1 Karma und höchstens die Kraftstufe dieses Zaubers. Gespeicherte Kraftstufe und Nettoerfolge bleiben gleich. Prüfe die Kosten vor dem Speichern. SR5 S. 326.</value></data>
+  <data name="Sr5SustainedNoQuickeningSpell" xml:space="preserve"><value>Kein geeigneter selbst aufrechterhaltener Zauber ist gespeichert. Erfasse unten einen Zauber, den du bereits aufrechterhältst.</value></data>
+  <data name="Sr5SustainedQuickeningKarma" xml:space="preserve"><value>Karma für die Intensivierung</value></data>
+  <data name="Sr5SustainedReviewQuickeningSpell" xml:space="preserve"><value>Intensivierung prüfen: {0} · Eintrag {1:N0} · Kraftstufe {2:N0}</value></data>
+  <data name="Sr5SustainedKarmaRange" xml:space="preserve"><value>Gib für diesen Zauber eine ganze Zahl von 1 bis {0:N0} Karma ein.</value></data>
+  <data name="Sr5SustainedQuickeningRefused" xml:space="preserve"><value>Diese Intensivierung konnte nicht bestätigt werden. Prüfe die Karmamenge, lade den gespeicherten Runner neu und prüfe erneut.</value></data>
+  <data name="Sr5SustainedNoLearnedSpell" xml:space="preserve"><value>Für diesen Runner ist kein unterstützter erlernter aufrechterhaltener Zauber verfügbar. Hier kann keiner erfasst werden.</value></data>
+  <data name="Sr5SustainedEditHeading" xml:space="preserve"><value>Zauberangaben eingeben · noch nicht gespeichert</value></data>
+  <data name="Sr5SustainedLearnedSpell" xml:space="preserve"><value>Erlernter aufrechterhaltener Zauber</value></data>
+  <data name="Sr5SustainedSpellHint" xml:space="preserve"><value>Wähle einen erlernten Zauber, den du bereits aufrechterhältst. Die Auswahl wirkt oder speichert ihn nicht.</value></data>
+  <data name="Sr5SustainedForce" xml:space="preserve"><value>Kraftstufe</value></data>
+  <data name="Sr5SustainedNetHits" xml:space="preserve"><value>Nettoerfolge</value></data>
+  <data name="Sr5SustainedReview" xml:space="preserve"><value>Aufrechterhaltenen Zauber prüfen · noch nicht speichern</value></data>
+  <data name="Sr5SustainedInputRequired" xml:space="preserve"><value>Wähle einen erlernten Zauber und gib Kraftstufe und Nettoerfolge als ganze Zahlen innerhalb der angezeigten Bereiche ein.</value></data>
+  <data name="Sr5SustainedRange" xml:space="preserve"><value>Zulässiger Bereich: {0:N0}–{1:N0}</value></data>
+  <data name="Sr5SustainedNumberHint" xml:space="preserve"><value>{0}. Gib eine ganze Zahl von {1:N0} bis {2:N0} ein.</value></data>
+  <data name="Sr5SustainedPenalty" xml:space="preserve"><value>Würfelpoolmodifikator durch Aufrechterhalten: {0:N0}</value></data>
+  <data name="Sr5SustainedEmptyState" xml:space="preserve"><value>Keine aufrechterhaltenen Objekte gespeichert.</value></data>
+  <data name="Sr5SustainedQuickenedState" xml:space="preserve"><value>Intensiviert · {0:N0} Karma investiert · SR5 S. 326</value></data>
+  <data name="Sr5SustainedAddPrefix" xml:space="preserve"><value>Hinzufügen: </value></data>
+  <data name="Sr5SustainedReadFailed" xml:space="preserve"><value>Die gespeicherten Zauberangaben konnten nicht geladen werden. Öffne die Seite erneut oder lade neu, bevor du prüfst oder speicherst.</value></data>
+  <data name="Sr5SustainedWaitCancelled" xml:space="preserve"><value>Warten abgebrochen. Prüfe eine noch ausstehende ursprüngliche Aktion, bevor du eine neue beginnst.</value></data>
+  <data name="Sr5SustainedActionFailed" xml:space="preserve"><value>Der Zauber konnte nicht geprüft, gespeichert oder abgeglichen werden. Lade neu und prüfe eine ursprüngliche Aktion, bevor du erneut eine Vorschau öffnest.</value></data>
+  <data name="Sr5SustainedState" xml:space="preserve"><value>{0} · Eintrag {1:N0}
+Kraftstufe {2:N0} · Nettoerfolge {3:N0} · Selbst aufrechterhalten: {4}</value></data>
+  <data name="Sr5SustainedYes" xml:space="preserve"><value>Ja</value></data>
+  <data name="Sr5SustainedNo" xml:space="preserve"><value>Nein</value></data>
+  <data name="Sr5SustainedPreviewRefused" xml:space="preserve"><value>Dieser Zauber konnte nicht geprüft werden. Prüfe die erfassten Werte, lade den gespeicherten Runner neu und öffne die Vorschau erneut.</value></data>
+  <data name="Sr5SustainedLoadUnavailable" xml:space="preserve"><value>Die gespeicherten Zauber dieses Runners konnten nicht geladen werden. Lade neu, bevor du prüfst oder speicherst.</value></data>
+  <data name="Sr5SustainedRunnerChanged" xml:space="preserve"><value>Der Runner hat sich geändert. Öffne diese Seite erneut und prüfe die Angaben vor dem Bestätigen.</value></data>
+  <data name="Sr5SustainedRulesChanged" xml:space="preserve"><value>Der gespeicherte Runner oder die Regeln haben sich geändert. Öffne diese Seite erneut und prüfe vor dem Speichern noch einmal.</value></data>
+  <data name="Sr5SustainedCustodyFailed" xml:space="preserve"><value>Der Speichervorgang konnte nicht sicher nachverfolgt werden. Öffne die Seite erneut und prüfe vor einem neuen Versuch das ursprüngliche Ergebnis.</value></data>
+  <data name="Sr5SustainedOriginalRetained" xml:space="preserve"><value>Die ursprüngliche Aktion ist noch ausstehend. Öffne den ursprünglichen Runner mit demselben Konto und prüfe das Ergebnis; wiederhole die Aktion nicht.</value></data>
+  <data name="Sr5SustainedOutcomeUnknown" xml:space="preserve"><value>Das ursprüngliche Ergebnis ist noch nicht verfügbar. Behalte die ausstehende Aktion und prüfe erneut; wiederhole sie nicht.</value></data>
+  <data name="Sr5SustainedOriginalCancelled" xml:space="preserve"><value>Die ursprüngliche Aktion wurde abgebrochen und nicht angewendet. Du kannst die Seite verlassen oder einen anderen Zauber prüfen.</value></data>
+  <data name="Sr5SustainedSavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den ursprünglichen Runner erneut, um das gespeicherte Ergebnis zu sehen; wende die Aktion nicht erneut an.</value></data>
+  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Zauber gespeichert und neu geladen.</value></data>
+  <data name="Sr5SustainedJournalUnreadable" xml:space="preserve"><value>Die Aufzeichnung ausstehender Zauberaktionen ist nicht lesbar. Behalte die gespeicherten Dateien zur Wiederherstellung; starte keinen weiteren Speichervorgang.</value></data>
+  <data name="Sr5SustainedOtherOperation" xml:space="preserve"><value>Eine andere Karriere-Aktion ist noch ausstehend. Kläre ihr ursprüngliches Ergebnis, bevor du diesen Zauber speicherst.</value></data>
+  <data name="Sr5SustainedJournalChanged" xml:space="preserve"><value>Die Aufzeichnung der ausstehenden Aktion hat sich geändert. Öffne den ursprünglichen Runner erneut und prüfe das Ergebnis, bevor du fortfährst.</value></data>
+  <data name="Sr5SustainedResolveEarlier" xml:space="preserve"><value>Prüfe die frühere Zauberaktion und kläre ihr Ergebnis, bevor du eine neue beginnst.</value></data>
+  <data name="Sr5SustainedJournalFull" xml:space="preserve"><value>Die Aufzeichnung ausstehender Aktionen ist voll. Diese Aktion wurde nicht gesendet. Kläre frühere Aktionen vor einem neuen Versuch.</value></data>
+  <data name="Sr5SustainedMayBeWritten" xml:space="preserve"><value>Die ursprüngliche Aktion könnte bereits erfasst sein. Öffne die Seite erneut und prüfe das Ergebnis; sende sie nicht erneut.</value></data>
+  <data name="Sr5SustainedNoReceipt" xml:space="preserve"><value>Für die ursprüngliche Aktion liegt noch kein endgültiges Ergebnis vor. Prüfe erneut oder verwirf ausdrücklich diese ursprüngliche Aktion. Die Prüfung wiederholt sie nie.</value></data>
+  <data name="Sr5SustainedFeedbackFallback" xml:space="preserve"><value>Einzelheiten zum Ergebnis: {0}
+Falls ein Speicherergebnis unklar ist, lade neu und prüfe die ursprüngliche Aktion vor einem neuen Versuch. Behalte beim Prüfen importierter Regeln die Originaldatei.</value></data>
+  <data name="Sr5SustainedImportedBoundary" xml:space="preserve"><value>Importierte Regeln müssen geprüft werden, bevor dieser Zauber erfasst werden kann. Behalte die Originaldatei. Prüfe die folgenden Unterschiede; das Original wird dabei nicht geändert. Regeleinzelheiten: {0}</value></data>
+  <data name="HomePortableFileExported" xml:space="preserve"><value>Runner-Datei mit Charakter, Einstellungen und festgeschriebenen Regeln exportiert. Bewahre die Datei privat auf.</value></data>
+  <data name="HomePortableFileNotExported" xml:space="preserve"><value>Export abgebrochen. Es wurde keine Datei erstellt.</value></data>
+  <data name="HomeSavedRunnerOpenFailed" xml:space="preserve">
+    <value>Dieser gespeicherte Runner konnte nicht geöffnet werden. Aktualisiere die lokalen Runner und tippe dann erneut auf den Runner.</value>
+  </data>
+  <data name="HomeSavedRunnerBusy" xml:space="preserve">
+    <value>Eine andere Aktion läuft. Warte, bis sie abgeschlossen ist, und tippe dann erneut auf den Runner.</value>
+  </data>
+  <data name="HomeSavedRunnerChanged" xml:space="preserve">
+    <value>Die gespeicherten Runner haben sich geändert. Aktualisiere die lokalen Runner und tippe dann erneut auf den Runner.</value>
+  </data>
+  <data name="ArmorEquipmentTitle" xml:space="preserve"><value>Rüstung ausrüsten</value></data>
+  <data name="ArmorEquipmentSelected" xml:space="preserve"><value>Gewählte Rüstung</value></data>
+  <data name="ArmorEquipmentArmor" xml:space="preserve"><value>Rüstung</value></data>
+  <data name="ArmorEquipmentEquipped" xml:space="preserve"><value>Angelegt</value></data>
+  <data name="ArmorEquipmentSave" xml:space="preserve"><value>Rüstungsstatus speichern</value></data>
+  <data name="ArmorEquipmentEquipAll" xml:space="preserve"><value>Alle Rüstungen anlegen</value></data>
+  <data name="ArmorEquipmentUnequipAll" xml:space="preserve"><value>Alle Rüstungen ablegen</value></data>
+  <data name="ArmorEquipmentConfirm" xml:space="preserve"><value>Bestätigen und speichern</value></data>
+  <data name="ArmorEquipmentCancel" xml:space="preserve"><value>Prüfung abbrechen</value></data>
+  <data name="ArmorEquipmentCheck" xml:space="preserve"><value>Vorherigen Speichervorgang prüfen</value></data>
+  <data name="ArmorEquipmentFailure" xml:space="preserve"><value>Die Ausrüstung konnte nicht geändert werden. Öffne die Rüstung erneut und versuche es noch einmal.</value></data>
+  <data name="ArmorEquipmentCanceled" xml:space="preserve"><value>Prüfung abgebrochen. Die Ausrüstung ist unverändert. Du kannst sie wieder bearbeiten.</value></data>
+  <data name="ArmorEquipmentPreparing" xml:space="preserve"><value>Rüstungsänderung wird vorbereitet…</value></data>
+  <data name="ArmorEquipmentApplying" xml:space="preserve"><value>Bestätigte Rüstungsänderung wird gespeichert…</value></data>
+  <data name="ArmorEquipmentChecking" xml:space="preserve"><value>Vorheriger Speichervorgang wird geprüft…</value></data>
+  <data name="ArmorEquipmentChanged" xml:space="preserve"><value>Runner oder Konto hat sich geändert. Öffne die Rüstung erneut. Prüfe vorherige Speichervorgänge, bevor du es erneut versuchst.</value></data>
+  <data name="ArmorEquipmentPreparingHint" xml:space="preserve"><value>Das kann einen Moment dauern. Bei Bedarf abbrechen und erneut versuchen. Es wurde nichts gespeichert.</value></data>
+  <data name="ArmorEquipmentApplyingHint" xml:space="preserve"><value>Bitte warten. Ist das Ergebnis unklar, prüfe den vorherigen Speichervorgang vor einer weiteren Änderung.</value></data>
+  <data name="ArmorEquipmentCheckingHint" xml:space="preserve"><value>Die ursprüngliche Änderung wird geprüft, ohne erneut zu speichern. Bei einem Fehler die Prüfung wiederholen.</value></data>
+  <data name="ArmorEquipmentUncertain" xml:space="preserve"><value>Das Speicherergebnis ist unklar. Prüfe den vorherigen Speichervorgang vor einer weiteren Änderung.</value></data>
+  <data name="ArmorEquipmentInstructions" xml:space="preserve"><value>Wähle deine Ausrüstung. Prüfe und bestätige anschließend die Änderung.</value></data>
+  <data name="ArmorEquipmentNoChange" xml:space="preserve"><value>Die Ausrüstung ist unverändert. Wähle zum Prüfen einen anderen Rüstungsstatus.</value></data>
+  <data name="ArmorEquipmentPreviousPending" xml:space="preserve"><value>Ein vorheriger Speichervorgang muss geprüft werden. Prüfe sein Ergebnis vor einer weiteren Änderung.</value></data>
+  <data name="ArmorEquipmentPrepareFailed" xml:space="preserve"><value>Die Prüfung konnte nicht vorbereitet werden. Es wurde nichts gespeichert. Versuche es erneut oder öffne die Rüstung neu.</value></data>
+  <data name="ArmorEquipmentReviewBlocked" xml:space="preserve"><value>Diese Änderung ist nicht verfügbar. Öffne die Rüstung erneut, um den aktuellen Stand zu prüfen.</value></data>
+  <data name="ArmorEquipmentReviewReady" xml:space="preserve"><value>Änderung bereit. Bestätige, um alle aufgeführten Änderungen gemeinsam zu speichern, oder brich ab, um weiterzubearbeiten. Mods und angehängte Ausrüstung behalten ihren Status.</value></data>
+  <data name="ArmorEquipmentUnequipped" xml:space="preserve"><value>Abgelegt</value></data>
+  <data name="ArmorEquipmentSaved" xml:space="preserve"><value>Die bestätigte Rüstungsänderung wurde gespeichert. Öffne den Runner erneut, um den aktuellen Rüstungsstatus zu sehen.</value></data>
+  <data name="ArmorEquipmentNotSaved" xml:space="preserve"><value>Die Änderung wurde nicht gespeichert. Öffne die Rüstung erneut, um den aktuellen Stand zu prüfen.</value></data>
+  <data name="ArmorEquipmentCheckFailed" xml:space="preserve"><value>Der vorherige Speichervorgang konnte nicht geprüft werden. Wiederhole die Prüfung; speichere die Änderung nicht erneut.</value></data>
+  <data name="ArmorEquipmentNoPrevious" xml:space="preserve"><value>Kein ausstehender Rüstungsspeichervorgang gefunden. Öffne die Rüstung erneut, um den aktuellen Stand zu sehen.</value></data>
+  <data name="ArmorEquipmentFullState" xml:space="preserve"><value>Gespeicherte Rüstung: {0} von {1} angelegt. Mods und angehängte Ausrüstung behalten ihren Status.</value></data>
+  <data name="ArmorEquipmentBeforeAfter" xml:space="preserve"><value>Vorher: {0} → Nachher: {1}</value></data>
+  <data name="PlayPanel.incapacitated, stabilization unknown" xml:space="preserve"><value>kampfunfähig, Stabilisierung unbekannt</value></data>
+  <data name="PlayPanel.Condition and table recovery" xml:space="preserve"><value>Zustand und Erholung am Spieltisch</value></data>
+  <data name="PlayPanel.The retained condition is dead. Treatment cannot reverse this state." xml:space="preserve"><value>Der gespeicherte Zustand ist tot. Eine Behandlung kann diesen Zustand nicht umkehren.</value></data>
+  <data name="PlayPanel.Receipt kind" xml:space="preserve"><value>Art des Nachweises</value></data>
+  <data name="PlayPanel.Actual stabilization fact" xml:space="preserve"><value>Tatsächlich festgestellte Stabilisierung</value></data>
+  <data name="PlayPanel.Stabilization treatment" xml:space="preserve"><value>Stabilisierungsbehandlung</value></data>
+  <data name="PlayPanel.Healing result" xml:space="preserve"><value>Heilungsergebnis</value></data>
+  <data name="PlayPanel.Unattended interval" xml:space="preserve"><value>Zeitraum ohne Betreuung</value></data>
+  <data name="PlayPanel.Actual stabilization after this receipt" xml:space="preserve"><value>Tatsächliche Stabilisierung nach diesem Nachweis</value></data>
+  <data name="PlayPanel.Stable" xml:space="preserve"><value>Stabil</value></data>
+  <data name="PlayPanel.Not stable" xml:space="preserve"><value>Nicht stabil</value></data>
+  <data name="PlayPanel.Physical boxes after treatment (within monitor)" xml:space="preserve"><value>Körperliche Schadenskästchen nach Behandlung (innerhalb des Monitors)</value></data>
+  <data name="PlayPanel.Stun boxes after treatment" xml:space="preserve"><value>Geistige Schadenskästchen nach Behandlung</value></data>
+  <data name="PlayPanel.Overflow damage boxes after treatment" xml:space="preserve"><value>Überzählige Schadenskästchen nach Behandlung</value></data>
+  <data name="PlayPanel.Retained excess Stun after treatment (0 or 1)" xml:space="preserve"><value>Verbleibender überschüssiger geistiger Schaden nach Behandlung (0 oder 1)</value></data>
+  <data name="PlayPanel.Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve"><value>Vergangene Minuten ohne Betreuung (0 bei Stabilisierung oder Heilung)</value></data>
+  <data name="PlayPanel.Unique table action reference" xml:space="preserve"><value>Eindeutige Referenz der Spieltischaktion</value></data>
+  <data name="PlayPanel.Adjudicator" xml:space="preserve"><value>Entscheidende Person</value></data>
+  <data name="PlayPanel.Actual result evidence" xml:space="preserve"><value>Nachweis des tatsächlichen Ergebnisses</value></data>
+  <data name="PlayPanel.Review condition receipt" xml:space="preserve"><value>Zustandsnachweis prüfen</value></data>
+  <data name="PlayPanel.Choose the receipt kind and actual stabilization explicitly." xml:space="preserve"><value>Art des Nachweises und tatsächliche Stabilisierung ausdrücklich wählen.</value></data>
+  <data name="PlayPanel.Enter each actual numeric treatment result." xml:space="preserve"><value>Jedes tatsächliche Behandlungsergebnis als Zahl eingeben.</value></data>
+  <data name="PlayPanel.Apply owned condition receipt once" xml:space="preserve"><value>Zustandsnachweis für diesen Runner einmal anwenden</value></data>
+  <data name="PlayPanel.Physical {0}/{1}; Stun {2}/{3}; overflow {4}/{5}; retained excess Stun {6}/1; {7}" xml:space="preserve"><value>Körperlich {0}/{1}; Geistig {2}/{3}; überzählig {4}/{5}; verbleibender überschüssiger geistiger Schaden {6}/1; {7}</value></data>
+  <data name="PlayPanel.; stabilization: {0}" xml:space="preserve"><value>; Stabilisierung: {0}</value></data>
+  <data name="PlayPanel.Mechanical sustaining" xml:space="preserve"><value>Regelwirksames Aufrechterhalten</value></data>
+  <data name="PlayPanel.This run has no captured sustaining authority. Existing histories keep their original capabilities. Unsupported spells and required effects still need Core rules support; annotations do not apply them." xml:space="preserve"><value>Für diesen Run wurde keine Regelgrundlage zum Aufrechterhalten erfasst. Bestehende Verläufe behalten ihre ursprünglichen Möglichkeiten. Nicht unterstützte Zauber und erforderliche Effekte benötigen weiterhin Core-Regelunterstützung; Anmerkungen wenden sie nicht an.</value></data>
+  <data name="PlayPanel.Sustaining penalty: {0} · penalized objects: {1}" xml:space="preserve"><value>Aufrechterhaltungsmodifikator: {0} · betroffene Objekte: {1}</value></data>
+  <data name="PlayPanel.Start sustaining " xml:space="preserve"><value>Aufrechterhalten beginnen: </value></data>
+  <data name="PlayPanel.End sustaining " xml:space="preserve"><value>Aufrechterhalten beenden: </value></data>
+  <data name="PlayPanel.{0} · Force {1} · Net Hits {2} · " xml:space="preserve"><value>{0} · Kraftstufe {1} · Nettoerfolge {2} · </value></data>
+  <data name="PlayPanel.saved occurrence {0}" xml:space="preserve"><value>gespeichertes Vorkommen {0}</value></data>
+  <data name="PlayPanel.local instance " xml:space="preserve"><value>lokale Instanz </value></data>
+  <data name="PlayPanel.Sustaining penalty: {0} → {1}" xml:space="preserve"><value>Aufrechterhaltungsmodifikator: {0} → {1}</value></data>
+  <data name="PlayPanel.{0}: {1} → {2}" xml:space="preserve"><value>{0}: {1} → {2}</value></data>
+  <data name="PlayPanel.Initiative and recovery values stay unchanged. No casting, drain or spell benefit is resolved." xml:space="preserve"><value>Initiative- und Erholungswerte bleiben unverändert. Zaubern, Entzug und Zaubervorteile werden nicht ausgewertet.</value></data>
+  <data name="PlayPanel.Cancel sustaining review" xml:space="preserve"><value>Prüfung des Aufrechterhaltens abbrechen</value></data>
+  <data name="PlayPanel.Confirm sustaining change" xml:space="preserve"><value>Änderung des Aufrechterhaltens bestätigen</value></data>
+  <data name="PlayPanel.Already resolved learned spell" xml:space="preserve"><value>Bereits ausgewerteter erlernter Zauber</value></data>
+  <data name="PlayPanel.Force of resolved spell" xml:space="preserve"><value>Kraftstufe des ausgewerteten Zaubers</value></data>
+  <data name="PlayPanel.Net Hits of resolved spell" xml:space="preserve"><value>Nettoerfolge des ausgewerteten Zaubers</value></data>
+  <data name="PlayPanel.Choose a learned spell and enter its resolved Force and Net Hits." xml:space="preserve"><value>Einen erlernten Zauber wählen und seine ausgewertete Kraftstufe und Nettoerfolge eingeben.</value></data>
+  <data name="PlayPanel.Registration bounds: Force {0}–{1}; Net Hits {2}–{3}." xml:space="preserve"><value>Erfassungsgrenzen: Kraftstufe {0}–{1}; Nettoerfolge {2}–{3}.</value></data>
+  <data name="PlayPanel.Review start sustaining" xml:space="preserve"><value>Beginn des Aufrechterhaltens prüfen</value></data>
+  <data name="PlayPanel.No supported learned sustained spell can be started. Missing spell rules remain unavailable." xml:space="preserve"><value>Es kann kein unterstützter erlernter aufrechterhaltener Zauber begonnen werden. Fehlende Zauberregeln bleiben nicht verfügbar.</value></data>
+  <data name="PlayPanel.{0} · {1} · Force {2} · Net Hits {3} · {4}" xml:space="preserve"><value>{0} · {1} · Kraftstufe {2} · Nettoerfolge {3} · {4}</value></data>
+  <data name="PlayPanel.Started sustaining: " xml:space="preserve"><value>Aufrechterhalten begonnen: </value></data>
+  <data name="PlayPanel.Ended sustaining: " xml:space="preserve"><value>Aufrechterhalten beendet: </value></data>
+  <data name="PlayPanel.original instance" xml:space="preserve"><value>ursprüngliche Instanz</value></data>
+  <data name="PlayPanel.Review end sustaining: {0} · {1}" xml:space="preserve"><value>Ende des Aufrechterhaltens prüfen: {0} · {1}</value></data>
+  <data name="PlayPanel.Cast a spell and resist drain" xml:space="preserve"><value>Zaubern und Entzug widerstehen</value></data>
+  <data name="PlayPanel.{0}: ordinary threading and own Fading" xml:space="preserve"><value>{0}: gewöhnliches Weben und eigener Schwund</value></data>
+  <data name="PlayPanel.Add source-reviewed casting and drain for: " xml:space="preserve"><value>Quellengeprüftes Zaubern und Entzug hinzufügen für: </value></data>
+  <data name="PlayPanel.{0} · {1} {2} · pool {3} before current penalties · drain {4}" xml:space="preserve"><value>{0} · {1} {2} · Pool {3} vor aktuellen Modifikatoren · Entzug {4}</value></data>
+  <data name="PlayPanel.Add sustaining penalty tracking: {0} saved baseline instances; choices: " xml:space="preserve"><value>Aufrechterhaltungsmodifikator erfassen: {0} gespeicherte Basisinstanzen; Auswahl: </value></data>
+  <data name="PlayPanel.This older history has new source capabilities available for explicit review." xml:space="preserve"><value>Für diesen älteren Verlauf sind neue Regelmöglichkeiten aus den Quellen zur ausdrücklichen Prüfung verfügbar.</value></data>
+  <data name="PlayPanel.Review threading capabilities" xml:space="preserve"><value>Webmöglichkeiten prüfen</value></data>
+  <data name="PlayPanel.Review Play capabilities" xml:space="preserve"><value>Play-Regelmöglichkeiten prüfen</value></data>
+  <data name="PlayPanel.Enable reviewed Play capabilities?" xml:space="preserve"><value>Geprüfte Play-Regelmöglichkeiten aktivieren?</value></data>
+  <data name="PlayPanel.Enable reviewed indirect and elemental casts for: " xml:space="preserve"><value>Geprüfte indirekte und elementare Zauber aktivieren für: </value></data>
+  <data name="PlayPanel.. Existing direct results stay unchanged. " xml:space="preserve"><value>. Vorhandene direkte Ergebnisse bleiben unverändert. </value></data>
+  <data name="PlayPanel.Review indirect casting capability" xml:space="preserve"><value>Indirektes Zaubern prüfen</value></data>
+  <data name="PlayPanel.Enable indirect casting?" xml:space="preserve"><value>Indirektes Zaubern aktivieren?</value></data>
+  <data name="PlayPanel.No casting authority has been adopted for this history. Review any offered source capabilities above. Unsupported casting rules remain unavailable." xml:space="preserve"><value>Für diesen Verlauf wurde keine Regelgrundlage zum Zaubern übernommen. Oben angebotene Regelmöglichkeiten aus den Quellen prüfen. Nicht unterstützte Zauberregeln bleiben nicht verfügbar.</value></data>
+  <data name="PlayPanel.{0} · Force {1} · Magic {2}" xml:space="preserve"><value>{0} · Kraftstufe {1} · Magie {2}</value></data>
+  <data name="PlayPanel.Casting pool {0} · limit {1} · drain {2} · drain resistance {3}" xml:space="preserve"><value>Zauberpool {0} · Limit {1} · Entzug {2} · Entzugswiderstand {3}</value></data>
+  <data name="PlayPanel.Living target resists with {0}. Enter the declared target pool and raw roll hits. Casting hits are capped by Core; do not enter net hits." xml:space="preserve"><value>Lebendes Ziel widersteht mit {0}. Angegebenen Zielpool und rohe Würfelerfolge eingeben. Core begrenzt die Zaubererfolge; keine Nettoerfolge eingeben.</value></data>
+  <data name="PlayPanel.Indirect Combat · {0}. Core calculates damage, AP, resistance and drain from your declared inputs. Target condition tracks are not changed." xml:space="preserve"><value>Indirekter Kampfzauber · {0}. Core berechnet Schaden, DK, Widerstand und Entzug aus den angegebenen Eingaben. Die Zustandsmonitore des Ziels werden nicht geändert.</value></data>
+  <data name="PlayPanel.Cancel casting review" xml:space="preserve"><value>Zauberprüfung abbrechen</value></data>
+  <data name="PlayPanel.Player-entered results. Target damage is not applied. Confirm records this cast and the displayed caster drain once." xml:space="preserve"><value>Vom Spieler eingegebene Ergebnisse. Zielschaden wird nicht angewendet. Die Bestätigung erfasst diesen Zauber und den angezeigten Entzug des Zaubernden einmal.</value></data>
+  <data name="PlayPanel.Confirm cast and drain" xml:space="preserve"><value>Zauber und Entzug bestätigen</value></data>
+  <data name="PlayPanel.Declared target resistance pool" xml:space="preserve"><value>Angegebener Widerstandspool des Ziels</value></data>
+  <data name="PlayPanel.Raw casting hits" xml:space="preserve"><value>Rohe Zaubererfolge</value></data>
+  <data name="PlayPanel.Target resistance hits" xml:space="preserve"><value>Widerstandserfolge des Ziels</value></data>
+  <data name="PlayPanel.Drain resistance hits" xml:space="preserve"><value>Entzugswiderstandserfolge</value></data>
+  <data name="PlayPanel.I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, counterspelling or situational modifiers, and no roll glitched." xml:space="preserve"><value>Ich habe die angezeigten Pools für einen gewöhnlichen Zauber verwendet: kein Edge, keine Reagenzien, kein riskantes/mehrfaches Zaubern, keine Antimagie oder Situationsmodifikatoren und kein Patzer.</value></data>
+  <data name="PlayPanel.Review cast results and drain" xml:space="preserve"><value>Zauberergebnis und Entzug prüfen</value></data>
+  <data name="PlayPanel.No learned spell is supported by this casting route. Required unsupported spells remain open." xml:space="preserve"><value>Kein erlernter Zauber wird auf diesem Zauberweg unterstützt. Erforderliche nicht unterstützte Zauber bleiben offen.</value></data>
+  <data name="PlayPanel.Learned Combat spell" xml:space="preserve"><value>Erlernter Kampfzauber</value></data>
+  <data name="PlayPanel.{0} · {1}{2} · {3} {4}" xml:space="preserve"><value>{0} · {1}{2} · {3} {4}</value></data>
+  <data name="PlayPanel.Force" xml:space="preserve"><value>Kraftstufe</value></data>
+  <data name="PlayPanel.Preview casting pools and drain" xml:space="preserve"><value>Zauberpools und Entzug ansehen</value></data>
+  <data name="PlayPanel.{0} · Force {1} · raw hits {2}/{3} → limited {4} · " xml:space="preserve"><value>{0} · Kraftstufe {1} · rohe Erfolge {2}/{3} → begrenzt {4} · </value></data>
+  <data name="PlayPanel.target hits {0}/{1} → {2} net hits ({3}, target not changed) · " xml:space="preserve"><value>Zielerfolge {0}/{1} → {2} Nettoerfolge ({3}, Ziel unverändert) · </value></data>
+  <data name="PlayPanel.drain {0}, resisted {1}/{2} → {3} {4} boxes · " xml:space="preserve"><value>Entzug {0}, widerstanden {1}/{2} → {3} Kästchen {4} · </value></data>
+  <data name="PlayPanel.condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve"><value>Zustand {0} → {1}. Spielereingaben; keine Patzer angegeben.</value></data>
+  <data name="PlayPanel.Original casting result unavailable" xml:space="preserve"><value>Ursprüngliches Zauberergebnis nicht verfügbar</value></data>
+  <data name="PlayPanel.Intended detonation point and direction of launch" xml:space="preserve"><value>Beabsichtigter Explosionspunkt und Abschussrichtung</value></data>
+  <data name="PlayPanel.Intended living target" xml:space="preserve"><value>Beabsichtigtes lebendes Ziel</value></data>
+  <data name="PlayPanel.Area threshold is 3 limited hits. Below it, enter two distance dice and two direction dice (faces 1–6, SR5 p.182). Otherwise leave all four empty. Core shows radius, scatter and damage in review. Declare targets after resolving the final area at the table." xml:space="preserve"><value>Flächenschwelle: 3 begrenzte Erfolge. Darunter zwei Entfernungs- und zwei Richtungswürfel eingeben (Augen 1–6, SR5 S.182). Sonst alle vier leer lassen. Core zeigt Radius, Streuung und Schaden in der Prüfung. Ziele nach Bestimmung des endgültigen Bereichs am Spieltisch angeben.</value></data>
+  <data name="PlayPanel.Scatter distance die 1" xml:space="preserve"><value>Entfernungswürfel 1</value></data>
+  <data name="PlayPanel.Scatter distance die 2" xml:space="preserve"><value>Entfernungswürfel 2</value></data>
+  <data name="PlayPanel.Scatter direction die 1" xml:space="preserve"><value>Richtungswürfel 1</value></data>
+  <data name="PlayPanel.Scatter direction die 2" xml:space="preserve"><value>Richtungswürfel 2</value></data>
+  <data name="PlayPanel.Targets: enter current ordinary attributes, ordinary Armor and raw resistance hits supplied by the table. Core applies AP. For a missed single target enter 0 soak hits. Area targets have no opposed defense test. These declarations do not authenticate or update another character." xml:space="preserve"><value>Ziele: aktuelle gewöhnliche Attribute, gewöhnliche Panzerung und rohe Widerstandserfolge vom Spieltisch eingeben. Core wendet DK an. Bei verfehltem Einzelziel 0 Schadenwiderstandserfolge eingeben. Flächenziele haben keine vergleichende Verteidigungsprobe. Diese Angaben authentifizieren und ändern keinen anderen Charakter.</value></data>
+  <data name="PlayPanel.Target label" xml:space="preserve"><value>Zielbezeichnung</value></data>
+  <data name="PlayPanel.Target Reaction" xml:space="preserve"><value>Reaktion des Ziels</value></data>
+  <data name="PlayPanel.Target Intuition" xml:space="preserve"><value>Intuition des Ziels</value></data>
+  <data name="PlayPanel.Target defense hits" xml:space="preserve"><value>Verteidigungserfolge des Ziels</value></data>
+  <data name="PlayPanel.Target Body" xml:space="preserve"><value>Konstitution des Ziels</value></data>
+  <data name="PlayPanel.Target Armor before AP" xml:space="preserve"><value>Panzerung des Ziels vor DK</value></data>
+  <data name="PlayPanel.Target soak hits" xml:space="preserve"><value>Schadenwiderstandserfolge des Ziels</value></data>
+  <data name="PlayPanel.Remove this target" xml:space="preserve"><value>Dieses Ziel entfernen</value></data>
+  <data name="PlayPanel.Add affected target (up to 12)" xml:space="preserve"><value>Betroffenes Ziel hinzufügen (bis zu 12)</value></data>
+  <data name="PlayPanel.An empty final area may have zero targets. Include every affected ordinary living target; scenes with more than 12 targets, objects, special defenses or the caster in the final area remain unsupported." xml:space="preserve"><value>Ein leerer endgültiger Bereich darf null Ziele haben. Jedes betroffene gewöhnliche lebende Ziel angeben; Szenen mit mehr als 12 Zielen, Objekten, besonderen Abwehrregeln oder dem Zaubernden im endgültigen Bereich bleiben nicht unterstützt.</value></data>
+  <data name="PlayPanel.The table confirms clear physical line of fire, the final area and ALL affected targets. The caster is outside the affected area. All targets are ordinary living targets with no cover, barriers, counterspelling, hardened armor, movement defense or other modifiers. Only the explicitly entered elemental armor protection is included. No target condition track is updated." xml:space="preserve"><value>Der Spieltisch bestätigt freie physische Schusslinie, endgültigen Bereich und ALLE betroffenen Ziele. Der Zaubernde befindet sich außerhalb des betroffenen Bereichs. Alle Ziele sind gewöhnliche lebende Ziele ohne Deckung, Barrieren, Antimagie, gehärtete Panzerung, Bewegungsverteidigung oder andere Modifikatoren. Nur ausdrücklich eingegebener elementarer Panzerungsschutz wird einbezogen. Kein Zustandsmonitor eines Ziels wird geändert.</value></data>
+  <data name="PlayPanel.Casting, defense, soak and drain used the displayed ordinary pools without glitches, Edge, reagents, reckless/multiple casting, assistance or situational modifiers. Cold equipment-test glitches are entered separately." xml:space="preserve"><value>Zaubern, Verteidigung, Schadenwiderstand und Entzug nutzten die angezeigten gewöhnlichen Pools ohne Patzer, Edge, Reagenzien, riskantes/mehrfaches Zaubern, Unterstützung oder Situationsmodifikatoren. Patzer bei Kälte-Ausrüstungsproben werden gesondert eingegeben.</value></data>
+  <data name="PlayPanel.I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, assistance, situational modifiers or glitches." xml:space="preserve"><value>Ich habe die angezeigten Pools für einen gewöhnlichen Zauber verwendet: kein Edge, keine Reagenzien, kein riskantes/mehrfaches Zaubern, keine Unterstützung, Situationsmodifikatoren oder Patzer.</value></data>
+  <data name="PlayPanel.{0}: enter actual target and equipment declarations. Core calculates the results; none are applied to that actor." xml:space="preserve"><value>{0}: Tatsächliche Angaben zu Ziel und Ausrüstung eingeben. Core berechnet die Ergebnisse; sie werden nicht auf diesen Akteur angewendet.</value></data>
+  <data name="PlayPanel.Target Fire Resistance rating (0 if none)" xml:space="preserve"><value>Feuerresistenz des Ziels (0 ohne)</value></data>
+  <data name="PlayPanel.Target Insulation rating (0 if none)" xml:space="preserve"><value>Isolierung des Ziels (0 ohne)</value></data>
+  <data name="PlayPanel.Target Nonconductivity rating (0 if none)" xml:space="preserve"><value>Nichtleitfähigkeit des Ziels (0 ohne)</value></data>
+  <data name="PlayPanel.Electricity penalty turns already remaining (0 if none)" xml:space="preserve"><value>Verbleibende Runden mit Elektrizitätsmodifikator (0 ohne)</value></data>
+  <data name="PlayPanel.Target current initiative score (including zero/negative)" xml:space="preserve"><value>Aktueller Initiativewert des Ziels (auch null/negativ)</value></data>
+  <data name="PlayPanel.Declare every directly hit item's Armor test, including worn Armor. Select its actual ordinary/glitch/critical-glitch result. Core reports brittleness or destruction even if the wearer soaked the spell. Other unusual protection or hazardous breakage still needs the GM's item context." xml:space="preserve"><value>Für jeden direkt getroffenen Gegenstand einschließlich getragener Panzerung die Panzerungsprobe angeben. Tatsächliches Ergebnis wählen: gewöhnlich, Patzer oder kritischer Patzer. Core meldet Versprödung oder Zerstörung auch dann, wenn der Träger dem Zauber widerstanden hat. Ungewöhnlicher Schutz oder gefährlicher Bruch benötigen weiterhin den Gegenstandskontext der Spielleitung.</value></data>
+  <data name="PlayPanel.Cold-hit item label" xml:space="preserve"><value>Bezeichnung des von Kälte getroffenen Gegenstands</value></data>
+  <data name="PlayPanel.Item Armor for cold test" xml:space="preserve"><value>Panzerung des Gegenstands für Kälteprobe</value></data>
+  <data name="PlayPanel.Cold Armor test hits" xml:space="preserve"><value>Erfolge der Kälte-Panzerungsprobe</value></data>
+  <data name="PlayPanel.Cold Armor test outcome" xml:space="preserve"><value>Ergebnis der Kälte-Panzerungsprobe</value></data>
+  <data name="PlayPanel.Ordinary" xml:space="preserve"><value>Gewöhnlich</value></data>
+  <data name="PlayPanel.Glitch" xml:space="preserve"><value>Patzer</value></data>
+  <data name="PlayPanel.Critical glitch" xml:space="preserve"><value>Kritischer Patzer</value></data>
+  <data name="PlayPanel.Remove cold-hit item" xml:space="preserve"><value>Von Kälte getroffenen Gegenstand entfernen</value></data>
+  <data name="PlayPanel.Add cold-hit item" xml:space="preserve"><value>Von Kälte getroffenen Gegenstand hinzufügen</value></data>
+  <data name="PlayPanel.Declare the worn-first Armor item hit by acid. Remove the item only for an unarmored target; accessory corrosion needs the GM's choice. Chemical Protection is not a Core acid soak bonus." xml:space="preserve"><value>Den von Säure getroffenen Panzerungsgegenstand angeben, zuerst getragene Panzerung. Nur bei ungepanzertem Ziel entfernen; Korrosion von Zubehör benötigt die Entscheidung der Spielleitung. Chemischer Schutz ist kein Core-Bonus auf Säure-Schadenwiderstand.</value></data>
+  <data name="PlayPanel.GM acid smoke decision" xml:space="preserve"><value>Entscheidung der Spielleitung zu Säurerauch</value></data>
+  <data name="PlayPanel.No Light Smoke" xml:space="preserve"><value>Kein leichter Rauch</value></data>
+  <data name="PlayPanel.Light Smoke" xml:space="preserve"><value>Leichter Rauch</value></data>
+  <data name="PlayPanel.List the worn armor or exposed clothing/body and every separately tested ignition subject declared by the GM. Each item uses its own Armor and Fire Resistance; exclude accessories from the worn item's Armor. Enter raw ignition hits, and existing fire DV (0 if not burning). No roll is needed for an already-burning item or a missed target: enter 0 hits." xml:space="preserve"><value>Getragene Panzerung oder ungeschützte Kleidung/Körper und jedes von der Spielleitung gesondert bestimmte Entzündungsziel auflisten. Jeder Gegenstand verwendet seine eigene Panzerung und Feuerresistenz; Zubehör nicht in die Panzerung des getragenen Gegenstands einrechnen. Rohe Entzündungserfolge und bestehenden Feuerschaden (0, wenn nicht brennend) eingeben. Für bereits brennende Gegenstände oder verfehlte Ziele ist keine Probe nötig: 0 Erfolge eingeben.</value></data>
+  <data name="PlayPanel.Item label" xml:space="preserve"><value>Gegenstandsbezeichnung</value></data>
+  <data name="PlayPanel.This item's Armor (before AP)" xml:space="preserve"><value>Panzerung dieses Gegenstands (vor DK)</value></data>
+  <data name="PlayPanel.This item's Fire Resistance (0 if none)" xml:space="preserve"><value>Feuerresistenz dieses Gegenstands (0 ohne)</value></data>
+  <data name="PlayPanel.Ignition resistance hits" xml:space="preserve"><value>Erfolge des Entzündungswiderstands</value></data>
+  <data name="PlayPanel.Existing fire DV (0 if not burning)" xml:space="preserve"><value>Bestehender Feuerschaden (0, wenn nicht brennend)</value></data>
+  <data name="PlayPanel.Remove item" xml:space="preserve"><value>Gegenstand entfernen</value></data>
+  <data name="PlayPanel.Add affected item" xml:space="preserve"><value>Betroffenen Gegenstand hinzufügen</value></data>
+  <data name="PlayPanel.The table supplied the target's electricity state and confirms ordinary conductivity and no separate electronic, drone or vehicle target. Any separately hit equipment needs its own target inputs; this living-target review grants no equipment immunity." xml:space="preserve"><value>Der Spieltisch hat den Elektrizitätszustand des Ziels angegeben und bestätigt gewöhnliche Leitfähigkeit sowie kein gesondertes elektronisches Ziel, Drohnen- oder Fahrzeugziel. Gesondert getroffene Ausrüstung benötigt eigene Zieleingaben; diese Prüfung eines lebenden Ziels gewährt keine Ausrüstungsimmunität.</value></data>
+  <data name="PlayPanel.The table confirms the complete affected-item list and ratings, and the declared smoke decision where applicable. Future spread, extinguishing and turn damage still require table follow-up." xml:space="preserve"><value>Der Spieltisch bestätigt die vollständige Liste betroffener Gegenstände und ihrer Werte sowie gegebenenfalls die Rauchentscheidung. Künftige Ausbreitung, Löschen und Rundenschaden benötigen weiterhin eine Folgeentscheidung am Spieltisch.</value></data>
+  <data name="PlayPanel.{0} · {1} · Force {2} · raw hits {3}/{4} → limited {5} · aim: {6} · DV {7} · AP {8}" xml:space="preserve"><value>{0} · {1} · Kraftstufe {2} · rohe Erfolge {3}/{4} → begrenzt {5} · Zielpunkt: {6} · Schaden {7} · DK {8}</value></data>
+  <data name="PlayPanel. · radius {0} m · scatter {1} m · direction total {2} (SR5 p.182, relative to declared launch direction)" xml:space="preserve"><value> · Radius {0} m · Streuung {1} m · Richtungssumme {2} (SR5 S.182, relativ zur angegebenen Abschussrichtung)</value></data>
+  <data name="PlayPanel.&#10;Ice Sheet remains in the final area: radius {0} m; crossing threshold {1}. Movement and melting are not applied." xml:space="preserve"><value>
+Eisdecke bleibt im endgültigen Bereich: Radius {0} m; Überquerungsschwelle {1}. Bewegung und Schmelzen werden nicht angewendet.</value></data>
+  <data name="PlayPanel.&#10;Required table input ({0}): {1}" xml:space="preserve"><value>
+Erforderliche Spieltischeingabe ({0}): {1}</value></data>
+  <data name="PlayPanel.&#10;Declared {0}: {1}, defense {2}/{3}, net {4}, DV {5}, adjusted Armor {6}, soak {7}/{8} → {9}{10} boxes (target not changed)." xml:space="preserve"><value>
+Angegeben {0}: {1}, Verteidigung {2}/{3}, netto {4}, Schaden {5}, angepasste Panzerung {6}, Widerstand {7}/{8} → {9}{10} Kästchen (Ziel unverändert).</value></data>
+  <data name="PlayPanel.&#10;{0} protection {1}; acid smoke decision: {2}." xml:space="preserve"><value>
+{0}-Schutz {1}; Säurerauchentscheidung: {2}.</value></data>
+  <data name="PlayPanel.&#10;Item {0}: {1}; Armor {2} → {3}" xml:space="preserve"><value>
+Gegenstand {0}: {1}; Panzerung {2} → {3}</value></data>
+  <data name="PlayPanel.; {0} {1}/{2}, threshold {3}" xml:space="preserve"><value>; {0} {1}/{2}, Schwelle {3}</value></data>
+  <data name="PlayPanel.; fire DV {0}, next-turn DV {1} if not reduced" xml:space="preserve"><value>; Feuerschaden {0}, Schaden nächste Runde {1}, falls nicht reduziert</value></data>
+  <data name="PlayPanel. (item not changed)." xml:space="preserve"><value> (Gegenstand unverändert).</value></data>
+  <data name="PlayPanel.&#10;Electricity: action/defense penalty {0}, remaining turns {1}, initiative loss now {2}, at next turn {3} (target not changed)." xml:space="preserve"><value>
+Elektrizität: Aktions-/Verteidigungsmodifikator {0}, verbleibende Runden {1}, Initiativeverlust jetzt {2}, nächste Runde {3} (Ziel unverändert).</value></data>
+  <data name="PlayPanel.&#10;Caster drain {0}, resisted {1}/{2} → {3} {4} boxes · condition {5} → {6}. Player-entered casting/defense/soak/drain rolls; elemental item outcomes are shown separately. Target monitors and equipment are not changed. Resolve the displayed elemental follow-up at the table; knockdown and overflow remain separate." xml:space="preserve"><value>
+Entzug des Zaubernden {0}, widerstanden {1}/{2} → {3} Kästchen {4} · Zustand {5} → {6}. Zauber-/Verteidigungs-/Schadenwiderstands-/Entzugswürfe vom Spieler eingegeben; elementare Gegenstandsergebnisse gesondert angezeigt. Zielmonitore und Ausrüstung werden nicht geändert. Angezeigte elementare Folgen am Spieltisch auswerten; Niederschlag und überzähliger Schaden bleiben gesondert.</value></data>
+  <data name="PlayPanel.Open RCC setup or recover original outcome" xml:space="preserve"><value>RCC-Einrichtung öffnen oder ursprüngliches Ergebnis wiederherstellen</value></data>
+  <data name="PlayPanel.Back to local Play" xml:space="preserve"><value>Zurück zu lokalem Play</value></data>
+  <data name="PlayPanel.Autonomous drone attack" xml:space="preserve"><value>Autonomer Drohnenangriff</value></data>
+  <data name="PlayPanel.Read drone attack equipment" xml:space="preserve"><value>Drohnenangriffsausrüstung einlesen</value></data>
+  <data name="PlayPanel.Resolve the previous equipment change in Before Run, then reload." xml:space="preserve"><value>Vorherige Ausrüstungsänderung in „Vor dem Run“ abschließen, dann neu laden.</value></data>
+  <data name="PlayPanel.No owned drone is available." xml:space="preserve"><value>Keine eigene Drohne verfügbar.</value></data>
+  <data name="PlayPanel.This drone has no installed ranged weapon." xml:space="preserve"><value>Diese Drohne hat keine installierte Fernkampfwaffe.</value></data>
+  <data name="PlayPanel.Installed weapon" xml:space="preserve"><value>Installierte Waffe</value></data>
+  <data name="PlayPanel.Autosoft source" xml:space="preserve"><value>Autosoft-Quelle</value></data>
+  <data name="PlayPanel.Drone-local Targeting" xml:space="preserve"><value>Zielerfassung auf der Drohne</value></data>
+  <data name="PlayPanel.No owned RCC is available in saved gear." xml:space="preserve"><value>Im gespeicherten Inventar ist keine eigene RCC verfügbar.</value></data>
+  <data name="PlayPanel.{0} · Source {1:D}&#10;Device Rating {2} · Data Processing {3} · Program slots {4}" xml:space="preserve"><value>{0} · Quelle {1:D}
+Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value></data>
+  <data name="PlayPanel.No Targeting copy is saved directly under this RCC. Review the RCC loadout in Before Run." xml:space="preserve"><value>Unter dieser RCC ist keine Zielerfassungs-Kopie gespeichert. RCC-Ausrüstung in „Vor dem Run“ prüfen.</value></data>
+  <data name="PlayPanel.Assign an owned matching Targeting copy in Before Run." xml:space="preserve"><value>Eine passende eigene Zielerfassungs-Kopie in „Vor dem Run“ zuweisen.</value></data>
+  <data name="PlayPanel.Assigned Targeting copy" xml:space="preserve"><value>Zugewiesene Zielerfassungs-Kopie</value></data>
+  <data name="PlayPanel.{0} · Rating {1} · {2:D}" xml:space="preserve"><value>{0} · Stufe {1} · {2:D}</value></data>
+  <data name="PlayPanel.Source Pilot: {0} · Targeting: {1} · Accuracy limit: {2}" xml:space="preserve"><value>Quellen-Pilot: {0} · Zielerfassung: {1} · Präzisionslimit: {2}</value></data>
+  <data name="PlayPanel.Target range" xml:space="preserve"><value>Zielentfernung</value></data>
+  <data name="PlayPanel.Choose range" xml:space="preserve"><value>Entfernung wählen</value></data>
+  <data name="PlayPanel.{0}: {1}{2}–{3} m · {4:+0;-0;0} dice" xml:space="preserve"><value>{0}: {1}{2}–{3} m · {4:+0;-0;0} Würfel</value></data>
+  <data name="PlayPanel.Standard autonomous SS/SA attack test: local Targeting only, no RCC sharing, sensor targeting, smartgun bonus or recoil. Apply situational modifiers at the table; this test does not spend ammunition or resolve a target's defense." xml:space="preserve"><value>Gewöhnliche autonome EM/HM-Angriffsprobe: nur lokale Zielerfassung, keine RCC-Freigabe, Sensorzielerfassung, Smartgun-Boni oder Rückstoß. Situationsmodifikatoren am Spieltisch anwenden; die Probe verbraucht keine Munition und wertet die Zielverteidigung nicht aus.</value></data>
+  <data name="PlayPanel.Running programs for this test" xml:space="preserve"><value>Laufende Programme für diese Probe</value></data>
+  <data name="PlayPanel.Choose running programs" xml:space="preserve"><value>Laufende Programme wählen</value></data>
+  <data name="PlayPanel.Run this Targeting copy locally; all other programs stopped; no RCC sharing" xml:space="preserve"><value>Diese Zielerfassungs-Kopie lokal ausführen; alle anderen Programme gestoppt; keine RCC-Freigabe</value></data>
+  <data name="PlayPanel.Preview autonomous attack test" xml:space="preserve"><value>Autonome Angriffsprobe ansehen</value></data>
+  <data name="PlayPanel.{0} · {1}&#10;{2} · Rating {3}&#10;" xml:space="preserve"><value>{0} · {1}
+{2} · Stufe {3}
+</value></data>
+  <data name="PlayPanel.Drone source: {0:D}&#10;Weapon source: {1:D}&#10;Targeting source: {2:D}" xml:space="preserve"><value>Drohnenquelle: {0:D}
+Waffenquelle: {1:D}
+Zielerfassungsquelle: {2:D}</value></data>
+  <data name="PlayPanel.The saved Targeting copy matches this installed weapon. Running programs are chosen explicitly for this test." xml:space="preserve"><value>Die gespeicherte Zielerfassungs-Kopie passt zu dieser installierten Waffe. Laufende Programme werden ausdrücklich für diese Probe gewählt.</value></data>
+  <data name="PlayPanel.This loadout cannot be used for an autonomous attack." xml:space="preserve"><value>Diese Ausrüstung kann nicht für einen autonomen Angriff verwendet werden.</value></data>
+  <data name="PlayPanel.{0} Pilot + {1} Targeting + range = {2} dice [Accuracy {3}]. No target number is assumed." xml:space="preserve"><value>{0} Pilot + {1} Zielerfassung + Entfernung = {2} Würfel [Präzision {3}]. Es wird kein Zielwert angenommen.</value></data>
+  <data name="PlayPanel.Attack unavailable." xml:space="preserve"><value>Angriff nicht verfügbar.</value></data>
+  <data name="PlayPanel.Roll once and record attack test" xml:space="preserve"><value>Einmal würfeln und Angriffsprobe erfassen</value></data>
+  <data name="PlayPanel.The attack inputs changed. Preview the current drone again." xml:space="preserve"><value>Die Angriffseingaben haben sich geändert. Aktuelle Drohne erneut ansehen.</value></data>
+  <data name="PlayPanel.Attack tests do not spend ammunition. Reload current local play, then use the separate reviewed fire action or read drone equipment again to review its ammunition." xml:space="preserve"><value>Angriffsproben verbrauchen keine Munition. Aktuelles lokales Play neu laden, dann die gesondert geprüfte Feueraktion verwenden oder Drohnenausrüstung erneut einlesen, um ihre Munition zu prüfen.</value></data>
+  <data name="PlayPanel.Elemental follow-ups" xml:space="preserve"><value>Elementare Folgeaktionen</value></data>
+  <data name="PlayPanel.No retained elemental follow-up is available." xml:space="preserve"><value>Keine gespeicherte elementare Folgeaktion verfügbar.</value></data>
+  <data name="PlayPanel.Local table calculations and decisions. Only the separate Apply owned crash damage action changes this runner’s local monitor; external actors and vehicles are never modified. Core previews vehicle tests and living, barrier or vehicle fire resistance. For burning objects, record the table’s material damage resolution before advancing the turn. Special protections, nonstandard wounds, Edge and glitched rolls need separate adjudication." xml:space="preserve"><value>Lokale Spieltischberechnungen und Entscheidungen. Nur die gesonderte Aktion „Eigenen Unfallschaden anwenden“ ändert den lokalen Monitor dieses Runners; externe Akteure und Fahrzeuge werden nie geändert. Core zeigt Fahrzeugproben und Feuerwiderstand von Lebewesen, Barrieren oder Fahrzeugen an. Bei brennenden Objekten die Materialschadensauswertung des Spieltischs erfassen, bevor die Runde fortgesetzt wird. Besonderer Schutz, ungewöhnliche Wunden, Edge und Patzer benötigen gesonderte Entscheidungen.</value></data>
+  <data name="PlayPanel.Conscious" xml:space="preserve"><value>Bei Bewusstsein</value></data>
+  <data name="PlayPanel.Unconscious" xml:space="preserve"><value>Bewusstlos</value></data>
+  <data name="PlayPanel.Dead" xml:space="preserve"><value>Tot</value></data>
+  <data name="PlayPanel.not recorded" xml:space="preserve"><value>Nicht erfasst</value></data>
+  <data name="PlayPanel.unstable" xml:space="preserve"><value>Instabil</value></data>
+  <data name="PlayPanel.active" xml:space="preserve"><value>Aktiv</value></data>
+  <data name="PlayPanel.ended" xml:space="preserve"><value>Beendet</value></data>
+  <data name="PlayPanel.not applicable" xml:space="preserve"><value>Nicht zutreffend</value></data>
+  <data name="PlayPanel.direct" xml:space="preserve"><value>Direkt</value></data>
+  <data name="PlayPanel.indirect-single" xml:space="preserve"><value>Indirektes Einzelziel</value></data>
+  <data name="PlayPanel.indirect-area" xml:space="preserve"><value>Indirekter Bereich</value></data>
+  <data name="PlayPanel.physical" xml:space="preserve"><value>körperlich</value></data>
+  <data name="PlayPanel.stun" xml:space="preserve"><value>geistig</value></data>
+  <data name="PlayPanel.fire" xml:space="preserve"><value>Feuer</value></data>
+  <data name="PlayPanel.cold" xml:space="preserve"><value>Kälte</value></data>
+  <data name="PlayPanel.electricity" xml:space="preserve"><value>Elektrizität</value></data>
+  <data name="PlayPanel.acid" xml:space="preserve"><value>Säure</value></data>
+  <data name="PlayPanel.short" xml:space="preserve"><value>Kurz</value></data>
+  <data name="PlayPanel.medium" xml:space="preserve"><value>Mittel</value></data>
+  <data name="PlayPanel.long" xml:space="preserve"><value>Weit</value></data>
+  <data name="PlayPanel.extreme" xml:space="preserve"><value>Extrem</value></data>
+  <data name="PlayPanel.cold Armor test" xml:space="preserve"><value>Kälte-Panzerungsprobe</value></data>
+  <data name="PlayPanel.ignition" xml:space="preserve"><value>Entzündung</value></data>
+  <data name="PlayPanel.Record an actual table result. This form does not roll medical tests or change the canonical character. Imported overflow does not establish stabilization. Record that fact first, with its adjudicator and evidence." xml:space="preserve"><value>Ein tatsächliches Spieltischergebnis erfassen. Dieses Formular würfelt keine medizinischen Proben und ändert den kanonischen Charakter nicht. Importierter überzähliger Schaden belegt keine Stabilisierung. Diese Tatsache zuerst mit entscheidender Person und Nachweis erfassen.</value></data>
+  <data name="PlayPanel.Sustaining penalty only for an already resolved spell. Force and Net Hits are registration inputs, not proof of a legal cast. This operation does not resolve casting, drain, spell benefits or other mechanical effects. Canonical character and PDF are unchanged." xml:space="preserve"><value>Nur der Aufrechterhaltungsmodifikator eines bereits ausgewerteten Zaubers. Kraftstufe und Nettoerfolge sind Erfassungseingaben, kein Beleg für einen regelkonformen Zauber. Diese Aktion wertet weder Zaubern, Entzug, Zaubervorteile noch andere Regeleffekte aus. Kanonischer Charakter und PDF bleiben unverändert.</value></data>
+  <data name="PlayPanel.Ordinary instantaneous Direct Combat (one living target) or adopted SR5 Core-book non-elemental or source-bound acid/fire/electricity Indirect Combat and the specifically reviewed SG cold spells (single target or area). Physical clear line of fire/sight, player-declared ordinary living targets only. Player-entered rolls only. No Edge, reagents, reckless/multiple casting, counterspelling, situational modifiers or glitches. Records caster in-track drain only. Indirect target resistance results are declared calculations, not authenticated NPC updates. Elemental reviews include target-specific protection and declared equipment/effect follow-up. Target monitors and equipment are never written; ongoing turn/movement actions, other supplemental spells, knockdown and overflow remain open. Canonical character and PDF are unchanged." xml:space="preserve"><value>Gewöhnlicher sofortiger direkter Kampfzauber (ein lebendes Ziel) oder übernommener nicht elementarer indirekter Kampfzauber aus dem SR5-Grundregelwerk, quellengebundener indirekter Säure-/Feuer-/Elektrizitätszauber oder ausdrücklich geprüfter SG-Kältezauber (Einzelziel oder Fläche). Freie physische Schuss-/Sichtlinie, nur vom Spieler angegebene gewöhnliche lebende Ziele. Nur eingegebene Würfelergebnisse. Kein Edge, keine Reagenzien, kein riskantes/mehrfaches Zaubern, keine Antimagie, Situationsmodifikatoren oder Patzer. Erfasst nur Entzug des Zaubernden innerhalb des Monitors. Indirekte Zielwiderstandsergebnisse sind angegebene Berechnungen, keine authentifizierten NSC-Änderungen. Elementarprüfungen umfassen zielspezifischen Schutz und angegebene Ausrüstungs-/Effektfolgen. Zielmonitore und Ausrüstung werden nie geschrieben; laufende Runden-/Bewegungsaktionen, weitere Ergänzungszauber, Niederschlag und überzähliger Schaden bleiben offen. Kanonischer Charakter und PDF bleiben unverändert.</value></data>
+  <data name="PlayPanel.area-hit" xml:space="preserve"><value>Flächentreffer</value></data>
+  <data name="PlayPanel.grazing-no-damage" xml:space="preserve"><value>Streiftreffer ohne Schaden</value></data>
+  <data name="PlayPanel.miss" xml:space="preserve"><value>Verfehlt</value></data>
+  <data name="PlayPanel.hit" xml:space="preserve"><value>Treffer</value></data>
+  <data name="PlayPanel.not-contacted" xml:space="preserve"><value>Nicht getroffen</value></data>
+  <data name="PlayPanel.ignited" xml:space="preserve"><value>Entzündet</value></data>
+  <data name="PlayPanel.not-ignited" xml:space="preserve"><value>Nicht entzündet</value></data>
+  <data name="PlayPanel.already-burning-no-reset" xml:space="preserve"><value>Brennt bereits; kein Zurücksetzen</value></data>
+  <data name="PlayPanel.dangerously-destroyed" xml:space="preserve"><value>Gefährlich zerstört</value></data>
+  <data name="PlayPanel.irreparably-destroyed" xml:space="preserve"><value>Irreparabel zerstört</value></data>
+  <data name="PlayPanel.brittle-repairable" xml:space="preserve"><value>Versprödet, reparierbar</value></data>
+  <data name="PlayPanel.intact" xml:space="preserve"><value>Intakt</value></data>
+  <data name="PlayPanel.corroded" xml:space="preserve"><value>Korrodiert</value></data>
+  <data name="PlayPanel.light-smoke" xml:space="preserve"><value>Leichter Rauch</value></data>
+  <data name="PlayPanel.Burning remains a table effect: at the end of this Combat Turn resolve the displayed fire DV; the next-turn DV assumes no extinguishing. To fight it, supply the acting character's Agility, Intuition and extinguishing hits at the table. Resolve resistance, nearby spread and subsequent turns separately; nothing is automatically ticked or reset." xml:space="preserve"><value>Brennen bleibt ein Effekt am Spieltisch: Am Ende der Kampfrunde den angezeigten Feuerschaden auswerten; der Schaden der nächsten Runde setzt voraus, dass nicht gelöscht wurde. Zum Löschen Geschicklichkeit, Intuition und Löscherfolge der handelnden Person am Spieltisch angeben. Widerstand, Ausbreitung in der Nähe und spätere Runden gesondert auswerten; nichts läuft automatisch weiter oder wird zurückgesetzt.</value></data>
+  <data name="PlayPanel.Ignition subjects must include the worn armor or exposed clothing/body. Test accessories separately only when the GM calls for it; do not add accessory Armor to the worn item's ignition pool. Environmental spread still needs the GM's affected-item declarations." xml:space="preserve"><value>Entzündungsziele müssen getragene Panzerung oder ungeschützte Kleidung/Körper umfassen. Zubehör nur gesondert prüfen, wenn die Spielleitung es verlangt; seine Panzerung nicht zum Entzündungspool des getragenen Gegenstands addieren. Umweltausbreitung benötigt weiterhin die Angaben der Spielleitung zu betroffenen Gegenständen.</value></data>
+  <data name="PlayPanel.This instantaneous spell's acid dissipates; no recurring acid damage or repeated corrosion is scheduled. The declared worn-first armor loss persists at the table, including when damage was soaked. Chemical Protection is not an acid resistance bonus in the SR5 Core armor-modification entry." xml:space="preserve"><value>Die Säure dieses sofortigen Zaubers löst sich auf; wiederkehrender Säureschaden oder wiederholte Korrosion werden nicht geplant. Der angegebene Verlust an zuerst getragener Panzerung bleibt am Spieltisch bestehen, auch wenn dem Schaden widerstanden wurde. Chemischer Schutz ist im SR5-Grundregeleintrag für Panzerungsmodifikationen kein Säurewiderstandsbonus.</value></data>
+  <data name="PlayPanel.The GM declared Light Smoke. Resolve visibility for subsequent actions with the affected actors' vision and scene inputs; this cast does not alter later pools." xml:space="preserve"><value>Die Spielleitung hat leichten Rauch angegeben. Sicht bei späteren Aktionen anhand der Sichtmöglichkeiten der betroffenen Akteure und der Szene auswerten; dieser Zauber ändert spätere Pools nicht.</value></data>
+  <data name="PlayPanel.Cold item tests use each declared item's Armor, without spell AP or Body. Insulation protects the wearer's damage resistance. The table must apply broken/destroyed equipment and any dangerous critical-glitch consequence; supply the affected item's identity and the GM's consequence before using it again. Other frozen liquids/lubricants and nonstandard protections require their own item context." xml:space="preserve"><value>Kälte-Gegenstandsproben verwenden die Panzerung jedes angegebenen Gegenstands, ohne Zauber-DK oder Konstitution. Isolierung schützt den Schadenwiderstand des Trägers. Der Spieltisch muss beschädigte/zerstörte Ausrüstung und gefährliche Folgen kritischer Patzer anwenden; vor erneuter Nutzung die Identität des betroffenen Gegenstands und die Folgeentscheidung der Spielleitung angeben. Andere gefrorene Flüssigkeiten/Schmierstoffe und ungewöhnlicher Schutz benötigen eigenen Gegenstandskontext.</value></data>
+  <data name="PlayPanel.Use the displayed electricity penalty on actions and defense, never damage resistance. Existing electricity penalties do not stack; a damaging hit extends their duration. The table must apply any displayed initiative loss now or at the next turn and handle action loss. No target initiative or timer is written." xml:space="preserve"><value>Den angezeigten Elektrizitätsmodifikator auf Aktionen und Verteidigung anwenden, nie auf Schadenwiderstand. Bestehende Elektrizitätsmodifikatoren sind nicht kumulativ; ein Schadenstreffer verlängert ihre Dauer. Der Spieltisch muss angezeigten Initiativeverlust jetzt oder nächste Runde anwenden und Aktionsverluste behandeln. Zielinitiative und Zeitgeber werden nicht geschrieben.</value></data>
+  <data name="PlayPanel.This is a living-target result. Directly hit electronics/drones require their own physical damage and Matrix-damage review; vehicles and unusual conductivity require separate target context. Do not infer equipment immunity from the living target's soak." xml:space="preserve"><value>Dies ist das Ergebnis für ein lebendes Ziel. Direkt getroffene Elektronik/Drohnen benötigen eine eigene Prüfung von körperlichem und Matrixschaden; Fahrzeuge und ungewöhnliche Leitfähigkeit benötigen gesonderten Zielkontext. Aus dem Schadenwiderstand des lebenden Ziels keine Ausrüstungsimmunität ableiten.</value></data>
+  <data name="PlayPanel.Enable the reviewed source capabilities for future actions in this local history. Keep the immutable original origin, damage, sustaining instances, initiative, notes and every old result. This adoption casts no spell and changes no canonical character or source files." xml:space="preserve"><value>Die geprüften Regelmöglichkeiten aus den Quellen für künftige Aktionen in diesem lokalen Verlauf aktivieren. Unveränderlichen ursprünglichen Ursprung, Schaden, aufrechterhaltene Instanzen, Initiative, Notizen und jedes alte Ergebnis beibehalten. Diese Übernahme wirkt keinen Zauber und ändert weder den kanonischen Charakter noch Quelldateien.</value></data>
+  <data name="PlayPanel.Dying" xml:space="preserve"><value>Sterbend</value></data>
+  <data name="SavedImportProofMissing" xml:space="preserve">
+    <value>Für diesen Import wurde auf diesem Gerät kein passender Speicherbeleg gefunden. Das beweist nicht, dass der Runner nicht gespeichert wurde. Bewahre die Gerätedaten und die Originaldatei auf und prüfe denselben Import später erneut. Importiere die Datei nicht erneut.</value>
+  </data>
+  <data name="HomePortableExportRecovery" xml:space="preserve"><value>Schließe die ausstehende Übertragung über „Runner-Übernahme fortsetzen“ in der Runnerliste ab, bevor du exportierst. Bewahre die gespeicherten Daten dieses Geräts auf.</value></data>
+  <data name="HomePortableExportOwner" xml:space="preserve"><value>Kehre zum ursprünglichen lokalen Modus oder Konto dieses Runners zurück und öffne dann den gespeicherten Runner. Der Export darf keine Daten eines anderen Besitzers verwenden.</value></data>
+  <data name="HomePortableExportSelection" xml:space="preserve"><value>Die Auswahl des gespeicherten Runners ist noch nicht bereit. Prüfe den aktuellen Runner und seinen lokalen Modus oder sein Konto, bevor du den gespeicherten Runner erneut öffnest. Bewahre ungespeicherte Änderungen auf.</value></data>
+  <data name="HomePortableExportConflict" xml:space="preserve"><value>Öffne den aktuellen Runner und löse seinen Synchronisierungskonflikt vor dem Export. Bewahre beide Versionen auf, bis du sie geprüft hast.</value></data>
+  <data name="HomePortableExportUnsaved" xml:space="preserve"><value>Öffne den aktuellen Runner und speichere deine Änderungen, bevor du seine eingefrorenen Regeln exportierst.</value></data>
+  <data name="HomePortableExportStateUnavailable" xml:space="preserve"><value>Beim aktuellen Runner oder lokalen Speicher besteht ein ungelöster Fehler. Prüfe den aktuellen Runner und die Einstellungen und schließe die Wiederherstellung vor dem Export ab. Bewahre ungespeicherte Änderungen auf.</value></data>
+  <data name="HomePortableExportRulesUnavailable" xml:space="preserve"><value>Der Export eingefrorener Regeln ist in dieser App-Sitzung nicht verfügbar. Bewahre den gespeicherten Runner und seine Regelpakete auf. Speichere deine Änderungen, öffne die App erneut und versuche es noch einmal.</value></data>
+  <data name="PortableImportLinkOriginalAccount" xml:space="preserve"><value>Diese Datei ist mit einem Konto verknüpft. Verknüpfe diese App mit dem ursprünglichen Konto der Datei und wähle die Datei danach erneut aus. Es wurde nichts importiert oder gespeichert.</value></data>
+  <data name="PortableImportLinkInstallation" xml:space="preserve"><value>App mit Konto verknüpfen</value></data>
+  <data name="SavedImportRecheckAfterReload" xml:space="preserve"><value>Dein Runner wurde neu geladen. Die frühere Prüfung dieses Imports ist deshalb nicht mehr aktuell. Prüfe denselben Import erneut. Importiere die Datei nicht noch einmal.</value></data>
+  <data name="SavedImportResumeOriginal" xml:space="preserve"><value>Nur diesen ursprünglichen Import fortsetzen</value></data>
+  <data name="SavedImportResumeEligible" xml:space="preserve"><value>Unten kannst du versuchen, nur diesen ursprünglichen Import fortzusetzen. Andere ausstehende Importe werden nicht fortgesetzt.</value></data>
+  <data name="SavedImportResuming" xml:space="preserve"><value>Nur dieser ursprüngliche Import wird fortgesetzt…</value></data>
+  <data name="SavedImportResumeProgress" xml:space="preserve"><value>Nur dieser ursprüngliche Import wird mit den gespeicherten Daten dieses Geräts fortgesetzt…
+Dies kann eine Weile dauern. Importiere die Datei nicht erneut.</value></data>
+  <data name="SavedImportStageAbsent" xml:space="preserve"><value>Auf diesem Gerät ist kein exakter zwischengespeicherter Datensatz für diesen Import verfügbar. Er kann mit den archivierten Daten nicht fortgesetzt werden. Das beweist nicht, dass er nie gespeichert wurde.</value></data>
+  <data name="SavedImportCurrentRunnerUnproven" xml:space="preserve"><value>Ein lokaler Runner ist vorhanden, bestätigt aber nicht diesen ursprünglichen Import. Die Wiederherstellung ersetzt weder diesen Runner noch spätere Änderungen.</value></data>
+  <data name="SavedImportStageIdentityMismatch" xml:space="preserve"><value>Der archivierte Datensatz stimmt nicht mit der Identität, den Revisionen oder der ursprünglichen Prüfung dieses Imports überein. Er kann nicht zur Wiederherstellung oder zum Ersetzen deines Runners verwendet werden.</value></data>
+  <data name="SavedImportStageConflict" xml:space="preserve"><value>Der archivierte Import lässt sich keinem nachweislich unveränderten Ziel zuordnen. Behalte den vorhandenen Runner und den ursprünglichen Importdatensatz.</value></data>
+  <data name="SavedImportStageRulesUnavailable" xml:space="preserve"><value>Die aufbewahrten Regeln oder die exakten archivierten Daten des ursprünglichen Imports können nicht geprüft werden. Die Wiederherstellung kann weder aktuelle Regeln einsetzen noch einen Speichernachweis erzeugen.</value></data>
+  <data name="SavedImportPreserveAndContinue" xml:space="preserve"><value>Aktualisiere auf der Startseite die lokalen Runner und nutze den neuesten Spielstand eines vorhandenen Runners. Behalte die Gerätedaten, diesen ungeklärten Importdatensatz und die Originaldatei für den Support; importiere sie nicht erneut. Für einen unabhängigen Neustart speichere zuerst deine aktuelle Arbeit und wähle dann Neuer Runner auf der Startseite. Der ursprüngliche Import bleibt dabei ungeklärt und unverändert.</value></data>
+  <data name="SavedImportStageRetained" xml:space="preserve"><value>Archivierte Daten dieses ursprünglichen Imports sind vorhanden, aber ein passender Speichernachweis fehlt weiterhin. Jede Fortsetzung muss die ursprüngliche Prüfung und den aktuellen Besitzer bestätigen. Eine bereits versuchte Fortsetzung wird nie automatisch wiederholt.</value></data>
+  <data name="SavedGearSyncHint" xml:space="preserve">
+    <value>Auf diesem Gerät gespeichert. Öffne bei bestehender Verbindung die Runnerliste und wähle Gespeicherten Runner synchronisieren, um diese Änderungen über dein verknüpftes Konto an Windows zu senden. Ein früherer unbestätigter Upload wird zuerst geprüft. Wiederhole die Ausrüstungsänderung nicht.</value>
+  </data>
+  <data name="SyncSavedNeedsSave" xml:space="preserve">
+    <value>Auf diesem Gerät gespeichert. Die Online-Speicherung ist nicht bestätigt. Öffne diesen Runner bei bestehender Verbindung mit dem ursprünglichen Konto und wähle in der Runnerliste Gespeicherten Runner synchronisieren. Wiederhole die Änderung nicht.</value>
+  </data>
+  <data name="SavedAfterRunSyncHint" xml:space="preserve">
+    <value>Auf diesem Gerät gespeichert. Öffne bei bestehender Verbindung die Runnerliste und wähle Gespeicherten Runner synchronisieren, um dieses Ergebnis nach dem Run über dein verknüpftes Konto an Windows zu senden. Ein früherer unbestätigter Upload wird zuerst geprüft. Erfasse die Belohnung nicht erneut und rechne den Run nicht noch einmal ab.</value>
+  </data>
+  <data name="AfterRunViewSavedReceipt" xml:space="preserve"><value>Letzte gespeicherte Abrechnung ansehen</value></data>
+  <data name="AfterRunSavedReceiptChanged" xml:space="preserve"><value>Der gespeicherte Runner hat sich geändert. Öffne Nach dem Run erneut, um seinen gespeicherten Beleg anzusehen.</value></data>
+  <data name="AfterRunSavedReceiptReadOnly" xml:space="preserve"><value>Dies ist der gespeicherte Abrechnungsbeleg. Das Ansehen vergibt Belohnungen oder Kontakte nicht erneut.</value></data>
+  <data name="AfterRunSavedReceiptRevision" xml:space="preserve"><value>Gespeicherte Revision: {0}. Aktuelle gespeicherte Runner-Revision: {1}.</value></data>
+  <data name="AfterRunSavedReceiptReward" xml:space="preserve"><value>Gespeicherte Belohnung: {0} Karma / {1} ¥.</value></data>
+  <data name="AfterRunSavedReceiptContact" xml:space="preserve"><value>{0} · {1} · {2} · Einfluss {3} / Loyalität {4} · {5} Karma</value></data>
+  <data name="SavedImportReadOnlyVerified" xml:space="preserve">
+    <value>Gespeicherte Kopie bestätigt. Bestätige unten den geprüften Import, um ihn aus der Liste ausstehender Importe zu entfernen. Diese Prüfung hat keine gespeicherten Daten oder Importvermerke verändert. Deine neuesten Spielstände bleiben erhalten.</value>
+  </data>
+  <data name="SavedImportReadOnlyMatched" xml:space="preserve">
+    <value>Der ursprüngliche Importvermerk stimmt überein. Eine gespeicherte Kopie ist nicht bestätigt.</value>
+  </data>
+  <data name="SavedImportReadOnlyUnverified" xml:space="preserve">
+    <value>Der ursprüngliche Importvermerk konnte nicht zugeordnet oder gelesen werden. Das Speicherergebnis ist unbekannt; unlesbare Daten bedeuten nicht, dass ein Runner fehlt.</value>
+  </data>
+  <data name="SavedImportReadOnlyRetained" xml:space="preserve">
+    <value>Der ursprüngliche Versuch bleibt erhalten, kann aber nicht sicher fortgesetzt werden. Bewahre die Daten auf diesem Gerät und die Originaldatei für den Support auf; importiere sie nicht erneut.</value>
+  </data>
+  <data name="SavedImportAcknowledge" xml:space="preserve"><value>Geprüften Import bestätigen</value></data>
+  <data name="SavedImportAcknowledging" xml:space="preserve"><value>Geprüfter Import wird bestätigt…</value></data>
+  <data name="SavedImportAcknowledged" xml:space="preserve"><value>Geprüfter Import bestätigt und aus der Liste ausstehender Importe entfernt. Dein Runner und seine neuesten Spielstände bleiben unverändert.</value></data>
+  <data name="SavedImportAcknowledgeFailed" xml:space="preserve"><value>Bestätigung nicht abgeschlossen. Bewahre die Gerätedaten auf. Prüfe denselben Import vor der Bestätigung erneut; importiere die Datei nicht noch einmal.</value></data>
+  <data name="SavedRunnerOpenRules" xml:space="preserve"><value>Gespeicherte Regeln dieses Runners werden geprüft…</value></data>
+  <data name="SavedRunnerOpenHistory" xml:space="preserve"><value>Gespeicherter Charakterverlauf wird geprüft…</value></data>
+  <data name="SavedRunnerOpenVerification" xml:space="preserve"><value>Aktualität des gespeicherten Runners wird geprüft…</value></data>
+  <data name="SavedRunnerOpenControls" xml:space="preserve"><value>Runner-Aktionen werden vorbereitet…</value></data>
+  <data name="SavedRunnerOpenPlay" xml:space="preserve"><value>Spieleinstellungen werden wiederhergestellt…</value></data>
+  <data name="SavedRunnerOpenNavigation" xml:space="preserve"><value>Runnerbogen wird geöffnet…</value></data>
+  <data name="SavedRunnerOpenReading" xml:space="preserve"><value>Gespeicherter Runner wird gelesen…</value></data>
+  <data name="SavedRunnerOpenWaiting" xml:space="preserve"><value>Warten auf das Öffnen des gespeicherten Runners…</value></data>
+  <data name="SavedRunnerOpenElapsed" xml:space="preserve"><value>{0} ({1} s vergangen)</value></data>
+  <data name="SavedRunnerOpenLastStep" xml:space="preserve"><value>Letzter Öffnungsschritt: {0}</value></data>
+  <data name="SavedRunnerOpenSlow" xml:space="preserve"><value>Noch in Arbeit. Lass die App geöffnet und warte, bis diese Prüfung abgeschlossen ist. Tippe den Runner nicht erneut an.</value></data>
+  <data name="HomePortableImportDecoding" xml:space="preserve"><value>Runner-Datei wird dekodiert…</value></data>
+  <data name="HomePortableImportResolvingOriginal" xml:space="preserve"><value>Der vorhandene ursprüngliche Import wird geklärt… Bewahre die Daten auf diesem Gerät auf; importiere die Datei nicht erneut.</value></data>
+  <data name="RoamingSyncUploadingRules" xml:space="preserve"><value>Ursprüngliche Regeln werden hochgeladen · {0:N0} von {1:N0} Teilen gespeichert. Du kannst diese Ansicht verlassen.</value></data>
+  <data name="RoamingSyncPublishingRunner" xml:space="preserve"><value>Runner wird in deinem Konto veröffentlicht. Dein lokaler Runner ist gespeichert. Du kannst diese Ansicht verlassen.</value></data>
+  <data name="AccountUnlinkContextChanged" xml:space="preserve"><value>Die Kontoverknüpfung hat sich geändert. Prüfe das aktuelle Konto und versuche es erneut.</value></data>
+  <data name="HomePortableFilesChecked" xml:space="preserve"><value>Ich habe die Dateien geprüft</value></data>
+  <data name="HomePortableOtherOwner" xml:space="preserve"><value>Wechsle zu dem lokalen Profil oder Konto zurück, mit dem du den Export gestartet hast. Dort kannst du die Datei prüfen.</value></data>
+  <data name="HomePortableCheckInterruptedFile" xml:space="preserve"><value>Dein Runner ist auf diesem Gerät gespeichert. Prüfe in der Dateien-App, ob die exportierte Datei vollständig ist. Schließe die Dateiauswahl und bestätige unten.</value></data>
+  <data name="HomePortablePreparationInterrupted" xml:space="preserve"><value>Der Export wurde unterbrochen, bevor sich die Dateiauswahl öffnete. Dein Runner ist auf diesem Gerät gespeichert. Bestätige unten, um erneut zu exportieren.</value></data>
+  <data name="HomePortableStorageBusy" xml:space="preserve"><value>Der Speicher für den Export ist belegt oder nicht verfügbar. Dein Runner ist auf diesem Gerät gespeichert. Versuche es erneut, sobald der laufende Vorgang abgeschlossen ist.</value></data>
+  <data name="HomePortableStorageUnavailable" xml:space="preserve"><value>Die App kann nicht auf den Speicher für den Export zugreifen. Dein Runner ist auf diesem Gerät gespeichert.</value></data>
+  <data name="HomePortableInterruptedAcknowledged" xml:space="preserve"><value>Dateiprüfung bestätigt. Dein Runner ist auf diesem Gerät gespeichert.</value></data>
+  <data name="HomePortableFileCanceledChecked" xml:space="preserve"><value>Export abgebrochen. Prüfe in der Dateien-App, ob eine leere oder unvollständige Datei zurückgeblieben ist, bevor du es erneut versuchst.</value></data>
+  <data name="HomeRuleRecoveryPending" xml:space="preserve">
+    <value>Wechsle zum ursprünglichen Konto, öffne {2} und wähle {0}, um den früheren Import oder die Aktualisierung zu prüfen. Das Ergebnis ist unbekannt. Bewahre die gespeicherten Daten dieses Geräts auf; wiederhole den Import nicht und importiere keinen Ersatz.</value>
+  </data>
+  <data name="HomeRuleRecoveryEdition" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Verwende eine App-Version, die seine Edition unterstützt, und wähle den Runner dann für eine neue Prüfung aus. Diese App kann seine Regeln nicht prüfen; ein Editionswechsel behebt keine fehlenden Regeln.</value>
+  </data>
+  <data name="HomeRuleRecoveryProfile" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Aktualisiere die App auf eine Version, die sein gespeichertes Regelkompatibilitätsprofil unterstützt, und wähle den Runner dann für eine neue Prüfung aus. Diese App kann das Profil nicht auswerten.</value>
+  </data>
+  <data name="HomeRuleRecoveryMatchingRules" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Exportiere oder synchronisiere auf dem Quellgerät den vollständigen Runner mit dem passenden Regelpaket. Wähle hier mit dem ursprünglichen Konto bei den Online-Runnern {1} und dann den Runner für eine neue Prüfung. Eingehender Charakter und gespeicherte Regeln konnten nicht gemeinsam geprüft werden; ersetze erforderliche Regeln nicht durch Standardregeln.</value>
+  </data>
+  <data name="HomeRuleRecoveryCurrentRules" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Öffne ihn vor der Aktualisierung auf dem Quellgerät mit seinen ursprünglichen Einstellungen und den erforderlichen eigenen Dateien in der gewählten Reihenfolge. Exportiere oder synchronisiere dann das vollständige Paket. Wähle hier mit dem ursprünglichen Konto bei den Online-Runnern {1} und den Runner für eine neue Prüfung. Diese Prüfung kann keine Standardregeln als Ersatz verwenden.</value>
+  </data>
+  <data name="HomeRuleRecoveryAccount" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Wechsle zu dem Konto, dem er gehört. Falls bereits ein Import oder eine Aktualisierung versucht wurde, öffne zuerst mit diesem ursprünglichen Konto {2} und wähle {0}. Wähle nach der Klärung bei den Online-Runnern {1} und den Runner für eine neue Prüfung. Setze den früheren Vorgang nicht mit einem anderen Konto fort.</value>
+  </data>
+  <data name="HomeRuleRecoveryPreWriteRejected" xml:space="preserve">
+    <value>Bei diesem Versuch wurde kein Runner importiert. Die eingehende Freigabe oder der gespeicherte Stand hat sich vor dem Import geändert. Behalte den aktuellen Runner. Wähle mit dem ursprünglichen Konto bei den Online-Runnern {1} und dann den Runner, um eine neue Prüfung mit einer frischen Freigabe zu öffnen.</value>
+  </data>
+  <data name="HomeRuleRecoveryReviewChanged" xml:space="preserve">
+    <value>Behalte den aktuellen Runner. Der gespeicherte Runner, die eingehenden Regeln oder die Prüfung haben sich vor der Entscheidung geändert. Wähle mit dem ursprünglichen Konto bei den Online-Runnern {1} und dann den Runner, um vor einer Aktualisierung eine neue Prüfung anzusehen.</value>
+  </data>
+  <data name="HomeRuleRecoveryUnverified" xml:space="preserve">
+    <value>Behalte den aktuellen Runner und die gespeicherten Daten dieses Geräts. Der vollständige Charakter und seine Regeln konnten für diese Prüfung nicht verifiziert werden. Falls bereits ein Import oder eine Aktualisierung versucht wurde, wechsle zum ursprünglichen Konto, öffne {2} und wähle zuerst {0}. Prüfe nach der Klärung das vollständige Paket auf dem Quellgerät, wähle mit demselben Konto bei den Online-Runnern {1} und dann den Runner für eine neue Prüfung.</value>
+  </data>
+  <data name="CreationAutosaveOpenRunnerList" xml:space="preserve"><value>Runnerliste öffnen</value></data>
+  <data name="CreationAutosaveOpeningRunnerList" xml:space="preserve"><value>Runnerliste wird geöffnet…</value></data>
+  <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>Die Runnerliste konnte nicht geöffnet werden. Tippe erneut auf „Runnerliste öffnen“.</value></data>
+  <data name="SyncSavedRunner" xml:space="preserve">
+    <value>Gespeicherten Runner synchronisieren</value>
+  </data>
+  <data name="HomeSyncSavedRunnerDetail" xml:space="preserve">
+    <value>Übertrage die gespeicherten Änderungen und ursprünglichen Regeln dieses Runners in dein Konto. Große Runner können länger dauern. Eine unterbrochene Übertragung wird fortgesetzt oder überprüft.</value>
+  </data>
+  <data name="SyncSavedRunnerProgress" xml:space="preserve">
+    <value>Gespeicherter Runner und ursprüngliche Regeln werden synchronisiert… Bewahre diese Kopie auf, bis die Online-Speicherung bestätigt ist.</value>
+  </data>
+  <data name="SyncSavedRunnerUnconfirmed" xml:space="preserve">
+    <value>Die Synchronisierung ist nicht bestätigt. Bewahre den gespeicherten Runner auf. Verbinde das ursprüngliche Konto und nutze „Gespeicherten Runner synchronisieren“ zum Fortsetzen. Vor dem Senden wird eine ungewisse Übertragung überprüft.</value>
+  </data>
+  <data name="RoamingSyncCompleteRunnerUnsupported" xml:space="preserve">
+    <value>Der vollständige gespeicherte Runner und seine ursprünglichen Regeln konnten innerhalb der unterstützten Sync-Grenzen nicht vorbereitet werden. Bewahre diese Kopie auf und prüfe Inhalt und Regelquellen in Windows, bevor du es erneut versuchst.</value>
+  </data>
+  <data name="StartupPreparing" xml:space="preserve"><value>Chummer wird vorbereitet…</value></data>
+  <data name="StartupFailed" xml:space="preserve"><value>Chummer konnte nicht gestartet werden. Schließe die App und öffne sie erneut. Wenn das Problem weiterhin besteht, wende dich an den Support.</value></data>
+  <data name="AfterRunRewardPreparationUnavailable" xml:space="preserve"><value>Die Run-Vorbereitung konnte nicht geladen werden. Lade sie erneut, um eine neue Belohnung einzutragen.</value></data>
+  <data name="AfterRunRewardReloadPreparation" xml:space="preserve"><value>Run-Vorbereitung neu laden</value></data>
+  <data name="PlayPanel.Autonomous attack preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}]." xml:space="preserve">
+    <value>Autonome Angriffsvorschau: {0} Pilot + {1} Zielerfassung mit Entfernungsmodifikator = {2} Würfel [Präzision {3}].</value>
+  </data>
+  <data name="PlayPanel.RCC Targeting preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}]." xml:space="preserve">
+    <value>RCC-Zielerfassungsvorschau: {0} Pilot + {1} Zielerfassung mit Entfernungsmodifikator = {2} Würfel [Präzision {3}].</value>
+  </data>
+  <data name="PlayPanel.Attack readiness: {0}" xml:space="preserve">
+    <value>Angriffsbereitschaft: {0}</value>
+  </data>
+  <data name="PlayPanel.Ready for an attack test." xml:space="preserve">
+    <value>Bereit für eine Angriffsprobe.</value>
+  </data>
+  <data name="PlayPanel.The mounted weapon has an empty magazine." xml:space="preserve">
+    <value>Das Magazin der montierten Waffe ist leer.</value>
+  </data>
+  <data name="PlayPanel.This preview requires a separately supported autonomous SS/SA firing mode before rolling." xml:space="preserve">
+    <value>Vor dem Würfeln erfordert diese Vorschau einen gesondert unterstützten autonomen EM/HM-Feuermodus.</value>
+  </data>
+  <data name="PlayPanel.Maneuvering" xml:space="preserve"><value>Manövrieren</value></data>
+  <data name="PlayPanel.Drone action" xml:space="preserve"><value>Drohnenaktion</value></data>
+  <data name="PlayPanel.Ordinary autonomous Maneuvering: Pilot + model-matched Maneuvering [Handling], against the GM threshold plus terrain. Outside initiative only." xml:space="preserve"><value>Autonomes Manöver außerhalb der Initiative. Würfle Pilot + Manövrieren für dieses Modell. Das Handling begrenzt die Erfolge. Das Gelände erhöht gegebenenfalls den vom Spielleiter angesetzten Schwellenwert.</value></data>
+  <data name="PlayPanel.Shared RCC Maneuvering is unavailable. A saved RCC copy is not a locally installed active program." xml:space="preserve"><value>Für diese Probe muss die Drohne ihre eigene Autosoft ausführen. Eine Kopie auf der Riggerkonsole allein reicht dafür nicht aus.</value></data>
+  <data name="PlayPanel.No Maneuvering copy is assigned to this drone. Review its loadout in Before Run." xml:space="preserve"><value>Dieser Drohne ist keine Manövrieren-Autosoft zugewiesen. Prüfe ihre Ausrüstung in der Einsatzvorbereitung.</value></data>
+  <data name="PlayPanel.Locally installed Maneuvering" xml:space="preserve"><value>Auf der Drohne installiertes Manövrieren</value></data>
+  <data name="PlayPanel.{0} · Rating {1}" xml:space="preserve"><value>{0} · Stufe {1}</value></data>
+  <data name="PlayPanel.{0} · Rating {1} · Copy {2}" xml:space="preserve"><value>{0} · Stufe {1} · Kopie {2}</value></data>
+  <data name="PlayPanel.GM base threshold" xml:space="preserve"><value>Grundschwellenwert der Spielleitung</value></data>
+  <data name="PlayPanel.Choose threshold" xml:space="preserve"><value>Schwellenwert wählen</value></data>
+  <data name="PlayPanel.Terrain" xml:space="preserve"><value>Gelände</value></data>
+  <data name="PlayPanel.Choose terrain" xml:space="preserve"><value>Gelände wählen</value></data>
+  <data name="PlayPanel.Open (+0)" xml:space="preserve"><value>Offen (+0)</value></data>
+  <data name="PlayPanel.Light (+1)" xml:space="preserve"><value>Leicht (+1)</value></data>
+  <data name="PlayPanel.Restricted (+2)" xml:space="preserve"><value>Eingeschränkt (+2)</value></data>
+  <data name="PlayPanel.Tight (+4)" xml:space="preserve"><value>Eng (+4)</value></data>
+  <data name="PlayPanel.Run this local Maneuvering alone; stop all others; no RCC sharing" xml:space="preserve"><value>Nur diese lokale Autosoft ausführen. Alle anderen Programme sind gestoppt, die Konsole teilt keine Autosofts.</value></data>
+  <data name="PlayPanel.Scene and control" xml:space="preserve"><value>Situation und Steuerung</value></data>
+  <data name="PlayPanel.Confirm scene" xml:space="preserve"><value>Situation bestätigen</value></data>
+  <data name="PlayPanel.Outside initiative; aware autonomous Pilot; understood command; clear conditions; no control override" xml:space="preserve"><value>Außerhalb der Initiative. Der autonome Pilot ist aufmerksam und versteht den Befehl. Die Bedingungen sind klar und niemand übernimmt die Steuerung.</value></data>
+  <data name="PlayPanel.Review Maneuvering test" xml:space="preserve"><value>Manöverprobe prüfen</value></data>
+  <data name="PlayPanel.Maneuvering unavailable." xml:space="preserve"><value>Die Manöverprobe ist derzeit nicht verfügbar.</value></data>
+  <data name="PlayPanel.Pilot {0} + Maneuvering {1} = {2} dice [Handling {3}] · Threshold {4}" xml:space="preserve"><value>Pilot {0} + Manövrieren {1} = {2} Würfel [Handling {3}] · Schwellenwert {4}</value></data>
+  <data name="PlayPanel.Cancel Maneuvering review" xml:space="preserve"><value>Manöverprobe abbrechen</value></data>
+  <data name="PlayPanel.Roll once and record Maneuvering" xml:space="preserve"><value>Manöver würfeln und eintragen</value></data>
+  <data name="PlayPanel.Source basis unavailable." xml:space="preserve"><value>Die Regelgrundlage für diese Probe fehlt.</value></data>
+  <data name="PlayPanel.An SR5 runner is required." xml:space="preserve"><value>Wähle einen SR5-Runner.</value></data>
+  <data name="PlayPanel.This quotation supports autonomous control only." xml:space="preserve"><value>Wähle für diese Probe die autonome Steuerung.</value></data>
+  <data name="PlayPanel.Speed tests and chase actions require a separate rule scope." xml:space="preserve"><value>Geschwindigkeitsproben und Verfolgungsjagden werden separat abgewickelt.</value></data>
+  <data name="PlayPanel.Surprise, overridden control, novel commands and environmental penalties require separate resolution." xml:space="preserve"><value>Überraschung, fremde Steuerung, unbekannte Befehle und Umweltmodifikatoren müssen separat geklärt werden.</value></data>
+  <data name="PlayPanel.Choose terrain and the GM's positive base threshold; everyday driving does not require this test." xml:space="preserve"><value>Wähle das Gelände und einen Grundschwellenwert der Spielleitung über null. Für gewöhnliches Fahren ist keine Probe nötig.</value></data>
+  <data name="PlayPanel.Current owned-source evidence is unavailable." xml:space="preserve"><value>Die Regeldaten der eigenen Drohne sind nicht verfügbar.</value></data>
+  <data name="PlayPanel.The retained drone/autosoft sources are unavailable." xml:space="preserve"><value>Die gespeicherten Angaben zu Drohne und Autosoft fehlen.</value></data>
+  <data name="PlayPanel.The selected settings authority is unavailable." xml:space="preserve"><value>Das gewählte Regelprofil ist nicht verfügbar.</value></data>
+  <data name="PlayPanel.The selected SR5 book/settings do not admit this maneuver policy." xml:space="preserve"><value>Die ausgewählten SR5-Quellen oder Einstellungen erlauben diese Manöverprobe nicht.</value></data>
+  <data name="PlayPanel.Choose one saved owned drone." xml:space="preserve"><value>Wähle eine gespeicherte Drohne des Runners.</value></data>
+  <data name="PlayPanel.Drone source unavailable." xml:space="preserve"><value>Die Regeldaten zur Drohne fehlen.</value></data>
+  <data name="PlayPanel.Choose one source-backed owned RCC." xml:space="preserve"><value>Wähle eine eigene Riggerkonsole mit verfügbaren Regeldaten.</value></data>
+  <data name="PlayPanel.Choose a saved Maneuvering autosoft for this exact drone model." xml:space="preserve"><value>Wähle eine gespeicherte Manövrieren-Autosoft für genau dieses Drohnenmodell.</value></data>
+  <data name="PlayPanel.Owned-source fingerprints are unavailable." xml:space="preserve"><value>Die gespeicherten Ausrüstungsdaten lassen sich nicht bestätigen.</value></data>
+  <data name="PlayPanel.The selected amended chassis source is unavailable." xml:space="preserve"><value>Die angepassten Regeldaten für dieses Chassis fehlen.</value></data>
+  <data name="PlayPanel.The chassis source binding is incomplete." xml:space="preserve"><value>Die gespeicherten Regeldaten für dieses Chassis sind unvollständig.</value></data>
+  <data name="PlayPanel.The source row is not a vehicle chassis." xml:space="preserve"><value>Der Regeleintrag beschreibt kein Fahrzeugchassis.</value></data>
+  <data name="PlayPanel.Character edition is inconsistent." xml:space="preserve"><value>Die Edition des Runners passt nicht zum gewählten Regelprofil.</value></data>
+  <data name="PlayPanel.The owned drone is no longer present." xml:space="preserve"><value>Die Drohne ist nicht mehr in der Ausrüstung des Runners.</value></data>
+  <data name="PlayPanel.Road-dependent Handling needs an explicit source-backed road regime." xml:space="preserve"><value>Für dieses Handling muss der Untergrund anhand der Fahrzeugregeln feststehen.</value></data>
+  <data name="PlayPanel.Saved chassis ratings do not match the current amended source." xml:space="preserve"><value>Die gespeicherten Chassiswerte weichen von den angepassten Regeldaten ab.</value></data>
+  <data name="PlayPanel.This quotation requires a drone chassis." xml:space="preserve"><value>Wähle für diese Probe ein Drohnenchassis.</value></data>
+  <data name="PlayPanel.Only reconciled stock drone modifications are supported." xml:space="preserve"><value>Diese Probe unterstützt die im Regelprofil bestätigten Serienmodifikationen der Drohne.</value></data>
+  <data name="PlayPanel.Additional chassis effects require a separate maneuver policy." xml:space="preserve"><value>Zusätzliche Chassiseffekte müssen für diese Probe separat berücksichtigt werden.</value></data>
+  <data name="PlayPanel.Program overrides and damaged drones are outside this undamaged quotation." xml:space="preserve"><value>Geänderte Programme und beschädigte Drohnen erfordern eine separate Probe.</value></data>
+  <data name="PlayPanel.The source inputs changed during quotation." xml:space="preserve"><value>Die Regeldaten haben sich geändert. Prüfe die Probe erneut.</value></data>
+  <data name="PlayPanel.Unknown terrain." xml:space="preserve"><value>Wähle einen verfügbaren Geländetyp.</value></data>
+  <data name="PlayPanel.Unsupported source shape." xml:space="preserve"><value>Die gespeicherten Regeldaten lassen sich für diese Probe nicht auswerten.</value></data>
+  <data name="PlayPanel.Unsupported chassis scalar." xml:space="preserve"><value>Der Chassiswert lässt sich für diese Probe nicht auswerten.</value></data>
+  <data name="PlayPanel.Reload the saved drone equipment." xml:space="preserve"><value>Lade die gespeicherte Drohnenausrüstung erneut.</value></data>
+  <data name="PlayPanel.The original owner is unavailable. Reopen Play." xml:space="preserve"><value>Der ursprüngliche Besitzer ist nicht verfügbar. Öffne den Spielmodus erneut.</value></data>
+  <data name="PlayPanel.Reload current Play before reviewing Maneuvering." xml:space="preserve"><value>Lade den Spielstand erneut, bevor du die Manöverprobe prüfst.</value></data>
+  <data name="PlayPanel.The saved runner changed. Reload Play." xml:space="preserve"><value>Der gespeicherte Runner hat sich geändert. Lade den Spielstand erneut.</value></data>
+  <data name="PlayPanel.Current equipment and retained rule evidence disagree. Reload the drone loadout." xml:space="preserve"><value>Die Ausrüstung passt nicht zu den gespeicherten Regeldaten. Lade die Drohnenausrüstung erneut.</value></data>
+  <data name="PlayPanel.Combat turns require a supported drone action budget. Use this regular test outside initiative." xml:space="preserve"><value>Im Kampf müssen die verfügbaren Drohnenhandlungen berücksichtigt werden. Diese Probe gilt außerhalb der Initiative.</value></data>
+  <data name="PlayPanel.Resolve active or annotated effects before this clear-conditions Maneuvering test." xml:space="preserve"><value>Kläre aktive oder vermerkte Effekte, bevor du dieses Manöver unter normalen Bedingungen würfelst.</value></data>
+  <data name="PlayPanel.RCC setup does not yet authorize shared Maneuvering. Install and run a matching local copy." xml:space="preserve"><value>Installiere die passende Manövrieren-Autosoft auf der Drohne und führe sie lokal aus. Diese Probe unterstützt keine über die Konsole geteilte Kopie.</value></data>
+  <data name="PlayPanel.Explicitly run this installed Maneuvering copy alone, with all other local programs stopped and no RCC sharing." xml:space="preserve"><value>Bestätige, dass nur diese lokale Manövrieren-Autosoft läuft, alle anderen Programme gestoppt sind und die Konsole keine Autosofts teilt.</value></data>
+  <data name="PlayPanel.This drone has a committed RCC connection. Reconcile that setup before using local Maneuvering." xml:space="preserve"><value>Für die Drohne ist eine Verbindung zur Riggerkonsole gespeichert. Prüfe die Konfiguration, bevor du lokal würfelst.</value></data>
+  <data name="PlayPanel.This installed local Maneuvering copy is not saved as equipped. Prepare an equipped copy before rolling." xml:space="preserve"><value>Die lokale Manövrieren-Autosoft ist installiert. Rüste sie in der Einsatzvorbereitung aus, bevor du würfelst.</value></data>
+  <data name="PlayPanel.The local autosoft rating exceeds this drone's Pilot." xml:space="preserve"><value>Die Stufe der lokalen Autosoft übersteigt den Pilotwert dieser Drohne.</value></data>
+  <data name="PlayPanel.Reload the saved runner and current Play." xml:space="preserve"><value>Lade den gespeicherten Runner und den Spielstand erneut.</value></data>
+  <data name="PlayPanel.Equipment or rules changed. Reload the drone loadout." xml:space="preserve"><value>Ausrüstung oder Regeln haben sich geändert. Lade die Drohnenausrüstung erneut.</value></data>
+  <data name="PlayPanel.The runner changed during review." xml:space="preserve"><value>Der Runner hat sich während der Prüfung geändert.</value></data>
+  <data name="PlayPanel.Review Maneuvering first." xml:space="preserve"><value>Prüfe zuerst die Manöverprobe.</value></data>
+  <data name="PlayPanel.The Maneuvering inputs changed. Review them again." xml:space="preserve"><value>Die Angaben zur Manöverprobe haben sich geändert. Prüfe sie erneut.</value></data>
+  <data name="PlayPanel.Drone-local Maneuvering" xml:space="preserve">
+    <value>Lokales Manövrieren der Drohne</value>
+  </data>
+  <data name="PlayPanel.Saved RCC sharing" xml:space="preserve">
+    <value>Gespeicherte Autosoft-Freigabe der Riggerkonsole</value>
+  </data>
+  <data name="PlayPanel.Saved RCC" xml:space="preserve">
+    <value>Gespeicherte Riggerkonsole</value>
+  </data>
+  <data name="PlayPanel.Maneuvering running on saved RCC" xml:space="preserve">
+    <value>Laufendes Manövrieren auf der gespeicherten Riggerkonsole</value>
+  </data>
+  <data name="PlayPanel.Drone: {0} · {1:D}&#10;Drone source: {2:D}" xml:space="preserve">
+    <value>Drohne: {0} · {1:D}
+Drohnenquelle: {2:D}</value>
+  </data>
+  <data name="PlayPanel.RCC: {0} · {1:D}&#10;RCC source: {2:D}" xml:space="preserve">
+    <value>Riggerkonsole: {0} · {1:D}
+Konsolenquelle: {2:D}</value>
+  </data>
+  <data name="PlayPanel.Program: {0} · {1} · Rating {2} · {3:D}&#10;Program source: {4:D}" xml:space="preserve">
+    <value>Programm: {0} · {1} · Stufe {2} · {3:D}
+Programmquelle: {4:D}</value>
+  </data>
+  <data name="PlayPanel.Autosoft source: {0}" xml:space="preserve">
+    <value>Autosoft-Quelle: {0}</value>
+  </data>
+  <data name="PlayPanel.No current saved RCC setup is available for this drone. Prepare its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>Für diese Drohne ist keine aktuelle gespeicherte Konsolenkonfiguration verfügbar. Richte die Geräte in der Einsatzvorbereitung ein und lade dann Spielstand und Drohnenausrüstung erneut.</value>
+  </data>
+  <data name="PlayPanel.No Maneuvering copy is running in this saved RCC setup. Review its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>In dieser gespeicherten Konsolenkonfiguration läuft keine Manövrieren-Kopie. Prüfe die Geräte in der Einsatzvorbereitung und lade dann Spielstand und Drohnenausrüstung erneut.</value>
+  </data>
+  <data name="PlayPanel.Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped" xml:space="preserve">
+    <value>Diese gespeicherte Autosoft-Freigabe verwenden; alle lokalen Drohnenprogramme gestoppt; installierte Ausrüstung bleibt ausgerüstet</value>
+  </data>
+  <data name="PlayPanel.Confirm use of the saved RCC sharing roster with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Bestätige die gespeicherte Autosoft-Freigabe bei gestoppten lokalen Drohnenprogrammen. Installierte Ausrüstung bleibt ausgerüstet.</value>
+  </data>
+  <data name="PlayPanel.Confirm one Maneuvering test using only this saved RCC sharing roster, with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Bestätige eine Manöverprobe nur mit dieser gespeicherten Autosoft-Freigabe und gestoppten lokalen Drohnenprogrammen. Installierte Ausrüstung bleibt ausgerüstet.</value>
+  </data>
+  <data name="PlayPanel.Confirm one Maneuvering test using this local copy alone, with all other programs stopped and no RCC sharing." xml:space="preserve">
+    <value>Bestätige eine Manöverprobe nur mit dieser lokalen Kopie, allen anderen Programmen gestoppt und ohne Autosoft-Freigabe der Konsole.</value>
+  </data>
+  <data name="PlayPanel.Saved RCC setup: Sharing {0} · Noise reduction {1} · Local programs running {2}&#10;Setup {3}" xml:space="preserve">
+    <value>Gespeicherte Konfiguration: Autosoft-Freigabe {0} · Rauschunterdrückung {1} · Laufende lokale Programme {2}
+Konfiguration {3}</value>
+  </data>
+  <data name="PlayPanel.GM base threshold {0} · Terrain {1}" xml:space="preserve">
+    <value>Grundschwellenwert der Spielleitung {0} · Gelände {1}</value>
+  </data>
+  <data name="PlayPanel.Open" xml:space="preserve">
+    <value>Offen</value>
+  </data>
+  <data name="PlayPanel.Light" xml:space="preserve">
+    <value>Leicht</value>
+  </data>
+  <data name="PlayPanel.Restricted" xml:space="preserve">
+    <value>Eingeschränkt</value>
+  </data>
+  <data name="PlayPanel.Tight" xml:space="preserve">
+    <value>Eng</value>
+  </data>
+  <data name="PlayPanel.Equip the saved RCC Maneuvering copy before reviewing this test." xml:space="preserve">
+    <value>Rüste die gespeicherte Manövrieren-Kopie auf der Konsole aus, bevor du diese Probe prüfst.</value>
+  </data>
+  <data name="PlayPanel.Choose the saved RCC as the only program source; local and shared programs cannot run together." xml:space="preserve">
+    <value>Wähle die gespeicherte Konsole als einzige Programmquelle; lokale und geteilte Programme können nicht gleichzeitig laufen.</value>
+  </data>
+  <data name="PlayPanel.Confirm this RCC configuration in Before Run first." xml:space="preserve">
+    <value>Bestätige diese Konsolenkonfiguration zuerst in der Einsatzvorbereitung.</value>
+  </data>
+  <data name="PlayPanel.This drone and Maneuvering copy are not active together in the saved RCC sharing setup." xml:space="preserve">
+    <value>Diese Drohne und Manövrieren-Kopie sind in der gespeicherten Konsolenfreigabe nicht gemeinsam aktiv.</value>
+  </data>
+  <data name="PlayPanel.The saved RCC configuration or its source evidence changed. Review the current setup in Before Run." xml:space="preserve">
+    <value>Die gespeicherte Konsolenkonfiguration oder ihre Quellen haben sich geändert. Prüfe die aktuelle Konfiguration in der Einsatzvorbereitung.</value>
+  </data>
+  <data name="PlayPanel.The saved RCC setup still runs local drone programs. Stop them in Before Run and save the device setup before reviewing shared Maneuvering. Equipped copies stay installed." xml:space="preserve">
+    <value>In der gespeicherten Konsolenkonfiguration laufen noch lokale Drohnenprogramme. Stoppe sie in der Einsatzvorbereitung und speichere die Gerätekonfiguration vor der geteilten Manöverprobe. Ausgerüstete Kopien bleiben installiert.</value>
+  </data>
+  <data name="AfterRunSavedReceiptEmpty" xml:space="preserve"><value>Für diesen Runner ist noch kein Einsatzabschluss gespeichert.</value></data>
+  <data name="AfterRunSavedReceiptReadFailed" xml:space="preserve"><value>Der gespeicherte Einsatzabschluss konnte nicht gelesen werden. Öffne Nach dem Run erneut, um ihn zu prüfen.</value></data>
 </root>

@@ -9,6 +9,9 @@ namespace Chummer.Android.Native;
 /// </summary>
 public static class CreationFlowStrings
 {
+    internal static string AugmentationContextLockMessage => Get("Augmentation.ContextLocked",
+        "Augmentations lock Attributes, Skills, Qualities and Magic/Resonance to protect the saved purchase. These choices are read only. You can still continue creation, buy gear, or go back.");
+
     // Choice-list copy only. Keep exact codes in the page's technical disclosure;
     // Core's enabled state and blockers, not this explanation, govern selection.
     internal static string PrerequisiteChoiceBlocker(string code) => code switch
@@ -36,6 +39,15 @@ public static class CreationFlowStrings
         {
             "creation-prerequisite-dependent-attributes-draft-exists"
                 => Get("Dashboard.MethodLocked", "Locked because Attributes are saved. Continue with the next step."),
+            "creation-authority-refresh-required"
+                => Get("Dashboard.SavedChoicesNeedReload", "Saved choices are not ready to edit. Use Fix it to reload choices, then open this step again. Your saved choices stay as they are."),
+            "creation-attributes-workspace-unavailable" or "creation-skills-workspace-unavailable"
+                => Get("Dashboard.WorkspaceUnavailable", "This runner is unavailable for editing. Wait for the current operation to finish, then use Fix it to reload choices. Reopen this runner if it is still unavailable."),
+            "creation-attributes-prerequisite-source-drift" or "creation-skills-prerequisite-source-drift"
+                or "creation-skills-attributes-draft-invalid"
+                => Get("Dashboard.SavedRulesChanged", "Earlier choices no longer match the current rules. Review and save the earlier creation steps before editing this step."),
+            Chummer.Contracts.Characters.CharacterCreationDraftEditBlockers.AugmentationContextLocked
+                => AugmentationContextLockMessage,
             "creation-authority-loading"
                 => Get("Dashboard.Loading", "Loading your creation choices…"),
             "creation-prerequisite-authority-load-failed" or "creation-attributes-authority-load-failed"
@@ -89,6 +101,8 @@ public static class CreationFlowStrings
     // Never echo arbitrary exceptions or invent readiness for an unknown reason.
     internal static string MagicBlocker(string code) => code switch
     {
+        Chummer.Contracts.Characters.CharacterCreationDraftEditBlockers.AugmentationContextLocked
+            => AugmentationContextLockMessage,
         "creation-magic-resonance-authority-unavailable"
             or "creation-magic-resonance-workspace-unavailable"
             => Get("Magic.Blocker.Load", "Magic choices could not be loaded. Reopen this runner and try opening Magic / Resonance again."),

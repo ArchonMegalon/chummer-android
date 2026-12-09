@@ -133,6 +133,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         AddVehicleDataProcessingFirewallSwapAction(item);
         AddVehicleWeaponFiringModeAction(item);
         AddCyberwareMatrixSwapAction(item);
+        AddCyberwareModularMountAction();
         AddWeaponMatrixSwapAction(item);
         AddCareerWeaponFireAction(item);
         AddArmorHomeNodeAction(item);
@@ -286,13 +287,13 @@ public sealed class CollectionItemEditorPage : NativePageBase
 
     private void AddToggle(WorkspaceCollectionToggleValueState value)
     {
-        Switch toggle = new()
+        Switch toggle = NativeTheme.WithColors(new Switch()
         {
             IsToggled = value.Value,
             IsEnabled = value.IsEnabled,
             AutomationId = $"collection-toggle-{Token(value.Field.ToString())}-{TargetToken()}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =
@@ -334,7 +335,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         }
 
         _body.Add(NativeTheme.FieldLabel("Filled physical boxes"));
-        _vehiclePhysicalDamagePicker = new Picker
+        _vehiclePhysicalDamagePicker = NativeTheme.WithColors(new Picker
         {
             AutomationId = $"collection-vehicle-physical-damage-{TargetToken()}",
             ItemsSource = Enumerable.Range(0, condition.Maximum + 1)
@@ -343,7 +344,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
             SelectedIndex = Math.Clamp(condition.Filled, 0, condition.Maximum),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _body.Add(_vehiclePhysicalDamagePicker);
     }
 
@@ -376,7 +377,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         }
 
         _body.Add(NativeTheme.FieldLabel("Filled Matrix boxes"));
-        _matrixDamagePicker = new Picker
+        _matrixDamagePicker = NativeTheme.WithColors(new Picker
         {
             AutomationId = kind switch
             {
@@ -393,7 +394,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
             SelectedIndex = Math.Clamp(condition.Filled, 0, condition.Maximum),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _body.Add(_matrixDamagePicker);
     }
 
@@ -669,7 +670,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
 
         Button delete = NativeTheme.SecondaryButton("Delete item");
         delete.AutomationId = $"collection-delete-{TargetToken()}";
-        delete.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(delete, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         delete.IsEnabled = item.CanDelete;
         delete.Clicked += async (_, _) => await RunWithConditionalRefreshAsync(
             () => DeleteItemAsync(item, expected, generation));
@@ -728,7 +729,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         Button remove = NativeTheme.SecondaryButton("Remove linked runner");
         remove.AutomationId = $"collection-linked-remove-{TargetToken()}";
         remove.IsEnabled = linked.CanRemove;
-        remove.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(remove, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         remove.Clicked += async (_, _) =>
         {
             if (!remove.IsEnabled || !ReferenceEquals(remove.Parent, _body) || !IsCurrent()) return;
@@ -877,6 +878,48 @@ public sealed class CollectionItemEditorPage : NativePageBase
             automationId: $"vehicle-dp-firewall-swap-open-{vehicleId:N}"));
     }
 
+    private void AddCyberwareModularMountAction()
+    {
+        if (_target.Kind != WorkspaceCollectionKind.Cyberware || Coordinator.State.Profile?.Created != true
+            || !Guid.TryParse(_target.NestedItemId ?? _target.ItemId, out Guid moduleId) || moduleId == Guid.Empty) return;
+        CharacterOverviewState origin = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && !_linkDeparted
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.State.WorkspaceId == origin.WorkspaceId
+            && Coordinator.State.ContentRevision == origin.ContentRevision
+            && origin.DisplayOwnerContext is { } owner && Coordinator.IsCareerNavigationOwnerCurrent(owner)
+            && Coordinator.State.DisplayOwnerContext == owner && FindCurrentItem() is not null;
+
+        Label status = NativeTheme.Body(Sr5CareerFlowStrings.Text("Loading connector options…"), NativeTheme.Muted);
+        status.AutomationId = $"cyberware-modular-mount-status-{moduleId:N}";
+        status.IsVisible = false;
+        _body.Add(NativeTheme.NavigationRow(Sr5CareerFlowStrings.Text("Modular cyberlimb mount"),
+            Sr5CareerFlowStrings.Text("Review attaching, detaching or replacing this owned module."),
+            () => RunWithConditionalRefreshAsync(async () =>
+            {
+                if (!Current()) return false;
+                status.Text = Sr5CareerFlowStrings.Text("Loading connector options…");
+                status.IsVisible = true;
+                var editor = await Coordinator.PrepareCyberwareModularMountAsync(moduleId);
+                if (!Current()) return false;
+                if (editor is null)
+                {
+                    status.IsVisible = false;
+                    await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Modular cyberlimb mount"),
+                        Sr5CareerFlowStrings.Text("Connector options are unavailable. Check that you selected a modular limb, then try again."),
+                        Sr5CareerFlowStrings.Text("OK"));
+                    return false;
+                }
+                if (editor.WorkspaceId != origin.WorkspaceId || editor.ContentRevision != origin.ContentRevision
+                    || editor.OriginalOwner != origin.DisplayOwnerContext) return false;
+                await Navigation.PushAsync(new CyberwareModularMountPage(Coordinator, editor));
+                return false;
+            }), automationId: $"cyberware-modular-mount-open-{moduleId:N}"));
+        _body.Add(status);
+    }
+
     private void AddCyberwareMatrixSwapAction(WorkspaceCollectionItemEditorState item)
     {
         if (_target.Kind != WorkspaceCollectionKind.Cyberware || _target.NestedKind is not null
@@ -966,7 +1009,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
 
         _body.Add(NativeTheme.NavigationRow(
             "Vehicle Weapon firing modes",
-            "Edit one direct eligible Vehicle Weapon; descendant weapons remain fail-closed",
+            "Choose the control mode for a vehicle weapon or a mounted weapon",
             async () =>
             {
                 VehicleWeaponFiringModeEditorState? editor = await Coordinator
@@ -976,8 +1019,8 @@ public sealed class CollectionItemEditorPage : NativePageBase
                 if (editor.Weapons.Count == 0)
                 {
                     await DisplayAlertAsync(
-                        "No eligible direct weapons",
-                        "This vehicle has no direct ranged or ammo-bearing melee weapon with an exact saved firing mode.",
+                        "No eligible weapons",
+                        "This vehicle has no ranged or ammo-using melee weapon with a saved control mode.",
                         "OK");
                     return;
                 }
@@ -1614,7 +1657,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow("Creation Lifestyle removal"));
         Button delete = NativeTheme.SecondaryButton("Delete Lifestyle");
         delete.AutomationId = $"creation-lifestyle-delete-{lifestyleId:N}";
-        delete.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(delete, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         delete.Clicked += async (_, _) => await RunAsync(async () =>
         {
             CreationLifestyleDeleteEditorState? editor =
@@ -1733,6 +1776,18 @@ public sealed class CollectionItemEditorPage : NativePageBase
             return;
         }
 
+        if (fettering.Created)
+        {
+            var entry = Coordinator.CaptureCareerSocialEntry();
+            if (entry is null) return;
+            _body.Add(NativeTheme.NavigationRow(
+                Sr5CareerFlowStrings.Text("Career · Spirits and sprites"),
+                Sr5CareerFlowStrings.Text("Review Fetter, Sprite Pet, or Unfetter for an owned entity."),
+                () => Coordinator.IsCareerSocialEntryCurrent(entry)
+                    ? Navigation.PushAsync(new CareerSpiritFetteringPage(Coordinator, entry, spiritId)) : Task.CompletedTask,
+                automationId: $"spirit-fettered-open-{spiritId:N}"));
+            return;
+        }
         long contentRevision = Coordinator.State.ContentRevision;
         string label = fettering.EntityType == "Sprite" ? "Sprite Pet" : "Fettered Spirit";
         string status = fettering.Fettered
@@ -1929,7 +1984,7 @@ internal sealed class NestedCollectionAddPage : NativePageBase
 
     private Switch AddToggle(string label, string automationId, bool value)
     {
-        Switch toggle = new() { AutomationId = automationId, IsToggled = value, OnColor = NativeTheme.Signal };
+        Switch toggle = NativeTheme.WithColors(new Switch() { AutomationId = automationId, IsToggled = value, OnColor = NativeTheme.Signal }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

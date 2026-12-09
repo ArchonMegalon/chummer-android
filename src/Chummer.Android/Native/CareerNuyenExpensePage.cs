@@ -10,44 +10,69 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 {
     private readonly CareerNuyenExpenseEditorState _editor;
     private readonly OwnerContextStamp? _ownerContext;
-    private readonly Picker _expenses;
-    private readonly Entry _amount;
-    private readonly Editor _reason;
-    private readonly DatePicker _date;
-    private readonly TimePicker _time;
-    private readonly Label _amountHint;
-    private readonly Label _saveStatus;
-    private readonly Button _save;
-    private readonly Button _options;
-    private readonly VerticalStackLayout _optionsBody;
-    private readonly ActivityIndicator _progress;
-    private CharacterCareerNuyenExpenseEntry _selected;
+    private readonly Picker _expenses = null!;
+    private readonly Entry _amount = null!;
+    private readonly Editor _reason = null!;
+    private readonly DatePicker _date = null!;
+    private readonly TimePicker _time = null!;
+    private readonly Label _amountHint = null!;
+    private readonly Label _saveStatus = null!;
+    private readonly Button _save = null!;
+    private readonly Button _options = null!;
+    private readonly VerticalStackLayout _optionsBody = null!;
+    private readonly ActivityIndicator _progress = null!;
+    private CharacterCareerNuyenExpenseEntry? _selected;
     private bool _attempted;
     private bool _saving;
     private bool _recorded;
 
     public CareerNuyenExpensePage(
         RunnerSessionCoordinator coordinator,
-        CareerNuyenExpenseEditorState editor) : base(coordinator)
+        CareerNuyenExpenseEditorState editor)
+        : this(coordinator, editor, coordinator.State.DisplayOwnerContext)
+    {
+    }
+
+    internal CareerNuyenExpensePage(
+        RunnerSessionCoordinator coordinator,
+        CareerNuyenExpenseEditorState editor,
+        OwnerContextStamp? expectedOwnerContext) : base(coordinator)
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
-        _ownerContext = coordinator.State.DisplayOwnerContext;
-        _selected = editor.Expenses.First();
-        Title = Text("Edit Nuyen entry");
+        _ownerContext = expectedOwnerContext;
+        _selected = editor.Expenses.FirstOrDefault();
+        Title = _selected is null ? Text("Nuyen history") : Text("Edit Nuyen entry");
         AutomationId = "career-nuyen-expense-page";
+        if (!MatchesRunner())
+        {
+            _selected = null;
+            RefreshEnabledState();
+            return;
+        }
+
 
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Title(Text("Edit Nuyen entry")));
+        body.Add(NativeTheme.Title(Title));
         Label balance = NativeTheme.Body(Format("{0} Nuyen available", editor.AvailableNuyen), NativeTheme.Muted);
         balance.AutomationId = "career-nuyen-expense-balance";
         body.Add(balance);
+        if (_selected is null)
+        {
+            Label empty = NativeTheme.Body(Text("No Nuyen entries have been recorded for this runner."), NativeTheme.Muted);
+            empty.AutomationId = "career-nuyen-expense-empty";
+            body.Add(empty);
+            Content = new ScrollView { Content = body };
+            RefreshEnabledState();
+            return;
+        }
+
 
         body.Add(NativeTheme.FieldLabel(Text("Saved entry")));
-        _expenses = new Picker
+        _expenses = NativeTheme.WithColors(new Picker
         {
             AutomationId = "career-nuyen-expense-picker",
             Title = Text("Saved entry"),
@@ -55,19 +80,19 @@ public sealed class CareerNuyenExpensePage : NativePageBase
             SelectedIndex = 0,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _expenses.SelectedIndexChanged += (_, _) => SelectExpense();
         body.Add(_expenses);
 
         body.Add(NativeTheme.FieldLabel(Text("Amount")));
-        _amount = new Entry
+        _amount = NativeTheme.WithColors(new Entry
         {
             AutomationId = "career-nuyen-expense-amount",
             Keyboard = Keyboard.Default,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             MaxLength = 32
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         body.Add(_amount);
         _amountHint = NativeTheme.Body(Text("Only manually recorded amounts can be changed."), NativeTheme.Muted);
         _amountHint.AutomationId = "career-nuyen-expense-amount-hint";
@@ -84,32 +109,32 @@ public sealed class CareerNuyenExpensePage : NativePageBase
             Spacing = 10, IsVisible = false, AutomationId = "career-nuyen-expense-options"
         };
         _optionsBody.Add(NativeTheme.FieldLabel(Text("Date")));
-        _date = new DatePicker
+        _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-nuyen-expense-date",
             MinimumDate = CharacterCareerNuyenExpenseEditRules.MinimumDate,
             MaximumDate = CharacterCareerNuyenExpenseEditRules.MaximumDate.Date,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
         _optionsBody.Add(_date);
-        _time = new TimePicker
+        _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-nuyen-expense-time",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
         _optionsBody.Add(_time);
 
         _save = NativeTheme.PrimaryButton(Text("Save entry"));
         _save.AutomationId = "career-nuyen-expense-save";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
-        _progress = new ActivityIndicator
+        _progress = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "career-nuyen-expense-save-progress",
             IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _saveStatus = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _saveStatus.AutomationId = "career-nuyen-expense-save-status";
         body.Add(_progress);
@@ -156,7 +181,12 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 
     private void LoadSelection()
     {
-        _amount.Text = _selected.Amount.ToString(CultureInfo.InvariantCulture);
+        if (_selected is null)
+        {
+            RefreshEnabledState();
+            return;
+        }
+        _amount.Text = _selected.Amount.ToString(CultureInfo.CurrentCulture);
         _reason.Text = _selected.Reason;
         _date.Date = _selected.ExpenseDateLocal.Date;
         _time.Time = _selected.ExpenseDateLocal.TimeOfDay;
@@ -170,8 +200,15 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 
     private void RefreshEnabledState()
     {
+        if (!MatchesRunner())
+        {
+            Content = NativeTheme.Body(Text("Reopen the runner and check the balance before trying again."), NativeTheme.Muted);
+            return;
+        }
+        if (_selected is null)
+            return;
         bool current = !_attempted && MatchesRunner();
-        bool valid = TryReadEdit(out decimal amount, out DateTime localDate)
+        bool valid = TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             && CharacterCareerNuyenExpenseEditRules.TryEdit(_selected, amount, _reason.Text, localDate, out _);
         _expenses.IsEnabled = current;
         _amount.IsEnabled = current && _selected.AmountEditable;
@@ -191,20 +228,18 @@ public sealed class CareerNuyenExpensePage : NativePageBase
             : "Check the amount, reason and date before saving.");
     }
 
-    private bool TryReadEdit(out decimal amount, out DateTime localDate)
+    private bool TryReadEdit(CharacterCareerNuyenExpenseEntry selected, out decimal amount, out DateTime localDate)
     {
-        bool amountValid = decimal.TryParse(_amount.Text,
-            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out amount);
-        localDate = (_date.Date ?? _selected.ExpenseDateLocal.Date).Date
-            .Add(_time.Time ?? _selected.ExpenseDateLocal.TimeOfDay);
+        bool amountValid = Sr5CareerExpenseAmountInput.TryParse(_amount.Text, out amount);
+        localDate = (_date.Date ?? selected.ExpenseDateLocal.Date).Date
+            .Add(_time.Time ?? selected.ExpenseDateLocal.TimeOfDay);
         return amountValid;
     }
 
     private async Task SaveAsync()
     {
-        if (_attempted || !MatchesRunner()) return;
-        if (!TryReadEdit(out decimal amount, out DateTime localDate)
+        if (_selected is null || _attempted || !MatchesRunner()) return;
+        if (!TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             || !CharacterCareerNuyenExpenseEditRules.TryEdit(
                 _selected, amount, _reason.Text, localDate, out _))
         {
@@ -235,6 +270,29 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         {
             _saving = false;
             RefreshEnabledState();
+        }
+    }
+}
+
+internal static class Sr5CareerExpenseAmountInput
+{
+    internal static bool TryParse(string? text, out decimal amount)
+    {
+        amount = 0m;
+        if (string.IsNullOrEmpty(text)) return false;
+        bool negative = text[0] == '-';
+        string unsigned = text[0] is '+' or '-' ? text[1..] : text;
+        try
+        {
+            // Ledger edits retain their signed amounts; the shared parser accepts
+            // local or invariant decimals without treating separators as grouping.
+            amount = Sr5PlayDecimalInput.Parse(unsigned);
+            if (negative) amount = -amount;
+            return true;
+        }
+        catch (Exception exception) when (exception is FormatException or OverflowException)
+        {
+            return false;
         }
     }
 }

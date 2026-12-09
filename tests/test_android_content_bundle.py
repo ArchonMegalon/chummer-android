@@ -1,22 +1,30 @@
 import copy
+import contextlib
 import hashlib
+import io
 import json
+import os
 import tempfile
 import unittest
 import warnings
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.verify_android_content_bundle import (
     AAB_PACKAGED_ROOT,
+    APPROVED_NATIVE_SR5_EXTENSIONS,
+    CANONICAL_BUNDLE_DIGEST,
     CORE_REVISION,
     MANIFEST_ENTRY,
     PACKAGED_ROOT,
     SCHEMA,
     _bundle_digest,
+    main,
     validate_manifest,
     verify_apk,
     verify_aab,
+    verify_manifest_against_source,
     verify_project_contract,
 )
 
@@ -90,13 +98,21 @@ class AndroidContentBundleTests(unittest.TestCase):
         self.assertNotIn("Directory.Delete(destinationRoot", materializer)
         self.assertNotIn("SearchOption.AllDirectories", materializer)
 
-    def test_committed_manifest_is_exact_pinned_core_catalog_inventory(self) -> None:
+    def test_committed_manifest_contains_pinned_core_catalog_and_approved_native_extensions(self) -> None:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         self.assertEqual([], validate_manifest(manifest))
         self.assertEqual(CORE_REVISION, manifest["coreRevision"])
-        self.assertEqual(331, len(manifest["files"]))
-        self.assertEqual(18_893_334, sum(entry["size"] for entry in manifest["files"]))
-        custom_paths = [entry["path"] for entry in manifest["files"] if entry["path"].startswith("customdata/")]
+        entries = manifest["files"]
+        extensions = {
+            entry["path"]: (entry["size"], entry["sha256"])
+            for entry in entries if entry["path"] in APPROVED_NATIVE_SR5_EXTENSIONS
+        }
+        self.assertEqual(APPROVED_NATIVE_SR5_EXTENSIONS, extensions)
+        base = [entry for entry in entries if entry["path"] not in extensions]
+        self.assertEqual(CANONICAL_BUNDLE_DIGEST, _bundle_digest(base))
+        self.assertEqual(331, len(base))
+        self.assertEqual(18_893_334, sum(entry["size"] for entry in base))
+        custom_paths = [entry["path"] for entry in base if entry["path"].startswith("customdata/")]
         self.assertEqual(220, len(custom_paths))
         self.assertIn("customdata/Chrome Flesh Stealth Errata/manifest.xml", custom_paths)
 
@@ -198,6 +214,136 @@ class AndroidContentBundleTests(unittest.TestCase):
         wrong_revision = copy.deepcopy(manifest)
         wrong_revision["coreRevision"] = "0" * 40
         self.assertIn("content-manifest-core-revision-invalid", validate_manifest(wrong_revision))
+
+    def write_export(self, core_root: Path, files: dict[str, bytes]) -> None:
+        for relative, value in files.items():
+            path = core_root / "Chummer" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+
+    def test_export_without_git_checks_every_file_against_a_fixed_digest(self) -> None:
+        files = self.make_catalogs()
+        manifest, _ = self.make_manifest(files)
+        mutations = {
+            "unchanged": files,
+            "same-size-change": files | {"lang/en-us.xml": b"<changed />"},
+            "truncated": files | {"lang/en-us.xml": b""},
+            "missing": {p: b for p, b in files.items() if p != "data/lifemodules.xml"},
+            "extra-hidden-file": files | {"customdata/.extra": b"extra"},
+        }
+        for name, exported in mutations.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                core_root = Path(temporary)
+                self.write_export(core_root, exported)
+                # Small fixtures stand in for the independently pinned production digest.
+                with patch("scripts.verify_android_content_bundle.CANONICAL_BUNDLE_DIGEST", manifest["bundleDigest"]), \
+                     patch("scripts.verify_android_content_bundle.subprocess.run", side_effect=AssertionError("export must not call Git")):
+                    issues = verify_manifest_against_source(manifest, core_root, exported_source=True)
+                if name == "unchanged":
+                    self.assertEqual([], issues)
+                else:
+                    self.assertIn("canonical-content-export-digest-mismatch", issues)
+
+    def test_export_rejects_self_consistent_untrusted_content_and_manifest(self) -> None:
+        files = self.make_catalogs()
+        manifest, _ = self.make_manifest(files)
+        with tempfile.TemporaryDirectory() as temporary:
+            core_root = Path(temporary)
+            self.write_export(core_root, files)
+            self.assertIn("canonical-content-export-digest-mismatch",
+                          verify_manifest_against_source(manifest, core_root, exported_source=True))
+            self.assertTrue(any("git-provenance-unavailable" in issue
+                                for issue in verify_manifest_against_source(manifest, core_root)))
+
+    def test_export_rejects_unsafe_paths_symlinks_and_special_files(self) -> None:
+        files = self.make_catalogs()
+        manifest, _ = self.make_manifest(files)
+        cases = ("unsafe", "file-link", "directory-link", "broken-link", "segment-link",
+                 "content-link", "core-link", "ancestor-link", "missing-segment", "fifo")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                base = Path(temporary)
+                core_root = base / "parent/core"
+                self.write_export(core_root, files)
+                content = core_root / "Chummer"
+                if case == "unsafe":
+                    (content / "data/bad\\name.xml").write_bytes(b"extra")
+                elif case in {"file-link", "directory-link", "broken-link"}:
+                    target = {"file-link": content / "lang/en-us.xml",
+                              "directory-link": content / "lang", "broken-link": base / "absent"}[case]
+                    (content / "data/extra").symlink_to(target)
+                elif case == "fifo":
+                    os.mkfifo(content / "data/extra")
+                else:
+                    target = {"segment-link": content / "lang", "content-link": content,
+                              "core-link": core_root, "ancestor-link": core_root.parent,
+                              "missing-segment": content / "lang"}[case]
+                    moved = base / "moved"
+                    target.rename(moved)
+                    if case != "missing-segment":
+                        target.symlink_to(moved, target_is_directory=True)
+                with patch("scripts.verify_android_content_bundle.CANONICAL_BUNDLE_DIGEST", manifest["bundleDigest"]):
+                    self.assertTrue(verify_manifest_against_source(manifest, core_root, exported_source=True))
+
+    def test_export_rejects_wrong_pin_digest_and_altered_manifest(self) -> None:
+        files = self.make_catalogs()
+        manifest, _ = self.make_manifest(files)
+        changed = copy.deepcopy(manifest)
+        changed["files"][0]["size"] += 1
+        changed["bundleDigest"] = _bundle_digest(changed["files"])
+        variants = [manifest | {"coreRevision": "0" * 40},
+                    manifest | {"bundleDigest": "0" * 64},
+                    manifest | {"unexpected": "field"}, changed]
+        with tempfile.TemporaryDirectory() as temporary:
+            core_root = Path(temporary)
+            self.write_export(core_root, files)
+            with patch("scripts.verify_android_content_bundle.CANONICAL_BUNDLE_DIGEST", manifest["bundleDigest"]):
+                for variant in variants:
+                    with self.subTest(manifest=variant):
+                        self.assertTrue(verify_manifest_against_source(variant, core_root, exported_source=True))
+
+    def test_export_cli_still_verifies_apk_and_packaged_manifest_bytes(self) -> None:
+        files = self.make_catalogs()
+        manifest, manifest_bytes = self.make_manifest(files)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.write_export(root, files)
+            manifest_path = root / "manifest.json"
+            manifest_path.write_bytes(manifest_bytes)
+            apk_path = root / "candidate.apk"
+            argv = ["verifier", "--check", "--exported-source", "--repo-root", str(REPO_ROOT),
+                    "--core-root", str(root), "--manifest", str(manifest_path), "--apk", str(apk_path)]
+            for case in ("valid", "content-tamper", "manifest-tamper", "invalid-manifest", "empty-manifest", "null-files"):
+                with self.subTest(case=case):
+                    manifest_path.write_bytes(manifest_bytes)
+                    self.write_apk(apk_path, files, manifest_bytes + (b" " if case == "manifest-tamper" else b""),
+                                   tamper="lang/en-us.xml" if case == "content-tamper" else None)
+                    if case == "invalid-manifest":
+                        manifest_path.write_text(json.dumps(manifest | {"files": [{}]}))
+                    elif case == "empty-manifest":
+                        manifest_path.write_text("{}")
+                    elif case == "null-files":
+                        manifest_path.write_text(json.dumps(manifest | {"files": None}))
+                    output = io.StringIO()
+                    with patch("sys.argv", argv), contextlib.redirect_stdout(output), \
+                         patch("scripts.verify_android_content_bundle.CANONICAL_BUNDLE_DIGEST", manifest["bundleDigest"]), \
+                         patch("scripts.verify_android_content_bundle.subprocess.run", side_effect=AssertionError("export must not call Git")):
+                        result = main()
+                    payload = json.loads(output.getvalue())
+                    self.assertEqual(0 if case == "valid" else 2, result)
+                    self.assertEqual("exported-source", payload["sourceVerificationMode"])
+                    self.assertEqual(CORE_REVISION, payload["coreRevision"])
+                    if case == "valid":
+                        self.assertEqual(len(files), payload["apkCanonicalFileCount"])
+                    if case == "manifest-tamper":
+                        self.assertIn("signed-apk-content-manifest-bytes-mismatch", payload["issues"])
+
+    def test_export_cli_requires_explicit_check_and_root(self) -> None:
+        for arguments in (["--check"], ["--write-manifest", "--core-root", "/unused"]):
+            with self.subTest(arguments=arguments), patch("sys.argv", ["verifier", "--exported-source", *arguments]), \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(2, raised.exception.code)
 
 
     def test_unsigned_aab_hashes_current_catalogs_including_customdata(self) -> None:

@@ -8,6 +8,7 @@ internal static partial class RewardPhoneTests
 {
     internal static IEnumerable<(string Name, Func<Task> Run)> PhoneModelCases =>
     [
+        (nameof(PhonePreparationCancellationPreservesStateAndAllowsReload), PhonePreparationCancellationPreservesStateAndAllowsReload),
         (nameof(PhonePreCancelledConfirmationPreservesReview), PhonePreCancelledConfirmationPreservesReview),
         (nameof(PhoneCancellationDuringPreCommitReadDoesNotInventPendingIntent), PhoneCancellationDuringPreCommitReadDoesNotInventPendingIntent),
         (nameof(CanceledDuplicateConfirmationRetainsExistingJournal), CanceledDuplicateConfirmationRetainsExistingJournal),
@@ -26,6 +27,86 @@ internal static partial class RewardPhoneTests
         (nameof(PhoneHistoricalReceiptUsesCurrentSavedFacts), PhoneHistoricalReceiptUsesCurrentSavedFacts),
         (nameof(PhoneCorruptJournalCannotStartNewReward), PhoneCorruptJournalCannotStartNewReward)
     ];
+
+    private static async Task PhonePreparationCancellationPreservesStateAndAllowsReload()
+    {
+        foreach (bool reviewed in new[] { false, true })
+        {
+            using var fixture = new RealAfterRunRewardFixture();
+            using var host = new Host(fixture);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var preparation = new TaskCompletionSource<Guid?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Guid preparedId = Guid.NewGuid();
+            if (reviewed) preparation.SetResult(preparedId);
+            var refresh = new PhoneRefresh(host);
+            var model = new Sr5AfterRunRewardPhoneModel(host.Coordinator, host.Authority, refresh,
+                new DateTime(2078, 9, 6, 18, 30, 0), async token =>
+                {
+                    entered.TrySetResult();
+                    return await preparation.Task.WaitAsync(token);
+                });
+            if (reviewed)
+            {
+                await model.InitializeAsync();
+                Require(model.UpdateDraft(model.Draft with { Karma = "8", Nuyen = "12500", Reason = "Same run" }),
+                    "Could not enter the same-run reward draft.");
+                await model.PreviewAsync(CultureInfo.InvariantCulture);
+                Require(model.CanConfirm, "Missing initial Core review.");
+                entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                preparation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            var (status, draft, review, operation, reward) =
+                (model.Status, model.Draft, model.Review, model.OperationId, model.RewardId);
+            var saved = fixture.Store.Get(fixture.WorkspaceId).Value!;
+            using var cancel = new CancellationTokenSource();
+            Task loading = model.InitializeAsync(cancel.Token);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(!loading.IsCompleted && model.IsBusy && !model.CanEdit && !model.CanConfirm,
+                "Preparation did not await the supplied token with mutation disabled.");
+            cancel.Cancel();
+            await loading.WaitAsync(TimeSpan.FromSeconds(15));
+            Equal(status, model.Status);
+            Equal(draft, model.Draft);
+            Equal(review, model.Review);
+            Equal(operation, model.OperationId);
+            Equal(reward, model.RewardId);
+            Require(!model.IsBusy && !model.HasRetainedIntent && model.Checkpoint is null,
+                "Quiet cancellation retained a mutation or a busy state.");
+            Equal(reviewed, model.CanEdit);
+            Equal(reviewed, model.CanReviewHistory);
+            Equal(reviewed, model.CanConfirm);
+            await model.ConfirmAsync(cancel.Token);
+
+            preparation.SetResult(preparedId);
+            await model.InitializeAsync();
+            Equal(preparedId, model.RewardId);
+            Equal(reviewed ? Sr5AfterRunRewardPhoneStatus.Review : Sr5AfterRunRewardPhoneStatus.Editing, model.Status);
+            Equal(draft, model.Draft);
+            Equal(review, model.Review);
+
+            preparation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            preparation.SetException(new IOException("Prepared run read failed."));
+            await model.InitializeAsync();
+            Equal(Sr5AfterRunRewardPhoneStatus.PreparationUnavailable, model.Status);
+            Require(model.Review is null && !model.CanEdit && !model.CanConfirm && model.CanReviewHistory,
+                "A genuine preparation failure did not retain the explicit retry boundary.");
+            preparation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            preparation.SetResult(preparedId);
+            await model.InitializeAsync();
+            Equal(Sr5AfterRunRewardPhoneStatus.Editing, model.Status);
+            Equal(draft, model.Draft);
+            Equal(operation, model.OperationId);
+            Equal(preparedId, model.RewardId);
+            Equal(0, host.Service.CommitCalls);
+            Equal(0, host.Journal.Writes);
+            Equal(0, refresh.Calls);
+            Equal(string.Empty, host.OwnerBackend.Read());
+            var unchanged = fixture.Store.Get(fixture.WorkspaceId).Value!;
+            Equal(saved.ContentRevision, unchanged.ContentRevision);
+            Equal(saved.SavedRevision, unchanged.SavedRevision);
+            Equal(saved.Document, unchanged.Document);
+        }
+    }
 
     private static async Task PhonePreCancelledConfirmationPreservesReview()
     {

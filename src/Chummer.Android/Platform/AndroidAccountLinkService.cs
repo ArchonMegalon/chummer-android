@@ -66,6 +66,19 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
         AndroidAccountLinkStatus.Loading,
         AccountText("Checking", "Checking"));
 
+    private readonly Func<AndroidNativeCampaignHttpTransport> _nativeCampaignTransportFactory
+        = static () => new AndroidNativeCampaignHttpTransport();
+
+    internal AndroidAccountLinkService(AndroidAccountLinkHttpTransport httpTransport,
+        IAndroidSystemService systemService, AndroidAccountLinkKeyAuthority keyAuthority,
+        IAndroidAccountLinkKeyMetadataStore metadataStore, Func<string>? versionProvider,
+        Func<string>? hostLabelProvider, Func<string>? architectureProvider, TimeProvider? ownerClock,
+        Func<AndroidNativeCampaignHttpTransport> nativeCampaignTransportFactory)
+        : this(httpTransport, systemService, keyAuthority, metadataStore, versionProvider,
+            hostLabelProvider, architectureProvider, ownerClock)
+        => _nativeCampaignTransportFactory = nativeCampaignTransportFactory
+            ?? throw new ArgumentNullException(nameof(nativeCampaignTransportFactory));
+
     internal AndroidAccountLinkService(
         AndroidAccountLinkHttpTransport httpTransport,
         IAndroidSystemService systemService,
@@ -93,12 +106,13 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
     Task IAndroidAccountLocalIdentityInitializer.InitializeLocalIdentityAsync(CancellationToken cancellationToken)
         => InitializeOwnerContextAsync(cancellationToken);
 
-    // Local-only prerequisite for Core/Shell startup; never waits for Hub.
+    // Local-only prerequisite for Core/Shell startup. ReadStoredGrantAsync owns
+    // credential exclusion, staged recovery and exact owner publication. Do not
+    // join _gate here: foreground pending-link polling holds it across HTTP,
+    // so an unapproved/offline link would block the saved local runner as well.
     internal async Task InitializeOwnerContextAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken);
-        try { _ = await ReadStoredGrantAsync(cancellationToken); }
-        finally { _gate.Release(); }
+        _ = await ReadStoredGrantAsync(cancellationToken);
     }
 
     public Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -440,6 +454,7 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
     public async Task ResumePendingLinkAsync(Uri? callbackUri = null, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken);
+        bool checkingPendingLink = false;
         try
         {
             GrantContract? recoveredCommit = await RecoverStagedGrantCommitAsync(cancellationToken);
@@ -494,6 +509,11 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
                 return;
             }
 
+            checkingPendingLink = true;
+            SetSnapshot(new(
+                AndroidAccountLinkStatus.Loading,
+                AccountText("AccountLinking", "Linking your account…"),
+                AccountText("AccountCheckingApproval", "Checking your browser approval. Please wait.")));
             AndroidAccountLinkKeyIdentity identity = await _keyAuthority
                 .RequirePendingIdentityAsync(pendingInstallationId, cancellationToken);
             PendingPollOperation operation = await ReadOrCreatePendingPollOperationAsync(
@@ -647,6 +667,11 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            if (checkingPendingLink && _snapshot.IsLoading)
+                SetSnapshot(new(
+                    AndroidAccountLinkStatus.Pending,
+                    AccountText("AccountFinishLinking", "Finish linking"),
+                    AccountText("AccountLinkCheckPaused", "The check stopped. Return to Chummer to continue this link.")));
             throw;
         }
         catch (AndroidDeviceRelinkRequiredException)
@@ -679,58 +704,101 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
         }
     }
 
+    public AndroidAccountUnlinkRequest CaptureUnlinkRequest()
+    {
+        AndroidAccountOwnerState owner = OwnerAuthority.CaptureForUnlink();
+        return new(owner, owner.SubjectId is null ? _snapshot : null);
+    }
+
     public async Task UnlinkAsync(CancellationToken cancellationToken = default)
+        => _ = await UnlinkCoreAsync(CaptureUnlinkRequest(), cancellationToken);
+
+    public Task<bool> UnlinkAsync(AndroidAccountUnlinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return UnlinkCoreAsync(request, cancellationToken);
+    }
+
+    private async Task<bool> UnlinkCoreAsync(AndroidAccountUnlinkRequest request,
+        CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
-        DateTimeOffset? grantExpiresAtUtc = _snapshot.GrantExpiresAtUtc;
         try
         {
-            grantExpiresAtUtc ??= await ReadGrantExpiryAsync(cancellationToken);
-            StoredGrant? grant = await ReadStoredGrantAsync(cancellationToken);
-            if (grant is not null)
+            await _credentialCommitGate.WaitAsync(cancellationToken);
+            try
             {
-                AndroidAccountLinkRequestAuthority authority = CreateRequestAuthority(grant);
-                using HttpResponseMessage response = await _httpTransport.PostJsonAsync(
-                    "/api/v2/install-linking/grants/revoke",
-                    new InstallationGrantRequest(grant.InstallationId),
-                    authority,
-                    cancellationToken);
-                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.Unauthorized)
+                // _gate alone does not exclude refresh/hydration commits. Keep the
+                // credential boundary through dispatch and cleanup; never retarget
+                // an approval after a queued operation or a staged recovery.
+                bool IsCurrent() => ReferenceEquals(OwnerAuthority.CaptureForUnlink(), request.Owner)
+                    && (request.PendingSnapshot is null
+                        || (ReferenceEquals(_snapshot, request.PendingSnapshot) && !_snapshot.IsLinked));
+                if (!IsCurrent()) return false;
+                DateTimeOffset? grantExpiresAtUtc = _snapshot.GrantExpiresAtUtc;
+                try
+                {
+                    StoredGrant? grant = null;
+                    if (request.PendingSnapshot is not null)
+                    {
+                        // Pending cancellation cannot revoke a grant or recover/clear a
+                        // commit that arrived since capture. Inspect under credential
+                        // exclusion without hydrating a different owner generation.
+                        foreach (string key in new[] { AccessTokenKey, OwnerBindingKey,
+                            GrantExpiryKey, RefreshAttemptKey, StagedGrantCommitKey })
+                            if (await _metadataStore.GetAsync(key, cancellationToken) is not null)
+                                return false;
+                    }
+                    else
+                    {
+                        grantExpiresAtUtc ??= await ReadGrantExpiryAsync(cancellationToken);
+                        grant = await ReadStoredGrantCoreAsync(cancellationToken);
+                    }
+                    if (!IsCurrent()) return false;
+                    if (grant is not null)
+                    {
+                        AndroidAccountLinkRequestAuthority authority = CreateRequestAuthority(grant);
+                        using HttpResponseMessage response = await _httpTransport.PostJsonAsync(
+                            "/api/v2/install-linking/grants/revoke",
+                            new InstallationGrantRequest(grant.InstallationId),
+                            authority,
+                            cancellationToken);
+                        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.Unauthorized)
+                        {
+                            SetSnapshot(new(
+                                AndroidAccountLinkStatus.Linked,
+                                AccountText("AccountStillLinked", "Still linked"),
+                                AccountText("AccountRevokeUnavailable", "Could not reach Chummer. Try unlinking again."),
+                                grantExpiresAtUtc));
+                            return true;
+                        }
+                    }
+                    if (!IsCurrent()) return false;
+                    bool cleared;
+                    try
+                    {
+                        await ClearAllCredentialsCoreAsync(CancellationToken.None);
+                        cleared = true;
+                    }
+                    catch (Exception) { cleared = false; }
+                    SetSnapshot(cleared
+                        ? new(AndroidAccountLinkStatus.Unlinked, AccountText("AccountNotLinked", "Not linked"))
+                        : LocalCleanupPendingSnapshot());
+                }
+                catch (HttpRequestException)
                 {
                     SetSnapshot(new(
                         AndroidAccountLinkStatus.Linked,
                         AccountText("AccountStillLinked", "Still linked"),
-                        AccountText(
-                            "AccountRevokeUnavailable",
-                            "Could not reach Chummer. Try unlinking again."),
+                        AccountText("AccountRevokeOffline", "Connect to the internet and try again."),
                         grantExpiresAtUtc));
-                    return;
                 }
+                return true;
             }
-
-            if (await TryClearAllCredentialsAsync())
-            {
-                SetSnapshot(new(
-                    AndroidAccountLinkStatus.Unlinked,
-                    AccountText("AccountNotLinked", "Not linked")));
-            }
-            else
-            {
-                SetSnapshot(LocalCleanupPendingSnapshot());
-            }
+            finally { _credentialCommitGate.Release(); }
         }
-        catch (HttpRequestException)
-        {
-            SetSnapshot(new(
-                AndroidAccountLinkStatus.Linked,
-                AccountText("AccountStillLinked", "Still linked"),
-                AccountText("AccountRevokeOffline", "Connect to the internet and try again."),
-                grantExpiresAtUtc));
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        finally { _gate.Release(); }
     }
 
     public async Task OpenAccountAsync(CancellationToken cancellationToken = default)
@@ -1729,9 +1797,14 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
 
     private async Task<StoredGrant?> ReadStoredGrantAsync(CancellationToken cancellationToken)
     {
-        // Waiting has not begun any credential commit. Cancellation may leave
-        // this queue safely; an admitted staged commit still finishes below.
         await _credentialCommitGate.WaitAsync(cancellationToken);
+        try { return await ReadStoredGrantCoreAsync(cancellationToken); }
+        finally { _credentialCommitGate.Release(); }
+    }
+
+    // Caller holds _credentialCommitGate, including staged recovery and publication.
+    private async Task<StoredGrant?> ReadStoredGrantCoreAsync(CancellationToken cancellationToken)
+    {
         try
         {
             await RecoverStagedGrantCommitCoreAsync(cancellationToken);
@@ -1772,10 +1845,6 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
         {
             OwnerAuthority.Invalidate();
             throw;
-        }
-        finally
-        {
-            _credentialCommitGate.Release();
         }
     }
 

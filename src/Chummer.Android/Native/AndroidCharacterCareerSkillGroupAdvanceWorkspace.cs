@@ -7,6 +7,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Chummer.Application.Characters;
 using Chummer.Application.Workspaces;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
@@ -24,7 +25,7 @@ public interface IAndroidCareerSkillGroupSettingsCatalog
 /// mutation is deliberately not a fallback for this authority boundary.
 /// </summary>
 public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
-    ICharacterCareerSkillGroupAdvanceWorkspace
+    ICharacterCareerSkillGroupAdvanceWorkspace, ICharacterCareerSkillGroupOperationScope
 {
     private const string LedgerElementName = "androidcareerskillgroupadvanceledger";
     private const string LedgerVersion = "1";
@@ -42,21 +43,75 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
     private readonly ICharacterSourceDataResolver _sourceData;
     private readonly IAndroidCareerSkillGroupSettingsCatalog _settingsCatalog;
 
+    private readonly IOwnerContextAccessor? _owners;
+    private readonly AsyncLocal<Operation?> _operation = new();
+    private sealed class Operation(IOwnerContextLease lease, CancellationToken token, Action dispose) : IDisposable
+    {
+        public IOwnerContextLease Lease { get; } = lease;
+        public OwnerContextStamp Stamp => Lease.Stamp;
+        public CancellationToken Token { get; } = token;
+        public void Dispose() { dispose(); Lease.Dispose(); }
+    }
+    private sealed class EmptyScope : IDisposable { public void Dispose() { } }
+    public IDisposable BeginSkillGroupOperation(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_operation.Value is not null) return new EmptyScope();
+        if (_owners is null) return new EmptyScope(); // Existing unbound legacy construction only.
+        if (_owners is not IOwnerContextLeaseAccessor authority)
+            throw new InvalidOperationException("skill_group_owner_lease_unavailable");
+        var expected = authority.Capture();
+        IOwnerContextLease? lease;
+        if (!(_owners is AndroidAccountOwnerContextAccessor android && android.TryBorrowActiveLease(expected, out lease))
+            && !authority.TryAcquire(expected, out lease))
+            throw new InvalidOperationException("skill_group_owner_lease_unavailable");
+        var operation = new Operation(lease, token, () => _operation.Value = null);
+        _operation.Value = operation;
+        return operation;
+    }
+
     public AndroidCharacterCareerSkillGroupAdvanceWorkspace(
         IWorkspaceStore store,
         ICharacterSourceDataResolver sourceData,
         IAndroidCareerSkillGroupSettingsCatalog settingsCatalog)
+        : this(store, sourceData, settingsCatalog, null) { }
+
+    public AndroidCharacterCareerSkillGroupAdvanceWorkspace(IWorkspaceStore store,
+        ICharacterSourceDataResolver sourceData, IAndroidCareerSkillGroupSettingsCatalog settingsCatalog,
+        IOwnerContextAccessor? owners)
     {
+        _owners = owners;
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _sourceData = sourceData ?? throw new ArgumentNullException(nameof(sourceData));
         _settingsCatalog = settingsCatalog
             ?? throw new ArgumentNullException(nameof(settingsCatalog));
     }
 
+    // The saved XML names the targets. Core quotes each target against the runner's retained rules.
+    internal static CharacterCareerSkillGroupIdentity[] ReadSavedGroupIdentities(string xml)
+    {
+        var root = ParseDocument(xml).Root;
+        if (root?.Name != "character") throw new InvalidOperationException("The saved SR5 runner is unreadable.");
+        if (!root.Elements("newskills").Any()) return [];
+        var skills = RequireSingle(root, "newskills");
+        if (!skills.Elements("groups").Any()) return [];
+        var ids = RequireSingle(skills, "groups").Elements("group")
+            .Select(group => new CharacterCareerSkillGroupIdentity(ReadRequiredGuid(group, "id")))
+            .ToArray();
+        if (ids.Distinct().Count() != ids.Length) throw new InvalidOperationException("The runner contains duplicate skill-group identities.");
+        return ids;
+    }
+
     public CharacterCareerSkillGroupWorkspaceReadResult Read(
         CharacterWorkspaceId workspaceId,
         CharacterCareerSkillGroupIdentity identity)
     {
+        using var operation = _operation.Value is null ? BeginSkillGroupOperation(default) : null;
+        if (_operation.Value is { } context && _store is ICharacterCareerSkillGroupCurrentCapability current)
+        {
+            var result = current.ReadCurrentSkillGroup(_owners!, context.Stamp, context.Lease, workspaceId, identity, context.Token);
+            if (result.Error != "skill_group_legacy_workspace") return result;
+        }
         if (!IsValidWorkspaceId(workspaceId) || !IsValidIdentity(identity))
         {
             return new(
@@ -111,6 +166,12 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
         Guid transactionId,
         string commandDigest)
     {
+        using var operation = _operation.Value is null ? BeginSkillGroupOperation(default) : null;
+        if (_operation.Value is { } context && _store is ICharacterCareerSkillGroupCurrentCapability current)
+        {
+            var result = current.LookupCurrentSkillGroup(_owners!, context.Stamp, context.Lease, workspaceId, transactionId, commandDigest, context.Token);
+            if (result.Error != "skill_group_legacy_workspace") return result;
+        }
         if (!IsValidWorkspaceId(workspaceId)
             || transactionId == Guid.Empty
             || !CharacterCareerSkillGroupAdvanceServiceIntegrity.IsCanonicalDigest(commandDigest))
@@ -130,6 +191,12 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
         CharacterCareerSkillGroupWorkspaceCommitRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        using var operation = _operation.Value is null ? BeginSkillGroupOperation(default) : null;
+        if (_operation.Value is { } context && _store is ICharacterCareerSkillGroupCurrentCapability currentCapability)
+        {
+            var result = currentCapability.CommitCurrentSkillGroup(_owners!, context.Stamp, context.Lease, request, context.Token);
+            if (result.Error != "skill_group_legacy_workspace") return result;
+        }
         if (!IsValidCommitRequest(request))
         {
             return new(
@@ -241,7 +308,11 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
                 WorkspaceStoreMutationResult committed;
                 try
                 {
-                    committed = _store.ReplaceWorkspaceDocumentAndCheckpoint(
+                    _operation.Value?.Token.ThrowIfCancellationRequested();
+                    committed = _operation.Value is { } owned && !owned.Stamp.Owner.IsLocalSingleUser
+                        ? _store.ReplaceWorkspaceDocumentAndCheckpoint(owned.Stamp.Owner, request.WorkspaceId,
+                            request.ExpectedWorkspaceRevision, replacement)
+                        : _store.ReplaceWorkspaceDocumentAndCheckpoint(
                         request.WorkspaceId,
                         request.ExpectedWorkspaceRevision,
                         replacement);
@@ -876,7 +947,9 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
     {
         try
         {
-            return _store.Get(workspaceId);
+            return _operation.Value is { } owned && !owned.Stamp.Owner.IsLocalSingleUser
+                ? _store.Get(owned.Stamp.Owner, workspaceId)
+                : _store.Get(workspaceId);
         }
         catch (Exception error) when (IsStoreFailure(error))
         {

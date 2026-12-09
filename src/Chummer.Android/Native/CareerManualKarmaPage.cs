@@ -10,6 +10,7 @@ public sealed class CareerManualKarmaPage : NativePageBase
 {
     private readonly CareerManualKarmaEditorState _editor;
     private readonly Entry _amount;
+    private readonly Label _amountValidation;
     private readonly Editor _reason;
     private readonly DatePicker _date;
     private readonly TimePicker _time;
@@ -48,18 +49,15 @@ public sealed class CareerManualKarmaPage : NativePageBase
         summary.AutomationId = "career-manual-karma-summary";
         body.Add(NativeTheme.Card(summary));
 
-        body.Add(NativeTheme.FieldLabel(Text("Amount")));
-        _amount = new Entry
-        {
-            Text = "1",
-            Keyboard = Keyboard.Numeric,
-            AutomationId = "career-manual-karma-amount",
-            BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text,
-            MaxLength = CharacterCareerManualKarmaRules.MaximumAmount.ToString(CultureInfo.InvariantCulture).Length
-        };
+        _amount = NativeTheme.TextField("career-manual-karma-amount", "1");
+        _amount.Keyboard = Keyboard.Numeric;
+        // Preserve the full input for validation; clipping can change a transaction.
         _amount.TextChanged += (_, _) => RefreshEnabledState();
-        body.Add(_amount);
+        AddLabeledField(body, Text("Amount"), _amount);
+        _amountValidation = NativeTheme.Body(string.Empty, NativeTheme.Danger);
+        _amountValidation.AutomationId = "career-manual-karma-amount-validation";
+        _amountValidation.IsVisible = false;
+        body.Add(_amountValidation);
 
         body.Add(NativeTheme.FieldLabel(Text("Reason")));
         _reason = NativeTheme.TextArea(
@@ -71,8 +69,7 @@ public sealed class CareerManualKarmaPage : NativePageBase
 
         _optionsBody = new VerticalStackLayout { Spacing = 10, IsVisible = false,
             AutomationId = "career-manual-karma-options" };
-        _optionsBody.Add(NativeTheme.FieldLabel(Text("Date")));
-        _date = new DatePicker
+        _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-manual-karma-date",
             Date = DateTime.Today,
@@ -80,16 +77,16 @@ public sealed class CareerManualKarmaPage : NativePageBase
             MaximumDate = new DateTime(9998, 12, 31),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
-        _optionsBody.Add(_date);
-        _time = new TimePicker
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
+        AddLabeledField(_optionsBody, Text("Date"), _date);
+        _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-manual-karma-time",
             Time = DateTime.Now.TimeOfDay,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
-        _optionsBody.Add(_time);
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
+        AddLabeledField(_optionsBody, Text("Local time"), _time);
 
         _refund = ToggleRow(_optionsBody, Text("Refund"), "career-manual-karma-refund");
         _exchange = ToggleRow(_optionsBody, Text("Karma/Nuyen exchange"), "career-manual-karma-exchange");
@@ -118,11 +115,11 @@ public sealed class CareerManualKarmaPage : NativePageBase
         _spend.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualKarmaAction.Spend));
         body.Add(_spend);
 
-        _progress = new ActivityIndicator
+        _progress = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "career-manual-karma-save-progress",
             IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _saveStatus = NativeTheme.Body(Text("Saving entry…"), NativeTheme.Muted);
         _saveStatus.AutomationId = "career-manual-karma-save-status";
         _saveStatus.IsVisible = false;
@@ -145,22 +142,39 @@ public sealed class CareerManualKarmaPage : NativePageBase
 
     protected override void Refresh() => RefreshEnabledState();
 
+    private static Label BindFieldLabel(string text, View control)
+    {
+        Label label = NativeTheme.FieldLabel(text);
+        // Keep the native editor value, picker role and switch state intact.
+        // The visual label names the control without a second focus stop.
+        AutomationProperties.SetLabeledBy(control, label);
+        AutomationProperties.SetIsInAccessibleTree(label, false);
+        control.MinimumHeightRequest = Math.Max(48, control.MinimumHeightRequest);
+        control.MinimumWidthRequest = Math.Max(48, control.MinimumWidthRequest);
+        return label;
+    }
+
+    private static void AddLabeledField(VerticalStackLayout body, string text, View control)
+    {
+        body.Add(BindFieldLabel(text, control));
+        body.Add(control);
+    }
+
     private Switch ToggleRow(VerticalStackLayout body, string label, string automationId)
     {
-        Switch toggle = new()
-        {
-            AutomationId = automationId,
-            OnColor = NativeTheme.Signal
-        };
+        Switch toggle = NativeTheme.ReadableSwitch();
+        toggle.AutomationId = automationId;
+        NativeTheme.BindColor(toggle, Switch.OnColorProperty, NativeTheme.Signal);
         Grid row = new()
         {
+            ColumnSpacing = 12,
             ColumnDefinitions =
             {
                 new ColumnDefinition(GridLength.Star),
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel(label), 0, 0);
+        row.Add(BindFieldLabel(label, toggle), 0, 0);
         row.Add(toggle, 1, 0);
         body.Add(NativeTheme.Card(row));
         return toggle;
@@ -174,13 +188,13 @@ public sealed class CareerManualKarmaPage : NativePageBase
     private void RefreshEnabledState()
     {
         bool revisionMatches = !_attempted && MatchesRunner();
-        bool amountValid = int.TryParse(
-            _amount.Text,
-            NumberStyles.None,
-            CultureInfo.InvariantCulture,
-            out int amount)
-            && amount is >= CharacterCareerManualKarmaRules.MinimumAmount
-                and <= CharacterCareerManualKarmaRules.MaximumAmount;
+        var validation = ValidateAmount();
+        bool amountValid = validation.RangeError is null;
+        _amountValidation.Text = validation.RangeError
+            ?? (validation.SpendError is { } spendError
+                ? $"{Text("Record Karma spent")}: {spendError}"
+                : string.Empty);
+        _amountValidation.IsVisible = revisionMatches && _amountValidation.Text.Length > 0;
         _options.IsEnabled = revisionMatches;
         _progress.IsVisible = _saving;
         _progress.IsRunning = _saving;
@@ -198,12 +212,11 @@ public sealed class CareerManualKarmaPage : NativePageBase
         _gain.Text = Text(_saving ? "Saving entry…" : "Record Karma gained");
         _spend.Text = Text(_saving ? "Saving entry…" : "Record Karma spent");
         _gain.IsEnabled = revisionMatches && amountValid;
-        _spend.IsEnabled = revisionMatches && amountValid && amount <= _editor.Karma.AvailableKarma;
+        _spend.IsEnabled = revisionMatches && amountValid && validation.SpendError is null;
     }
 
-    private async Task ApplyAsync(CharacterCareerManualKarmaAction action)
+    private (int Amount, string? RangeError, string? SpendError) ValidateAmount()
     {
-        if (_attempted || !MatchesRunner()) return;
         if (!int.TryParse(
                 _amount.Text,
                 NumberStyles.None,
@@ -212,18 +225,33 @@ public sealed class CareerManualKarmaPage : NativePageBase
             || amount is < CharacterCareerManualKarmaRules.MinimumAmount
                 or > CharacterCareerManualKarmaRules.MaximumAmount)
         {
+            return (amount,
+                Format("Enter a whole Karma amount from {0} to {1}.", CharacterCareerManualKarmaRules.MinimumAmount, CharacterCareerManualKarmaRules.MaximumAmount),
+                null);
+        }
+        return (amount, null, amount > _editor.Karma.AvailableKarma
+            ? Format("Only {0} Karma is available.", _editor.Karma.AvailableKarma)
+            : null);
+    }
+
+    private async Task ApplyAsync(CharacterCareerManualKarmaAction action)
+    {
+        if (_attempted || !MatchesRunner()) return;
+        var validation = ValidateAmount();
+        if (validation.RangeError is { } rangeError)
+        {
             await DisplayAlertAsync(
                 Text("Invalid amount"),
-                Format("Enter a whole Karma amount from {0} to {1}.", CharacterCareerManualKarmaRules.MinimumAmount, CharacterCareerManualKarmaRules.MaximumAmount),
+                rangeError,
                 Text("OK"));
             return;
         }
         if (action == CharacterCareerManualKarmaAction.Spend
-            && amount > _editor.Karma.AvailableKarma)
+            && validation.SpendError is { } spendError)
         {
             await DisplayAlertAsync(
                 Text("Not enough Karma"),
-                Format("Only {0} Karma is available.", _editor.Karma.AvailableKarma),
+                spendError,
                 Text("OK"));
             return;
         }
@@ -234,7 +262,7 @@ public sealed class CareerManualKarmaPage : NativePageBase
             _editor.ContentRevision,
             _editor.Karma,
             action,
-            amount,
+            validation.Amount,
             _reason.Text ?? string.Empty,
             localDate,
             _refund.IsToggled,
@@ -249,9 +277,13 @@ public sealed class CareerManualKarmaPage : NativePageBase
             // Keep the original request immutable while the action is pending.
             // The existing coordinator/presenter retains owner and save admission.
             await Coordinator.ApplyCareerManualKarmaEditAsync(request);
-            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsDirty
+            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsBusy
+                && Coordinator.State.ConflictState is null && !Coordinator.State.IsDirty
+                && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
                 && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-                && Coordinator.State.ContentRevision > _editor.ContentRevision;
+                && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
             if (_recorded && IsCurrentAppearanceGeneration(appearance)
                 && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
                 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))

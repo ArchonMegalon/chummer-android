@@ -5,669 +5,331 @@ using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
 
-internal sealed record Sr5CareerSpecializationWizardDependencies(
-    Sr5CareerSpecializationCoordinator Coordinator,
-    Sr5CareerSpecializationCheckpointStore Store,
-    ISr5CareerSpecializationCheckpointAuthority CheckpointAuthority);
-
-/// <summary>Step 1: choose one exact saved active or knowledge skill identity.</summary>
+/// <summary>Native specialization flow; Core owns preview, commit and original-operation recovery.</summary>
 public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
 {
-    private readonly CareerSkillSpecializationEditorState _editor;
-    private readonly Sr5CareerSpecializationCoordinator _authority;
-    private readonly Sr5CareerSpecializationCheckpointStore _store;
-    private readonly ISr5CareerSpecializationCheckpointAuthority _checkpointAuthority;
+    private readonly Sr5CareerSpecializationDurableCoordinator? _authority;
+    private readonly Label _status;
+    private readonly Label _review;
+    private readonly Label _currentSpecializations;
     private readonly Picker _skills;
-    private readonly Label _details;
-    private readonly Label _recovery;
-    private readonly Button _configure;
-    private readonly Button _resume;
+    private readonly Picker _options;
+    private readonly Entry _custom;
+    private readonly Button _previewButton;
+    private readonly Button _confirm;
     private readonly Button _resolve;
+    private readonly Button _exclude;
+    private readonly Button _acknowledge;
     private readonly Button _abandon;
-    private CareerSkillSpecializationCandidate? _selected;
-    private Sr5CareerSpecializationCheckpoint? _checkpoint;
+    private readonly VerticalStackLayout _choiceStep;
+    private readonly VerticalStackLayout _reviewStep;
+    private readonly VerticalStackLayout _receiptStep;
+    private readonly ActivityIndicator _loading;
+    private CharacterCareerSpecializationCatalog? _catalog;
+    private CharacterCareerSpecializationCommand? _preview;
+    private SpecializationNativeOutcome? _outcome;
+    private Sr5CareerSpecializationCheckpoint? _legacy;
+    private bool _busy;
+    private bool _locked;
+    private CancellationTokenSource? _operation;
 
-    public Sr5CareerSpecializationWizardPage(
-        RunnerSessionCoordinator coordinator,
-        CareerSkillSpecializationEditorState editor)
-        : this(coordinator, editor, CreateDependencies(coordinator, editor))
+    // Kept for source callers during composition. The Presentation editor is not authority.
+    public Sr5CareerSpecializationWizardPage(RunnerSessionCoordinator coordinator,
+        CareerSkillSpecializationEditorState editor) : this(coordinator) { }
+
+    public Sr5CareerSpecializationWizardPage(RunnerSessionCoordinator coordinator)
+        : this(coordinator, coordinator.CreateSpecializationCoordinator()) { }
+
+    internal Sr5CareerSpecializationWizardPage(RunnerSessionCoordinator coordinator,
+        Sr5CareerSpecializationDurableCoordinator? authority) : base(coordinator)
     {
-    }
-
-    private Sr5CareerSpecializationWizardPage(
-        RunnerSessionCoordinator coordinator,
-        CareerSkillSpecializationEditorState editor,
-        Sr5CareerSpecializationWizardDependencies dependencies)
-        : base(coordinator)
-    {
-        _editor = editor ?? throw new ArgumentNullException(nameof(editor));
-        _authority = dependencies.Coordinator;
-        _store = dependencies.Store;
-        _checkpointAuthority = dependencies.CheckpointAuthority;
-        Sr5CareerRunnerGuard.RequireCreated(
-            new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding);
-        if (coordinator.State.WorkspaceId != editor.WorkspaceId
-            || coordinator.State.ContentRevision != editor.ContentRevision)
-        {
-            throw new InvalidOperationException(
-                Text("The SR5 specialization route requires the current exact runner revision."));
-        }
-
-        _selected = editor.Skills.FirstOrDefault();
+        _authority = authority;
         Title = Text("Add specialization");
         AutomationId = Sr5CareerWizardRoutes.SpecializationChoose;
-        VerticalStackLayout body = new()
-        {
-            Padding = new Thickness(20, 18, 20, 40),
-            Spacing = 14
-        };
-        body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 1 of 4")));
-        body.Add(NativeTheme.Title(Text("Choose a skill")));
-        body.Add(NativeTheme.Body(
-            Text("Only exact saved identities projected by Chummer are selectable. Active, sourced knowledge, and custom knowledge skills remain distinct."),
-            NativeTheme.Muted));
-        _skills = new Picker
-        {
-            AutomationId = "sr5-career-specialization-skill-picker",
-            Title = Text("Saved skill"),
-            ItemsSource = editor.Skills.Select(SkillLabel).ToArray(),
-            SelectedIndex = editor.Skills.Count > 0 ? 0 : -1,
-            BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text
-        };
+        var body = new VerticalStackLayout { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
+        body.Add(NativeTheme.Title(Text("Learn a specialization")));
+        _status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _status.AutomationId = "sr5-career-specialization-recovery";
+        body.Add(_status);
+        _loading = new ActivityIndicator { AutomationId = "sr5-career-specialization-loading", IsVisible = false };
+        body.Add(_loading);
+        _choiceStep = new VerticalStackLayout { AutomationId = "sr5-career-specialization-choices", Spacing = 14 };
+        _choiceStep.Add(NativeTheme.Body(Text("Choose a skill and specialization, then review the Karma cost before confirming."), NativeTheme.Muted));
+        _skills = NativeTheme.WithColors(new Picker { Title = Text("Skill"), AutomationId = "sr5-career-specialization-skill-picker",
+            TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+        _options = NativeTheme.WithColors(new Picker { Title = Text("Specialization"), AutomationId = "sr5-career-specialization-option-picker",
+            TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+        _custom = NativeTheme.TextField("sr5-career-specialization-custom-name", value: null, placeholder: Text("Custom specialization"));
         _skills.SelectedIndexChanged += (_, _) => SelectSkill();
-        body.Add(_skills);
-        _details = NativeTheme.Body(string.Empty, NativeTheme.Text);
-        _details.AutomationId = "sr5-career-specialization-skill-details";
-        body.Add(_details);
-        if (editor.OmittedSkillCount > 0)
-        {
-            Label omitted = NativeTheme.Body(
-                Format(
-                    "{0} skill(s) were omitted because exact source authority was unavailable.",
-                    editor.OmittedSkillCount.ToString(CultureInfo.InvariantCulture)),
-                NativeTheme.Danger);
-            omitted.AutomationId = "sr5-career-specialization-omitted";
-            body.Add(NativeTheme.Card(omitted));
-        }
-        _recovery = NativeTheme.Body(string.Empty, NativeTheme.Muted);
-        _recovery.AutomationId = "sr5-career-specialization-recovery";
-        body.Add(_recovery);
-        _configure = NativeTheme.PrimaryButton(Text("Choose specialization"));
-        _configure.AutomationId = "sr5-career-specialization-configure";
-        _configure.Clicked += async (_, _) => await RunAsync(OpenConfigureAsync);
-        body.Add(_configure);
-        _resume = NativeTheme.SecondaryButton(Text("Resume reviewed purchase"));
-        _resume.AutomationId = "sr5-career-specialization-resume";
-        _resume.Clicked += async (_, _) => await RunAsync(ResumeAsync);
-        body.Add(_resume);
-        _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted apply"));
-        _resolve.AutomationId = "sr5-career-specialization-resolve";
-        _resolve.Clicked += async (_, _) => await RunAsync(ResolveAsync);
-        body.Add(_resolve);
-        _abandon = NativeTheme.SecondaryButton(Text("Abandon reviewed purchase"));
-        _abandon.AutomationId = "sr5-career-specialization-abandon";
-        _abandon.Clicked += async (_, _) => await RunAsync(AbandonAsync);
-        body.Add(_abandon);
+        _options.SelectedIndexChanged += (_, _) => { _preview = null; Refresh(); };
+        _custom.TextChanged += (_, _) => { _preview = null; Refresh(); };
+        _choiceStep.Add(_skills);
+        _choiceStep.Add(NativeTheme.Title(Text("Current specializations")));
+        _currentSpecializations = NativeTheme.Body(string.Empty, NativeTheme.Text);
+        _currentSpecializations.AutomationId = "sr5-career-specialization-current";
+        _choiceStep.Add(_currentSpecializations);
+        _choiceStep.Add(_options); _choiceStep.Add(_custom);
+        body.Add(_choiceStep);
+        _review = NativeTheme.Body(string.Empty, NativeTheme.Text);
+        _review.AutomationId = "sr5-career-specialization-review-status";
+        body.Add(_review);
+        _previewButton = Button(Text("Review cost"), "sr5-career-specialization-quote", PreviewAsync);
+        _confirm = Button(Text("Confirm and save"), "sr5-career-specialization-apply", ConfirmAsync,
+            Text("Saving specialization…"));
+        _resolve = Button(Text("Check result"), "sr5-career-specialization-resolve", ResolveAsync,
+            Text("Checking saved purchase…"));
+        _exclude = Button(Text("Cancel if not submitted"), "sr5-career-specialization-cancel-unadmitted", ExcludeAsync);
+        _acknowledge = Button(Text("Acknowledge and continue"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,
+            Text("Acknowledging purchase result…"));
+        _abandon = Button(Text("Abandon earlier review"), "sr5-career-specialization-abandon", AbandonAsync);
+        // MAUI Element.AutomationId is immutable after its first assignment. Keep
+        // the page identity and each step identity on their own stable elements.
+        _reviewStep = new VerticalStackLayout { AutomationId = Sr5CareerWizardRoutes.SpecializationReview, IsVisible = false };
+        _reviewStep.Add(_confirm);
+        _receiptStep = new VerticalStackLayout { AutomationId = Sr5CareerWizardRoutes.SpecializationReceipt, IsVisible = false };
+        _receiptStep.Add(_acknowledge);
+        body.Add(_previewButton); body.Add(_reviewStep); body.Add(_resolve); body.Add(_exclude);
+        body.Add(_receiptStep); body.Add(_abandon);
         Content = new ScrollView { Content = body };
-        LoadCheckpoint();
-        RefreshEnabledState();
+        Refresh();
     }
 
-    private static Sr5CareerSpecializationWizardDependencies CreateDependencies(
-        RunnerSessionCoordinator coordinator,
-        CareerSkillSpecializationEditorState editor)
+    private Button Button(string title, string automationId, Func<Func<bool>, CancellationToken, Task> action,
+        string? progressText = null)
     {
-        PreferencesSr5CareerCheckpointOwnerAuthority owner = new();
-        Sr5CareerSpecializationLiveCheckpointAuthority checkpointAuthority = new(
-            owner,
-            editor,
-            () => new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding);
-        return new(
-            new Sr5CareerSpecializationCoordinator(
-                new RunnerSessionSr5CareerSpecializationPresenter(coordinator),
-                owner),
-            Sr5CareerSpecializationCheckpointStore.CreateDefault(checkpointAuthority),
-            checkpointAuthority);
+        var button = NativeTheme.PrimaryButton(title); button.AutomationId = automationId;
+        button.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (_busy) return;
+            long appearance = CaptureAppearanceGeneration();
+            bool Current() => IsCurrentAppearanceGeneration(appearance);
+            if (!Current() || _authority?.IsCurrent != true) return;
+            _busy = true;
+            using var operation = new CancellationTokenSource();
+            _operation = operation;
+            string previousStatus = _status.Text;
+            if (progressText is not null) _status.Text = progressText;
+            Refresh();
+            try { await action(Current, operation.Token); }
+            finally
+            {
+                if (ReferenceEquals(_operation, operation)) _operation = null;
+                if (Current())
+                {
+                    _busy = false;
+                    // Keep verified outcomes/errors; retire only this action's pending copy.
+                    if (progressText is not null && _status.Text == progressText) _status.Text = previousStatus;
+                    Refresh();
+                }
+            }
+        });
+        return button;
     }
 
-    protected override void Refresh() => RefreshEnabledState();
-
-    protected override Task PrepareForAppearanceRefreshAsync(
-        CancellationToken cancellationToken)
+    protected override void OnDisappearing()
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        LoadCheckpoint();
-        RefreshEnabledState();
-        return Task.CompletedTask;
+        Coordinator.Changed -= OnCurrentViewBindingChanged;
+        _operation?.Cancel();
+        ClearCatalog();
+        base.OnDisappearing();
+    }
+    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken token)
+    {
+        Coordinator.Changed -= OnCurrentViewBindingChanged;
+        Coordinator.Changed += OnCurrentViewBindingChanged;
+        long appearance = CaptureAppearanceGeneration();
+        if (_authority is null) { _status.Text = Text("Specialization purchases are unavailable in this build."); return; }
+        _busy = true; ClearCatalog(); Refresh();
+        try
+        {
+            var loaded = await Task.Run(() =>
+            {
+                bool readable = _authority.Journal.TryRead(out var saved, out var failure);
+                Sr5CareerSpecializationCheckpoint? legacy = null;
+                if (!readable) _authority.Journal.TryReadLegacy(out legacy);
+                return (Readable: readable, Saved: saved, Blocker: failure, Legacy: legacy);
+            }, token);
+            if (!IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent) return;
+            _legacy = loaded.Legacy;
+            var entry = loaded.Saved;
+            string blocker = loaded.Blocker;
+            if (!loaded.Readable)
+            {
+                _locked = true;
+                _status.Text = _legacy is { Version: > 1 } || _legacy?.Phase is Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied
+                    ? Text("An earlier purchase has no recoverable receipt. Its original record is protected and cannot be retried or cleared here.")
+                    : blocker;
+                return;
+            }
+            _locked = entry is { Phase: not SpecializationJournalPhase.Acknowledged };
+            if (_locked)
+            {
+                _status.Text = Text("Checking saved purchase…");
+                var outcome = await _authority.ResolveAsync(token, () => IsCurrentAppearanceGeneration(appearance));
+                if (IsCurrentAppearanceGeneration(appearance) && _authority.IsCurrent) ShowOutcome(outcome);
+                return;
+            }
+            var catalog = await _authority.ReadAsync(token);
+            if (!IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent
+                || catalog is not null && !_authority.IsCatalogCurrent(catalog)) return;
+            _catalog = catalog;
+            _skills.ItemsSource = catalog?.Skills.Select(x => $"{x.SkillName} · {x.TotalBaseRating}").ToArray() ?? [];
+            _skills.SelectedIndex = catalog?.Skills.Count > 0 ? 0 : -1;
+            SelectSkill();
+            _status.Text = catalog is null ? Text("Choices could not be loaded. Reopen this runner to try again.")
+                : catalog.OmittedSkillCount > 0 ? Format("{0} skill(s) are unavailable with the current sources.", catalog.OmittedSkillCount) : string.Empty;
+        }
+        finally
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+    }
+    private CharacterCareerSkillSpecializationInput? Selected => _catalog is not null
+        && _skills.SelectedIndex >= 0 && _skills.SelectedIndex < _catalog.Skills.Count ? _catalog.Skills[_skills.SelectedIndex] : null;
+    private bool Custom => Selected is { } skill && _options.SelectedIndex == skill.AvailableOptions.Count;
+    private void OnCurrentViewBindingChanged(object? sender, EventArgs args)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        void Invalidate()
+        {
+            if (!IsCurrentAppearanceGeneration(appearance) || _catalog is null
+                || _authority?.IsCatalogCurrent(_catalog) == true) return;
+            ClearCatalog();
+            Refresh();
+        }
+        // Retire stale saved names even while the base page defers its normal action refresh.
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(Invalidate);
+        else Invalidate();
     }
 
-    private static string SkillLabel(CareerSkillSpecializationCandidate skill)
-        => Format(
-            "{0} · {1} · rating {2} · {3} existing",
-            skill.SkillName,
-            skill.Identity.Kind,
-            skill.TotalBaseRating.ToString(CultureInfo.InvariantCulture),
-            skill.ExistingSpecializationCount.ToString(CultureInfo.InvariantCulture));
+    private void ClearCatalog()
+    {
+        _catalog = null;
+        _preview = null;
+        _skills.ItemsSource = null;
+        _options.ItemsSource = null;
+        _currentSpecializations.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
+    }
 
     private void SelectSkill()
     {
-        _selected = _skills.SelectedIndex >= 0 && _skills.SelectedIndex < _editor.Skills.Count
-            ? _editor.Skills[_skills.SelectedIndex]
-            : null;
-        RefreshEnabledState();
-    }
-
-    private void RefreshEnabledState()
-    {
-        bool exact = Coordinator.State.WorkspaceId == _editor.WorkspaceId
-            && Coordinator.State.ContentRevision == _editor.ContentRevision
-            && Coordinator.State.SavedRevision == _editor.ContentRevision
-            && !Coordinator.State.IsDirty;
-        _details.Text = _selected is null
-            ? Text("No exact specialization candidate is available.")
-            : Format(
-                "{0} · group {1} · {2} governed option(s) plus custom text",
-                _selected.SkillCategory,
-                _selected.SkillGroup.Length == 0 ? Text("none") : _selected.SkillGroup,
-                _selected.AvailableOptions.Count.ToString(CultureInfo.InvariantCulture));
-        _skills.IsEnabled = exact && _checkpoint is null;
-        _configure.IsEnabled = exact && _selected is not null && _checkpoint is null;
-        bool reviewed = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed
-            && _checkpointAuthority.OwnsReviewed(_checkpoint);
-        _resume.IsVisible = reviewed;
-        _resume.IsEnabled = reviewed;
-        _abandon.IsVisible = reviewed;
-        _abandon.IsEnabled = reviewed;
-        bool interrupted = _checkpoint?.Phase is Sr5CareerCheckpointPhase.Applying
-            or Sr5CareerCheckpointPhase.Applied;
-        _resolve.IsVisible = interrupted;
-        _resolve.IsEnabled = interrupted
-            && _checkpoint is not null
-            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
-    }
-
-    private Task OpenConfigureAsync()
-    {
-        if (_selected is null)
-        {
-            return Task.CompletedTask;
-        }
-        return Navigation.PushAsync(new Sr5CareerSpecializationConfigurePage(
-            Coordinator,
-            _editor,
-            _selected,
-            _authority,
-            _store,
-            _checkpointAuthority));
-    }
-
-    private Task ResumeAsync()
-    {
-        if (_checkpoint is null
-            || _checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
-            || !_checkpointAuthority.OwnsReviewed(_checkpoint))
-        {
-            return Task.CompletedTask;
-        }
-        return Navigation.PushAsync(new Sr5CareerSpecializationReviewPage(
-            Coordinator,
-            _checkpoint.Draft,
-            _checkpoint,
-            _authority,
-            _store,
-            _checkpointAuthority));
-    }
-
-    private async Task ResolveAsync()
-    {
-        if (_checkpoint is null || _checkpoint.Phase != Sr5CareerCheckpointPhase.Applying)
-        {
-            _recovery.Text = Text("A restarted Applied checkpoint has no persisted Core receipt and remains fail-closed.");
-            _recovery.TextColor = NativeTheme.Danger;
-            return;
-        }
-        Sr5CareerSpecializationResolution resolution = await _authority.ResolveAsync(_checkpoint);
-        if (resolution.Status != Sr5CareerSpecializationRecoveryStatus.NotAppliedVerified)
-        {
-            _recovery.Text = resolution.Message;
-            _recovery.TextColor = NativeTheme.Danger;
-            return;
-        }
-        if (!_store.TryRecordNotApplied(
-                Sr5CareerSpecializationCheckpointCas.From(_checkpoint),
-                resolution,
-                out Sr5CareerSpecializationCheckpoint stored,
-                out string blocker))
-        {
-            _recovery.Text = blocker;
-            _recovery.TextColor = NativeTheme.Danger;
-            return;
-        }
-        _checkpoint = stored;
-        _recovery.Text = Text("Fresh authority proved the mutation was not applied. The reviewed action can resume.");
-        _recovery.TextColor = NativeTheme.Muted;
-        RefreshEnabledState();
-    }
-
-    private async Task AbandonAsync()
-    {
-        if (_checkpoint is null || !_checkpointAuthority.OwnsReviewed(_checkpoint))
-        {
-            return;
-        }
-        bool confirmed = await DisplayAlertAsync(
-            Text("Abandon reviewed specialization?"),
-            Text("This removes only the durable review and does not change the runner."),
-            Text("Abandon"),
-            Text("Keep"));
-        if (!confirmed)
-        {
-            return;
-        }
-        if (_store.TryDeleteReviewed(
-                Sr5CareerSpecializationCheckpointCas.From(_checkpoint),
-                out string blocker))
-        {
-            _checkpoint = null;
-            _recovery.Text = string.Empty;
-            RefreshEnabledState();
-            return;
-        }
-        await DisplayAlertAsync(Text("Review not abandoned"), blocker, Text("OK"));
-    }
-
-    private void LoadCheckpoint()
-    {
-        _checkpoint = null;
-        if (_store.TryRead(out Sr5CareerSpecializationCheckpoint checkpoint, out string blocker))
-        {
-            _checkpoint = checkpoint;
-            _recovery.Text = checkpoint.Phase switch
-            {
-                Sr5CareerCheckpointPhase.Reviewed => Text("A durable reviewed specialization purchase can resume."),
-                Sr5CareerCheckpointPhase.Applying => Text("An interrupted apply owns the runner until authoritative recovery succeeds."),
-                Sr5CareerCheckpointPhase.Applied => Text("A current-process receipt was not acknowledged before restart; no persisted Core receipt exists, so this lock is retained."),
-                _ => Text("The specialization checkpoint is unsupported.")
-            };
-            _recovery.TextColor = checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
-                ? NativeTheme.Muted
-                : NativeTheme.Danger;
-        }
-        else
-        {
-            _recovery.Text = blocker;
-            _recovery.TextColor = string.IsNullOrWhiteSpace(blocker) ? NativeTheme.Muted : NativeTheme.Danger;
-        }
-    }
-}
-
-/// <summary>Step 2: configure one source/improvement/weapon/custom selection and request a quote.</summary>
-public sealed class Sr5CareerSpecializationConfigurePage : NativePageBase
-{
-    private readonly CareerSkillSpecializationEditorState _editor;
-    private readonly CareerSkillSpecializationCandidate _candidate;
-    private readonly Sr5CareerSpecializationCoordinator _authority;
-    private readonly Sr5CareerSpecializationCheckpointStore _store;
-    private readonly ISr5CareerSpecializationCheckpointAuthority _checkpointAuthority;
-    private readonly Picker _options;
-    private readonly Entry _custom;
-    private readonly Label _selectionHelp;
-    private readonly Button _quote;
-
-    internal Sr5CareerSpecializationConfigurePage(
-        RunnerSessionCoordinator coordinator,
-        CareerSkillSpecializationEditorState editor,
-        CareerSkillSpecializationCandidate candidate,
-        Sr5CareerSpecializationCoordinator authority,
-        Sr5CareerSpecializationCheckpointStore store,
-        ISr5CareerSpecializationCheckpointAuthority checkpointAuthority) : base(coordinator)
-    {
-        _editor = editor;
-        _candidate = candidate;
-        _authority = authority;
-        _store = store;
-        _checkpointAuthority = checkpointAuthority;
-        Title = Text("Choose specialization");
-        AutomationId = Sr5CareerWizardRoutes.SpecializationConfigure;
-        VerticalStackLayout body = new()
-        {
-            Padding = new Thickness(20, 18, 20, 40),
-            Spacing = 14
-        };
-        body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 2 of 4")));
-        body.Add(NativeTheme.Title(Format("Specialize {0}", _candidate.SkillName)));
-        body.Add(NativeTheme.Body(
-            Text("Catalog choices preserve their exact option identity and kind. Custom text is explicitly typed Custom and carries no fabricated option ID."),
-            NativeTheme.Muted));
-        string[] labels = _candidate.AvailableOptions
-            .Select(option => $"{option.Name} · {option.Kind}")
-            .Append(Text("Custom…"))
-            .ToArray();
-        _options = new Picker
-        {
-            AutomationId = "sr5-career-specialization-option-picker",
-            Title = Text("Specialization option"),
-            ItemsSource = labels,
-            SelectedIndex = labels.Length > 0 ? 0 : -1,
-            BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text
-        };
-        _options.SelectedIndexChanged += (_, _) => RefreshEnabledState();
-        body.Add(_options);
-        _custom = NativeTheme.TextField(
-            "sr5-career-specialization-custom-name",
-            value: null,
-            placeholder: Text("Custom specialization name"));
-        _custom.TextChanged += (_, _) => RefreshEnabledState();
-        body.Add(_custom);
-        _selectionHelp = NativeTheme.Body(string.Empty, NativeTheme.Muted);
-        _selectionHelp.AutomationId = "sr5-career-specialization-selection-help";
-        body.Add(_selectionHelp);
-        _quote = NativeTheme.PrimaryButton(Text("Review exact quote"));
-        _quote.AutomationId = "sr5-career-specialization-quote";
-        _quote.Clicked += async (_, _) => await RunAsync(QuoteAsync);
-        body.Add(_quote);
-        Content = new ScrollView { Content = body };
-        RefreshEnabledState();
-    }
-
-    protected override void Refresh() => RefreshEnabledState();
-
-    private bool IsCustom => _options.SelectedIndex == _candidate.AvailableOptions.Count;
-
-    private void RefreshEnabledState()
-    {
-        bool exact = Coordinator.State.WorkspaceId == _editor.WorkspaceId
-            && Coordinator.State.ContentRevision == _editor.ContentRevision
-            && Coordinator.State.SavedRevision == _editor.ContentRevision
-            && !Coordinator.State.IsDirty;
-        _custom.IsVisible = IsCustom;
-        _custom.IsEnabled = IsCustom && exact;
-        _selectionHelp.Text = IsCustom
-            ? Text("Custom is typed explicitly and is not treated as a source-catalog identity.")
-            : _options.SelectedIndex >= 0 && _options.SelectedIndex < _candidate.AvailableOptions.Count
-                ? _candidate.AvailableOptions[_options.SelectedIndex].SourceAnchor
-                : Text("Choose one exact option.");
-        _quote.IsEnabled = exact
-            && _options.SelectedIndex >= 0
-            && (!IsCustom || !string.IsNullOrWhiteSpace(_custom.Text));
-    }
-
-    private async Task QuoteAsync()
-    {
-        CharacterCareerSkillSpecializationSelection selection;
-        if (IsCustom)
-        {
-            selection = new(
-                _custom.Text?.Trim() ?? string.Empty,
-                CharacterCareerSkillSpecializationOptionKind.Custom,
-                OptionIdentity: null);
-        }
-        else if (_options.SelectedIndex >= 0
-            && _options.SelectedIndex < _candidate.AvailableOptions.Count)
-        {
-            CharacterCareerSkillSpecializationOption option =
-                _candidate.AvailableOptions[_options.SelectedIndex];
-            selection = new(option.Name, option.Kind, option.OptionIdentity);
-        }
-        else
-        {
-            return;
-        }
-
-        CharacterCareerSkillSpecializationQuote? quote = await _authority.QuoteAsync(
-            _editor,
-            _candidate.Identity,
-            selection);
-        if (quote is null)
-        {
-            await DisplayAlertAsync(
-                Text("Quote unavailable"),
-                Text("Chummer could not reproduce this exact specialization selection."),
-                Text("OK"));
-            return;
-        }
-        if (!Sr5CareerSpecializationDraft.TryCreate(
-                _editor,
-                quote,
-                _checkpointAuthority.CurrentOwnerId,
-                Guid.NewGuid(),
-                Guid.NewGuid(),
-                DateTime.Now,
-                out Sr5CareerSpecializationDraft draft,
-                out string blocker))
-        {
-            await DisplayAlertAsync(Text("Cannot review"), blocker, Text("OK"));
-            return;
-        }
-        Sr5CareerSpecializationCheckpoint candidateCheckpoint =
-            Sr5CareerSpecializationCheckpoint.FromDraft(draft);
-        if (!_store.TryCreate(
-                candidateCheckpoint,
-                out Sr5CareerSpecializationCheckpoint stored,
-                out blocker))
-        {
-            await DisplayAlertAsync(Text("Review not checkpointed"), blocker, Text("OK"));
-            return;
-        }
-        await Navigation.PushAsync(new Sr5CareerSpecializationReviewPage(
-            Coordinator,
-            draft,
-            stored,
-            _authority,
-            _store,
-            _checkpointAuthority));
-    }
-}
-
-/// <summary>Step 3: review the exact quote/plan and cross-lane CAS before mutation.</summary>
-public sealed class Sr5CareerSpecializationReviewPage : NativePageBase
-{
-    private readonly Sr5CareerSpecializationDraft _draft;
-    private Sr5CareerSpecializationCheckpoint _checkpoint;
-    private readonly Sr5CareerSpecializationCoordinator _authority;
-    private readonly Sr5CareerSpecializationCheckpointStore _store;
-    private readonly ISr5CareerSpecializationCheckpointAuthority _checkpointAuthority;
-    private readonly Label _status;
-    private readonly Button _apply;
-
-    internal Sr5CareerSpecializationReviewPage(
-        RunnerSessionCoordinator coordinator,
-        Sr5CareerSpecializationDraft draft,
-        Sr5CareerSpecializationCheckpoint checkpoint,
-        Sr5CareerSpecializationCoordinator authority,
-        Sr5CareerSpecializationCheckpointStore store,
-        ISr5CareerSpecializationCheckpointAuthority checkpointAuthority) : base(coordinator)
-    {
-        _draft = draft;
-        _checkpoint = checkpoint;
-        _authority = authority;
-        _store = store;
-        _checkpointAuthority = checkpointAuthority;
-        Title = Text("Review specialization");
-        AutomationId = Sr5CareerWizardRoutes.SpecializationReview;
-        VerticalStackLayout body = new()
-        {
-            Padding = new Thickness(20, 18, 20, 40),
-            Spacing = 14
-        };
-        body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 3 of 4")));
-        body.Add(NativeTheme.Title(Format("{0}: {1}", draft.Quote.SkillName, draft.Quote.Selection.Name)));
-        VerticalStackLayout summary = new() { Spacing = 8 };
-        summary.Add(NativeTheme.Metric(Text("Karma cost"), draft.Quote.KarmaCost.ToString(CultureInfo.InvariantCulture)));
-        summary.Add(NativeTheme.Metric(Text("Runner Karma"), $"{draft.Quote.AvailableKarma} → {draft.Plan.SavedCharacterKarma}"));
-        body.Add(NativeTheme.Card(summary));
-        VerticalStackLayout technical = new() { Spacing = 8 };
-        technical.Add(NativeTheme.Card(
-            NativeTheme.Body(
-                Format(
-                    "Typed identity: {0} / {1}\nSelection: {2} / {3}\nSpecializations: {4} → {5}\nKarma: {6} → {7} (cost {8})",
-                    draft.Quote.Identity.Kind,
-                    draft.Quote.Identity.SkillId.ToString("D"),
-                    draft.Quote.Selection.Kind,
-                    draft.Quote.Selection.OptionIdentity?.ToString() ?? Text("custom"),
-                    draft.Quote.ExistingSpecializationCount.ToString(CultureInfo.InvariantCulture),
-                    (draft.Quote.ExistingSpecializationCount + 1).ToString(CultureInfo.InvariantCulture),
-                    draft.Quote.AvailableKarma.ToString(CultureInfo.InvariantCulture),
-                    draft.Plan.SavedCharacterKarma.ToString(CultureInfo.InvariantCulture),
-                    draft.Quote.KarmaCost.ToString(CultureInfo.InvariantCulture)),
-                NativeTheme.Text)));
-        if (draft.Quote.WillBreakSkillGroup)
-        {
-            body.Add(NativeTheme.Card(NativeTheme.Body(
-                Text("This specialization will break the current skill group under the active setting."),
-                NativeTheme.Danger)));
-        }
-        technical.Add(NativeTheme.Body(
-            Format(
-                "Character {0} · source {1} · rules {2} · logical {3}",
-                ShortDigest(draft.Quote.CharacterRevision),
-                ShortDigest(draft.Quote.SourceRevision),
-                ShortDigest(draft.Quote.RuleDigest),
-                ShortDigest(draft.Quote.LogicalRevision)),
-            NativeTheme.Muted));
-        technical.Add(NativeTheme.Body(
-            Text("A durable shared mutation owner is acquired before Chummer receives the request."),
-            NativeTheme.Muted));
-        _status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
-        _status.AutomationId = "sr5-career-specialization-review-status";
-        body.Add(_status);
-        _apply = NativeTheme.PrimaryButton(Text("Confirm and save specialization"));
-        _apply.AutomationId = "sr5-career-specialization-apply";
-        _apply.Clicked += async (_, _) => await RunAsync(ApplyAsync);
-        body.Add(_apply);
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-specialization-review-details"));
-        Content = new ScrollView { Content = body };
+        _preview = null;
+        _options.ItemsSource = Selected?.AvailableOptions.Select(x => x.Name).Append(Text("Custom…")).ToArray() ?? [];
+        _options.SelectedIndex = Selected is null ? -1 : 0;
         Refresh();
     }
-
     protected override void Refresh()
     {
-        _apply.IsEnabled = _checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
-            && _checkpoint.MatchesActionDraft(_draft)
-            && _checkpointAuthority.OwnsReviewed(_checkpoint)
-            && _draft.Matches(Coordinator.State.WorkspaceId, Coordinator.State.ContentRevision);
+        if (_loading is null) return;
+        if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
+        bool hasVerifiedReceipt = _outcome is { } outcome && VerifiedReceipt(outcome) is not null;
+        _choiceStep.IsVisible = !hasVerifiedReceipt;
+        _currentSpecializations.Text = hasVerifiedReceipt ? string.Empty : _catalog is null
+            ? _busy ? Text("Loading current specializations…")
+                : Text("Current specializations have not been loaded. Reopen this runner to try again.")
+            : _catalog.Skills.Count == 0 ? Text("No skills are available with the current sources.")
+            : Selected is not { } selected ? Text("Choose a skill to view its current specializations.")
+            : selected.CurrentSpecializations.Count != selected.ExistingSpecializationCount
+                ? Text("Current specializations could not be loaded. Reopen this runner to try again.")
+            : selected.CurrentSpecializations.Count == 0 ? Text("No saved specializations for this skill.")
+            : string.Join("\n", selected.CurrentSpecializations.Select(name => $"• {name}"));
+        _loading.IsRunning = _busy; _loading.IsVisible = _busy;
+        bool current = !_busy && _authority?.IsCurrent == true;
+        bool choose = current && !_locked && _catalog is not null;
+        _skills.IsEnabled = choose; _options.IsEnabled = choose;
+        _custom.IsVisible = Custom; _custom.IsEnabled = choose && Custom;
+        _previewButton.IsVisible = !hasVerifiedReceipt;
+        _previewButton.IsEnabled = choose && Selected is not null && _options.SelectedIndex >= 0
+            && (!Custom || !string.IsNullOrWhiteSpace(_custom.Text));
+        _confirm.IsVisible = _preview is not null && !_locked;
+        _reviewStep.IsVisible = _confirm.IsVisible;
+        _confirm.IsEnabled = choose && _preview is not null;
+        _resolve.IsVisible = _locked && _legacy is null; _resolve.IsEnabled = current && _locked;
+        _exclude.IsVisible = _locked && _outcome?.Journal?.Phase == SpecializationJournalPhase.Applying;
+        _exclude.IsEnabled = current && _exclude.IsVisible;
+        _acknowledge.IsVisible = _outcome?.CanAcknowledge == true; _acknowledge.IsEnabled = current && _acknowledge.IsVisible;
+        _receiptStep.IsVisible = _acknowledge.IsVisible;
+        _abandon.IsVisible = _legacy is { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1 };
+        _abandon.IsEnabled = current && _abandon.IsVisible;
+        if (!_locked && _preview is null) _review.Text = string.Empty;
     }
-
-    private async Task ApplyAsync()
+    private async Task PreviewAsync(Func<bool> current, CancellationToken token)
     {
-        if (!_store.TryBeginApply(
-                Sr5CareerSpecializationCheckpointCas.From(_checkpoint),
-                out Sr5CareerSpecializationCheckpoint applying,
-                out string blocker))
-        {
-            await DisplayAlertAsync(Text("Apply not started"), blocker, Text("OK"));
-            return;
-        }
-        _checkpoint = applying;
-        _apply.IsEnabled = false;
-        Sr5CareerSpecializationApplyResult result = await _authority.ApplyAsync(
-            _draft,
-            applying,
-            _store);
-        if (result.Status != Sr5CareerSpecializationRecoveryStatus.AppliedVerifiedInCurrentProcess
-            || result.Receipt is null)
-        {
-            _status.Text = result.Message;
-            _status.TextColor = NativeTheme.Danger;
-            return;
-        }
-        if (!_store.TryRecordImmediateApplied(
-                Sr5CareerSpecializationCheckpointCas.From(applying),
-                result.Receipt,
-                out Sr5CareerSpecializationCheckpoint applied,
-                out blocker))
-        {
-            _status.Text = blocker;
-            _status.TextColor = NativeTheme.Danger;
-            return;
-        }
-        _checkpoint = applied;
-        await Navigation.PushAsync(new Sr5CareerSpecializationReceiptPage(
-            Coordinator,
-            _draft,
-            result.Receipt,
-            applied,
-            _store,
-            _checkpointAuthority));
+        if (_catalog is null || Selected is not { } skill) return;
+        var selection = Custom ? new CharacterCareerSkillSpecializationSelection(_custom.Text ?? "",
+            CharacterCareerSkillSpecializationOptionKind.Custom, null)
+            : skill.AvailableOptions[_options.SelectedIndex] is { } option
+                ? new CharacterCareerSkillSpecializationSelection(option.Name, option.Kind, option.OptionIdentity) : null;
+        if (selection is null) return;
+        var preview = await _authority!.PreviewAsync(_catalog, skill.Identity, selection, token);
+        if (!current() || !_authority.IsCurrent) return;
+        _preview = preview;
+        if (preview is null) { _status.Text = Text("This purchase is unavailable or the runner changed. Reload the choices."); return; }
+        var q = preview.Quote;
+        _review.Text = Format("{0}: {1}\nKarma cost: {2}\nRunner Karma: {3} → {4}\nSpecializations: {5} → {6}",
+            q.SkillName, q.Selection.Name, q.KarmaCost.ToString(CultureInfo.InvariantCulture), q.AvailableKarma,
+            q.AvailableKarma - q.KarmaCost, q.ExistingSpecializationCount, q.ExistingSpecializationCount + 1)
+            + (q.WillBreakSkillGroup ? "\n" + Text("This purchase breaks the skill group.") : "");
+        _status.Text = Text("Review this cost, then confirm once to save the purchase.");
     }
-
-    private static string ShortDigest(string digest)
-        => digest.Length >= 12 ? digest[..12] : digest;
-}
-
-/// <summary>Step 4: current-process verification and explicit acknowledgement.</summary>
-public sealed class Sr5CareerSpecializationReceiptPage : NativePageBase
-{
-    private readonly Sr5CareerSpecializationDraft _draft;
-    private readonly Sr5CareerSpecializationReceipt _receipt;
-    private readonly Sr5CareerSpecializationCheckpoint _checkpoint;
-    private readonly Sr5CareerSpecializationCheckpointStore _store;
-    private readonly ISr5CareerSpecializationCheckpointAuthority _checkpointAuthority;
-    private readonly Button _done;
-
-    internal Sr5CareerSpecializationReceiptPage(
-        RunnerSessionCoordinator coordinator,
-        Sr5CareerSpecializationDraft draft,
-        Sr5CareerSpecializationReceipt receipt,
-        Sr5CareerSpecializationCheckpoint checkpoint,
-        Sr5CareerSpecializationCheckpointStore store,
-        ISr5CareerSpecializationCheckpointAuthority checkpointAuthority) : base(coordinator)
+    private async Task ConfirmAsync(Func<bool> current, CancellationToken token)
     {
-        _draft = draft;
-        _receipt = receipt;
-        _checkpoint = checkpoint;
-        _store = store;
-        _checkpointAuthority = checkpointAuthority;
-        Title = Text("Specialization saved");
-        AutomationId = Sr5CareerWizardRoutes.SpecializationReceipt;
-        VerticalStackLayout body = new()
+        if (_preview is null || !current()) return;
+        var preview = _preview; _preview = null;
+        var outcome = await _authority!.ConfirmAndCommitAsync(preview, current, token);
+        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+    }
+    private async Task ResolveAsync(Func<bool> current, CancellationToken token)
+    {
+        var outcome = await _authority!.ResolveAsync(token, current);
+        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+    }
+    private async Task ExcludeAsync(Func<bool> current, CancellationToken token)
+    {
+        bool cancel = await DisplayAlertAsync(Text("Cancel this purchase?"),
+            Text("Chummer will cancel only if it can safely prevent the original purchase from being submitted. Otherwise its saved result will be checked."), Text("Check and cancel"), Text("Keep"));
+        if (!cancel || !current() || !_authority!.IsCurrent) return;
+        var outcome = await _authority.ExcludeUnadmittedAsync(current, token);
+        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+    }
+    private async Task AcknowledgeAsync(Func<bool> current, CancellationToken token)
+    {
+        if (await _authority!.AcknowledgeAsync(current, token) && current() && _authority.IsCurrent)
         {
-            Padding = new Thickness(20, 18, 20, 40),
-            Spacing = 14
-        };
-        body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 4 of 4")));
-        body.Add(NativeTheme.Title(Text("Specialization saved")));
-        body.Add(NativeTheme.Body(
-            Format(
-                "{0} was added. Specializations {1} → {2}; Karma {3} → {4}.",
-                receipt.SpecializationName,
-                receipt.SpecializationCountBefore.ToString(CultureInfo.InvariantCulture),
-                receipt.SpecializationCountAfter.ToString(CultureInfo.InvariantCulture),
-                receipt.KarmaBefore.ToString(CultureInfo.InvariantCulture),
-                receipt.KarmaAfter.ToString(CultureInfo.InvariantCulture)),
-            NativeTheme.Text));
-        body.Add(NativeTheme.Body(Text("Select Continue to finish this purchase before closing the app."), NativeTheme.Muted));
-        View technical = NativeTheme.Card(NativeTheme.Body(
-            Text("This is a current-process typed projection proof, not a persisted Core receipt. If the process dies before acknowledgement, recovery remains locked rather than guessing."),
-            NativeTheme.Muted));
-        _done = NativeTheme.PrimaryButton(Text("Continue"));
-        _done.AutomationId = "sr5-career-specialization-receipt-acknowledge";
-        _done.Clicked += async (_, _) => await RunAsync(AcknowledgeAsync);
-        body.Add(_done);
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-specialization-receipt-details"));
-        Content = new ScrollView { Content = body };
+            await Coordinator.NotifySpecializationAcknowledgedAsync(_authority);
+            if (current() && _authority.IsCurrent) await Navigation.PopAsync();
+        }
+        else if (current()) _status.Text = Text("The result could not be acknowledged. Its record is still protected.");
+    }
+    private async Task AbandonAsync(Func<bool> current, CancellationToken token)
+    {
+        var legacy = _legacy;
+        bool abandon = await DisplayAlertAsync(Text("Abandon earlier review?"), Text("No purchase will be submitted. You will need to choose and review a new quote."), Text("Abandon"), Text("Keep"));
+        if (abandon && current() && legacy is not null
+            && await _authority!.AbandonLegacyReviewAsync(legacy, current))
+        {
+            if (current() && _authority.IsCurrent) await Navigation.PopAsync();
+        }
+        else if (current()) _status.Text = Text("The earlier review was kept. Open its original unchanged runner to abandon it.");
+    }
+    internal static CharacterCareerSpecializationReceipt? VerifiedReceipt(SpecializationNativeOutcome outcome)
+        => outcome.CanAcknowledge && outcome.Journal is { } journal && outcome.Authority is { } authority
+            && Sr5CareerSpecializationDurableCoordinator.IsTerminal(journal, authority)
+            ? authority.Receipt : null;
+
+    private void ShowOutcome(SpecializationNativeOutcome outcome)
+    {
+        _outcome = outcome;
+        _preview = null;
+        // Outcome rendering must not read disk or wait on another page's commit.
+        // Missing/uncertain authority stays locked until a fresh background load.
+        _locked = outcome.Journal is not { Phase: SpecializationJournalPhase.Acknowledged };
+        _status.Text = outcome.Message;
+        _review.Text = VerifiedReceipt(outcome) is { } receipt
+            ? receipt.Outcome == CharacterCareerSpecializationOutcome.Applied
+                ? Format("{0}: {1}\nKarma spent: {2}", receipt.Command.Quote.SkillName, receipt.Command.Quote.Selection.Name, receipt.Command.Quote.KarmaCost)
+                : Format("{0}: {1}\nPurchase rejected; no Karma spent.", receipt.Command.Quote.SkillName, receipt.Command.Quote.Selection.Name)
+            : string.Empty;
         Refresh();
-    }
-
-    protected override void Refresh()
-    {
-        _done.IsEnabled = _checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
-            && _checkpointAuthority.OwnsImmediateAppliedReceipt(_checkpoint, _receipt)
-            && Sr5CareerSpecializationCoordinator.VerifiesReceipt(_draft, _receipt);
-    }
-
-    private async Task AcknowledgeAsync()
-    {
-        if (!_store.TryDeleteApplied(
-                Sr5CareerSpecializationCheckpointCas.From(_checkpoint),
-                _receipt,
-                out string blocker))
-        {
-            await DisplayAlertAsync(Text("Receipt remains locked"), blocker, Text("OK"));
-            return;
-        }
-        await Navigation.PopToRootAsync();
     }
 }

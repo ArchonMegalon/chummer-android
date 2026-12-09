@@ -2,14 +2,18 @@ using System.Diagnostics.CodeAnalysis;
 using Chummer.Android.Platform;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Owners;
+using Chummer.Desktop.Runtime;
+using Chummer.Presentation;
 
 namespace Chummer.Android.Native;
 
 /// <summary>Core's lease boundary over the actual Android credential writer.</summary>
-public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService account) : IOwnerContextLeaseAccessor
+public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService account)
+    : IQueuedWorkspaceImportOwnerAccessor, IQueuedRuleEnvironmentReviewOwner
 {
     private readonly AndroidAccountOwnerAuthority _authority = account.OwnerAuthority;
     private CoreLease? _activeLease;
+    private readonly SemaphoreSlim _scheduledReadGate = new(1, 1);
     [ThreadStatic] private static ReadAdmission? _readAdmission;
 
     // Only a deliberately scheduled, synchronous local read may wait for the
@@ -25,6 +29,12 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
     internal T RunScheduledRead<T>(OwnerContextStamp expected, Func<T> read, CancellationToken ct)
     {
         ReadAdmission? previous = _readAdmission;
+        // A page may leave while its synchronous Core read is still returning.
+        // Coordinate these scheduled reads separately from the credential lease:
+        // Save can await their completion without weakening Core admission or
+        // blocking the UI thread. Nested reads share their outer scheduling slot.
+        bool ownsSlot = previous is null || !ReferenceEquals(previous.Accessor, this);
+        if (ownsSlot) _scheduledReadGate.Wait(ct);
         _readAdmission = new(this, expected, ct);
         try
         {
@@ -33,7 +43,40 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
             ct.ThrowIfCancellationRequested();
             return result;
         }
-        finally { _readAdmission = previous; }
+        finally
+        {
+            _readAdmission = previous;
+            if (ownsSlot) _scheduledReadGate.Release();
+        }
+    }
+
+    IWorkspaceRuleEnvironmentReview IQueuedRuleEnvironmentReviewOwner.ReadRuleEnvironmentReview(
+        OwnerContextStamp owner, Func<IWorkspaceRuleEnvironmentReview> read, CancellationToken cancellationToken)
+    {
+        IWorkspaceRuleEnvironmentReview? issued = null;
+        try
+        {
+            return RunScheduledRead(owner, () => issued = read(), cancellationToken);
+        }
+        catch
+        {
+            issued?.Dispose();
+            throw;
+        }
+    }
+
+    internal async Task<IDisposable> PauseScheduledReadsAsync(CancellationToken ct)
+    {
+        if (_readAdmission is { } read && ReferenceEquals(read.Accessor, this))
+            throw new InvalidOperationException("A scheduled read cannot pause itself.");
+        await _scheduledReadGate.WaitAsync(ct).ConfigureAwait(false);
+        return new ScheduledReadPause(_scheduledReadGate);
+    }
+
+    private sealed class ScheduledReadPause(SemaphoreSlim gate) : IDisposable
+    {
+        private SemaphoreSlim? _gate = gate;
+        public void Dispose() => Interlocked.Exchange(ref _gate, null)?.Release();
     }
 
     private sealed record ReadAdmission(AndroidAccountOwnerContextAccessor Accessor,
@@ -52,18 +95,63 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
         return ToStamp(_authority.Capture());
     }
 
+    // Used by a synchronous Career operation already guarded by the same owner's lease.
+    // The view cannot release that lease or extend its thread or lifetime.
+    internal bool TryBorrowActiveLease(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
+    {
+        var active = Volatile.Read(ref _activeLease);
+        if (active is null || !active.IsActiveOnCurrentThread || active.Stamp != expected)
+        {
+            lease = null;
+            return false;
+        }
+
+        lease = new BorrowedLease(active);
+        return true;
+    }
+
+    private sealed class BorrowedLease(IOwnerContextLease ownerLease) : IOwnerContextLease
+    {
+        private IOwnerContextLease? _source = ownerLease;
+        public OwnerContextStamp Stamp => Volatile.Read(ref _source)?.Stamp
+            ?? throw new ObjectDisposedException(nameof(BorrowedLease));
+        public void Dispose() => Interlocked.Exchange(ref _source, null);
+    }
+
     public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
     {
-        lease = null;
-        // A nested acquisition must fail, not wait on its own thread's lease.
-        if (Volatile.Read(ref _activeLease) is { IsActiveOnCurrentThread: true }) return false;
         ReadAdmission? read = _readAdmission;
         bool waitForWriter = read is not null && ReferenceEquals(read.Accessor, this);
-        if (waitForWriter && read!.Expected != expected) return false;
+        if (waitForWriter && read!.Expected != expected) { lease = null; return false; }
+        return TryAcquire(expected, waitForWriter, waitForWriter ? read!.CancellationToken : default, out lease);
+    }
+
+    // Import runs on the serialized workspace worker. Wait before the one local
+    // commit and recheck the exact authority, including its revision, under the gate.
+    public bool TryAcquireForImport(OwnerContextStamp expected, CancellationToken cancellationToken,
+        [NotNullWhen(true)] out IOwnerContextLease? lease)
+    {
+        if (!TryAcquire(expected, true, cancellationToken, out lease)) return false;
+        // SemaphoreSlim can grant a released slot as cancellation is observed.
+        // Admission ends here. After it succeeds the one commit runs to completion.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            lease.Dispose();
+            lease = null;
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return true;
+    }
+
+    private bool TryAcquire(OwnerContextStamp expected, bool waitForWriter, CancellationToken cancellationToken,
+        [NotNullWhen(true)] out IOwnerContextLease? lease)
+    {
+        lease = null;
+        if (_authority.IsLeaseHeldOnCurrentThread) return false;
         AndroidAccountOwnerState? current = _authority.Capture();
         if (!expected.IsValid || current is null || ToStamp(current) != expected
             || !_authority.TryAcquire(current, out IDisposable? credentialLease, waitForWriter,
-                waitForWriter ? read!.CancellationToken : default)) return false;
+                cancellationToken)) return false;
         var acquired = new CoreLease(this, expected, credentialLease!);
         Volatile.Write(ref _activeLease, acquired);
         lease = acquired;

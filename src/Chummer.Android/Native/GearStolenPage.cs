@@ -47,7 +47,7 @@ public sealed class GearStolenPage : NativePageBase
             node,
             $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Gear node",
             ItemsSource = _options,
@@ -56,16 +56,16 @@ public sealed class GearStolenPage : NativePageBase
             AutomationId = $"gear-stolen-target-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Gear"));
         body.Add(_target);
 
-        _stolen = new Switch
+        _stolen = NativeTheme.WithColors(new Switch
         {
             AutomationId = $"gear-stolen-toggle-{rootToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(_stolen, "Stolen");
         Grid row = new()
         {

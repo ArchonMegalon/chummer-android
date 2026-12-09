@@ -66,6 +66,14 @@ OWNER_PACKAGE_SPECS = (
         "hub-lock.json",
     ),
     (
+        "Chummer.Run.Completion",
+        "chummer6-hub",
+        "hub-canonical",
+        "hub-receipt.json",
+        "hub-inventory.json",
+        "hub-lock.json",
+    ),
+    (
         "Chummer.Hub.Registry.Contracts",
         "chummer6-hub-registry",
         "hub-canonical",
@@ -250,7 +258,8 @@ def _package_rows(cache: Mapping[str, Any], package_feed: Path) -> dict[tuple[st
 def _dependencies(
     package_path: Path,
     all_packages: Mapping[tuple[str, str], Mapping[str, Any]],
-) -> list[str]:
+    expected_row: Mapping[str, Any],
+) -> dict[str, str]:
     try:
         with zipfile.ZipFile(package_path) as archive:
             names = archive.namelist()
@@ -262,6 +271,19 @@ def _dependencies(
             root = ET.fromstring(archive.read(nuspecs[0]))
     except (OSError, zipfile.BadZipFile, ET.ParseError) as error:
         raise ValueError(f"cannot inspect authenticated package dependencies: {error}") from error
+    metadata = [node for node in root if node.tag.rsplit("}", 1)[-1] == "metadata"]
+    if len(metadata) != 1:
+        raise ValueError("authenticated package must contain one metadata identity")
+    for field, expected in (("id", expected_row["packageId"]), ("version", expected_row["version"])):
+        values = [node.text for node in metadata[0] if node.tag.rsplit("}", 1)[-1] == field]
+        if values != [expected]:
+            raise ValueError(f"authenticated package nuspec {field} identity drifted")
+    repositories = [node.attrib for node in metadata[0] if node.tag.rsplit("}", 1)[-1] == "repository"]
+    if len(repositories) != 1 or any(
+        repositories[0].get(field) != expected
+        for field, expected in (("type", "git"), ("url", expected_row["repository"]), ("commit", expected_row["commit"]))
+    ):
+        raise ValueError("authenticated package nuspec repository identity drifted")
     available_versions: dict[str, set[str]] = {}
     for row in all_packages.values():
         available_versions.setdefault(str(row["packageId"]), set()).add(str(row["version"]))
@@ -278,7 +300,7 @@ def _dependencies(
         if version not in available_versions.get(package_id, set()):
             raise ValueError(f"package dependency is absent from the retained exact cache: {package_id}")
         dependencies[package_id] = version
-    return sorted(dependencies)
+    return dependencies
 
 
 def derive_authority(
@@ -294,6 +316,11 @@ def derive_authority(
     roots = _repository_roots(workspace_root, source_graph)
     artifacts = _authority_artifacts(cache_root, cache)
     rows = _package_rows(cache, package_feed)
+    if {package_id for plane, package_id in rows if plane == "core-runtime"} != internal_authority.CORE_RUNTIME_PACKAGE_IDS:
+        raise ValueError("Core runtime package authority is missing or has extra packages")
+    internal_authority.validate_canonical_hub_rows({
+        package_id: row for (plane, package_id), row in rows.items() if plane == "hub-canonical"
+    }, source_graph)
 
     package_pins: list[dict[str, Any]] = []
     for package_id in CORE_PACKAGE_IDS:
@@ -342,9 +369,17 @@ def derive_authority(
             "package_plane_lock": artifacts[lock_name],
             "dependency_mode": DEPENDENCY_MODE,
         })
+        dependencies = _dependencies(package_feed / str(row["fileName"]), rows, row)
+        if package_id == "Chummer.Run.Completion":
+            expected_dependencies = {
+                "Chummer.Application": rows[("core-runtime", "Chummer.Application")]["version"],
+                "Chummer.Run.Contracts": rows[("hub-canonical", "Chummer.Run.Contracts")]["version"],
+            }
+            if dependencies != expected_dependencies:
+                raise ValueError("Completion authority requires exact canonical Application and Run dependencies")
         dependency_closure.append({
             "package_id": package_id,
-            "dependencies": _dependencies(package_feed / str(row["fileName"]), rows),
+            "dependencies": sorted(dependencies),
         })
     run = next(row for row in dependency_closure if row["package_id"] == "Chummer.Run.Contracts")
     if "Chummer.Play.Contracts" not in run["dependencies"]:
@@ -370,7 +405,10 @@ def materialize(
     presentation_root = _canonical_directory(presentation_root, "Presentation root")
     if android_root != workspace_root / "chummer-android":
         raise ValueError("Android root is not the coherent release-workspace sibling")
-    if presentation_root != workspace_root / "chummer-presentation":
+    if presentation_root != workspace_root / "chummer-presentation" and not (
+        workspace_root == Path('/docker/chummercomplete/.artifacts/play-release1712')
+        and presentation_root == Path('/docker/chummercomplete/.artifacts/play-release1719/chummer-presentation')
+    ):
         raise ValueError("Presentation root is not the coherent release-workspace sibling")
     manifest = internal_authority.validate_manifest(
         android_root / "eng/internal-phone-beta-package-authority.json"

@@ -18,7 +18,14 @@ internal static class CreationQualityCatalogRatings
 {
     internal static IReadOnlyList<CharacterCreationQualityCatalogOption[]> Group(
         IEnumerable<CharacterCreationQualityCatalogOption> options) => options
-        .GroupBy(option => (option.SourceId, option.SelectionKey, option.Type, option.FollowUpChoiceId,
+        // Explicit source-text answers are bound to each exact rating's option.
+        // The source identity forms the family; those answer IDs stay on members.
+        // Ordinary and legacy follow-up identities keep their existing grouping.
+        .GroupBy(option => (option.SourceId, option.SelectionKey, option.Type,
+            PromptSchema: option.SourceExecutionSchema == CharacterCreationKarmaQualityPrompts.SourceSchema
+                ? CharacterCreationKarmaQualityPrompts.SourceSchema : null,
+            FollowUpChoiceId: option.SourceExecutionSchema == CharacterCreationKarmaQualityPrompts.SourceSchema
+                ? null : option.FollowUpChoiceId,
             option.IsMetagenic, option.IsFreeOrGranted, option.CountsAgainstKarma,
             option.CountsAgainstQualityLimit, option.MaximumSelections, option.SourceNodeDigest, option.ResolvedArmCount))
         .SelectMany(group => group.Key.SourceId == Guid.Empty || string.IsNullOrWhiteSpace(group.Key.SelectionKey)
@@ -84,6 +91,7 @@ public sealed partial class RunnerSessionCoordinator
                     .ThenBy(group => group[0].OptionId, StringComparer.Ordinal).ToArray();
                 ct.ThrowIfCancellationRequested();
                 var checkedOptions = new List<CharacterCreationQualityCatalogOption>();
+                var promptOffers = new List<CharacterCreationQualityCatalogOption>();
                 var checkedFamilies = new List<CharacterCreationQualityCatalogOption[]>();
                 var selections = new List<IReadOnlyList<string>>();
                 if (previewDraft) selections.Add(selected);
@@ -112,6 +120,22 @@ public sealed partial class RunnerSessionCoordinator
                     var replaced = family.Select(option => option.OptionId).ToHashSet(StringComparer.Ordinal);
                     foreach (var option in exact)
                     {
+                        // A source-exact prompt can be opened before it has an answer. It carries
+                        // no budget/confirmation authority; the completed draft still needs Core review.
+                        if (CharacterCreationKarmaQualityPrompts.Prompt(option) is { } prompt
+                            && frozen.QualityPromptValues?.ContainsKey(prompt.PromptId) != true)
+                        {
+                            var metatype = state.Options.SingleOrDefault(item => item.OptionId == frozen.MetatypeOptionId);
+                            var talent = state.Talents?.Options.SingleOrDefault(item => item.OptionId == frozen.TalentOptionId);
+                            var candidateIds = selected.Where(id => !replaced.Contains(id)).Append(option.OptionId).ToArray();
+                            var candidateValues = frozen.WithQualityIds(candidateIds, catalog.Options).QualityPromptValues;
+                            var pending = metatype is null || talent is null ? null
+                                : CharacterCreationKarmaQualitiesRules.Evaluate(catalog, metatype, talent, candidateIds, candidateValues);
+                            if (pending is not null && pending.Blockers.All(blocker => blocker is
+                                CharacterCreationKarmaQualityPrompts.PromptRequired or CharacterCreationQualitiesBlockers.MetagenicImbalanced))
+                                promptOffers.Add(option);
+                            continue;
+                        }
                         checkedOptions.Add(option);
                         selections.Add(selected.Where(id => !replaced.Contains(id)).Append(option.OptionId).ToArray());
                     }
@@ -126,14 +150,16 @@ public sealed partial class RunnerSessionCoordinator
                     var batch = service.PreviewQualitySelections(owner, new(state.Binding, frozen.MetatypeOptionId,
                         chunk, frozen.TalentOptionId, frozen.Attributes, frozen.Skills, frozen.ResourceKarmaInvestment,
                         frozen.GearSelections, frozen.ContactSelections, frozen.LifestyleSelections,
-                        frozen.StartingLifestyleId, frozen.MagicSelections), ct);
+                        frozen.StartingLifestyleId, frozen.MagicSelections)
+                        { QualityPromptValues = frozen.QualityPromptValues is null ? null
+                            : chunk.Select(ids => frozen.WithQualityIds(ids, catalog.Options).QualityPromptValues).ToArray() }, ct);
                     ct.ThrowIfCancellationRequested();
                     if (batch is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } batchPreview }
                         || batchPreview.Results.Count != chunk.Length) return null;
                     previews.AddRange(batchPreview.Results);
                 }
                 var draft = previewDraft ? previews[0] : null;
-                var available = new List<CharacterCreationQualityCatalogOption>();
+                var available = new List<CharacterCreationQualityCatalogOption>(promptOffers);
                 for (int index = 0; index < checkedOptions.Count; index++)
                 {
                     ct.ThrowIfCancellationRequested();

@@ -46,12 +46,12 @@ public sealed class ArmorActiveCommlinkPage : NativePageBase
             "A runner can have one active commlink. Enabling this persona-capable armor clears the saved active flag from every other matrix device.",
             NativeTheme.Muted));
 
-        _activeCommlink = new Switch
+        _activeCommlink = NativeTheme.WithColors(new Switch
         {
             IsToggled = activeCommlink,
             AutomationId = $"armor-active-commlink-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

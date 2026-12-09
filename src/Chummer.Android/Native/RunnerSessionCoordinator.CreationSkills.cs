@@ -16,6 +16,7 @@ public sealed partial class RunnerSessionCoordinator
     private readonly ConditionalWeakTable<CharacterCreationSkillsBinding, SkillsLoad> _skillLoads = new();
     private readonly ConditionalWeakTable<CharacterCreationSkillsPreview, SkillsPreview> _skillPreviews = new();
     private readonly ConditionalWeakTable<CharacterCreationSkillsReceipt, CharacterOverviewState> _skillReceipts = new();
+    private readonly ConditionalWeakTable<CharacterCreationSkillsState, SkillsLoad> _dashboardSkillLoads = new();
 
     private static CharacterCreationFoundationResult<T> SkillsUnavailable<T>() where T : class
         => new(CharacterCreationFoundationOutcomes.Blocked, null, [CharacterCreationSkillsBlockers.WorkspaceUnavailable]);
@@ -35,6 +36,38 @@ public sealed partial class RunnerSessionCoordinator
 
     public CharacterCreationFoundationResult<CharacterCreationSkillsState> LoadCreationSkills()
         => LoadCreationSkillsForDisplay(State);
+
+    internal CharacterCreationFoundationResult<CharacterCreationSkillsState> LoadCreationSkillsForDashboard(
+        CharacterOverviewState original)
+    {
+        if (!SkillsDisplayCurrent(original) || _ownerBoundSkillsService is null)
+            return SkillsUnavailable<CharacterCreationSkillsState>();
+
+        // The overview already obtained this Core state before opening the
+        // dashboard. Transfer that exact display-bound state once; subsequent
+        // appearances and explicit retries must obtain fresh authority. Editor
+        // revalidation and mutation admission never use this shortcut.
+        if (original.CreationSkills is { } captured
+            && ReferenceEquals(State.CreationSkills, captured)
+            && CreationSkillsPhoneAuthority.MatchesOverview(captured, original))
+        {
+            lock (_dashboardSkillLoads)
+            {
+                if (!_dashboardSkillLoads.TryGetValue(captured, out _))
+                {
+                    _dashboardSkillLoads.Add(captured, new(original, captured));
+                    var issued = _skillLoads.GetValue(captured.Binding, _ => new(original, captured));
+                    if (ReferenceEquals(issued.State, captured)
+                        && SkillsDisplayCurrent(issued.Display)
+                        && SkillsDisplayCurrent(original)
+                        && ReferenceEquals(State.CreationSkills, captured))
+                        return new(CharacterCreationFoundationOutcomes.Success, captured, captured.Blockers);
+                }
+            }
+        }
+
+        return LoadCreationSkillsForDisplay(original);
+    }
 
     private CharacterCreationFoundationResult<CharacterCreationSkillsState> LoadCreationSkillsForDisplay(
         CharacterOverviewState original)
@@ -162,7 +195,12 @@ public sealed partial class RunnerSessionCoordinator
         _skillReceipts.GetValue(receipt, _ => original);
         try
         {
-            var committed = await Task.Run(() => service.Load(owner, new(receipt.WorkspaceId)));
+            // This is a read of the one committed operation, not a retry. The
+            // Android owner gate may still be busy with same-owner metadata;
+            // use the ordinary scheduled-read admission while retaining the
+            // original display/owner and canonical receipt checks.
+            var committed = await Task.Run(() => ReadCreationAuthority(original,
+                () => service.Load(owner, new(receipt.WorkspaceId)), ct), ct);
             if (committed.Value is not { } saved
                 || !CreationSkillsPhoneAuthority.ReceiptMatchesBeforeActivation(receipt, canonical, saved, original, idempotencyKey)
                 || !IsNativePersistenceOwnerCurrent(owner)

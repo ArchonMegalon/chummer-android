@@ -9,7 +9,7 @@ public interface ISr5CareerCommandJournalBackend
     void Write(string payload);
 }
 
-public enum Sr5CareerCommandJournalDomain { AfterRunReward, Reputation }
+public enum Sr5CareerCommandJournalDomain { AfterRunReward, Reputation, BeforeRunGear, BeforeRunSustainedSpell, DowntimeTraining }
 
 /// <summary>Shared file durability only; each domain owns its typed journal validation.</summary>
 public sealed class FileSr5CareerCommandJournalBackend : ISr5CareerCommandJournalBackend
@@ -28,6 +28,9 @@ public sealed class FileSr5CareerCommandJournalBackend : ISr5CareerCommandJourna
         {
             Sr5CareerCommandJournalDomain.AfterRunReward => "sr5-after-run-rewards",
             Sr5CareerCommandJournalDomain.Reputation => "sr5-career-reputation",
+            Sr5CareerCommandJournalDomain.BeforeRunGear => "sr5-before-run-gear",
+            Sr5CareerCommandJournalDomain.BeforeRunSustainedSpell => "sr5-before-run-sustained-spells",
+            Sr5CareerCommandJournalDomain.DowntimeTraining => "sr5-downtime-training",
             _ => throw new ArgumentOutOfRangeException(nameof(domain))
         };
         _path = Path.Combine(_directory, _name + ".v1.json");

@@ -269,6 +269,10 @@ public sealed class CreationMetatypePreviewPage : NativePageBase
 
     private async Task ConfirmSelectionAsync()
     {
+        var stack = Navigation.NavigationStack;
+        if (stack.Count == 0 || !ReferenceEquals(stack[^1], this)) return;
+        var navigation = stack[0].Navigation;
+
         _localBlocker = null;
         CharacterCreationFoundationInteractionLoadResult load = Coordinator.LoadCreationFoundation();
         if (Coordinator.State.Profile?.Created != false
@@ -284,9 +288,11 @@ public sealed class CreationMetatypePreviewPage : NativePageBase
             return;
         }
 
-        await Navigation.PopAsync(animated: false);
-        if (Navigation.NavigationStack.LastOrDefault() is CreationMetatypePage)
-            await Navigation.PopAsync();
+        // The preview detaches on pop. The root still owns the navigation stack.
+        await navigation.PopAsync(animated: false);
+        while (navigation.NavigationStack.Count > 1
+               && navigation.NavigationStack.LastOrDefault() is CreationMetatypePage)
+            await navigation.PopAsync();
     }
 
     private static string FormatBudget(decimal value, string unit)

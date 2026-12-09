@@ -44,9 +44,22 @@ public abstract class CareerCommerceCatalogPage<TSnapshot>(RunnerSessionCoordina
         {
             if (!Current()) return;
             CatalogBody.Clear();
-            CatalogBody.Add(NativeTheme.Body(WizardStrings.Get("Career.Blocker.WorkspaceChanged",
-                "The runner changed while Career authorities were loading. Retry from the current revision."),
-                NativeTheme.Danger));
+            Label blocker = NativeTheme.Body(WizardStrings.Get("Career.CommerceLoadFailed",
+                "Purchases could not be loaded. Retry to check the current runner."),
+                NativeTheme.Danger);
+            blocker.AutomationId = "career-commerce-load-failed";
+            CatalogBody.Add(blocker);
+            Button retry = NativeTheme.SecondaryButton(WizardStrings.Get("Common.Retry", "Retry"));
+            retry.AutomationId = "career-commerce-retry";
+            retry.Clicked += async (_, _) =>
+            {
+                // A retained button cannot reload after departure or a newer load.
+                if (generation != _catalogGeneration || !IsCurrentAppearanceGeneration(appearance)) return;
+                // Reload authority and reconcile receipts; never replay a purchase.
+                await RefreshCatalogAsync();
+            };
+            CatalogBody.Add(retry);
+            CatalogBody.IsEnabled = true;
             // No old controls or raw document/exception text survive failure.
         }
         finally

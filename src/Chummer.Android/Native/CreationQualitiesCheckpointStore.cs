@@ -284,6 +284,41 @@ public sealed class CharacterCreationQualitiesCheckpointStore
         }
     }
 
+    public bool TryReplaceReviewed(
+        CharacterCreationQualitiesCheckpointCas expected,
+        CharacterCreationQualitiesCheckpoint replacement,
+        out CharacterCreationQualitiesCheckpoint stored,
+        out string blocker)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(replacement);
+        lock (Gate)
+        {
+            stored = null!;
+            blocker = string.Empty;
+            if (expected.Phase != CharacterCreationQualitiesCheckpointPhase.Reviewed
+                || !TryRequireCasLocked(expected, out CharacterCreationQualitiesCheckpoint current, out blocker)
+                || current.Version == long.MaxValue
+                || !replacement.IsStructurallyValid()
+                || replacement.Version != 1
+                || replacement.Phase != CharacterCreationQualitiesCheckpointPhase.Reviewed
+                || replacement.TransactionId == current.TransactionId
+                || !CreationQualitiesPhoneAuthority.BindingEquals(current.Preview.Binding, replacement.Preview.Binding)
+                || replacement.SelectedOptionIds.Count != current.SelectedOptionIds.Count - 1
+                || replacement.SelectedOptionIds.Except(current.SelectedOptionIds, StringComparer.Ordinal).Any())
+            {
+                if (string.IsNullOrWhiteSpace(blocker))
+                    blocker = "Only one exact selected quality may be removed from the current Reviewed checkpoint.";
+                return false;
+            }
+
+            // Keep the durable lock throughout replacement. Advancing its version
+            // rejects stale/ABA callbacks even if the same choices are later reviewed.
+            var next = WithDigest(replacement with { Version = checked(current.Version + 1) });
+            return TryWriteAndReadBackLocked(next, current, out stored, out blocker);
+        }
+    }
+
     public bool TryBeginApply(
         CharacterCreationQualitiesCheckpointCas expected,
         out CharacterCreationQualitiesCheckpoint stored,

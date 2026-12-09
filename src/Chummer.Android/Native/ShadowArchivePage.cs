@@ -29,7 +29,7 @@ public sealed class ShadowArchivePage : ContentPage
         _copy = AndroidSurfaceStrings.Resolve();
         Title = _copy["Stories.Title"];
         AutomationId = "phone-archive";
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         Content = new ScrollView { Content = _body };
         RenderLoading();
     }
@@ -97,12 +97,12 @@ public sealed class ShadowArchivePage : ContentPage
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(_copy["Stories.Title"]));
         _body.Add(NativeTheme.Title(_copy["Stories.LoadingCatalog"]));
-        ActivityIndicator loading = new()
+        ActivityIndicator loading = NativeTheme.WithColors(new ActivityIndicator()
         {
             AutomationId = "archive-loading",
             IsRunning = true,
             Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         SemanticProperties.SetDescription(loading, _copy["Stories.LoadingCatalog"]);
         _body.Add(loading);
     }
@@ -206,7 +206,7 @@ public sealed class ShadowArchivePage : ContentPage
                 option.Id,
                 selectedId,
                 StringComparison.Ordinal));
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = title,
             AutomationId = automationId,
@@ -214,7 +214,7 @@ public sealed class ShadowArchivePage : ContentPage
             SelectedIndex = selectedIndex,
             TextColor = NativeTheme.Ink,
             TitleColor = NativeTheme.Muted
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty);
         SemanticProperties.SetDescription(picker, accessibilityDescription);
         picker.SelectedIndexChanged += (_, _) =>
         {
@@ -337,7 +337,7 @@ internal sealed class ShadowArchiveReaderPage : ContentPage
         _copy = copy ?? throw new ArgumentNullException(nameof(copy));
         Title = story.Title;
         AutomationId = $"archive-reader-{story.Binding.PublicationId}";
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         Content = new ScrollView { Content = _body };
         RenderLoading();
     }
@@ -426,12 +426,12 @@ internal sealed class ShadowArchiveReaderPage : ContentPage
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(_copy["Stories.Title"]));
         _body.Add(NativeTheme.Title(_copy["Stories.LoadingStory"]));
-        ActivityIndicator loading = new()
+        ActivityIndicator loading = NativeTheme.WithColors(new ActivityIndicator()
         {
             AutomationId = "archive-reader-loading",
             IsRunning = true,
             Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         _body.Add(loading);
     }
 

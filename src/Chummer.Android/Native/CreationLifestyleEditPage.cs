@@ -10,7 +10,7 @@ public sealed class CreationLifestyleEditPage : NativePageBase
     private readonly Guid _lifestyleId;
     private readonly string? _optionId;
     private readonly bool _isCreate;
-    private readonly CreationLifestylesPhoneDraft _draft = new();
+    private CreationLifestylesPhoneDraft _draft = new();
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -19,14 +19,27 @@ public sealed class CreationLifestyleEditPage : NativePageBase
     private Button? _previewButton;
     private IReadOnlyList<string> _prepareBlockers = [];
     private CharacterCreationLifestylesInteractionLoadResult? _loaded;
+    private readonly CreationLifestyleChoicesRecovery _recovery = new();
+    private readonly CharacterOverviewState _recoveryOrigin;
+    private CancellationTokenSource? _choicesLifetime;
+    private string? _recoveryNotice;
+
     private CharacterOverviewState? _display;
     private bool _loading = true;
+    private readonly ActivityIndicator _choicesProgress = NativeTheme.WithColors(new ActivityIndicator()
+    {
+        AutomationId = "creation-lifestyle-edit-loading", Color = NativeTheme.Signal,
+        HeightRequest = 24
+    }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
     private bool _admitted;
     private bool _preparing;
     private bool _qualitiesExpanded;
     private long _render;
     private CancellationTokenSource? _previewLifetime;
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
+    private VerticalStackLayout _selectionDetails = new() { Spacing = 6 };
+    private readonly HashSet<string> _inputIssues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _fieldValues = new(StringComparer.Ordinal);
 
     internal CreationLifestyleEditPage(
         RunnerSessionCoordinator coordinator,
@@ -42,34 +55,125 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         _optionId = optionId;
         _isCreate = isCreate;
         Title = isCreate ? "Add lifestyle" : "Edit lifestyle";
+        _recoveryOrigin = coordinator.State;
         AutomationId = "creation-lifestyle-edit-page";
         Content = new ScrollView { Content = _body };
     }
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+        => ReloadChoicesAsync(startFresh: false, cancellationToken);
+
+    private async Task ReloadChoicesAsync(bool startFresh, CancellationToken cancellationToken = default)
     {
+        if (_choicesLifetime is not null) return;
+        if (!Coordinator.CanDisplayCreationPurchase(_recoveryOrigin))
+        {
+            _loading = false;
+            _loaded = null; _display = null; _admitted = false;
+            _recoveryNotice = CreationLifestyleChoicesRecovery.Reopen;
+            return;
+        }
+        long appearance = CaptureAppearanceGeneration();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _choicesLifetime = lifetime;
+        var display = Coordinator.State;
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(_choicesLifetime, lifetime)
+            && Coordinator.IsCreationCatalogDisplayCurrent(display);
+        void RetireChangedDisplay(object? sender, EventArgs args)
+        {
+            try { if (!Coordinator.IsCreationCatalogDisplayCurrent(display)) lifetime.Cancel(); }
+            catch (ObjectDisposedException) { } // A notification captured before unsubscribe may arrive late.
+        }
+        Coordinator.Changed += RetireChangedDisplay;
         _loading = true;
-        _loaded = null;
-        _display = null;
-        _admitted = false;
-        Refresh();
+        _recoveryNotice = null;
+        _recovery.Close();
+        Refresh(); // Render feedback before scheduling Core or taking its read gate.
         try
         {
-            var display = Coordinator.State;
-            var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(display, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!Coordinator.IsCreationCatalogDisplayCurrent(display)) return;
+            var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(display, lifetime.Token)
+                .WaitAsync(lifetime.Token);
+            if (!Current() || lifetime.IsCancellationRequested) return;
             _loaded = loaded;
             _display = display;
             _admitted = loaded.Outcome == CharacterCreationLifestyleOutcomes.Available
                 && loaded.Blockers.Count == 0 && loaded.State is { } state
                 && CreationLifestylesPhoneAuthority.IsReady(state, display);
+            bool ready = loaded.Outcome == CharacterCreationLifestyleOutcomes.Available
+                && loaded.Blockers.Count == 0 && loaded.State is { } authority
+                && CreationLifestylesPhoneAuthority.IsReady(authority, display);
+            if (ready && loaded.State is { } fresh)
+            {
+                // Retain matching local choices even when a fresh reset cannot replace them.
+                bool rebound = _draft.TryRebindForReload(fresh);
+                if (startFresh && fresh.Binding.ContentRevision != fresh.Binding.SavedRevision)
+                    _recoveryNotice = CreationLifestyleChoicesRecovery.SaveFirst;
+                else if (startFresh)
+                {
+                    var replacement = new CreationLifestylesPhoneDraft();
+                    bool bound = _isCreate ? replacement.BindCreate(fresh, _lifestyleId, _optionId!)
+                        : CreationLifestylesPhoneAuthority.ResolveUniqueLifestyle(fresh, _lifestyleId) is { } saved
+                            && replacement.BindEdit(fresh, saved);
+                    if (!bound) _recoveryNotice = CreationLifestyleChoicesRecovery.RestartUnavailable;
+                    else
+                    {
+                        _draft = replacement; // Local form only. No service mutation, receipt or workspace reset.
+                        _inputIssues.Clear(); _fieldValues.Clear(); _prepareBlockers = [];
+                        _qualitiesExpanded = false;
+                        _recoveryNotice = CreationLifestyleChoicesRecovery.Fresh;
+                    }
+                }
+                else if (rebound)
+                    _recoveryNotice = CreationLifestyleChoicesRecovery.Reloaded;
+            }
+            if (!ready) _recoveryNotice = CreationLifestyleChoicesRecovery.Unavailable;
         }
-        finally { if (!cancellationToken.IsCancellationRequested) _loading = false; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Never expose provider exception text, or treat a failed read as empty authority.
+            if (Current())
+            {
+                _loaded = null;
+                _admitted = false;
+                _recoveryNotice = CreationLifestyleChoicesRecovery.Unavailable;
+            }
+        }
+        finally
+        {
+            Coordinator.Changed -= RetireChangedDisplay;
+            if (ReferenceEquals(_choicesLifetime, lifetime))
+            {
+                _choicesLifetime = null;
+                _loading = false;
+                if (!Coordinator.IsCreationCatalogDisplayCurrent(display))
+                {
+                    _loaded = null; _display = null; _admitted = false;
+                    _recoveryNotice = CreationLifestyleChoicesRecovery.Reopen;
+                }
+                if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+            }
+        }
+    }
+
+    private void AddRecovery()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.CanDisplayCreationPurchase(_recoveryOrigin);
+        _body.Add(_recovery.Controls("creation-lifestyle-edit", _loading || _preparing, Current,
+            fresh => RunAsync(() => ReloadChoicesAsync(fresh)), Refresh, _recoveryNotice));
     }
 
     protected override void OnDisappearing()
     {
+        _choicesLifetime?.Cancel();
+        _choicesLifetime = null;
+        _loading = false;
+        _choicesProgress.IsRunning = false;
+        _recovery.Close();
         _previewLifetime?.Cancel();
         base.OnDisappearing();
     }
@@ -79,19 +183,23 @@ public sealed class CreationLifestyleEditPage : NativePageBase
            && Coordinator.IsCreationCatalogDisplayCurrent(display);
 
     private bool CanEdit(CharacterCreationLifestylesInteractionState state, long render)
-        => !_preparing && render == _render && Current(state)
+        => !_loading && !_preparing && render == _render && Current(state)
            && IsCurrentAppearanceGeneration(CaptureAppearanceGeneration());
 
     protected override void Refresh()
     {
+        _choicesProgress.IsRunning = _loading;
         _render++;
         _body.Clear();
         _technicalDetails = new() { Spacing = 6 };
         _previewButton = null;
         _body.Add(NativeTheme.Eyebrow("Character creation · Lifestyle"));
+        AddRecovery();
         if (_loading)
         {
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-lifestyle-edit-loading" });
+            _body.Add(NativeTheme.Body(CreationLifestyleChoicesRecovery.Loading, NativeTheme.Muted));
+            SemanticProperties.SetDescription(_choicesProgress, CreationLifestyleChoicesRecovery.Loading);
+            _body.Add(_choicesProgress);
             return;
         }
         var load = _loaded;
@@ -121,7 +229,7 @@ public sealed class CreationLifestyleEditPage : NativePageBase
                 "creation-lifestyle-not-found");
             return;
         }
-        _ = bound;
+        if (bound) { _inputIssues.Clear(); _fieldValues.Clear(); _prepareBlockers = []; }
 
         if (_draft.Current(state) is not { } configuration)
         {
@@ -138,10 +246,9 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         AddIdentityAndTiming(state, configuration);
         AddEconomicsInputs(state, configuration);
         AddLocation(state, configuration);
-        if (_prepareBlockers.Count > 0)
-        {
-            AddBlockers("Preview blockers", _prepareBlockers, "creation-lifestyle-preview-blockers");
-        }
+        _selectionDetails = new() { Spacing = 6, AutomationId = "creation-lifestyle-selection-details" };
+        _body.Add(NativeTheme.Card(_selectionDetails));
+        UpdateSelectionDetails(state);
         AddPreviewActions(state);
         AddQualities(state, configuration);
         long render = _render;
@@ -207,10 +314,10 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         long render = _render;
         VerticalStackLayout card = new() { Spacing = 8 };
         card.Add(NativeTheme.Eyebrow("Identity and term"));
-        Entry name = NativeTheme.TextField("creation-lifestyle-name", configuration.Name);
+        Entry name = NativeTheme.TextField("creation-lifestyle-name", _fieldValues.GetValueOrDefault("creation-lifestyle-name", configuration.Name));
         name.TextChanged += (_, args) =>
         {
-            if (CanEdit(state, render)) Update(_draft.TrySetName(state, args.NewTextValue), state);
+            if (CanEdit(state, render)) Update(_draft.TrySetName(state, args.NewTextValue), state, "creation-lifestyle-name", args.NewTextValue);
         };
         card.Add(NativeTheme.FieldLabel("Name"));
         card.Add(name);
@@ -224,6 +331,9 @@ public sealed class CreationLifestyleEditPage : NativePageBase
             if (CanEdit(state, render) && style.SelectedIndex >= 0)
             {
                 _draft.TrySetStyle(state, CharacterCreationLifestyleStyleIds.All[style.SelectedIndex]);
+                if (CharacterCreationLifestyleStyleIds.All[style.SelectedIndex] == CharacterCreationLifestyleStyleIds.Standard)
+                    foreach (string id in new[] { "area", "comforts", "security", "bonus-lp" })
+                    { _inputIssues.Remove("creation-lifestyle-" + id); _fieldValues.Remove("creation-lifestyle-" + id); }
                 Refresh();
             }
         };
@@ -240,8 +350,8 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         card.Add(NumberEntry(
             "Percentage",
             "creation-lifestyle-percentage",
-            configuration.Percentage.ToString(CultureInfo.InvariantCulture),
-            value => decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal parsed)
+            configuration.Percentage.ToString(CultureInfo.CurrentCulture),
+            value => Sr5PlayDecimalInput.TryParse(value, out decimal parsed)
                 && _draft.TrySetPercentage(state, parsed),
             state));
         _body.Add(NativeTheme.Card(card));
@@ -279,11 +389,11 @@ public sealed class CreationLifestyleEditPage : NativePageBase
             StringComparison.Ordinal);
         if (advanced)
         {
-            card.Add(NumberEntry("Area", "creation-lifestyle-area", configuration.Area.ToString(CultureInfo.InvariantCulture),
+            card.Add(NumberEntry("Area increase", "creation-lifestyle-area", configuration.Area.ToString(CultureInfo.InvariantCulture),
                 value => int.TryParse(value, out int parsed) && _draft.TrySetArea(state, parsed), state));
-            card.Add(NumberEntry("Comforts", "creation-lifestyle-comforts", configuration.Comforts.ToString(CultureInfo.InvariantCulture),
+            card.Add(NumberEntry("Comforts increase", "creation-lifestyle-comforts", configuration.Comforts.ToString(CultureInfo.InvariantCulture),
                 value => int.TryParse(value, out int parsed) && _draft.TrySetComforts(state, parsed), state));
-            card.Add(NumberEntry("Security", "creation-lifestyle-security", configuration.Security.ToString(CultureInfo.InvariantCulture),
+            card.Add(NumberEntry("Security increase", "creation-lifestyle-security", configuration.Security.ToString(CultureInfo.InvariantCulture),
                 value => int.TryParse(value, out int parsed) && _draft.TrySetSecurity(state, parsed), state));
             card.Add(NumberEntry("Bonus Lifestyle Points", "creation-lifestyle-bonus-lp", configuration.BonusLifestylePoints.ToString(CultureInfo.InvariantCulture),
                 value => int.TryParse(value, out int parsed) && _draft.TrySetBonusLifestylePoints(state, parsed), state));
@@ -346,46 +456,127 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         CharacterCreationLifestyleConfiguration configuration,
         long render)
     {
-        foreach (CharacterCreationLifestyleQualityCatalogOption option in state.Authority.QualityOptions
+        CharacterCreationLifestylesRules.TryProject(configuration, state.Authority, out var projection, out _);
+        var finalSelection = projection.Configuration.BaseLifestyleOptionId == configuration.BaseLifestyleOptionId
+            ? projection.Configuration : configuration;
+        foreach (var option in state.Authority.QualityOptions
                      .OrderBy(item => item.Category, StringComparer.Ordinal)
                      .ThenBy(item => item.Name, StringComparer.Ordinal))
         {
             bool enabled = option.IsSelectable && option.EligibilityIsExact && option.Blockers.Count == 0;
-            bool selected = configuration.Qualities.Any(item =>
-                !item.IsBuiltIn && string.Equals(item.OptionId, option.OptionId, StringComparison.Ordinal));
-            CheckBox check = new()
+            var selected = finalSelection.Qualities.Where(item => item.OptionId == option.OptionId).ToArray();
+            // Unsupported catalogue entries are not offered. Retained selections can still be removed.
+            if (!enabled && selected.Length == 0) continue;
+            VerticalStackLayout card = new() { Spacing = 7 };
+            card.Add(NativeTheme.Body(selected.Any(item => item.IsBuiltIn)
+                ? $"{option.Name} · included with the base lifestyle · {option.SourceBook} {option.Page}"
+                : enabled
+                    ? $"{option.Name} · {option.Category} · LP {option.LifestylePointCost} · {option.SourceBook} {option.Page}"
+                    : $"{option.Name} · unavailable selection; remove it to continue"));
+            if (option.Mechanics is { } mechanics)
             {
-                AutomationId = $"creation-lifestyle-quality-{Token(option.OptionId)}",
-                IsChecked = selected,
-                IsEnabled = enabled,
-                Color = NativeTheme.Signal
-            };
-            Label label = NativeTheme.Body(
-                $"{option.Name} · {option.Category} · LP {option.LifestylePointCost} · "
-                + $"{option.SourceBook} {option.Page}",
-                enabled ? NativeTheme.Text : NativeTheme.Danger);
-            Grid row = new()
+                if (mechanics.Required.Count > 0)
+                    card.Add(NativeTheme.Body("Requires: " + string.Join("; ", mechanics.Required.Select(row => CreationLifestyleDisplay.Predicate(row, state.Authority))), NativeTheme.Muted));
+                if (mechanics.Forbidden.Count > 0)
+                    card.Add(NativeTheme.Body("Cannot be combined with: " + string.Join("; ", mechanics.Forbidden.Select(row => CreationLifestyleDisplay.Predicate(row, state.Authority))), NativeTheme.Muted));
+            }
+            foreach (var selection in selected)
             {
-                ColumnDefinitions =
+                string instance = selection.InstanceId.ToString("N");
+                card.Add(NativeTheme.Body(CreationLifestyleDisplay.Quality(selection, state.Authority)));
+                if (!selection.IsBuiltIn)
                 {
-                    new ColumnDefinition(GridLength.Auto),
-                    new ColumnDefinition(GridLength.Star)
-                },
-                ColumnSpacing = 10
-            };
-            row.Add(check);
-            row.Add(label, 1);
-            check.CheckedChanged += (_, args) =>
+                    if (enabled) AddQualityText(card, state, option, selection, render);
+                    Button remove = NativeTheme.SecondaryButton("Remove this selection");
+                    remove.AutomationId = "creation-lifestyle-quality-remove-" + instance;
+                    remove.Clicked += (_, _) =>
+                    {
+                        if (!CanEdit(state, render) || !_draft.TryRemoveQuality(state, selection.InstanceId)) return;
+                        string field = "creation-lifestyle-quality-text-" + instance;
+                        _inputIssues.Remove(field); _fieldValues.Remove(field);
+                        _prepareBlockers = []; Refresh();
+                    };
+                    card.Add(remove);
+                }
+            }
+            if (enabled && !selected.Any(item => item.IsBuiltIn)
+                && (selected.Length == 0 || option.SelectionSemantics is { AllowMultiple: true }))
             {
-                if (!CanEdit(state, render)) return;
-                _prepareBlockers = [];
-                _draft.TryToggleQuality(state, option.OptionId, args.Value);
-                UpdatePreviewEnabled(state);
-            };
-            Border border = NativeTheme.Card(row, new Thickness(14));
-            border.AutomationId = $"creation-lifestyle-quality-card-{Token(option.OptionId)}";
+                Button add = NativeTheme.SecondaryButton(selected.Length == 0 ? "Add quality" : "Add another selection");
+                add.AutomationId = "creation-lifestyle-quality-add-" + Token(option.OptionId);
+                add.Clicked += (_, _) =>
+                {
+                    if (!CanEdit(state, render) || !_draft.TryAddQuality(state, option.OptionId)) return;
+                    _prepareBlockers = []; Refresh();
+                };
+                card.Add(add);
+            }
+            Border border = NativeTheme.Card(card, new Thickness(14));
+            border.AutomationId = "creation-lifestyle-quality-card-" + Token(option.OptionId);
             choices.Add(border);
         }
+    }
+
+    private void AddQualityText(VerticalStackLayout card, CharacterCreationLifestylesInteractionState state,
+        CharacterCreationLifestyleQualityCatalogOption option, CharacterCreationLifestyleQualitySelection selection, long render)
+    {
+        string instance = selection.InstanceId.ToString("N");
+        if (option.Mechanics?.Prompt is { } prompt)
+        {
+            Picker picker = new() { Title = "Choose catalogue or custom text", AutomationId = "creation-lifestyle-quality-choice-" + instance };
+            foreach (var choice in prompt.Choices) picker.Items.Add(choice.Text + " (catalogue)");
+            if (prompt.AllowCustom) picker.Items.Add("Custom text");
+            picker.SelectedIndex = selection.TextSelection?.Kind == "custom" && prompt.AllowCustom
+                ? prompt.Choices.Count
+                : prompt.Choices.ToList().FindIndex(choice => selection.TextSelection?.Kind == "catalogue"
+                    && choice.ChoiceId == selection.TextSelection.ChoiceId && choice.Text == selection.Extra);
+            picker.SelectedIndexChanged += (_, _) =>
+            {
+                if (!CanEdit(state, render)) return;
+                bool changed = picker.SelectedIndex >= 0 && picker.SelectedIndex < prompt.Choices.Count
+                    ? _draft.TrySelectQualityText(state, selection.InstanceId, prompt.Choices[picker.SelectedIndex].ChoiceId)
+                    : picker.SelectedIndex == prompt.Choices.Count && prompt.AllowCustom
+                        && _draft.TrySetQualityText(state, selection.InstanceId, selection.TextSelection?.Kind == "custom" ? selection.Extra : string.Empty);
+                if (changed)
+                {
+                    string field = "creation-lifestyle-quality-text-" + instance;
+                    _inputIssues.Remove(field); _fieldValues.Remove(field);
+                    _prepareBlockers = []; Refresh();
+                }
+            };
+            card.Add(picker);
+            if (selection.TextSelection?.Kind != "custom") return;
+        }
+        else if (option.SelectionSemantics is not { RequiresText: true }) return;
+        AddText(card, "Custom text", "creation-lifestyle-quality-text-" + instance, selection.Extra,
+            value => _draft.TrySetQualityText(state, selection.InstanceId, value), state);
+    }
+
+    private void UpdateSelectionDetails(CharacterCreationLifestylesInteractionState state)
+    {
+        _selectionDetails.Clear();
+        if (_draft.Current(state) is not { } configuration) return;
+        bool valid = CharacterCreationLifestylesRules.TryProject(configuration, state.Authority, out var projection, out var blockers);
+        _selectionDetails.Add(NativeTheme.Eyebrow("Proposed selection"));
+        if (projection.Aspects is { } aspects)
+        {
+            _selectionDetails.Add(NativeTheme.Body($"Area total {aspects.Area} · increase {configuration.Area} / {aspects.MaximumAreaIncrease}"));
+            _selectionDetails.Add(NativeTheme.Body($"Comforts total {aspects.Comforts} · increase {configuration.Comforts} / {aspects.MaximumComfortsIncrease}"));
+            _selectionDetails.Add(NativeTheme.Body($"Security total {aspects.Security} · increase {configuration.Security} / {aspects.MaximumSecurityIncrease}"));
+        }
+        if (valid && _inputIssues.Count == 0)
+        {
+            _selectionDetails.Add(NativeTheme.Metric("Nuyen per increment", projection.Economics.CostPerIncrement.ToString(CultureInfo.InvariantCulture)));
+            _selectionDetails.Add(NativeTheme.Metric("Lifestyle total nuyen", projection.Economics.TotalCost.ToString(CultureInfo.InvariantCulture)));
+            _selectionDetails.Add(NativeTheme.Metric("Lifestyle points remaining", projection.Economics.LifestylePointsRemaining.ToString(CultureInfo.InvariantCulture)));
+            _selectionDetails.Add(NativeTheme.Body("Review changes checks these choices against the current runner before saving.", NativeTheme.Muted));
+        }
+        else _selectionDetails.Add(NativeTheme.Body("Correct the selection before costs can be confirmed.", NativeTheme.Danger));
+        _selectionDetails.Add(NativeTheme.Metric("Starting nuyen remaining before change", state.Budget.Remaining.ToString(CultureInfo.InvariantCulture)));
+        foreach (string blocker in blockers.Concat(_prepareBlockers).Distinct(StringComparer.Ordinal))
+            _selectionDetails.Add(NativeTheme.Body(CreationLifestyleDisplay.Blocker(blocker, state.Authority), NativeTheme.Danger));
+        if (_inputIssues.Count > 0)
+            _selectionDetails.Add(NativeTheme.Body("Correct invalid text or numbers before reviewing.", NativeTheme.Danger));
     }
 
     private void AddPreviewActions(CharacterCreationLifestylesInteractionState state)
@@ -393,7 +584,7 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         long render = _render;
         _previewButton = NativeTheme.PrimaryButton(CreationFlowStrings.Get("Contacts.Review", "Review changes"));
         _previewButton.AutomationId = "creation-lifestyle-preview";
-        _previewButton.IsEnabled = !_preparing && _draft.HasChanges(state);
+        _previewButton.IsEnabled = !_preparing && _inputIssues.Count == 0 && _draft.HasChanges(state);
         _previewButton.Clicked += async (_, _) =>
         {
             if (CanEdit(state, render)) await PreparePreviewAsync(state, delete: false);
@@ -419,7 +610,10 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         scope.AutomationId = "creation-lifestyle-draft-scope";
         _technicalDetails.Add(scope);
         if (_preparing)
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-lifestyle-preview-loading" });
+        {
+            _body.Add(NativeTheme.Body("Checking the selection and costs… You can go back while it loads.", NativeTheme.Muted));
+            _body.Add(NativeTheme.WithColors(new ActivityIndicator { IsRunning = true, Color = NativeTheme.Signal, AutomationId = "creation-lifestyle-preview-loading" }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
+        }
     }
 
     private Task PreparePreviewAsync(
@@ -427,7 +621,7 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         bool delete)
         => RunAsync(async () =>
     {
-        if (!Current(state) || _display is not { } original || _preparing) return;
+        if (!Current(state) || _display is not { } original || _preparing || !delete && _inputIssues.Count > 0) return;
         long appearance = CaptureAppearanceGeneration();
         var navigation = Navigation;
         var stack = navigation.NavigationStack.ToArray();
@@ -467,10 +661,18 @@ public sealed class CreationLifestyleEditPage : NativePageBase
             }
             await navigation.PushAsync(new CreationLifestylePreviewPage(Coordinator, prepared));
         }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (IsCurrentAppearanceGeneration(appearance) && Current(state))
+                _prepareBlockers = [CharacterCreationLifestylesBlockers.AuthorityUnavailable];
+        }
         finally
         {
             if (ReferenceEquals(_previewLifetime, lifetime)) _previewLifetime = null;
             _preparing = false;
+            if (IsCurrentAppearanceGeneration(appearance) && Current(state)
+                && ReferenceEquals(navigation.NavigationStack.LastOrDefault(), this)) Refresh();
         }
     });
 
@@ -484,11 +686,11 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         long render = _render;
         VerticalStackLayout container = new() { Spacing = 5 };
         container.Add(NativeTheme.FieldLabel(label));
-        Entry entry = NativeTheme.TextField(automationId, value);
+        Entry entry = NativeTheme.TextField(automationId, _fieldValues.GetValueOrDefault(automationId, value));
         entry.Keyboard = Keyboard.Numeric;
         entry.TextChanged += (_, args) =>
         {
-            if (CanEdit(state, render)) Update(apply(args.NewTextValue ?? string.Empty), state);
+            if (CanEdit(state, render)) Update(apply(args.NewTextValue ?? string.Empty), state, automationId, args.NewTextValue);
         };
         container.Add(entry);
         return container;
@@ -510,7 +712,9 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         };
         toggle.Toggled += (_, args) =>
         {
-            if (CanEdit(state, render)) Update(apply(args.Value), state);
+            if (!CanEdit(state, render)) return;
+            Update(apply(args.Value), state);
+            Refresh();
         };
         VerticalStackLayout container = new() { Spacing = 5 };
         container.Add(NativeTheme.FieldLabel(label));
@@ -528,10 +732,10 @@ public sealed class CreationLifestyleEditPage : NativePageBase
     {
         long render = _render;
         card.Add(NativeTheme.FieldLabel(label));
-        Entry entry = NativeTheme.TextField(automationId, value);
+        Entry entry = NativeTheme.TextField(automationId, _fieldValues.GetValueOrDefault(automationId, value));
         entry.TextChanged += (_, args) =>
         {
-            if (CanEdit(state, render)) Update(apply(args.NewTextValue), state);
+            if (CanEdit(state, render)) Update(apply(args.NewTextValue), state, automationId, args.NewTextValue);
         };
         card.Add(entry);
     }
@@ -548,16 +752,22 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         return picker;
     }
 
-    private void Update(bool accepted, CharacterCreationLifestylesInteractionState state)
+    private void Update(bool accepted, CharacterCreationLifestylesInteractionState state, string? field = null, string? raw = null)
     {
         _prepareBlockers = accepted ? [] : [CharacterCreationLifestylesBlockers.InvalidMutation];
+        if (field is not null)
+        {
+            if (accepted) { _inputIssues.Remove(field); _fieldValues.Remove(field); }
+            else { _inputIssues.Add(field); _fieldValues[field] = raw ?? string.Empty; }
+        }
+        UpdateSelectionDetails(state);
         UpdatePreviewEnabled(state);
     }
 
     private void UpdatePreviewEnabled(CharacterCreationLifestylesInteractionState state)
     {
         if (_previewButton is not null)
-            _previewButton.IsEnabled = !_preparing && Current(state) && _draft.HasChanges(state);
+            _previewButton.IsEnabled = !_preparing && _inputIssues.Count == 0 && Current(state) && _draft.HasChanges(state);
     }
 
     private void AddBlockers(string title, IReadOnlyList<string> blockers, string automationId)
@@ -567,8 +777,15 @@ public sealed class CreationLifestyleEditPage : NativePageBase
         foreach (string blocker in blockers.DefaultIfEmpty(
                      CharacterCreationLifestylesBlockers.AuthorityUnavailable).Distinct(StringComparer.Ordinal))
         {
-            card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
+            card.Add(NativeTheme.Body(CreationLifestyleDisplay.Blocker(blocker, _loaded?.State?.Authority), NativeTheme.Danger));
         }
+        // Preserve exact typed authority/source reasons without exposing provider exception text.
+        var reasons = new VerticalStackLayout { Spacing = 6 };
+        foreach (string code in blockers.Distinct(StringComparer.Ordinal))
+            reasons.Add(NativeTheme.Body(code, NativeTheme.Muted));
+        long appearance = CaptureAppearanceGeneration();
+        card.Add(NativeTheme.TechnicalDetails(reasons, automationId + "-details",
+            () => IsCurrentAppearanceGeneration(appearance) && Coordinator.CanDisplayCreationPurchase(_recoveryOrigin)));
         Border border = NativeTheme.Card(card);
         border.AutomationId = automationId;
         _body.Add(border);

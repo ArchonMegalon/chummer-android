@@ -8,6 +8,7 @@ using Chummer.Android.Proof;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Tools;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Api;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.LifeModules;
@@ -408,7 +409,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private NativeWorkspaceAuthoritySnapshot? _workspaceAuthority;
     private long _workspaceAuthorityOptInGeneration;
     private long _workspaceAuthorityEpoch;
-    private ShellSurfaceState _surface = ShellSurfaceState.Empty;
+    private sealed record NativeSurfaceProjection(ShellSurfaceState State, OwnerContextStamp? Owner);
+    private NativeSurfaceProjection _surface = new(ShellSurfaceState.Empty, null);
     private CharacterWorkspaceId? _characterNotesWorkspaceId;
     private OwnerContextStamp? _characterNotesOwner;
     private long _characterNotesRevision;
@@ -475,8 +477,124 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         ICharacterCreationGearInteractionPresenter? creationGearPresenter = null,
         IOwnerBoundCharacterCreationCompletionReader? creationCompletionReader = null,
         IOwnerBoundCharacterCreationCompletionService? creationCompletionService = null,
-        ICharacterCreationLoadoutInteractionPresenter? creationLoadoutPresenter = null)
+        ICharacterCreationLoadoutInteractionPresenter? creationLoadoutPresenter = null,
+        CreationCompletionCustodyJournal? completionCustody = null,
+        WorkspaceContinuationExportService? completionContinuationExporter = null,
+        WorkspaceContinuationCompletionReader? nativeCompletionReader = null,
+        ICareerMagicTransactions? careerMagicTransactions = null,
+        CareerMagicPendingStore? careerMagicPendingStore = null,
+        IAndroidPdfShareService? pdfShareService = null,
+        ICharacterCareerLifestylePaymentService? careerLifestylePayments = null,
+        CareerLifestylePaymentJournal? careerLifestylePaymentJournal = null,
+        ICharacterCareerContactsService? careerContacts = null,
+        CareerContactsJournal? careerContactsJournal = null,
+        ICharacterCareerGearPurchaseService? careerGearPurchases = null,
+        CareerGearPurchaseJournal? careerGearPurchaseJournal = null,
+        ICharacterCareerSpellLearningService? careerSpellLearning = null,
+        CareerSpellLearningJournal? careerSpellLearningJournal = null,
+        Sr5CareerAugmentationPurchaseService? careerAugmentationPurchaseService = null,
+        ICharacterCareerCustomDrugPurchaseService? careerCustomDrugPurchases = null,
+        CareerCustomDrugPurchaseJournal? careerCustomDrugPurchaseJournal = null,
+        ICharacterCareerComplexFormLearningService? careerComplexFormLearning = null,
+        CareerComplexFormLearningJournal? careerComplexFormLearningJournal = null,
+        ICharacterCareerImplantCommerceService? careerImplantCommerce = null,
+        CareerImplantCommerceJournal? careerImplantCommerceJournal = null,
+        ICharacterCareerLifestyleMaintenanceService? careerLifestyleMaintenance = null,
+        CareerLifestyleMaintenanceJournal? careerLifestyleMaintenanceJournal = null,
+        ICharacterCareerSpiritFetteringService? careerSpiritFettering = null,
+        CareerSpiritFetteringJournal? careerSpiritFetteringJournal = null,
+        ICharacterCareerFocusBondingService? careerFocusBonding = null,
+        CareerFocusBondingJournal? careerFocusBondingJournal = null,
+        ICharacterCareerGearEquipmentService? careerGearEquipmentService = null,
+        Sr5BeforeRunGearJournal? beforeRunGearJournal = null,
+        ICharacterCareerGearSaleService? careerGearSale = null,
+        CareerGearSaleJournal? careerGearSaleJournal = null,
+        ICharacterCareerSpecializationService? careerSpecialization = null,
+        Sr5CareerSpecializationJournal? specializationJournal = null,
+        IOwnerBoundWorkspaceRuleEnvironmentClient? ruleEnvironments = null,
+        AndroidRuleEnvironmentTransferJournal? ruleEnvironmentJournal = null,
+        ICharacterSr5NaturalRecoveryService? naturalRecovery = null,
+        Sr5NaturalRecoveryJournal? naturalRecoveryJournal = null,
+        ISessionClient? localPlayClient = null,
+        Sr5LocalPlayJournal? localPlayJournal = null,
+        Chummer.Application.Content.IActiveRuntimeStatusService? localPlayRuntime = null,
+        ICharacterCareerMartialAcquisitionService? careerMartialAcquisition = null,
+        CareerMartialAcquisitionJournal? careerMartialAcquisitionJournal = null,
+        IRulesetWorkspaceCodecResolver? careerContactsWorkspaceCodecs = null,
+        ICharacterSustainedSpellService? sustainedSpellService = null,
+        Sr5BeforeRunSustainedSpellJournal? sustainedSpellJournal = null,
+        AndroidWorkspaceContinuationRoamingSync? continuationRoaming = null,
+        ISr5SessionRecoveryBridge? sessionRecovery = null,
+        ICharacterCareerFreeSpriteConversionService? careerFreeSpriteConversion = null,
+        CareerFreeSpriteConversionJournal? careerFreeSpriteConversionJournal = null,
+        Chummer.Application.LifeModules.ILifeModulesCatalogService? lifeModuleSuggestionCatalog = null,
+        OriginLifeModuleSuggestionSetting? lifeModuleSuggestionSetting = null,
+        CharacterCreationAugmentationService? creationAugmentationService = null,
+        ICharacterSourceDataResolver? legacyQualityRecoverySources = null,
+        Chummer.Application.Session.ISessionRccConfigurationService? rccService = null,
+        Chummer.Application.Session.ISessionPlayStore? rccPlayStore = null,
+        Sr5RccConfigurationJournal? rccJournal = null,
+        CharacterComplexFormThreadingService? complexFormThreadingService = null,
+        OwnerBoundCharacterCreationContactsRebaseService? contactsRebaseService = null,
+        IWorkspaceService? runContactWorkspaces = null,
+        Sr5RunContactsJournal? runContactsJournal = null,
+        Chummer.Application.Session.ISessionDroneManeuverReader? droneManeuverReader = null)
     {
+        _runContactWorkspaces = runContactWorkspaces as IWorkspaceWizardMutationCapability;
+        _runContactsJournal = runContactsJournal;
+        _contactsRebaseService = contactsRebaseService;
+        _careerSpecialization = careerSpecialization;
+        _specializationJournal = specializationJournal;
+        _ruleEnvironments = ruleEnvironments;
+        _ruleEnvironmentJournal = ruleEnvironmentJournal;
+        _continuationRoaming = continuationRoaming;
+        _careerAugmentationPurchaseService = careerAugmentationPurchaseService;
+        _creationAugmentationService = creationAugmentationService;
+        _legacyQualityRecoverySources = legacyQualityRecoverySources;
+        _complexFormThreadingService = complexFormThreadingService;
+        _careerGearSale = careerGearSale;
+        _careerGearSaleJournal = careerGearSaleJournal;
+        _careerImplantCommerce = careerImplantCommerce;
+        _careerImplantCommerceJournal = careerImplantCommerceJournal;
+        _careerComplexFormLearning = careerComplexFormLearning;
+        _careerComplexFormLearningJournal = careerComplexFormLearningJournal;
+        _careerSpellLearning = careerSpellLearning;
+        _careerSpellLearningJournal = careerSpellLearningJournal;
+        _careerFreeSpriteConversion = careerFreeSpriteConversion;
+        _careerFreeSpriteConversionJournal = careerFreeSpriteConversionJournal;
+        _careerSpiritFettering = careerSpiritFettering;
+        _careerSpiritFetteringJournal = careerSpiritFetteringJournal;
+        _careerFocusBonding = careerFocusBonding;
+        _careerFocusBondingJournal = careerFocusBondingJournal;
+        _careerMartialAcquisition = careerMartialAcquisition;
+        _careerMartialAcquisitionJournal = careerMartialAcquisitionJournal;
+        _careerContactsWorkspaceCodecs = careerContactsWorkspaceCodecs;
+        _careerCustomDrugPurchases = careerCustomDrugPurchases;
+        _careerCustomDrugPurchaseJournal = careerCustomDrugPurchaseJournal;
+        _careerGearPurchases = careerGearPurchases;
+        _careerGearPurchaseJournal = careerGearPurchaseJournal;
+        _careerContacts = careerContacts;
+        _careerContactsJournal = careerContactsJournal;
+        _careerLifestyleMaintenance = careerLifestyleMaintenance;
+        _careerLifestyleMaintenanceJournal = careerLifestyleMaintenanceJournal;
+        _sessionRecovery = sessionRecovery;
+        _naturalRecovery = naturalRecovery;
+        _naturalRecoveryJournal = naturalRecoveryJournal;
+        _rccService = rccService;
+        _rccPlayStore = rccPlayStore;
+        _rccJournal = rccJournal;
+        _droneManeuverReader = droneManeuverReader;
+        _localPlayClient = localPlayClient;
+        _localPlayJournal = localPlayJournal;
+        _localPlayRuntime = localPlayRuntime;
+        _careerLifestylePayments = careerLifestylePayments;
+        _careerLifestyleJournal = careerLifestylePaymentJournal;
+        _pdfShare = pdfShareService;
+        _careerMagicTransactions = careerMagicTransactions;
+        _careerMagicPendingStore = careerMagicPendingStore;
+        _completionCustody = completionCustody;
+        _completionContinuationExporter = completionContinuationExporter;
+        _nativeCompletionReader = nativeCompletionReader;
         _localRunnerAdoption = localRunnerAdoptionService;
         _presenter = presenter;
         _creationResourcesPresenter = creationResourcesPresenter;
@@ -525,19 +643,53 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         _linkedWorkspaceReader = linkedWorkspaceReader;
         _system = system;
         _account = account;
+        _lifeModuleSuggestionCatalog = lifeModuleSuggestionCatalog;
+        _lifeModuleSuggestionSetting = lifeModuleSuggestionSetting;
         _rosterFavoritePresenter = rosterFavoritePresenter;
         _applicationSettingsPresenter = applicationSettingsPresenter;
         InitializeAfterRunRewardHost(afterRunRewardService, afterRunRewardCheckpoints);
         InitializeCareerReputationHost(careerReputationService, careerReputationJournal);
+        _careerGearEquipmentService = careerGearEquipmentService;
+        _beforeRunGearJournal = beforeRunGearJournal;
+        _sustainedSpellService = sustainedSpellService;
+        _sustainedSpellJournal = sustainedSpellJournal;
         _presenter.StateChanged += OnPresenterStateChanged;
         _shellPresenter.StateChanged += OnShellStateChanged;
+        if (_continuationRoaming is not null) _continuationRoaming.ProgressChanged += OnContinuationSyncProgressChanged;
         _account.Changed += OnAccountChanged;
         AndroidE2EAuthority.Changed += OnE2EAuthorityChanged;
     }
 
     public event EventHandler? Changed;
 
-    public CharacterOverviewState State => _presenter.State;
+    public CharacterOverviewState State
+    {
+        get
+        {
+            CharacterOverviewState state = _presenter.State;
+            if (!TryCaptureNativeDisplayOwner(out OwnerContextStamp? owner))
+                return CharacterOverviewState.Empty;
+            // Retire exposure, not the presenter's draft. The complete stamp
+            // also fences late publication across A -> B -> A transitions.
+            if (owner is not null
+                && (state.Session.OwnerContext != owner
+                    || (state.DisplayOwnerContext is { } displayOwner
+                        ? displayOwner != owner
+                        : state.WorkspaceId is not null || state.Profile is not null)))
+                return CharacterOverviewState.Empty;
+            return state;
+        }
+    }
+
+    private bool TryCaptureNativeDisplayOwner(out OwnerContextStamp? owner)
+    {
+        try { return TryCaptureWorkspaceOwner(out owner); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            owner = null;
+            return false;
+        }
+    }
 
     // Journal-only synchronous admission. Never retain this lease across await,
     // UI work or Core mutation dispatch. Capture alone cannot manufacture a lease.
@@ -584,12 +736,13 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     /// mutation capability; callers must still double-read around their typed projections.
     /// </summary>
     internal Task<NativeWorkspaceAuthoritySnapshot?> CaptureSr5CareerWizardWorkspaceAuthorityAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OwnerContextStamp? expectedOwner = null)
         => TryRefreshWorkspaceAuthorityAsync(
             State.WorkspaceId,
             expectedPayloadSha256: null,
             cancellationToken,
-            allowReadOnlyProductCapture: true);
+            allowReadOnlyProductCapture: true,
+            expectedOwner: expectedOwner);
 
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
     internal async Task<NativeWorkspaceAuthoritySnapshot?> RefreshApi36ProofWorkspaceAuthorityAsync(
@@ -639,7 +792,16 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                expectedPayloadSha256,
                StringComparison.Ordinal);
 
-    public ShellSurfaceState Surface => _surface;
+    public ShellSurfaceState Surface
+    {
+        get
+        {
+            NativeSurfaceProjection surface = Volatile.Read(ref _surface);
+            return TryCaptureNativeDisplayOwner(out OwnerContextStamp? owner)
+                && (owner is null || surface.Owner == owner)
+                ? surface.State : ShellSurfaceState.Empty;
+        }
+    }
 
     public AndroidAccountLinkSnapshot Account => _account.Snapshot;
 
@@ -742,12 +904,13 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     // may race the terminal account callback; derive visibility from the current
     // snapshot so either event order retires this notice without erasing another
     // action's notice or changing account/runner authority.
-    public string? Notice => (_notice == AccountRecoveryPendingNotice && !_account.Snapshot.IsLoading
+    public string? Notice => ContinuationSyncProgress ?? ((_notice == AccountRecoveryPendingNotice && !_account.Snapshot.IsLoading)
+        || HasStaleSavedRestoreCheckNotice || HasStaleSyncDisplayNotice
         ? null : _notice) ?? State.Notice ?? Surface.Notice;
 
     public bool HasDurableSaveNotice
-        => string.Equals(_notice, "Saved.", StringComparison.Ordinal)
-           && _durableSaveNotice?.Matches(State) == true;
+        => _durableSaveNotice is { } saved && saved.Matches(State)
+           && IsNativePersistenceOwnerCurrent(saved.OriginalOwner);
 
     public bool IsBusy => State.IsBusy || Surface.IsBusy;
 
@@ -776,8 +939,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         => _careerVehicleWorkshopService is not null && HasSavedCareerCommerceContext;
 
     public bool CanEnterCareerCommerce
-        => CanEnterCareerCyberwarePurchase
+        => CanEnterCareerGearPurchase
+           || CanEnterCareerCyberwarePurchase
+           || CanEnterCareerBiowarePurchase
            || CanEnterCareerCustomDrugRecipe
+           || CanEnterCareerCustomDrugPurchase
            || CanEnterCareerVehicleWorkshop;
 
     public Sr5CareerCyberwarePurchaseSnapshot LoadCareerCyberwarePurchase()
@@ -796,6 +962,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public async Task<Sr5CareerCyberwarePurchaseSnapshot> ConfirmCareerCyberwarePurchaseAsync(
         Sr5CareerCyberwarePurchaseSnapshot expected,
         CancellationToken cancellationToken = default)
+        => await WithWorkspaceActivationGateAsync(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         CharacterOverviewState original = RequireCommerceIssuance(expected);
@@ -804,11 +971,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         if (result.HasAppliedReceipt || result.IsRecoveryUnknown)
             await RefreshCommerceReceiptAsync(original, cancellationToken);
         return result;
-    }
+    }, cancellationToken);
 
     public async Task<Sr5CareerCyberwarePurchaseSnapshot> UndoCareerCyberwarePurchaseAsync(
         Sr5CareerCyberwarePurchaseSnapshot expected,
         CancellationToken cancellationToken = default)
+        => await WithWorkspaceActivationGateAsync(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         CharacterOverviewState original = RequireCommerceIssuance(expected);
@@ -821,7 +989,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             || result.IsRecoveryUnknown)
             await RefreshCommerceReceiptAsync(original, cancellationToken);
         return result;
-    }
+    }, cancellationToken);
 
     public Sr5CareerCyberwarePurchaseSnapshot ReopenCareerCyberwarePurchase(Sr5CareerCyberwarePurchaseSnapshot expected)
         => WithCyberwareSnapshot(expected, id =>
@@ -919,19 +1087,52 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         return _careerVehicleWorkshopService!.Review(workspaceId);
     }
 
-    public async Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
-        CancellationToken cancellationToken = default)
+    internal async Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry,
+        Func<bool> currentPage, CancellationToken cancellationToken = default)
     {
-        CharacterWorkspaceId workspaceId = RequireCareerVehicleWorkshopWorkspace();
-        Sr5CareerVehicleWorkshopSnapshot result =
-            _careerVehicleWorkshopService!.Confirm(workspaceId);
-        if (result.HasAppliedReceipt || result.IsRecoveryUnknown)
+        ArgumentNullException.ThrowIfNull(displayed);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(currentPage);
+        Sr5CareerVehicleWorkshopSnapshot Expired() => displayed with
         {
-            await _presenter.LoadAsync(workspaceId, cancellationToken).ConfigureAwait(false);
-            await SyncShellAsync(cancellationToken).ConfigureAwait(false);
-            NotifyChanged();
+            Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+        };
+        bool Current() => currentPage() && IsCareerSocialEntryCurrent(entry)
+            && IsCareerGearSaleIdentityCurrent(entry)
+            && displayed.WorkspaceId == entry.Runner.WorkspaceId;
+
+        if (!Current() || !displayed.CanConfirm || displayed.Checkpoint?.Command is not { } command)
+            return Expired();
+        await _workspaceActivationGate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current() || !TryAcquireDamageJournalOwner(entry.Owner, displayed.WorkspaceId, out var lease))
+                return Expired();
+            Sr5CareerVehicleWorkshopSnapshot result;
+            // Vehicle Core is a pure XML authority. Hold the existing owner lease across
+            // its synchronous read/compare/CAS; never carry the lease across an await.
+            using (lease)
+            {
+                if (!Current() || _careerVehicleWorkshopService is null)
+                    return Expired();
+                result = _careerVehicleWorkshopService.Confirm(displayed.WorkspaceId, command);
+            }
+            if ((result.HasAppliedReceipt || result.IsRecoveryUnknown)
+                && currentPage() && IsCareerGearSaleIdentityCurrent(entry)
+                && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
+            {
+                await refresh.LoadAsync(entry.Owner, displayed.WorkspaceId, cancellationToken);
+                if (currentPage() && IsCareerGearSaleIdentityCurrent(entry))
+                {
+                    await SyncShellAsync(cancellationToken);
+                    NotifyChanged();
+                }
+            }
+            return result;
         }
-        return result;
+        finally { _workspaceActivationGate.Release(); }
     }
 
     public async Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync(
@@ -2479,6 +2680,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         var original = State;
+        _lifeSuggestionCheckpoint = null;
         if (!CanOpenSr5LifeModuleOrigin() || original.WorkspaceId is not { } workspaceId
             || original.DisplayOwnerContext is not { IsValid: true } owner)
         {
@@ -2499,6 +2701,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         IReadOnlyDictionary<string, string>? followUpValues = null)
     {
         var original = State;
+        _lifeSuggestionCheckpoint = null;
         if (!CanOpenSr5LifeModuleOrigin() || original.WorkspaceId is not { } workspaceId
             || original.DisplayOwnerContext is not { IsValid: true } owner)
         {
@@ -2559,6 +2762,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     .ToArray());
         }
 
+        _lifeSuggestionCheckpoint = result.StoryCheckpoint;
+        _lifeSuggestionFoundationDigest = foundation.SnapshotDigest;
         return result with
         {
             LifeModuleBudget = foundation.LifeModuleBudget,
@@ -2572,6 +2777,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         var original = State;
+        _lifeSuggestionCheckpoint = null;
         if (!CanOpenSr5LifeModuleOrigin() || original.WorkspaceId is not { } workspaceId
             || original.DisplayOwnerContext is not { IsValid: true } owner)
         {
@@ -2823,7 +3029,33 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
            && !draft.CharacterEffectsApplied
            && !receipt.CharacterEffectsApplied;
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    public Task InitializeAsync(CancellationToken cancellationToken = default)
+        => InitializeWithProgressAsync(cancellationToken, null);
+
+    internal NativeStartupInitialization BeginStartupInitialization()
+    {
+        var restoring = new TaskCompletionSource<NativeStartupRunner?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return new(InitializeWithProgressAsync(default, restoring), restoring.Task);
+    }
+
+    private async Task InitializeWithProgressAsync(CancellationToken cancellationToken,
+        TaskCompletionSource<NativeStartupRunner?>? restoring)
+    {
+        try { await InitializeCoreAsync(cancellationToken, restoring); }
+        finally { restoring?.TrySetResult(null); }
+    }
+
+    internal bool IsStartupRunnerCurrent(NativeStartupRunner runner)
+        => !_disposed && TryCaptureNativeDisplayOwner(out var owner)
+           && runner.MatchesRoster(owner, State, _shellPresenter.State);
+
+    internal bool CanOpenStartupRunner(NativeStartupRunner runner)
+        => !_disposed && _initialized && !_workspaceOwnerInitializationPending
+           && TryCaptureNativeDisplayOwner(out var owner)
+           && runner.CanOpen(owner, State, _shellPresenter.State);
+
+    private async Task InitializeCoreAsync(CancellationToken cancellationToken,
+        TaskCompletionSource<NativeStartupRunner?>? restoring)
     {
         if (_initialized)
         {
@@ -2861,7 +3093,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             _rosterFavorites = _rosterFavoritePresenter.Load();
             _applicationSettings = _applicationSettingsPresenter.Load();
             _ = TraceStartupStageTiming("local-settings", startupStage);
-            _workspaceOwnerInitializationPending = !await InitializeWorkspaceOwnerAsync(cancellationToken);
+            _workspaceOwnerInitializationPending = !await InitializeWorkspaceOwnerAsync(cancellationToken, restoring);
             _initialized = true;
             _accountInitialization = InitializeAccountWithInitialPhoneReadinessAsync();
             RequestPendingWorkspaceOwnerInitialization();
@@ -2893,7 +3125,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && (owner is null || State.Session.OwnerContext == owner && _shellPresenter.State.OwnerContext == owner)
             && State.Error is null && _shellPresenter.State.Error is null;
 
-    private async Task<bool> InitializeWorkspaceOwnerAsync(CancellationToken cancellationToken)
+    private bool UsesLocalRosterMetadata
+        => _client is ILocalRosterMetadataClient { UsesLocalRosterMetadata: true };
+
+    private async Task<bool> InitializeWorkspaceOwnerAsync(CancellationToken cancellationToken,
+        TaskCompletionSource<NativeStartupRunner?>? restoring = null)
     {
         await _workspaceActivationGate.WaitAsync(cancellationToken);
         try
@@ -2901,26 +3137,58 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             long startupStage = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!await RecoverLocalRunnerAdoptionsAsync(cancellationToken)) return false;
             startupStage = TraceStartupStageTiming("local-adoption-recovery", startupStage);
-            await _shellPresenter.InitializeAsync(cancellationToken);
-            startupStage = TraceStartupStageTiming("shell-initialize", startupStage);
-            await _presenter.InitializeAsync(cancellationToken);
-            startupStage = TraceStartupStageTiming("presenter-initialize", startupStage);
-            // Never consult the old device-wide selected-runner or play
-            // preferences before a real owner-bound Shell has been established.
-            if (!IsWorkspaceOwnerInitialized()) return false;
-            CharacterOverviewState? restored = await RestoreSelectedWorkspaceAsync(cancellationToken);
-            startupStage = TraceStartupStageTiming("selected-workspace-restore", startupStage);
-            if (restored is not null)
-                await FinalizeShellAsync(syncPresenterContext: false, cancellationToken, restored);
-            else
-                await SyncShellAsync(cancellationToken);
-            startupStage = TraceStartupStageTiming("shell-finalize", startupStage);
-            _ = await TryRefreshWorkspaceAuthorityAsync(State.WorkspaceId, null, cancellationToken);
-            startupStage = TraceStartupStageTiming("workspace-authority-refresh", startupStage);
-            if (!IsWorkspaceOwnerInitialized()) return false;
-            RestorePlayState();
-            _ = TraceStartupStageTiming("play-state-restore", startupStage);
-            return true;
+            if (!TryCaptureWorkspaceOwner(out OwnerContextStamp? startupOwner)) return false;
+            if (!UsesLocalRosterMetadata && startupOwner is { } owner && _client is IOwnerBoundWorkspaceStartupObservationClient startup)
+                return await startup.ObserveStartupDisplayAsync(owner, InitializeAdmittedWorkspaceAsync, cancellationToken);
+            return await InitializeAdmittedWorkspaceAsync(cancellationToken);
+
+            async Task<bool> InitializeAdmittedWorkspaceAsync(CancellationToken startupToken)
+            {
+                using var startupTiming = new StartupShellTiming8910();
+                await _shellPresenter.InitializeAsync(startupToken);
+                startupStage = TraceStartupStageTiming("shell-initialize", startupStage);
+                await _presenter.InitializeAsync(startupToken);
+                startupStage = TraceStartupStageTiming("presenter-initialize", startupStage);
+                // Never consult the old device-wide selected-runner or play
+                // preferences before a real owner-bound Shell has been established.
+                StartupShellTiming8910.WritePostPresenterBegin8991();
+                CharacterOverviewState? restored;
+                // One listener follows bootstrap and restore, with separate fixed
+                // allowances so roster initialization cannot consume restore detail.
+                using (startupTiming.BeginSelectedRestore())
+                {
+                    var failureStage = InitialPhoneRouteFailureStage.OwnerCheck;
+                    try
+                    {
+                        if (!IsWorkspaceOwnerInitialized()) return false;
+                        failureStage = InitialPhoneRouteFailureStage.SelectedRestore;
+                        // A metadata roster is a complete Home destination. Do not
+                        // open the remembered runner until an explicit selection.
+                        // Strict Load/Switch still validates current owner, data and rules.
+                        restored = UsesLocalRosterMetadata ? null
+                            : await RestoreSelectedWorkspaceAsync(startupToken, restoring);
+                    }
+                    catch (Exception exception)
+                    {
+                        InitialPhoneRouteFailureDiagnostic.Write(failureStage, exception);
+                        throw;
+                    }
+                }
+                startupTiming.Dispose();
+                startupStage = TraceStartupStageTiming("selected-workspace-restore", startupStage);
+                if (restored is not null)
+                    await FinalizeShellAsync(syncPresenterContext: false, startupToken, restored);
+                else
+                    await SyncShellAsync(startupToken);
+                startupStage = TraceStartupStageTiming("shell-finalize", startupStage);
+                _ = await TryRefreshWorkspaceAuthorityAsync(State.WorkspaceId, null, startupToken);
+                startupStage = TraceStartupStageTiming("workspace-authority-refresh", startupStage);
+                if (!IsWorkspaceOwnerInitialized()) return false;
+                RestorePlayState();
+                _ = TraceStartupStageTiming("play-state-restore", startupStage);
+                StartReopenedSavedRunnerSync(startupToken);
+                return true;
+            }
         }
         finally
         {
@@ -2929,9 +3197,17 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
     }
 
+    private bool WorkspaceOwnerNeedsInitialization()
+        => !TryCaptureWorkspaceOwner(out OwnerContextStamp? owner)
+            || owner is not null && (State.Session.OwnerContext != owner || _shellPresenter.State.OwnerContext != owner);
+
     private void RequestPendingWorkspaceOwnerInitialization()
     {
-        if (_disposed || !_initialized || !_workspaceOwnerInitializationPending) return;
+        if (_disposed || !_initialized) return;
+        // A completed startup does not cover a later account/credential epoch.
+        // Compare the entire stamp so A -> B -> A cannot revive the old Shell.
+        if (WorkspaceOwnerNeedsInitialization()) _workspaceOwnerInitializationPending = true;
+        if (!_workspaceOwnerInitializationPending) return;
         Interlocked.Exchange(ref _workspaceOwnerInitializationRequested, 1);
         if (Interlocked.CompareExchange(ref _workspaceOwnerInitializationScheduled, 1, 0) != 0) return;
         // Changed may run inside the account operation gate. Never re-enter
@@ -2949,6 +3225,10 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 await _initializeGate.WaitAsync(_lifetime.Token).ConfigureAwait(false);
                 try
                 {
+                    // A coalesced account change may have arrived just as the
+                    // previous initialization cleared Pending. Re-read authority
+                    // under the gate instead of losing that newer request.
+                    if (WorkspaceOwnerNeedsInitialization()) _workspaceOwnerInitializationPending = true;
                     // Changed may be raised while the actual account writer
                     // still owns its gate. Join its local-only hydration before
                     // Core's non-reentrant lease admission, rather than racing
@@ -3015,13 +3295,68 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             {
                 return null;
             }
-            string expectedPayloadSha256 = ComputeExactImportPayloadSha256(document.Content);
+            if (Chummer.Presentation.WorkspacePortableRunnerFile.HasHeader(document.Content)
+                || document.DisplayName.EndsWith(Chummer.Presentation.WorkspacePortableRunnerFile.Extension, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Use Import portable runner (.chummer-runner) to review the runner and its frozen rules before opening it.");
+            // Raw file-byte evidence remains at AndroidDocumentService's stream boundary.
+            // Authority/source commitments bind UTF-8 of the exact stored text, not its file encoding.
+            string importedText = AndroidCharacterDocumentReader.Decode(document.Content);
+            string expectedPayloadSha256 = Sha256Hex(importedText);
             _notice = null;
             AdvanceAfterRunRewardSelection();
-            await _presenter.ImportAsync(
-                WorkspaceImportDocument.FromUtf8Bytes(document.Content, string.Empty, WorkspaceDocumentFormat.NativeXml),
-                cancellationToken);
-            if (State.WorkspaceId is { } importedWorkspaceId)
+            WorkspaceImportFailure? importFailure = null;
+            // Owner reinitialization can replace shared presenter State as this
+            // await completes. Retain this invocation's safe failure while it is
+            // published; never recover it later from arbitrary exception text.
+            EventHandler captureImportFailure = (_, _) =>
+            {
+                // State intentionally hides the old owner's projections. This
+                // allowlisted feedback contains no owner or character data.
+                if (_presenter.State.ImportFailure is { } failure)
+                    Interlocked.CompareExchange(ref importFailure, failure, null);
+            };
+            _presenter.StateChanged += captureImportFailure;
+            try
+            {
+                await _presenter.ImportAsync(
+                    new WorkspaceImportDocument(importedText, string.Empty, WorkspaceDocumentFormat.NativeXml),
+                    cancellationToken);
+            }
+            finally
+            {
+                _presenter.StateChanged -= captureImportFailure;
+            }
+            // The presenter reports import failures in State.Error instead of throwing.
+            // Home renders Notice, so preserve a recoverable message before shell sync
+            // can refresh that state. Never issue an activation for a failed import.
+            if (importFailure is not null || !string.IsNullOrWhiteSpace(_presenter.State.Error))
+            {
+                WorkspaceImportFailure? failure = importFailure ?? _presenter.State.ImportFailure;
+                _notice = failure is not null
+                    ? $"Could not open this character file. {failure.RecoveryMessage} Support code: {failure.ReasonCode}."
+                    : "Could not open this character file. Check the runner list for a local copy before importing again. Keep the original file. Support code: import-feedback-unavailable.";
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+                Api36ProofStatePublisher.TryRecordDocumentImportFailure(
+                    failure?.ReasonCode ?? "import-feedback-unavailable");
+#endif
+                // No activation to synchronize. Another store/owner read here can
+                // throw again or erase the actionable failure and its copy status.
+                NotifyChanged();
+                return null;
+            }
+            else if (!State.ImportCommitted)
+            {
+                // A modeled conflict/unsaved-work guard may leave the old workspace
+                // active, even with the exact same payload. It is not this import's
+                // receipt and must not acquire the newly picked document's locator.
+                _notice = _presenter.State.ImportCommitted
+                    ? "A local copy was created, but could not be opened. Return to the original local/account session and open that copy from the runner list instead of importing it again. Support code: import-activation-unavailable."
+                    : State.Notice
+                        ?? "Opening the character was not completed. Check the runner list for a local copy before importing again. Keep the original file. Support code: import-not-committed.";
+                NotifyChanged();
+                return null;
+            }
+            else if (State.WorkspaceId is { } importedWorkspaceId)
             {
                 NativeWorkspaceAuthoritySnapshot? authority = await TryRefreshWorkspaceAuthorityAsync(
                     importedWorkspaceId,
@@ -3036,7 +3371,6 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                         activationIssued: false);
 #endif
                     RememberRosterLocator(importedWorkspaceId, document.ContentUri);
-                    _notice = $"Opened {document.DisplayName}.";
                     activatedWorkspaceId = importedWorkspaceId;
                     verifiedAuthority = authority;
                 }
@@ -3065,12 +3399,17 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 activation = new(
                     NativeWorkspaceActivationKind.LocalFile,
                     stableWorkspaceId);
+                _notice = $"Opened {document.DisplayName}.";
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
                 Api36ProofStatePublisher.TryRecordDocumentWorkspace(
                     expectedPayloadSha256,
                     verifiedAuthority!,
                     activationIssued: true);
 #endif
+            }
+            else if (_notice is null && string.IsNullOrWhiteSpace(State.Notice))
+            {
+                _notice = "Could not open this character file. Check the file and try again.";
             }
         }
         finally
@@ -3114,19 +3453,39 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public async Task<NativeWorkspaceActivationReceipt?> SwitchWorkspaceAsync(
         OpenWorkspaceState workspace,
         CancellationToken cancellationToken = default)
-        => await WithWorkspaceActivationGateAsync(
+    {
+        using var waiting = NativeSavedRunnerOpenProgress.BeginStage("saved-open-waiting");
+        return await WithWorkspaceActivationGateAsync(
             async () =>
             {
+                waiting?.Stop();
                 AdvanceAfterRunRewardSelection();
-                await _presenter.SwitchWorkspaceAsync(workspace.Id, cancellationToken);
-                await SyncShellAsync(cancellationToken);
-                NativeWorkspaceAuthoritySnapshot? authority = await TryRefreshWorkspaceAuthorityAsync(
-                    expectedWorkspaceId: workspace.Id,
-                    expectedPayloadSha256: null,
-                    cancellationToken);
-                RestorePlayState();
+                OwnerContextStamp? originalOwner = State.Session.OwnerContext;
+                using (NativeSavedRunnerOpenProgress.BeginStage("saved-open-overview"))
+                    await _presenter.SwitchWorkspaceAsync(workspace.Id, cancellationToken);
+                // The concrete presenter already synchronized this shell through
+                // the owner-bound client. Reuse that completed selection just as
+                // startup restoration does; other presenters and incomplete or
+                // changed contexts retain the full synchronization path.
+                CharacterOverviewState switched = State;
+                bool reuseShell = _presenter is CharacterOverviewPresenter
+                    && _shellPresenter is ShellPresenter
+                    && CanReuseRestoredShellContext(originalOwner, workspace.Id, switched, _shellPresenter.State);
+                using (NativeSavedRunnerOpenProgress.BeginStage("saved-open-shell"))
+                    await FinalizeShellAsync(syncPresenterContext: !reuseShell, cancellationToken, switched);
+                NativeWorkspaceAuthoritySnapshot? authority;
+                using (NativeSavedRunnerOpenProgress.BeginStage("saved-open-authority"))
+                    authority = await TryRefreshWorkspaceAuthorityAsync(
+                        expectedWorkspaceId: workspace.Id,
+                        expectedPayloadSha256: null,
+                        cancellationToken);
+                using (NativeSavedRunnerOpenProgress.BeginStage("saved-open-play"))
+                    RestorePlayState();
                 bool authorityRequired = AndroidE2EAuthority.Enabled;
 
+                if (WorkspaceIsActive(State, workspace.Id)
+                    && (!authorityRequired || authority?.Matches(State) == true))
+                    StartReopenedSavedRunnerSync(cancellationToken);
                 return WorkspaceIsActive(State, workspace.Id)
                        && (!authorityRequired || authority?.Matches(State) == true)
                     ? new NativeWorkspaceActivationReceipt(
@@ -3135,6 +3494,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     : null;
             },
             cancellationToken);
+    }
 
     public NativeRunnerDeletionRequest? CaptureRunnerDeletionRequest(OpenWorkspaceState workspace)
     {
@@ -3204,6 +3564,16 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // fails afterwards, nor publish a notice into a replacement account.
             if (IsNativePersistenceOwnerCurrent(request.Owner))
             {
+                // Compact only already-resolved Gear custody after independently
+                // observing the exact deleted original. Never replay deletion or
+                // discard an unresolved command when follow-up cleanup is uncertain.
+                bool gearHistoryCompacted = await CompactDeletedBeforeRunGearAsync(request.Owner, request.Workspace.Id);
+                if (!IsNativePersistenceOwnerCurrent(request.Owner)) return true;
+                // Retire only the confirmed deleted selection after Core's receipt.
+                // A failed shell refresh must not leave it persisted for next startup.
+                if (string.Equals(Preferences.Default.Get(SelectedWorkspacePreferenceKey, string.Empty),
+                    request.Workspace.Id.Value, StringComparison.Ordinal))
+                    Preferences.Default.Remove(SelectedWorkspacePreferenceKey);
                 using var refreshBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 bool refreshed = result.LocalProjectionRetired;
                 try
@@ -3217,6 +3587,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     _notice = refreshed
                         ? PhoneStrings.Get("DeleteRunnerDone", "Runner deleted from this device. Online copies are kept.")
                         : PhoneStrings.Get("DeleteRunnerRefresh", "Runner deleted from this device. Reopen the runner list to refresh it.");
+                    if (!gearHistoryCompacted) _notice += " Some local history of equipment changes could not be cleared.";
                     NotifyChanged();
                 }
             }
@@ -3409,6 +3780,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private async Task ExecuteCommandCoreAsync(string commandId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandId);
+        if (commandId == "new_character_origin") return;
         _notice = null;
         await _presenter.ExecuteCommandAsync(commandId, cancellationToken);
         await SyncShellAsync(cancellationToken);
@@ -3441,7 +3813,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     }
 
     public bool IsCommandEnabled(AppCommandDefinition command)
-        => _availability.IsCommandEnabled(command, State);
+        => command.Id != "new_character_origin" && _availability.IsCommandEnabled(command, State);
 
     public bool IsTabEnabled(NavigationTabDefinition tab)
         => _availability.IsNavigationTabEnabled(tab, State);
@@ -3664,18 +4036,38 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         if (!result.Success || result.Value is not { } receipt
             || receipt.Id != workspaceId || original.ContentRevision == long.MaxValue
             || receipt.ContentRevision != original.ContentRevision + 1
-            || receipt.SavedRevision != original.SavedRevision
-            || !IsNativeMutationObservationCurrent(original, receipt.ContentRevision)
-            || State.SavedRevision != original.SavedRevision)
-            return false;
-        // Damage changes remain dirty. No checkpoint or replay is inferred from
-        // a refreshed view, and a recovery conflict keeps the editor open.
+            || (receipt.SavedRevision != original.SavedRevision
+                && receipt.SavedRevision != receipt.ContentRevision))
+            return Unverified();
+        if (receipt.SavedRevision == receipt.ContentRevision)
+        {
+            // Source-derived corrections checkpoint atomically. Join the same
+            // original-owner read as the wizard; never Save again or infer a
+            // checkpoint from the refreshed monitor.
+            var saved = await ReadConditionCheckpointAsync(owner, workspaceId, receipt, cancellationToken);
+            if (!saved.Success || saved.Value is not { } checkpoint) return Unverified();
+            await PublishConditionCheckpointAsync(original, owner, checkpoint);
+            return true;
+        }
+        // Uncaptured legacy sources still produce a dirty edit, not a save.
+        if (!IsNativeMutationObservationCurrent(original, receipt.ContentRevision)
+            || State.SavedRevision != original.SavedRevision) return Unverified();
         await SyncShellAsync(cancellationToken);
         if (!IsNativeMutationObservationCurrent(original, receipt.ContentRevision)
-            || State.SavedRevision != original.SavedRevision) return false;
+            || State.SavedRevision != original.SavedRevision) return Unverified();
         _notice = "Damage track updated.";
         NotifyChanged();
         return true;
+
+        bool Unverified()
+        {
+            if (State.DisplayOwnerContext == owner && State.WorkspaceId == workspaceId)
+            {
+                _notice = "The damage change could not be verified for the original runner. Reopen it to review the outcome before retrying.";
+                NotifyChanged();
+            }
+            return false;
+        }
     }
 
     internal Task<bool> TryApplyBoundConditionMonitorEditAsync(
@@ -3703,8 +4095,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }, cancellationToken);
 
     /// <summary>
-    /// Wizard-only confirmation. Unlike the generic condition editor this joins
-    /// an explicit original-owner checkpoint. Null is not proof of no mutation:
+    /// Wizard-only confirmation also checkpoints dirty legacy edits. Null is
+    /// not proof of no mutation:
     /// callers must retain their durable Applying journal and must not replay.
     /// </summary>
     internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(
@@ -3741,42 +4133,64 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             if (!mutation.Success || mutation.Value is not { } committed
                 || committed.Id != workspaceId
                 || committed.ContentRevision != expected.ContentRevision + 1
-                || committed.SavedRevision != expected.SavedRevision)
+                || (committed.SavedRevision != expected.SavedRevision
+                    && committed.SavedRevision != committed.ContentRevision))
                 return null;
 
             // Once dispatched, page departure does not authorize cancellation or
             // replay. The runtime still requires this exact live account for Save.
-            CommandResult<WorkspaceSaveReceipt> saved = await persistence.SaveAsync(
-                owner, workspaceId, committed.ContentRevision, cancellationToken);
+            // Typed source-derived correction already atomically checkpoints its
+            // receipt. Do not issue a second write after that canonical commit.
+            CommandResult<WorkspaceSaveReceipt> saved = committed.SavedRevision == committed.ContentRevision
+                ? await ReadConditionCheckpointAsync(owner, workspaceId, committed, cancellationToken)
+                : await persistence.SaveAsync(owner, workspaceId, committed.ContentRevision, cancellationToken);
             if (!saved.Success || saved.Value is not { } receipt
                 || receipt.Id != workspaceId
                 || receipt.ContentRevision != committed.ContentRevision
                 || receipt.SavedRevision != committed.ContentRevision)
                 return null;
 
-            // A joined canonical receipt stays known even when its original view
-            // can no longer publish. Current display truth only gates feedback.
-            try
-            {
-                if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
-                    || State.SavedRevision != receipt.SavedRevision || State.IsDirty)
-                    return receipt;
-                using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await SyncShellAsync(postCommitBudget.Token);
-                if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
-                    || State.SavedRevision != receipt.SavedRevision || State.IsDirty)
-                    return receipt;
-                _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
-                _notice = "Damage saved.";
-                NotifyChanged();
-            }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                // Includes subscriber exceptions and lost/cancelled observations.
-                // They cannot erase the known save or authorize a second write.
-            }
+            await PublishConditionCheckpointAsync(expected, owner, receipt);
             return receipt;
         }, cancellationToken);
+
+    private async Task PublishConditionCheckpointAsync(CharacterOverviewState expected,
+        OwnerContextStamp owner, WorkspaceSaveReceipt receipt)
+    {
+        // A joined canonical receipt stays known even when its original view
+        // can no longer publish. Current display truth only gates feedback.
+        try
+        {
+            if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
+                || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
+            using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await SyncShellAsync(postCommitBudget.Token);
+            if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
+                || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
+            _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
+            _notice = "Damage saved.";
+            NotifyChanged();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Includes subscriber exceptions and lost/cancelled observations.
+            // They cannot erase the known save or authorize a second write.
+        }
+    }
+
+    private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(
+        Chummer.Application.Owners.OwnerContextStamp owner, CharacterWorkspaceId id,
+        WorkspaceRevisionReceipt committed, CancellationToken token)
+    {
+        if (_client is not IOwnerBoundWorkspaceMutationClient client)
+            return new(false, null, "Condition checkpoint read is unavailable.", WorkspaceOperationOutcome.Unavailable);
+        var observed = await client.GetWorkspaceAsync(owner, id, token);
+        if (!observed.Success || observed.Value is not { } saved || saved.Id != id
+            || saved.ContentRevision != committed.ContentRevision || saved.SavedRevision != committed.ContentRevision)
+            return new(false, null, "The committed condition checkpoint could not be read.", WorkspaceOperationOutcome.Unavailable);
+        return new(true, new(id, saved.Document.Content.Length, saved.Document.RulesetId,
+            ContentRevision: saved.ContentRevision, SavedRevision: saved.SavedRevision), null, WorkspaceOperationOutcome.Success);
+    }
 
     public Task<CareerReputationEditorState?> PrepareCareerReputationEditAsync(
         CancellationToken cancellationToken = default)
@@ -4335,8 +4749,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (State.Profile?.Created == true)
+            throw new InvalidOperationException("Open Before run to change equipped gear for this runner.");
         if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
+            || State.ContentRevision != request.ExpectedContentRevision
+            || State.DisplayOwnerContext != request.OriginalOwner
+            || !IsNativePersistenceOwnerCurrent(request.OriginalOwner))
         {
             throw new InvalidOperationException(
                 "This runner changed while Gear Equipped was open. Reopen it before saving.");
@@ -4466,6 +4884,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CareerWeaponFireRequest request,
         CancellationToken cancellationToken = default)
     {
+        ResetWizardMutationObservation();
         ArgumentNullException.ThrowIfNull(request);
         if (State.Profile?.Created != true
             || State.WorkspaceId != request.WorkspaceId
@@ -4481,9 +4900,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && State.WorkspaceId == request.WorkspaceId
             && request.ExpectedContentRevision < long.MaxValue
             && State.ContentRevision == request.ExpectedContentRevision + 1
-            && State.IsDirty;
+            && (State.IsDirty || State.SavedRevision == State.ContentRevision);
         long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied)
+        if (exactMutationApplied && State.IsDirty)
         {
             await _presenter.SaveAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -4874,6 +5293,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CareerEdgeUseEditRequest request,
         CancellationToken cancellationToken = default)
     {
+        ResetWizardMutationObservation();
         ArgumentNullException.ThrowIfNull(request);
         if (State.WorkspaceId != request.WorkspaceId
             || State.ContentRevision != request.ExpectedContentRevision)
@@ -4909,13 +5329,45 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         CharacterOverviewState original = State;
+        _notice = null;
         await _presenter.ApplyCareerManualKarmaEditAsync(request, cancellationToken);
-        if (State.Error is null)
+        // A committed edit can deliberately retire display authority when its
+        // recovery/overview refresh needs review. Keep that custody intact;
+        // Save must not turn this review state into an empty runner view.
+        long editedRevision = original.ContentRevision < long.MaxValue
+            ? original.ContentRevision + 1 : 0;
+        // The typed transaction already persists and performs outbound sync.
+        // Do not run a second Save/recovery pass over its reconciled revision.
+        bool typedSaved = _presenter is ICharacterOverviewWizardMutationPresenter
+            { LastWizardMutationResult: { Applied: true, Receipt: { } typedReceipt } }
+            && typedReceipt.WorkspaceId == original.WorkspaceId
+            && typedReceipt.PreviousRevision == original.ContentRevision
+            && typedReceipt.CommittedRevision == editedRevision
+            && original.DisplayOwnerContext is { IsValid: true } receiptOwner
+            && typedReceipt.OwnerId == receiptOwner.Owner.NormalizedValue
+            && !State.IsDirty && State.SavedRevision == editedRevision;
+        CommandResult<WorkspaceSaveReceipt>? saved = null;
+        if (!typedSaved && editedRevision > 0
+            && IsNativePersistenceViewCurrent(original, editedRevision)
+            && State.Session.OwnerContext == original.DisplayOwnerContext
+            && State.Session.ActiveWorkspaceId == original.WorkspaceId
+            && !State.IsBusy && State.Error is null && State.ConflictState is null
+            && original.DisplayOwnerContext is { IsValid: true } owner
+            && original.WorkspaceId is { } workspaceId
+            && _presenter is IOwnerBoundWorkspacePersistencePresenter bound)
         {
-            await _presenter.SaveAsync(cancellationToken);
+            saved = await bound.SaveAsync(owner, workspaceId, editedRevision, cancellationToken);
         }
-        _notice = State.Error is null ? "Manual Karma saved." : null;
-        await RefreshShellAfterCareerEconomySaveAsync(original, cancellationToken);
+        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
+        _notice = (typedSaved || saved is { Success: true, Value: { } receipt }
+            && receipt.Id == original.WorkspaceId
+            && receipt.ContentRevision == editedRevision && receipt.SavedRevision == editedRevision)
+            && IsNativePersistenceViewCurrent(original, editedRevision)
+            && State.Session.OwnerContext == original.DisplayOwnerContext
+            && State.Session.ActiveWorkspaceId == original.WorkspaceId
+            && !State.IsBusy && State.Error is null && State.ConflictState is null
+            && !State.IsDirty && State.SavedRevision == editedRevision
+                ? "Manual Karma saved." : null;
         NotifyChanged();
     }
 
@@ -4942,7 +5394,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             await _presenter.SaveAsync(cancellationToken);
         }
         _notice = State.Error is null ? "Manual Nuyen saved." : null;
-        await RefreshShellAfterCareerEconomySaveAsync(original, cancellationToken);
+        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
         NotifyChanged();
     }
 
@@ -4996,7 +5448,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             await _presenter.SaveAsync(cancellationToken);
         }
         _notice = State.Error is null ? "Nuyen expense saved." : null;
-        await RefreshShellAfterCareerEconomySaveAsync(original, cancellationToken);
+        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
         NotifyChanged();
     }
 
@@ -5051,7 +5503,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && (!AndroidE2EAuthority.Enabled
                 || authority is not null && authority.Matches(State));
         _notice = persisted ? "Karma expense saved." : null;
-        await RefreshShellAfterCareerEconomySaveAsync(original, cancellationToken);
+        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
         NotifyChanged();
         return persisted;
     }
@@ -5119,9 +5571,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && State.WorkspaceId == workspaceId
             && expectedContentRevision < long.MaxValue
             && State.ContentRevision == expectedContentRevision + 1
-            && State.IsDirty;
+            && (State.IsDirty || State.SavedRevision == State.ContentRevision);
         long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied)
+        if (exactMutationApplied && State.IsDirty)
         {
             await _presenter.SaveAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -5169,9 +5621,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && State.WorkspaceId == request.WorkspaceId
             && request.ExpectedContentRevision < long.MaxValue
             && State.ContentRevision == request.ExpectedContentRevision + 1
-            && State.IsDirty;
+            && (State.IsDirty || State.SavedRevision == State.ContentRevision);
         long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied)
+        if (exactMutationApplied && State.IsDirty)
         {
             await _presenter.SaveAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -5207,7 +5659,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     public Task<CareerSkillGroupAdvanceEditorState?> PrepareCareerSkillGroupAdvanceAsync(
         CancellationToken cancellationToken = default)
-        => _presenter.PrepareCareerSkillGroupAdvanceAsync(cancellationToken);
+        => PrepareCurrentCareerSkillGroupsAsync(cancellationToken);
 
     public Task<CareerSkillSpecializationEditorState?> PrepareCareerSkillSpecializationAsync(
         CancellationToken cancellationToken = default)
@@ -5537,104 +5989,82 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     /// skill-group request is deliberately not used as mutation authority
     /// because that compatibility path cannot return a persisted receipt.
     /// </summary>
-    public async Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceCareerSkillGroupAsync(
-        CharacterCareerSkillGroupAdvanceCommand command,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        if (!CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeCommandDigest(
-                command,
-                out string commandDigest)
-            || State.WorkspaceId != command.WorkspaceId
-            || State.IsDirty
-            || State.SavedRevision != State.ContentRevision
-            || State.ContentRevision < command.ExpectedWorkspaceRevision
-            || State.ContentRevision > command.ExpectedWorkspaceRevision + 1)
-        {
-            throw new InvalidOperationException(
-                "The atomic skill-group command does not own this exact clean runner revision.");
-        }
-
-        ICharacterCareerSkillGroupAdvanceService? service = _careerSkillGroupService;
-        if (service is null)
-        {
-            return null;
-        }
-
-        CharacterCareerSkillGroupAdvanceResult result = await Task.Run(
-            () => service.Advance(command),
-            cancellationToken).ConfigureAwait(false);
-        if (!string.Equals(result.ContractName,
-                CharacterCareerSkillGroupAdvanceServiceSchemas.ResultV1,
-                StringComparison.Ordinal)
-            || result.WorkspaceId != command.WorkspaceId
-            || result.ExpectedWorkspaceRevision != command.ExpectedWorkspaceRevision
-            || result.Identity != command.Identity
-            || result.TransactionId != command.TransactionId
-            || !string.Equals(result.CommandDigest, commandDigest, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                "Core returned a skill-group result for another command or runner.");
-        }
-
-        if (result.CurrentWorkspaceRevision > 0
-            && result.CurrentWorkspaceRevision != State.ContentRevision)
-        {
-            await _presenter.LoadAsync(command.WorkspaceId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (result.Outcome is CharacterCareerSkillGroupAdvanceServiceOutcome.Applied
-                or CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed)
-        {
-            if (State.WorkspaceId != command.WorkspaceId
-                || State.ContentRevision != result.CurrentWorkspaceRevision
-                || State.SavedRevision != result.CurrentWorkspaceRevision
-                || State.IsDirty
-                || !string.IsNullOrWhiteSpace(State.Error))
-            {
-                throw new InvalidOperationException(
-                    "The atomic skill-group receipt was returned without the exact clean saved runner revision.");
-            }
-            _notice = "Skill group advanced and exact Core receipt saved.";
-        }
-
-        await SyncShellAsync(cancellationToken).ConfigureAwait(false);
-        NotifyChanged();
-        return result;
-    }
+    public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceCareerSkillGroupAsync(
+        CharacterCareerSkillGroupAdvanceCommand command, CancellationToken cancellationToken = default)
+        => AdvanceCurrentCareerSkillGroupAsync(command, cancellationToken);
 
     /// <summary>
     /// Executes only the atomic Core settlement service. Missing composition
     /// returns null; Android never substitutes manual Karma/Nuyen/reputation or
     /// generic XML writes for the combined governed transaction.
     /// </summary>
-    public async Task<CharacterAfterRunSettlementResult?> SettleAfterRunAsync(
-        CharacterAfterRunSettlementCommand command,
-        CancellationToken cancellationToken = default)
+    public Task<CharacterAfterRunSettlementResult?> SettleAfterRunAsync(
+        CharacterAfterRunSettlementCommand command, CancellationToken cancellationToken = default)
+        => ExecuteAfterRunSettlementAsync(command, false, cancellationToken);
+
+    public Task<CharacterAfterRunSettlementResult?> LookupAfterRunAsync(
+        CharacterAfterRunSettlementCommand original, CancellationToken cancellationToken = default)
+        => ExecuteAfterRunSettlementAsync(original, true, cancellationToken);
+
+    private async Task<CharacterAfterRunSettlementResult?> ExecuteAfterRunSettlementAsync(
+        CharacterAfterRunSettlementCommand command, bool lookupOnly, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
+        CharacterOverviewState original;
+        long selectionGeneration;
+        lock (_afterRunRewardSelectionGate)
+        {
+            original = State;
+            ObserveAfterRunRewardWorkspaceLocked(original.WorkspaceId);
+            selectionGeneration = _afterRunRewardSelectionGeneration;
+        }
+
+        void RequireOriginalSelection(bool beforeDispatch = false)
+        {
+            lock (_afterRunRewardSelectionGate)
+            {
+                CharacterOverviewState current = State;
+                ObserveAfterRunRewardWorkspaceLocked(current.WorkspaceId);
+                if (_disposed || _afterRunRewardSelectionGeneration != selectionGeneration
+                    || current.WorkspaceId != original.WorkspaceId
+                    || current.DisplayOwnerContext != original.DisplayOwnerContext
+                    || current.Session.OwnerContext != original.Session.OwnerContext
+                    || !IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)
+                    || (beforeDispatch && (current.IsDirty
+                        || current.ContentRevision != original.ContentRevision
+                        || current.SavedRevision != original.SavedRevision)))
+                {
+                    throw new InvalidOperationException(
+                        "The After Run runner selection changed. Keep the Applying checkpoint for explicit recovery.");
+                }
+            }
+        }
+
         if (!CharacterAfterRunSettlementServiceIntegrity.TryComputeCommandDigest(
                 command,
                 out string commandDigest)
-            || State.WorkspaceId != command.WorkspaceId
-            || State.IsDirty
-            || State.SavedRevision != State.ContentRevision
-            || State.ContentRevision < command.ExpectedWorkspaceRevision
-            || State.ContentRevision > command.ExpectedWorkspaceRevision + 1)
+            || original.WorkspaceId != command.WorkspaceId
+            || original.IsDirty
+            || original.SavedRevision != original.ContentRevision
+            || original.ContentRevision < command.ExpectedWorkspaceRevision
+            || original.ContentRevision > command.ExpectedWorkspaceRevision + 1)
         {
             throw new InvalidOperationException(
                 "The atomic After Run command does not own this exact clean saved runner revision.");
         }
 
         ICharacterAfterRunSettlementService? service = _afterRunSettlementService;
-        if (service is null)
+        if (service is null || lookupOnly && service is not ICharacterAfterRunSettlementRecoveryService)
         {
             return null;
         }
 
         CharacterAfterRunSettlementResult result = await Task.Run(
-            () => service.Settle(command),
+            () =>
+            {
+                RequireOriginalSelection(beforeDispatch: true);
+                return lookupOnly ? ((ICharacterAfterRunSettlementRecoveryService)service).Lookup(command) : service.Settle(command);
+            },
             cancellationToken).ConfigureAwait(false);
         if (!string.Equals(
                 result.ContractName,
@@ -5650,30 +6080,45 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "Core returned an After Run result for another command or runner.");
         }
 
-        if (result.CurrentWorkspaceRevision > 0
-            && result.CurrentWorkspaceRevision != State.ContentRevision)
+        RequireOriginalSelection();
+        await _workspaceActivationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await _presenter.LoadAsync(command.WorkspaceId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        if (result.Outcome is CharacterAfterRunSettlementServiceOutcome.Applied
-                or CharacterAfterRunSettlementServiceOutcome.Replayed)
-        {
-            if (State.WorkspaceId != command.WorkspaceId
-                || State.ContentRevision != result.CurrentWorkspaceRevision
-                || State.SavedRevision != result.CurrentWorkspaceRevision
-                || State.IsDirty
-                || !string.IsNullOrWhiteSpace(State.Error))
+            // Selection may have changed while another activation held the gate.
+            // Never reload or publish a late result into that runner's session.
+            RequireOriginalSelection();
+            if (result.CurrentWorkspaceRevision > 0
+                && result.CurrentWorkspaceRevision != State.ContentRevision)
             {
-                throw new InvalidOperationException(
-                    "The atomic After Run receipt was returned without the exact clean saved runner revision.");
+                await RefreshAfterRunSavedWorkspaceAsync(
+                    original.DisplayOwnerContext, command.WorkspaceId, cancellationToken)
+                    .ConfigureAwait(false);
+                RequireOriginalSelection();
             }
-            _notice = "After Run Heat, reputation and contacts settled; exact Core receipt saved.";
-        }
+            bool applied = result.Outcome is CharacterAfterRunSettlementServiceOutcome.Applied
+                or CharacterAfterRunSettlementServiceOutcome.Replayed;
+            if (applied)
+            {
+                if (State.WorkspaceId != command.WorkspaceId
+                    || State.ContentRevision != result.CurrentWorkspaceRevision
+                    || State.SavedRevision != result.CurrentWorkspaceRevision
+                    || State.IsDirty
+                    || !string.IsNullOrWhiteSpace(State.Error))
+                {
+                    throw new InvalidOperationException(
+                        "The atomic After Run receipt was returned without the exact clean saved runner revision.");
+                }
+            }
 
-        await SyncShellAsync(cancellationToken).ConfigureAwait(false);
-        NotifyChanged();
-        return result;
+            RequireOriginalSelection();
+            await SyncShellAsync(cancellationToken).ConfigureAwait(false);
+            RequireOriginalSelection();
+            if (applied)
+                _notice = "After Run Heat, reputation and contacts settled; exact Core receipt saved.";
+            NotifyChanged();
+            return result;
+        }
+        finally { _workspaceActivationGate.Release(); }
     }
 
     public async Task<bool> ApplyCareerKnowledgeSkillAdvanceAsync(
@@ -5799,6 +6244,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "Core rejected the attribute identity, legality, Karma budget, confirmation, expense, or reviewed revisions before mutation.");
         }
 
+        CharacterOverviewState original = State;
         CharacterCareerAttributeAdvanceReceipt? preparedReceipt =
             await _presenter.ApplyCareerAttributeAdvanceAsync(request, cancellationToken)
                 .ConfigureAwait(false);
@@ -5818,9 +6264,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && State.WorkspaceId == request.WorkspaceId
             && request.ExpectedContentRevision < long.MaxValue
             && State.ContentRevision == request.ExpectedContentRevision + 1
-            && State.IsDirty;
+            && (State.IsDirty || State.SavedRevision == State.ContentRevision);
         long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied)
+        if (exactMutationApplied && State.IsDirty)
         {
             await _presenter.SaveAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -5843,7 +6289,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         _notice = persisted
             ? "Attribute advanced and exact Karma expense receipt saved."
             : null;
-        await SyncShellAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken).ConfigureAwait(false);
         NotifyChanged();
         return persisted;
     }
@@ -5884,6 +6330,16 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             || _careerQualityWorkspace is not IOwnerBoundCareerQualityAtomicWorkspace bound) return null;
         var snapshot = await bound.ForOwner(owner).ReadAsync(workspaceId, cancellationToken).ConfigureAwait(false);
         return IsCareerQualityOwnerCurrent(owner, workspaceId) ? snapshot : null;
+    }
+
+    internal async Task<CharacterCareerQualityCommitResult?> RecoverCareerQualityReceiptAsync(
+        CharacterCareerQualityPlan plan, CancellationToken cancellationToken, OwnerContextStamp? expectedOwner)
+    {
+        if (expectedOwner is not { IsValid: true } owner || State.WorkspaceId is not { } workspaceId
+            || workspaceId.Value != plan.WorkspaceId || !IsCareerQualityOwnerCurrent(owner, workspaceId)
+            || _careerQualityWorkspace is not IOwnerBoundCareerQualityAtomicWorkspace bound) return null;
+        var recovered = await bound.ForOwner(owner).RecoverReceiptAsync(plan, cancellationToken).ConfigureAwait(false);
+        return IsCareerQualityOwnerCurrent(owner, workspaceId) ? recovered : null;
     }
 
     public async Task<CareerQualityReview> ReviewCareerQualityAsync(
@@ -6557,16 +7013,28 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(actionId, "activation-queued");
 #endif
-        await WithWorkspaceActivationGateAsync(
-            () => ExecuteDialogActionCoreAsync(actionId, cancellationToken),
-            cancellationToken);
+        using var creationStage = NativeCreationStageTiming.Begin(
+            actionId == CreateCharacterActionId, NativeCreationStage.ActivationQueued);
+        try
+        {
+            await WithWorkspaceActivationGateAsync(
+                () => ExecuteDialogActionCoreAsync(actionId, cancellationToken, creationStage),
+                cancellationToken);
+        }
+        catch
+        {
+            creationStage?.Mark(NativeCreationStage.CoordinatorFailed);
+            throw;
+        }
     }
 
-    private async Task ExecuteDialogActionCoreAsync(string actionId, CancellationToken cancellationToken)
+    private async Task ExecuteDialogActionCoreAsync(string actionId, CancellationToken cancellationToken, NativeCreationStageTiming? creationStage)
     {
+        if (State.ActiveDialog?.Id == "dialog.new_character" && actionId == "start_from_origin") return;
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(actionId, "activation-admitted");
 #endif
+        creationStage?.Mark(NativeCreationStage.ActivationAdmitted);
         CharacterWorkspaceId? workspaceBeforeAction = State.WorkspaceId;
         NativeCreationBootstrapTiming? bootstrapTiming = string.Equals(
             actionId,
@@ -6579,6 +7047,10 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             : (_, _) =>
             {
                 NativeCreationBootstrapObservation observation = bootstrapTiming.Observe(State);
+                if (observation == NativeCreationBootstrapObservation.LoadStarted)
+                    creationStage?.Mark(NativeCreationStage.BootstrapLoadObserved);
+                else if (observation == NativeCreationBootstrapObservation.WorkspaceStatePublished)
+                    creationStage?.Mark(NativeCreationStage.WorkspacePublishedObserved);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
                 // Partial observations are diagnostics, never the completed bootstrap marker.
                 if (observation == NativeCreationBootstrapObservation.LoadStarted)
@@ -6593,7 +7065,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         long contentRevision = State.ContentRevision;
-        WorkspaceSurfaceActionDefinition? activeSectionAction = _surface.WorkspaceActions.FirstOrDefault(action =>
+        WorkspaceSurfaceActionDefinition? activeSectionAction = Surface.WorkspaceActions.FirstOrDefault(action =>
             action.Kind == WorkspaceSurfaceActionKind.Section
             && (string.Equals(action.Id, State.ActiveActionId, StringComparison.Ordinal)
                 || string.Equals(action.TargetId, State.ActiveSectionId, StringComparison.Ordinal)));
@@ -6610,6 +7082,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         long presenterCompletedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        creationStage?.Mark(NativeCreationStage.PresenterReturned);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(actionId, "presenter-returned");
 #endif
@@ -6632,11 +7105,13 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             RefreshShellAfterPresenterSyncAsync,
             cancellationToken);
         long androidShellCompletedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        creationStage?.Mark(NativeCreationStage.ShellReturned);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(actionId, "shell-complete");
 #endif
         await ProcessPendingOutputsAsync(cancellationToken);
         long pendingOutputsCompletedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        creationStage?.Mark(NativeCreationStage.OutputsReturned);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TraceCreationDialogStage(actionId, "outputs-complete");
 #endif
@@ -6700,51 +7175,73 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     public async Task SaveAsync(CancellationToken cancellationToken = default)
     {
-        CharacterOverviewState original = State;
-        _notice = null;
-        _durableSaveNotice = null;
-        WorkspaceSaveReceipt? receipt = null;
         if (_client is IOwnerBoundWorkspaceMutationClient)
         {
-            if (original.DisplayOwnerContext is not { } owner || original.WorkspaceId is not { } workspaceId
-                || _presenter is not IOwnerBoundWorkspacePersistencePresenter bound)
-                throw new InvalidOperationException("Original-account Save is unavailable. Reopen the runner.");
-            CommandResult<WorkspaceSaveReceipt> saved = await bound.SaveAsync(owner, workspaceId,
-                original.ContentRevision, cancellationToken);
-            if (!saved.Success || saved.Value is null || saved.Value.Id != workspaceId
-                || !IsNativePersistenceViewCurrent(original, saved.Value.ContentRevision)) return;
-            receipt = saved.Value;
-            await RefreshLifeModuleDashboardAfterSaveAsync(original, receipt, cancellationToken);
+            await SaveToolbarRunnerAsync(cancellationToken);
+            return;
         }
-        else await _presenter.SaveAsync(cancellationToken);
-        if (State.Error is null)
+        CharacterOverviewState original = State;
+        var display = BeginSyncDisplay(original, PhoneStrings.Get("SavingRunnerSync", "Saving runner…"));
+        _durableSaveNotice = null;
+        try
         {
-            using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
+            WorkspaceSaveReceipt? receipt = null;
+            Chummer.Desktop.Runtime.DesktopWorkspaceRoamingResult? syncResult = null;
+            if (_client is IOwnerBoundWorkspaceMutationClient)
             {
-                _ = await TryRefreshWorkspaceAuthorityAsync(
-                    expectedWorkspaceId: original.WorkspaceId,
-                    expectedPayloadSha256: null,
-                    receipt is not null ? postCommitBudget.Token : cancellationToken,
-                    expectedOwner: original.DisplayOwnerContext);
+                if (original.DisplayOwnerContext is not { } owner || original.WorkspaceId is not { } workspaceId
+                    || _presenter is not IOwnerBoundWorkspacePersistencePresenter bound)
+                    throw new InvalidOperationException("Original-account Save is unavailable. Reopen the runner.");
+                using var observation = _continuationRoaming?.ObserveSave(owner, workspaceId,
+                    original.ContentRevision, () => IsSyncDisplayCurrent(display));
+                display.ProgressIdentity = observation;
+                CommandResult<WorkspaceSaveReceipt> saved = await bound.SaveAsync(owner, workspaceId,
+                    original.ContentRevision, cancellationToken);
+                // Freeze this invocation before optional follow-up reads. A runtime
+                // timeout may leave roaming finishing in the background.
+                observation?.Dispose();
+                syncResult = observation?.Result;
+                if (!saved.Success || saved.Value is null || saved.Value.Id != workspaceId
+                    || !IsNativePersistenceViewCurrent(original, saved.Value.ContentRevision)) return;
+                receipt = saved.Value;
+                await RefreshLifeModuleDashboardAfterSaveAsync(original, receipt, cancellationToken);
             }
-            catch (Exception error) when (receipt is not null && error is not OutOfMemoryException)
+            else await _presenter.SaveAsync(cancellationToken);
+            if (State.Error is null)
             {
-                // Preserve the exact joined save result; observation is not a second save.
+                using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try
+                {
+                    _ = await TryRefreshWorkspaceAuthorityAsync(
+                        expectedWorkspaceId: original.WorkspaceId,
+                        expectedPayloadSha256: null,
+                        receipt is not null ? postCommitBudget.Token : cancellationToken,
+                        expectedOwner: original.DisplayOwnerContext);
+                }
+                catch (Exception error) when (receipt is not null && error is not OutOfMemoryException)
+                {
+                    // Preserve the exact joined save result; observation is not a second save.
+                }
+            }
+            bool durableSaveVerified = IsSyncDisplayCurrent(display)
+                                       && IsNativePersistenceViewCurrent(original, receipt?.ContentRevision ?? State.ContentRevision)
+                                       && State.Error is null
+                                       && State.ContentRevision > 0
+                                       && State.ContentRevision == State.SavedRevision;
+            if (durableSaveVerified && State.WorkspaceId is { } verifiedWorkspaceId)
+            {
+                _durableSaveNotice = new NativeDurableSaveNotice(
+                    verifiedWorkspaceId,
+                    receipt?.SavedRevision ?? State.SavedRevision) { OriginalOwner = original.DisplayOwnerContext };
+                display.SavedRevision = receipt?.SavedRevision ?? State.SavedRevision;
+                SetSyncDisplayNotice(display, SaveSyncMessage(original.DisplayOwnerContext, syncResult));
             }
         }
-        bool durableSaveVerified = IsNativePersistenceViewCurrent(original, receipt?.ContentRevision ?? State.ContentRevision)
-                                   && State.Error is null
-                                   && State.ContentRevision > 0
-                                   && State.ContentRevision == State.SavedRevision;
-        if (durableSaveVerified && State.WorkspaceId is { } verifiedWorkspaceId)
+        finally
         {
-            _durableSaveNotice = new NativeDurableSaveNotice(
-                verifiedWorkspaceId,
-                receipt?.SavedRevision ?? State.SavedRevision) { OriginalOwner = original.DisplayOwnerContext };
-            _notice = "Saved.";
+            FinishSyncDisplay(display);
+            NotifyChanged();
         }
-        NotifyChanged();
     }
 
     private bool IsNativePersistenceOwnerCurrent(OwnerContextStamp? originalOwner)
@@ -6784,12 +7281,38 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         await _account.BeginLinkAsync(cancellationToken);
     }
 
+    public AndroidAccountUnlinkRequest? CaptureAccountUnlinkRequest()
+        => _account.CaptureUnlinkRequest();
+
     public async Task UnlinkAccountAsync(CancellationToken cancellationToken = default)
     {
-        // Native HTTP response disposal and credential cleanup can perform
-        // synchronous Android I/O. Keep the whole operation off the UI context,
-        // then resume here to publish the result; never replay the revoke.
-        await AccountStartupWorkScheduler.RunAsync(_account.UnlinkAsync, cancellationToken);
+        // Capture before the scheduler queue as well as before the service gate.
+        AndroidAccountLinkSnapshot original = _account.Snapshot;
+        if (CaptureAccountUnlinkRequest() is { } request)
+            await UnlinkAccountAsync(request, cancellationToken);
+        else
+        {
+            // Legacy implementations without an authority still bind the queued
+            // call to the original view; null never authorizes a changed account.
+            await AccountStartupWorkScheduler.RunAsync(ct =>
+                ReferenceEquals(_account.Snapshot, original)
+                    ? _account.UnlinkAsync(ct) : Task.CompletedTask, cancellationToken);
+            RefreshAfterAccountUnlink();
+        }
+    }
+
+    public async Task<bool> UnlinkAccountAsync(AndroidAccountUnlinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        bool current = false;
+        await AccountStartupWorkScheduler.RunAsync(async ct =>
+            current = await _account.UnlinkAsync(request, ct), cancellationToken);
+        RefreshAfterAccountUnlink();
+        return current;
+    }
+
+    private void RefreshAfterAccountUnlink()
+    {
         if (_account.Snapshot.Status == AndroidAccountLinkStatus.Unlinked)
         {
             _onlineCharacters = [];
@@ -6901,6 +7424,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     }
                     WorkspaceStoredDeletionResult deleted = await bound.DeleteStoredWorkspaceAsync(
                         owner, id, revision, confirmed: true, postCommitBudget.Token);
+                    bool deletedExactly = deleted.Deletion.Success && deleted.Deletion.Value?.Id == id
+                        && deleted.Deletion.Value.ContentRevision == revision;
+                    if (deletedExactly) localRunnersRemoved &= await CompactDeletedBeforeRunGearAsync(owner, id);
                     localRunnersRemoved &= deleted.Deletion.Success && deleted.Deletion.Value?.Id == id
                         && deleted.Deletion.Value.ContentRevision == revision && deleted.LocalProjectionRetired;
                 }
@@ -7414,25 +7940,6 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
     }
 
-    private static string ComputeExactImportPayloadSha256(byte[] input)
-    {
-        string decoded = StrictUtf8.GetString(input);
-        byte[] canonical = StrictUtf8.GetBytes(decoded);
-        try
-        {
-            if (!CryptographicOperations.FixedTimeEquals(input, canonical))
-            {
-                throw new InvalidDataException(
-                    "The selected dossier changed bytes during strict UTF-8 decoding.");
-            }
-            return Sha256Hex(input);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(canonical);
-        }
-    }
-
     private static void RequirePayloadDigest(
         NativeWorkspaceAuthoritySnapshot authority,
         string expectedPayloadSha256)
@@ -7444,7 +7951,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             if (!CryptographicOperations.FixedTimeEquals(actual, expected))
             {
                 throw new InvalidOperationException(
-                    $"Dossier '{authority.WorkspaceId}' did not activate the exact selected input bytes.");
+                    $"Dossier '{authority.WorkspaceId}' did not activate the exact selected character text.");
             }
         }
         finally
@@ -7460,17 +7967,17 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private Task RefreshShellAfterPresenterSyncAsync(CancellationToken cancellationToken)
         => FinalizeShellAsync(syncPresenterContext: false, cancellationToken);
 
-    private Task RefreshShellAfterCareerEconomySaveAsync(
+    private Task RefreshShellAfterCareerNonstructuralSaveAsync(
         CharacterOverviewState original,
         CancellationToken cancellationToken)
         => FinalizeShellAsync(syncPresenterContext: true, cancellationToken,
-            careerEconomyOrigin: original);
+            careerNonstructuralOrigin: original);
 
-    private bool CanReuseCareerEconomyShell(
+    private bool CanReuseCareerNonstructuralShell(
         CharacterOverviewState original,
         CharacterOverviewState saved)
     {
-        // Only the four nonstructural economy edits use this path. Their
+        // Only the four nonstructural economy edits and attribute advancement use this path. Their
         // mutation, durable save, outbound sync and recovery reads have already
         // completed in Presentation. Its owner-bound feedback publishes the
         // saved roster; do not fetch the entire roster/inbound sync again.
@@ -7518,7 +8025,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         bool syncPresenterContext,
         CancellationToken cancellationToken,
         CharacterOverviewState? expectedState = null,
-        CharacterOverviewState? careerEconomyOrigin = null)
+        CharacterOverviewState? careerNonstructuralOrigin = null)
     {
         CharacterOverviewState requested = expectedState ?? State;
         await _shellSyncGate.WaitAsync(cancellationToken);
@@ -7533,8 +8040,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // Recheck after taking the gate: the state/owner may have changed
             // while a previous shell operation was finishing.
             if (syncPresenterContext
-                && !(careerEconomyOrigin is not null
-                    && CanReuseCareerEconomyShell(careerEconomyOrigin, requested)))
+                && !(careerNonstructuralOrigin is not null
+                    && CanReuseCareerNonstructuralShell(careerNonstructuralOrigin, requested)))
             {
                 try
                 {
@@ -7565,6 +8072,213 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         finally
         {
             _shellSyncGate.Release();
+        }
+    }
+
+    // Temporary local startup diagnostic, scoped to this invocation's ancestry.
+    // 96 initialization + 192 restore details, plus one truncation marker each.
+    // The extra allowance covers the newly subdivided opens; it never resets.
+    // Never emit Activity tags, trace IDs or character data.
+    private sealed class StartupShellTiming8910 : IDisposable
+    {
+        private static readonly System.Diagnostics.ActivitySource Activities = new("Chummer.Startup.Shell8910");
+        private readonly System.Diagnostics.Activity root = new("startup-restore9222");
+        private readonly System.Diagnostics.ActivityListener listener;
+        private const int InitializeDetails = 96;
+        private const int RestoreDetails = 192;
+        private sealed record Detail(string Stage, long Elapsed);
+        private readonly Detail?[] details = new Detail?[InitializeDetails + RestoreDetails + 2];
+        private int initializeEvents, restoreEvents, detailCount, restorePhase, callbacks;
+        private int admissionSampled9887;
+        private System.Diagnostics.Activity? admissionRoot9887;
+        private int collecting = 1;
+        private int disposed;
+#if !ANDROID
+        private readonly System.IO.TextWriter output = Console.Out;
+#endif
+        internal Task FlushTask { get; private set; } = Task.CompletedTask;
+
+        internal StartupShellTiming8910()
+        {
+            root.Start();
+            listener = new System.Diagnostics.ActivityListener
+            {
+                ShouldListenTo = source => source.Name is "Chummer.Startup.Shell8910"
+                    or "Chummer.Application.CharacterCreation.Completion",
+                Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> options) =>
+                    Sample9887(options.Name),
+                SampleUsingParentId = (ref System.Diagnostics.ActivityCreationOptions<string> options) =>
+                    Sample9887(options.Name),
+                ActivityStarted = activity =>
+                {
+                    if (activity.OperationName == "admission-evaluate" && InScope(activity.Parent)
+                        && HasAncestor9887(activity.Parent, "record-current-environment")
+                        && Volatile.Read(ref admissionSampled9887) != 0)
+                        Interlocked.CompareExchange(ref admissionRoot9887, activity, null);
+                    Emit(activity, false);
+                },
+                ActivityStopped = activity => Emit(activity, true)
+            };
+            System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        }
+
+        internal System.Diagnostics.Activity? BeginSelectedRestore()
+        {
+            Interlocked.Exchange(ref restorePhase, 1);
+            return Activities.StartActivity("restore-selected");
+        }
+
+        private bool InScope(System.Diagnostics.Activity? current)
+        {
+            for (; current is not null; current = current.Parent)
+                if (ReferenceEquals(current, root)) return true;
+            return false;
+        }
+
+        private System.Diagnostics.ActivitySamplingResult Sample9887(string name)
+        {
+            var current = System.Diagnostics.Activity.Current;
+            if (!InScope(current) || !Known(name))
+                return System.Diagnostics.ActivitySamplingResult.None;
+            if (name == "admission-evaluate")
+                return HasAncestor9887(current, "record-current-environment")
+                    && Interlocked.CompareExchange(ref admissionSampled9887, 1, 0) == 0
+                        ? System.Diagnostics.ActivitySamplingResult.PropagationData
+                        : System.Diagnostics.ActivitySamplingResult.None;
+            if (name.StartsWith("admission-", StringComparison.Ordinal)
+                && !InAdmissionScope9887(current))
+                return System.Diagnostics.ActivitySamplingResult.None;
+            return System.Diagnostics.ActivitySamplingResult.PropagationData;
+        }
+
+        private bool InAdmissionScope9887(System.Diagnostics.Activity? current)
+        {
+            for (; current is not null; current = current.Parent)
+                if (ReferenceEquals(current, Volatile.Read(ref admissionRoot9887))) return true;
+            return false;
+        }
+
+        private static bool HasAncestor9887(System.Diagnostics.Activity? current, string name)
+        {
+            for (; current is not null; current = current.Parent)
+                if (current.OperationName == name && current.Source.Name == "Chummer.Startup.Shell8910")
+                    return true;
+            return false;
+        }
+
+        private static bool Known(string name) => name is
+            "admission-evaluate" or
+            "admission-context" or "admission-scope-open" or "admission-catalog-profile" or
+            "admission-execute-profile" or "admission-catalog-metatypes" or "admission-execute-metatypes" or
+            "admission-catalog-priorities" or "admission-execute-priorities" or "admission-catalog-skills" or
+            "admission-execute-skills" or "admission-catalog-qualities" or "admission-execute-qualities" or
+            "admission-catalog-traditions" or "admission-execute-traditions" or "admission-catalog-streams" or
+            "admission-execute-streams" or "admission-catalog-powers" or "admission-execute-powers" or
+            "admission-catalog-spells" or "admission-execute-spells" or "admission-catalog-complex-forms" or
+            "admission-execute-complex-forms" or "admission-catalog-gear" or "admission-execute-gear" or
+            "admission-catalog-lifestyles" or "admission-execute-lifestyles" or "admission-catalog-weapons" or
+            "admission-execute-weapons" or "admission-catalog-armor" or "admission-execute-armor" or
+            "admission-scope-retire" or "admission-final-fences" or "admission-issue" or
+            "restore-selected" or "restore-overview-load" or "restore-overview-read" or "restore-overview-prepare"
+            or "bootstrap-request" or "bootstrap-dispatched" or "bootstrap-inbound"
+            or "bootstrap-projection" or "bootstrap-settings-catalogs" or "shell-roster" or "roster-inventory"
+            or "roster-selected-read" or "roster-non-selected-read" or "roster-selection-unknown-read"
+            or "display-read-roster" or "display-read-overview" or "display-read-verification" or "display-read-condition"
+            or "display-read" or "workspace-lease" or "record-classify"
+            or "ordinary-open" or "observed-open" or "display-projection" or "display-fences"
+            or "workspace-open" or "auxiliary-validation"
+            or "record-read-decode" or "record-materialize" or "record-history-ledger"
+            or "record-rule-sources" or "record-current-environment" or "record-augmentation-ledger"
+            or "draft-replay-decode" or "DraftHistoryReplay"
+            or "overview-foundation" or "overview-contacts" or "overview-lifestyles" or "overview-finalization"
+            or "overview-qualities" or "overview-magic"
+            or "contacts-composite-load" or "contacts-composite-review"
+            or "contacts-input-skills" or "contacts-input-magic" or "contacts-input-lifestyles"
+            or "contacts-input-contacts" or "contacts-input-compose";
+
+        private void Emit(System.Diagnostics.Activity activity, bool stopped)
+        {
+            Interlocked.Increment(ref callbacks);
+            try
+            {
+                if (Volatile.Read(ref collecting) == 0 || !Known(activity.OperationName) || !InScope(activity.Parent)) return;
+                // Only the first retained admission is sampled. Stop-only detail events
+                // keep its 34 records inside the existing initialization/restore caps.
+                if (activity.OperationName.StartsWith("admission-", StringComparison.Ordinal)
+                    && (!stopped || !InAdmissionScope9887(activity))) return;
+                bool restore = Volatile.Read(ref restorePhase) != 0;
+                ref int events = ref (restore ? ref restoreEvents : ref initializeEvents);
+                int limit = restore ? RestoreDetails : InitializeDetails;
+                if (Volatile.Read(ref events) > limit) return;
+                int eventIndex = Interlocked.Increment(ref events) - 1;
+                if (eventIndex > limit) return;
+                string name = activity.OperationName switch
+                {
+                    "DraftHistoryReplay" => "draft-history-replay",
+                    _ => activity.OperationName
+                };
+                long elapsed = eventIndex < limit && stopped ? (long)Math.Round(activity.Duration.TotalMilliseconds,
+                    MidpointRounding.AwayFromZero) : 0;
+                string stage = eventIndex == limit
+                    ? restore ? "shell-detail-truncated" : "shell-detail-initialize-truncated"
+                    : "shell-detail-" + name + (stopped ? "-end" : "-begin");
+                int index = Interlocked.Increment(ref detailCount) - 1;
+                // Only fixed-name metadata enters this bounded per-invocation buffer.
+                // No lock, I/O, subscriber callback or wait runs on a business path.
+                Volatile.Write(ref details[index], new Detail(stage, elapsed));
+            }
+            catch { } // Diagnostics must not alter admission, cancellation or recovery.
+            finally { Interlocked.Decrement(ref callbacks); }
+        }
+
+        internal static void WritePostPresenterBegin8991() => Write("post-presenter-owner-restore-begin", 0);
+
+        private static void Write(string stage, long elapsed, System.IO.TextWriter? output = null)
+        {
+            try
+            {
+                string payload = FormattableString.Invariant(
+                    $"CHUMMER_STARTUP_STAGE {{\"schema\":\"chummer.android.startup-stage-timing/v1\",\"stage\":\"{stage}\",\"elapsedMs\":{elapsed}}}");
+#if ANDROID
+                global::Android.Util.Log.Info(CreationBootstrapTimingLogTag, payload);
+#else
+                (output ?? Console.Out).WriteLine(payload);
+#endif
+            }
+            catch { } // Diagnostics must not change reader acceptance or recovery.
+        }
+
+        internal void StopCollecting()
+        {
+            if (Interlocked.Exchange(ref collecting, 0) == 0) return;
+            listener.Dispose();
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            StopCollecting();
+            root.Dispose();
+            // Preserve recorded order/durations, but keep log writers off the
+            // measured path. A process killed before disposal may lose this trace.
+            // Tests can await FlushTask; production never waits for the sink.
+            try
+            {
+                FlushTask = Task.Run(async () =>
+                {
+                    while (Volatile.Read(ref callbacks) != 0) await Task.Yield();
+                    foreach (Detail? detail in details)
+                    {
+                        if (detail is null) continue;
+#if ANDROID
+                        Write(detail.Stage, detail.Elapsed);
+#else
+                        Write(detail.Stage, detail.Elapsed, output);
+#endif
+                    }
+                });
+            }
+            catch { }
         }
     }
 
@@ -7653,7 +8367,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 #endif
     }
 
-    private async Task<CharacterOverviewState?> RestoreSelectedWorkspaceAsync(CancellationToken cancellationToken)
+    private async Task<CharacterOverviewState?> RestoreSelectedWorkspaceAsync(CancellationToken cancellationToken,
+        TaskCompletionSource<NativeStartupRunner?>? restoring)
     {
         if (State.Profile is not null && State.WorkspaceId is not null)
         {
@@ -7681,14 +8396,44 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return null;
         }
 
-        await _presenter.LoadAsync(workspaceId.Value, cancellationToken);
+        Task LoadSelectedAsync(CharacterWorkspaceId id) => _presenter is CharacterOverviewPresenter concrete
+            ? concrete.LoadAsync(id, cancellationToken,
+                (stage, started) => { _ = TraceStartupStageTiming(stage, started); })
+            : _presenter.LoadAsync(id, cancellationToken);
+
+        // The roster has already passed its ordinary owner/current-rule admission.
+        // Publish only this selected row and its exact owner/revisions as progress;
+        // keep the original load, finalization and live fences running unchanged.
+        if (restoring is not null && originalOwner is { IsValid: true } owner
+            && State.OpenWorkspaces.FirstOrDefault(workspace => workspace.Id == workspaceId.Value) is { } row)
+        {
+            var pending = new NativeStartupRunner(owner, row);
+            if (IsStartupRunnerCurrent(pending)) restoring.TrySetResult(pending);
+        }
+
+        await LoadSelectedAsync(workspaceId.Value);
         if (State.Profile is null
             && selectedBelongsToRoster
             && !string.IsNullOrWhiteSpace(selectedId)
             && !string.Equals(workspaceId.Value.Value, selectedId, StringComparison.Ordinal))
         {
             workspaceId = new CharacterWorkspaceId(selectedId);
-            await _presenter.LoadAsync(workspaceId.Value, cancellationToken);
+            await LoadSelectedAsync(workspaceId.Value);
+        }
+
+        // LoadAsync reports faults in its raw state and retires display authority.
+        // State deliberately hides that projection; treating the hidden empty state
+        // as a completed restore would latch _initialized and make explicit retry
+        // a no-op. Report only this attempt's still-current owner/workspace fault.
+        CharacterOverviewState attempted = _presenter.State;
+        if (attempted.Error is not null && attempted.WorkspaceId == workspaceId.Value
+            && originalOwner is { IsValid: true } failedOwner
+            && attempted.Session.OwnerContext == failedOwner
+            && TryCaptureWorkspaceOwner(out OwnerContextStamp? currentOwner) && currentOwner == failedOwner)
+        {
+            var failure = new InvalidOperationException("The selected runner could not be restored.");
+            InitialPhoneRouteFailureDiagnostic.Write(InitialPhoneRouteFailureStage.SelectedRestoreRejected, failure);
+            throw failure;
         }
 
         // The concrete presenter's awaited LoadAsync already synchronizes Shell
@@ -7720,7 +8465,19 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
            && shell.OpenWorkspaces.Any(workspace => workspace.Id == requestedWorkspace);
 
     private void RefreshSurface()
-        => _surface = _surfaceResolver.Resolve(State, _shellPresenter.State);
+    {
+        CharacterOverviewState state = State;
+        ShellState shell = _shellPresenter.State;
+        if (!TryCaptureNativeDisplayOwner(out OwnerContextStamp? owner)
+            || (owner is not null && (state.Session.OwnerContext != owner || shell.OwnerContext != owner)))
+        {
+            Volatile.Write(ref _surface, new NativeSurfaceProjection(ShellSurfaceState.Empty, null));
+            return;
+        }
+        // Keep provenance and value atomic. A late old-owner refresh can never
+        // make its cached Shell roster visible under a newer authority stamp.
+        Volatile.Write(ref _surface, new NativeSurfaceProjection(_surfaceResolver.Resolve(state, shell), owner));
+    }
 
     private async Task ProcessPendingOutputsAsync(CancellationToken cancellationToken = default)
     {
@@ -7898,6 +8655,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void OnPresenterStateChanged(object? sender, EventArgs e)
     {
+        ObserveSyncDisplay();
+        Interlocked.Increment(ref _pdfShareEpoch);
         if (_outputNotice is { } output && !IsOutputCurrent(output.Binding, output.Receipt))
         {
             if (_notice == output.Notice) _notice = null;
@@ -7908,6 +8667,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             _durableSaveNotice = null;
             if (_notice is "Saved." or "Notes saved." or "Reputation saved." or "2 Street Cred burned.") _notice = null;
         }
+        RetireSpecializationAcknowledgementNotice();
         ObserveAfterRunRewardSelection();
         lock (_workspaceAuthoritySync)
         {
@@ -7967,6 +8727,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void OnAccountChanged(object? sender, EventArgs e)
     {
+        ObserveSyncDisplay();
+        Interlocked.Increment(ref _pdfShareEpoch);
+        RetireCreationCompletionAdvice();
         RetireContinuationCatalogOnAccountChange();
         RequestPendingWorkspaceOwnerInitialization();
         NotifyChanged();
@@ -8016,6 +8779,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         _disposed = true;
+        RetireCreationCompletionAdvice();
         TabletInspectorDrafts.Clear();
         AdvanceAfterRunRewardSelection();
         _lifetime.Cancel();
@@ -8030,6 +8794,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         _presenter.StateChanged -= OnPresenterStateChanged;
         _shellPresenter.StateChanged -= OnShellStateChanged;
+        if (_continuationRoaming is not null) _continuationRoaming.ProgressChanged -= OnContinuationSyncProgressChanged;
         _account.Changed -= OnAccountChanged;
         AndroidE2EAuthority.Changed -= OnE2EAuthorityChanged;
         // Await continuations may still release these process-scoped gates or read

@@ -13,14 +13,14 @@ public sealed class MainShell : Shell
 
     public MainShell(IServiceProvider services)
     {
-        BackgroundColor = NativeTheme.Paper;
-        Shell.SetBackgroundColor(this, NativeTheme.Surface);
-        Shell.SetForegroundColor(this, NativeTheme.Ink);
-        Shell.SetTitleColor(this, NativeTheme.Ink);
-        Shell.SetTabBarBackgroundColor(this, NativeTheme.Surface);
-        Shell.SetTabBarForegroundColor(this, NativeTheme.Ink);
-        Shell.SetTabBarUnselectedColor(this, NativeTheme.Muted);
-        Shell.SetTabBarTitleColor(this, NativeTheme.Ink);
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        NativeTheme.BindColor(this, Shell.BackgroundColorProperty, NativeTheme.Surface);
+        NativeTheme.BindColor(this, Shell.ForegroundColorProperty, NativeTheme.Ink);
+        NativeTheme.BindColor(this, Shell.TitleColorProperty, NativeTheme.Ink);
+        NativeTheme.BindColor(this, Shell.TabBarBackgroundColorProperty, NativeTheme.Surface);
+        NativeTheme.BindColor(this, Shell.TabBarForegroundColorProperty, NativeTheme.Ink);
+        NativeTheme.BindColor(this, Shell.TabBarUnselectedColorProperty, NativeTheme.Muted);
+        NativeTheme.BindColor(this, Shell.TabBarTitleColorProperty, NativeTheme.Ink);
 
         DisplayInfo display = DeviceDisplay.Current.MainDisplayInfo;
         double widthDip = display.Density > 0 ? display.Width / display.Density : display.Width;
@@ -96,15 +96,17 @@ public sealed class MainShell : Shell
         coordinator.Changed += OnInitialPhoneReadinessChanged;
         Navigating += OnInitialPhoneNavigating;
         _initialPhoneRoute.Observe(coordinator.CaptureInitialPhoneRouteReadiness());
+        var failureStage = InitialPhoneRouteFailureStage.Initialize;
         try
         {
             await coordinator.InitializeAsync();
+            failureStage = InitialPhoneRouteFailureStage.Queue;
             QueueInitialPhoneRoute();
         }
         catch (Exception exception)
         {
             RetireInitialPhoneRoute();
-            ReportInitialPhoneRouteFailure(exception);
+            ReportInitialPhoneRouteFailure(exception, failureStage);
         }
     }
 
@@ -165,7 +167,7 @@ public sealed class MainShell : Shell
             // Ready with no runner is terminal too. Runners is already the
             // default; do not issue a redundant navigation or wait for Hub.
         }
-        catch (Exception exception) { ReportInitialPhoneRouteFailure(exception); }
+        catch (Exception exception) { ReportInitialPhoneRouteFailure(exception, InitialPhoneRouteFailureStage.Navigate); }
     }
 
     private void OnInitialPhoneNavigating(object? sender, ShellNavigatingEventArgs args)
@@ -185,8 +187,9 @@ public sealed class MainShell : Shell
         Navigating -= OnInitialPhoneNavigating;
     }
 
-    private void ReportInitialPhoneRouteFailure(Exception exception)
+    private void ReportInitialPhoneRouteFailure(Exception exception, InitialPhoneRouteFailureStage stage)
     {
+        InitialPhoneRouteFailureDiagnostic.Write(stage, exception);
         System.Diagnostics.Trace.TraceError("Initial phone route failed ({0}).", exception.GetType().Name);
         if (_initialPhoneRouteUnloaded) return;
         Dispatcher.Dispatch(async () =>
@@ -236,12 +239,12 @@ public sealed class MainShell : Shell
             Title = title,
             Route = route,
             AutomationId = $"phone-destination-{route}",
-            Icon = new FontImageSource
+            Icon = NativeTheme.WithColors(new FontImageSource
             {
                 Glyph = glyph,
                 Size = 20,
                 Color = NativeTheme.Ink
-            },
+            }, global::Microsoft.Maui.Controls.FontImageSource.ColorProperty),
             ContentTemplate = new DataTemplate(() => services.GetRequiredService<TPage>())
         };
 
@@ -257,12 +260,12 @@ public sealed class MainShell : Shell
             Title = title,
             Route = route,
             AutomationId = $"tablet-destination-{route}",
-            Icon = new FontImageSource
+            Icon = NativeTheme.WithColors(new FontImageSource
             {
                 Glyph = glyph,
                 Size = 22,
                 Color = NativeTheme.Ink
-            }
+            }, global::Microsoft.Maui.Controls.FontImageSource.ColorProperty)
         };
         destination.Items.Add(new ShellContent
         {

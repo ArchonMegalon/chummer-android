@@ -14,6 +14,10 @@ public abstract class CreationAutosavePage : NativePageBase
     private View? _editor;
     private Label? _status;
     private Button? _next;
+    private Button? _openRunnerList;
+    private readonly Func<bool> _sameRunnerOwner;
+    private Func<bool>? _recoveryContextCurrent;
+    private bool _openingRunnerList;
     private string _statusMessage = string.Empty;
     private bool _statusError;
     private bool _statusBusy;
@@ -27,12 +31,20 @@ public abstract class CreationAutosavePage : NativePageBase
     protected void RequireReopenForContinuation(string message)
     {
         _requiresReopen = true;
+        CaptureRecoveryContext();
         if (_editor is not null) _editor.IsEnabled = false;
         if (_next is not null) _next.IsEnabled = false;
         ShowStatus(message, true);
     }
 
-    protected CreationAutosavePage(RunnerSessionCoordinator coordinator) : base(coordinator) { }
+    protected CreationAutosavePage(RunnerSessionCoordinator coordinator) : base(coordinator)
+    {
+        var original = coordinator.State;
+        _sameRunnerOwner = () => original.WorkspaceId is not null
+            && original.Session.OwnerContext is { IsValid: true } owner
+            && Coordinator.IsCareerNavigationOwnerCurrent(owner)
+            && Coordinator.State.WorkspaceId == original.WorkspaceId;
+    }
     protected abstract Task<SaveResult> SaveDraftAsync();
     protected abstract Task OpenNextStepAsync(long appearance);
     protected abstract bool HasSavedDraft { get; }
@@ -45,7 +57,7 @@ public abstract class CreationAutosavePage : NativePageBase
         ShowStatus(PhoneStrings.Get("CreationAutosaveHelp", "Changes save automatically."));
         _next = NativeTheme.PrimaryButton(PhoneStrings.Get("CreationAutosaveContinue", "Continue"));
         _next.AutomationId = prefix + "-continue";
-        _next.Clicked += async (_, _) =>
+        async Task ContinueAsync()
         {
             if (_navigating) return;
             long appearance = CaptureAppearanceGeneration();
@@ -67,14 +79,23 @@ public abstract class CreationAutosavePage : NativePageBase
                     ShowStatus(PhoneStrings.Get("CreationAutosaveNextFailed", "Saved. Could not open the next step. Try Continue again."), true);
             }
             finally { FinishNavigation(appearance); }
-        };
+        }
+        _next.Clicked += async (_, _) => await ContinueAsync();
         var footer = new VerticalStackLayout { Padding = new Thickness(20, 6, 20, 12), Spacing = 4 };
         footer.Add(_status);
         footer.Add(_next);
+        var openRunnerList = NativeTheme.SecondaryButton(
+            PhoneStrings.Get("CreationAutosaveOpenRunnerList", "Open runner list"));
+        _openRunnerList = openRunnerList;
+        openRunnerList.AutomationId = prefix + "-open-runner-list";
+        openRunnerList.Clicked += async (_, _) => await OpenRunnerListAsync(openRunnerList);
+        footer.Add(openRunnerList);
+        UpdateRecoveryAction();
         var layout = new Grid { RowDefinitions = new() { new(GridLength.Star), new(GridLength.Auto) } };
         layout.Add(editor);
         layout.Add(footer, 0, 1);
-        Content = layout;
+        Content = WithReviewNavigation(layout, () => !_navigating);
+        SetReviewNavigationNext(_next, ContinueAsync);
     }
 
     protected void DraftChanged()
@@ -142,6 +163,7 @@ public abstract class CreationAutosavePage : NativePageBase
             result = new(false, RequiresReopen: true);
         }
         _requiresReopen = result.RequiresReopen;
+        if (_requiresReopen) CaptureRecoveryContext();
         _dirty = !result.Saved;
         ShowStatus(result.RequiresReopen
             ? PhoneStrings.Get("CreationAutosaveReopen", "Save could not be verified. Reopen this runner before editing again.")
@@ -150,6 +172,7 @@ public abstract class CreationAutosavePage : NativePageBase
             : PhoneStrings.Get("CreationAutosaveFailed", "Not saved. Check your choices and try again."), !result.Saved);
         // Complete persistence before refreshing. A retired appearance never opens a page.
         _saving = null;
+        UpdateRecoveryAction();
         if (_editor is not null) _editor.IsEnabled = !_requiresReopen;
         if (_next is not null) _next.IsEnabled = !_requiresReopen;
         try
@@ -178,14 +201,75 @@ public abstract class CreationAutosavePage : NativePageBase
 
     private void RenderStatus()
     {
+        UpdateRecoveryAction();
         if (_status is null) return;
         bool refusal = !_statusError && !_statusBusy && _allocationFeedback is not null;
         _status.Text = refusal ? _allocationFeedback : _statusMessage;
-        _status.TextColor = _statusError || refusal ? NativeTheme.Danger : NativeTheme.Muted;
+        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, _statusError || refusal ? NativeTheme.Danger : NativeTheme.Muted);
+    }
+
+    private void CaptureRecoveryContext()
+    {
+        var original = Coordinator.State;
+        _recoveryContextCurrent = () => _sameRunnerOwner()
+            && ReferenceEquals(Coordinator.State.Session, original.Session)
+            && Coordinator.State.ContentRevision == original.ContentRevision
+            && Coordinator.State.SavedRevision == original.SavedRevision;
+    }
+
+    private void UpdateRecoveryAction()
+    {
+        if (_openRunnerList is null) return;
+        _openRunnerList.IsVisible = _requiresReopen;
+        _openRunnerList.IsEnabled = _requiresReopen && !IsSaving && !_navigating
+            && _recoveryContextCurrent?.Invoke() == true;
+        _openRunnerList.Text = _openingRunnerList
+            ? PhoneStrings.Get("CreationAutosaveOpeningRunnerList", "Opening runner list…")
+            : PhoneStrings.Get("CreationAutosaveOpenRunnerList", "Open runner list");
+    }
+
+    private async Task OpenRunnerListAsync(Button button)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(button, _openRunnerList)
+            && _requiresReopen && _recoveryContextCurrent?.Invoke() == true;
+        if (_navigating || IsSaving || !Current())
+        {
+            UpdateRecoveryAction();
+            return;
+        }
+        var shell = Shell.Current;
+        if (shell is null || !ReferenceEquals(shell.CurrentPage, this)
+            || Navigation.ModalStack.Count != 0) return;
+        _navigating = _openingRunnerList = true;
+        ShowStatus(PhoneStrings.Get("CreationAutosaveOpeningRunnerList", "Opening runner list…"), busy: true);
+        try
+        {
+            // Let the busy state render, then recheck the exact view/owner/revision.
+            // Runners owns its normal named rows and guarded open operation. This
+            // page must never re-confirm, select a runner, or discard a draft.
+            await Task.Yield();
+            if (!Current() || !ReferenceEquals(shell.CurrentPage, this)) return;
+            await shell.GoToAsync(PhoneShellRoutes.RunnersAbsolute, animate: false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Keep the uncertain allocation locked; the list action alone can retry.
+        }
+        finally
+        {
+            _openingRunnerList = false;
+            if (IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(shell.CurrentPage, this))
+                ShowStatus(PhoneStrings.Get("CreationAutosaveRunnerListFailed",
+                    "The runner list could not be opened. Try Open runner list again."), true);
+            FinishNavigation(appearance);
+        }
     }
 
     protected override bool TryDeferCoordinatorRefresh()
     {
+        UpdateRecoveryAction();
         // A next-step recovery can commit a new revision before navigation.
         // Do not render the old editor as invalid in that short interval.
         // If navigation stays here (cancel/error/owner change), refresh once
@@ -205,19 +289,21 @@ public abstract class CreationAutosavePage : NativePageBase
             _next.Text = PhoneStrings.Get("CreationAutosaveContinue", "Continue");
             _next.IsEnabled = !_requiresReopen;
         }
+        UpdateRecoveryAction();
         if (refresh && IsCurrentAppearanceGeneration(appearance)) Refresh();
     }
 
     protected override void OnDisappearing()
     {
         // Flush the original, owner-bound edit on departure too; never cancel an admitted write.
-        _ = FlushAutosaveAsync();
+        if (!_requiresReopen) _ = FlushAutosaveAsync();
         ShowAllocationFeedback(null);
         base.OnDisappearing();
     }
 
     protected override bool OnBackButtonPressed()
     {
+        if (_navigating) return true;
         if (_requiresReopen || (!_dirty && !IsSaving)) return base.OnBackButtonPressed();
         _ = LeaveAfterSaveAsync();
         return true;

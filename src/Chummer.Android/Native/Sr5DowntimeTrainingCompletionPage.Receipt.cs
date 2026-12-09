@@ -1,0 +1,126 @@
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation.Overview;
+using static Chummer.Android.Native.Sr5CareerFlowStrings;
+
+namespace Chummer.Android.Native;
+
+public sealed partial class Sr5DowntimeTrainingCompletionPage
+{
+    private CancellationTokenSource? _attributeCheckLifetime;
+    private bool _attributePurchaseSaved;
+
+    // Appearance and receipt-only checks never change a checkpoint or training link.
+    // Explicit recovery may reconcile the existing local link after this read;
+    // neither path saves a runner or dispatches another advancement.
+    private async Task CheckAttributeOutcomeAsync(CancellationToken cancellationToken = default, bool recover = false)
+    {
+        RequireEntry();
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _attributeCheckLifetime = lifetime;
+        var token = lifetime.Token;
+        _attributeEditor = null;
+        _attributeCareer = null;
+        _attributeCheckpoints = null;
+        _binding = null;
+        _attempted = true;
+        _attributePurchaseSaved = false;
+        _status.Text = Text("Checking the saved advancement…");
+        try
+        {
+            var plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId)
+                .Single(p => p.OperationId == _plan.OperationId);
+            if (plan.AttributeAdvancement is not { } link) throw new InvalidOperationException();
+            var draft = link.Checkpoint.Draft;
+            var original = draft.ToRequest();
+            var action = new WorkspaceAttributeAdvance(original.ExpectedAttribute, original.ExpectedLogicalRevision,
+                original.ExpectedSourceRevision, original.ExpectedRuleDigest, original.Confirmed,
+                original.ExpenseId, original.ExpenseDateLocal);
+            var request = new WorkspaceWizardRequest(original.WorkspaceId, original.ExpectedContentRevision,
+                WorkspaceWizardTransaction.OperationIdentity(original.WorkspaceId, original.ExpectedContentRevision, action), action);
+            var captured = Coordinator.State;
+            var presenter = new GuardedAttributePresenter(new RunnerSessionSr5CareerAttributePresenter(Coordinator), RequireEntry);
+            CareerAttributeAdvanceEditorState? editor = null;
+            WorkspaceWizardResult? lookup = null;
+            await Coordinator.ObserveSr5CareerWizardDisplayAsync(async readToken =>
+            {
+                editor = await presenter.LoadAttributesAsync(readToken);
+                lookup = await Coordinator.LookupWizardMutationAsync(request, readToken, plan.OwnerId);
+                return true;
+            }, token);
+            token.ThrowIfCancellationRequested();
+            RequireEntry();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!Coordinator.IsWizardRecoveryContextCurrent(captured)
+                || editor is null || editor.WorkspaceId != original.WorkspaceId
+                || editor.ContentRevision != captured.ContentRevision
+                || _plans.Read(plan.OwnerId, plan.Binding.WorkspaceId).Single(p => p.OperationId == plan.OperationId).Digest != plan.Digest)
+                throw new InvalidOperationException();
+
+            var attributes = editor.Attributes.Where(q => q.Identity == draft.Quote.Identity).Take(2).ToArray();
+            if (attributes.Length != 1) throw new InvalidOperationException();
+            var current = attributes[0];
+            var receipts = editor.RecoverableReceipts.Where(r => r.TransactionId == original.ExpenseId
+                || r.ExpenseId == original.ExpenseId).Take(2).ToArray();
+            _plan = plan;
+            _attributeEditor = editor;
+            _attributeLoadFailed = false;
+            _binding = link.Binding;
+            if (!_receiptOnly)
+            {
+                var authority = new GuardedAttributeAuthority(new Sr5CareerAttributeLiveCheckpointAuthority(
+                    _localOwner, editor, () => presenter.Binding, Coordinator), EntryCurrent);
+                _attributeCheckpoints = Sr5CareerAttributeCheckpointStore.CreateDefault(authority);
+                _attributeCareer = new Sr5CareerAttributeCoordinator(presenter, authority);
+
+            }
+            bool saved = lookup is { Applied: true, Receipt: { AttributeReceipt: { } receipt } }
+                && Sr5WizardReceiptRecovery.Matches(lookup.Receipt, request, plan.OwnerId, original.WorkspaceId, editor.ContentRevision)
+                && Sr5CareerAttributeCoordinator.ReceiptMatchesDraft(draft, receipt);
+            bool matchingExpense = saved && receipts.Length == 1 && receipts[0] == lookup!.Receipt!.AttributeReceipt;
+            bool missing = lookup?.Outcome == WorkspaceWizardOutcome.NotFound
+                && receipts.Length == 0 && editor.OmittedReceiptCount == 0 && link.Receipt is null;
+            _attributePurchaseSaved = saved;
+            // A read may expose the already-reviewed manual action. An Applying
+            // checkpoint stays fenced even after authoritative NotFound; this check
+            // never turns it back into a confirmable purchase.
+            _attempted = _receiptOnly || !(missing || lookup?.Outcome == WorkspaceWizardOutcome.Legacy)
+                || !ReadMatchingAttribute(out var checkpoint, readOnly: true)
+                || checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed || !CleanRevision(link.Binding)
+                || !checkpoint.TryResume(editor, out _, out _);
+            string outcome = saved ? "Original purchase saved. Checking has changed nothing."
+                : missing ? "Original purchase not recorded in this saved runner. Checking has changed nothing."
+                : "Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.";
+            _status.Text = Text(outcome) + "\n" + Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
+                current.DisplayName, current.EffectiveValue, current.AvailableKarma);
+            if (saved)
+            {
+                _status.Text += "\n" + Format("Original expense amount: {0} Karma\nExpense and receipt: {1}\nPurchase revision: {2}",
+                    lookup!.Receipt!.AttributeReceipt!.ExpenseAmount,
+                    lookup.Receipt.AttributeReceipt.ExpenseId.ToString("D"), lookup.Receipt.CommittedRevision);
+                _status.Text += "\n" + Text(matchingExpense
+                    ? "One matching saved expense verified."
+                    : "The receipt records the original purchase. Its current expense could not be verified; later changes may differ.");
+            }
+            // The visible recovery action must finish the local association after a
+            // process died between the atomic character save and receipt linking.
+            // Require the exact authoritative lookup first; the existing recovery
+            // also checks the local owner, checkpoint and original saved revision.
+            if (recover && !_receiptOnly && ((saved && matchingExpense) || missing))
+                await RecoverAttributeAsync();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (EntryCurrent() && IsCurrentAppearanceGeneration(appearance))
+                _status.Text = Text("Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.");
+        }
+        finally
+        {
+            if (ReferenceEquals(_attributeCheckLifetime, lifetime)) _attributeCheckLifetime = null;
+            if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+        }
+    }
+}

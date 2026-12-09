@@ -16,6 +16,9 @@ public interface ISr5CareerSkillGroupPresenter
     Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(
         CharacterCareerSkillGroupAdvanceCommand command,
         CancellationToken cancellationToken);
+    Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+        CancellationToken cancellationToken) => Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+
 }
 internal sealed class RunnerSessionSr5CareerSkillGroupPresenter(
     RunnerSessionCoordinator coordinator) : ISr5CareerSkillGroupPresenter
@@ -31,12 +34,15 @@ internal sealed class RunnerSessionSr5CareerSkillGroupPresenter(
 
     public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(
         CancellationToken cancellationToken)
-        => coordinator.PrepareCareerSkillGroupAdvanceAsync(cancellationToken);
+        => coordinator.PrepareCurrentCareerSkillGroupsAsync(cancellationToken);
 
     public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(
         CharacterCareerSkillGroupAdvanceCommand command,
         CancellationToken cancellationToken)
-        => coordinator.AdvanceCareerSkillGroupAsync(command, cancellationToken);
+        => coordinator.AdvanceCurrentCareerSkillGroupAsync(command, cancellationToken);
+    public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+        CancellationToken cancellationToken) => coordinator.LookupCurrentCareerSkillGroupAsync(command, cancellationToken);
+
 }
 
 /// <summary>
@@ -75,9 +81,8 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         ArgumentNullException.ThrowIfNull(applyingCheckpoint);
         ArgumentNullException.ThrowIfNull(checkpointStore);
         using IDisposable applyingLease =
-            await checkpointStore.AcquireDurableApplyingLeaseAsync(
-                applyingCheckpoint,
-                cancellationToken).ConfigureAwait(false);
+            await Task.Run(() => checkpointStore.AcquireDurableApplyingLeaseAsync(
+                applyingCheckpoint, cancellationToken), cancellationToken).ConfigureAwait(false);
         Sr5CareerRunnerBinding before = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(before);
         if (ownerAuthority.CurrentOwnerId != draft.OwnerId
@@ -164,35 +169,15 @@ public sealed class Sr5CareerSkillGroupCoordinator(
                 "The skill-group recovery checkpoint does not belong to the authenticated local SR5 owner and runner.");
         }
 
-        if (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
-            && checkpoint.Receipt is { } persistedReceipt
-            && before.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
-            && before.SavedRevision == before.ContentRevision
-            && !before.IsDirty
-            && string.IsNullOrWhiteSpace(before.Error)
-            && ReceiptMatchesDraft(checkpoint.Draft, persistedReceipt))
-        {
-            return Sr5CareerSkillGroupRecoveryProof.Create(
-                checkpoint,
-                Sr5CareerSkillGroupRecoveryStatus.AppliedVerified,
-                persistedReceipt,
-                "The durable Applied checkpoint contains the exact validated Core receipt.");
-        }
+        if (checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied))
+            throw new InvalidOperationException("Only a pending or applied skill-group checkpoint can be resolved.");
 
-        if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying)
-        {
-            throw new InvalidOperationException(
-                "Only an exact Applying skill-group checkpoint can retry its atomic Core command.");
-        }
-
-        using IDisposable applyingLease =
-            await checkpointStore.AcquireDurableApplyingLeaseAsync(
-                checkpoint,
-                cancellationToken).ConfigureAwait(false);
+        using IDisposable? applyingLease = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            ? await Task.Run(() => checkpointStore.AcquireDurableApplyingLeaseAsync(checkpoint, cancellationToken), cancellationToken).ConfigureAwait(false) : null;
         try
         {
             CharacterCareerSkillGroupAdvanceResult? result = await presenter
-                .AdvanceAsync(checkpoint.Draft.ToCommand(), cancellationToken)
+                .LookupAsync(checkpoint.Draft.ToCommand(), cancellationToken)
                 .ConfigureAwait(false);
             return ResolveServiceResult(checkpoint, presenter.Binding, result);
         }
@@ -204,7 +189,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         {
             return Unknown(
                 checkpoint,
-                "The atomic Core command could not be resolved. Keep the Applying lock; no compatibility mutation was attempted.");
+                "The saved skill-group result is unavailable. Reopen recovery when the original owner and sources are available.");
         }
     }
 
@@ -278,7 +263,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         }
 
         bool appliedRevision = checkpoint.Draft.ExpectedContentRevision < long.MaxValue
-            && binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
+            && binding.ContentRevision >= checkpoint.Draft.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision;
         if (appliedRevision
             && result.Outcome is CharacterCareerSkillGroupAdvanceServiceOutcome.Applied
@@ -321,6 +306,17 @@ public sealed class Sr5CareerSkillGroupCoordinator(
                 receipt,
                 "The atomic Core result and receipt verify the exact saved advancement.");
         }
+
+        // Absence observed under the current owner/workspace lease is a read-only terminal
+        // resolution, even if another legitimate edit made the reviewed revision stale.
+        if (result.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Conflict
+            && result.Blockers.SequenceEqual(new[] { "skill_group_not_applied" })
+            && result.Receipt is null && result.CurrentWorkspaceRevision == binding.ContentRevision
+            && binding.SavedRevision == binding.ContentRevision
+            && binding.ContentRevision >= checkpoint.Draft.ExpectedContentRevision)
+            return Sr5CareerSkillGroupRecoveryProof.Create(checkpoint,
+                Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified, null,
+                "Core verified that this skill-group operation was not saved. Abandon the stale review and review again.");
 
         bool notAppliedRevision = binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision
             && binding.SavedRevision == checkpoint.Draft.ExpectedContentRevision;

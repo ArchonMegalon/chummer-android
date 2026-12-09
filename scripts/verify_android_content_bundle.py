@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import sys
 import zipfile
@@ -17,6 +18,33 @@ from typing import Any
 
 SCHEMA = "chummer.android.content-bundle/v1"
 CORE_REVISION = "976619868661166a151cefc986951f169e139044"
+# Derived from every raw Git blob under Chummer/{data,lang,customdata} at
+# CORE_REVISION. Check this base separately from approved additions; never
+# derive the anchor from the exported tree, its manifest, or runtime's HEAD.
+CANONICAL_BUNDLE_DIGEST = "c6d94edc7657b0e1fac6d6f89c901eb4805909dbb5d539e14d44a9206ef9f59f"
+CANONICAL_PROFILE = "canonical"
+NATIVE_SR5_PROFILE = "native-sr5-v1"
+# Additions only: these paths do not occur in the anchored Git base. Pins come
+# from the reviewed source packets, not the exported tree or its manifest:
+# 2714 CORE_SOURCE_SELECTION.json (lifestyle XML), 2720 SOURCE_SELECTION.json
+# (native SR5 profile), 2742 SOURCE_SELECTION.json (Karma prompts profile).
+# Root's selected3416/flat3377 rulesData retains these exact source rows.
+# Changing a rule source requires a new reviewed pin; a matching manifest alone
+# never approves a new or modified extension. The base anchor stays unchanged.
+APPROVED_NATIVE_SR5_EXTENSIONS: dict[str, tuple[int, str]] = {
+    "customdata/Native SR5 Lifestyle Mechanics v1/amend_lifestyles.xml": (
+        1067, "11465b9166712163fa92825021ec8f15f5060fdee8a3c4f0629782ea951d85e2",
+    ),
+    "customdata/Native SR5 Lifestyle Mechanics v1/manifest.xml": (
+        139, "7c4253da43bff2a32ce73a53680bc1db7e52967298c6ff340091dd92242f4cc7",
+    ),
+    "data/settings-native-sr5-karma-prompts.xml": (
+        11307, "8ec8ce99b4f994f0f5e597172de4d3b742b9f4d4ebb8940e2dff772c12da0804",
+    ),
+    "data/settings-native-sr5.xml": (
+        42012, "785b5b3a3a9f34643d60c6f1ebb3125e57235d80d724f18034237ad5131a2307",
+    ),
+}
 PACKAGED_ROOT = "assets/chummer-content"
 MANIFEST_ENTRY = f"{PACKAGED_ROOT}/manifest.json"
 AAB_PACKAGED_ROOT = f"base/{PACKAGED_ROOT}"
@@ -67,6 +95,8 @@ def _bundle_digest(files: list[dict[str, Any]]) -> str:
 
 def _safe_manifest_path(value: Any) -> bool:
     if not isinstance(value, str) or not value or "\\" in value or ":" in value:
+        return False
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
         return False
     path = PurePosixPath(value)
     return (
@@ -163,16 +193,95 @@ def collect_canonical_files(
     return files, sorted(issues)
 
 
-def build_manifest(core_root: Path) -> tuple[dict[str, Any], list[str]]:
-    canonical_files, issues = collect_canonical_files(core_root)
+def collect_exported_files(
+    core_root: Path,
+) -> tuple[dict[str, tuple[int, str]], list[str]]:
+    """Inventory every exported content file without following symlinks or using Git."""
+    core_root = core_root.absolute()
+    for parent in (core_root, *core_root.parents):
+        if parent.is_symlink():
+            return {}, [f"canonical-core-root-symlink:{parent}"]
+    if not core_root.is_dir():
+        return {}, [f"canonical-core-root-unavailable:{core_root}"]
+    content_root = core_root / "Chummer"
+    if content_root.is_symlink() or not content_root.is_dir():
+        return {}, [f"canonical-content-root-unavailable:{content_root}"]
+    files: dict[str, tuple[int, str]] = {}
+    issues: list[str] = []
+
+    def visit(directory: Path) -> None:
+        for path in sorted(directory.iterdir()):
+            relative = path.relative_to(content_root).as_posix()
+            if not _safe_manifest_path(relative):
+                issues.append(f"canonical-content-path-unsafe:{relative}")
+                continue
+            metadata = path.lstat()
+            if stat.S_ISLNK(metadata.st_mode):
+                issues.append(f"canonical-content-symlink:{relative}")
+            elif stat.S_ISDIR(metadata.st_mode):
+                visit(path)
+            elif stat.S_ISREG(metadata.st_mode):
+                files[relative] = (metadata.st_size, _sha256_file(path))
+            else:
+                issues.append(f"canonical-content-not-regular:{relative}")
+
+    for segment in CANONICAL_SEGMENTS:
+        source_root = content_root / segment
+        try:
+            if source_root.is_symlink() or not source_root.is_dir():
+                issues.append(f"canonical-content-root-unavailable:{source_root}")
+            else:
+                visit(source_root)
+        except OSError as error:
+            issues.append(f"canonical-content-unreadable:{source_root}:{error}")
+    return files, sorted(issues)
+
+
+def _exported_composition_issues(
+    files: dict[str, tuple[int, str]], content_profile: str,
+) -> list[str]:
+    """Check the independent base anchor and every explicitly approved addition."""
+    if content_profile not in (CANONICAL_PROFILE, NATIVE_SR5_PROFILE):
+        return [f"content-profile-unknown:{content_profile}"]
+    extensions = (
+        APPROVED_NATIVE_SR5_EXTENSIONS if content_profile == NATIVE_SR5_PROFILE else {}
+    )
+    issues: list[str] = []
+    for path, expected in extensions.items():
+        if path not in files:
+            issues.append(f"approved-content-extension-missing:{path}")
+        elif files[path] != expected:
+            issues.append(f"approved-content-extension-mismatch:{path}")
+    # Only the reviewed addition paths are removed. Unknown files, modified or
+    # missing base assets still fail the original raw-Git trust anchor.
+    base_entries = [
+        {"path": path, "size": metadata[0], "sha256": metadata[1]}
+        for path, metadata in sorted(files.items()) if path not in extensions
+    ]
+    if _bundle_digest(base_entries) != CANONICAL_BUNDLE_DIGEST:
+        issues.append("canonical-content-export-digest-mismatch")
+    return issues
+
+
+def build_manifest(
+    core_root: Path, *, exported_source: bool = False,
+    content_profile: str = CANONICAL_PROFILE,
+) -> tuple[dict[str, Any], list[str]]:
+    collector = collect_exported_files if exported_source else collect_canonical_files
+    canonical_files, issues = collector(core_root)
     entries = [
         {"path": path, "size": metadata[0], "sha256": metadata[1]}
         for path, metadata in sorted(canonical_files.items())
     ]
+    bundle_digest = _bundle_digest(entries)
+    if exported_source:
+        issues.extend(_exported_composition_issues(canonical_files, content_profile))
+    elif content_profile != CANONICAL_PROFILE:
+        issues.append("content-profile-requires-exported-source")
     return {
         "schema": SCHEMA,
         "coreRevision": CORE_REVISION,
-        "bundleDigest": _bundle_digest(entries),
+        "bundleDigest": bundle_digest,
         "files": entries,
     }, issues
 
@@ -222,8 +331,13 @@ def validate_manifest(manifest: Any) -> list[str]:
 def verify_manifest_against_source(
     manifest: dict[str, Any],
     core_root: Path,
+    *,
+    exported_source: bool = False,
+    content_profile: str = CANONICAL_PROFILE,
 ) -> list[str]:
-    expected, issues = build_manifest(core_root)
+    expected, issues = build_manifest(
+        core_root, exported_source=exported_source, content_profile=content_profile,
+    )
     issues.extend(validate_manifest(manifest))
     if not issues and manifest != expected:
         issues.append("content-manifest-does-not-match-canonical-source")
@@ -261,11 +375,13 @@ def verify_project_contract(repo_root: Path) -> list[str]:
         if project.count(fragment) != 1:
             issues.append(f"android-asset-declaration-invalid:{fragment}")
 
-    materialize_call = "string contentPath = AndroidBundledContentMaterializer.Materialize();"
+    # Diagnostics may declare contentPath before a try/catch around materialization.
+    # Require the assignment and preserve the materialize/require-bundle/DI ordering.
+    materialize_call = "contentPath = AndroidBundledContentMaterializer.Materialize();"
     require_bundle_call = (
         'Environment.SetEnvironmentVariable("CHUMMER_REQUIRE_CONTENT_BUNDLE", "true");'
     )
-    runtime_call = "builder.Services.AddChummerLocalRuntimeClient("
+    runtime_call = "services.AddChummerLocalRuntimeClient("
     for fragment in (materialize_call, require_bundle_call, runtime_call):
         if fragment not in maui_program:
             issues.append(f"content-runtime-registration-missing:{fragment}")
@@ -276,7 +392,7 @@ def verify_project_contract(repo_root: Path) -> list[str]:
             < maui_program.index(runtime_call)
         ):
             issues.append("content-materialization-or-validation-occurs-after-di")
-    if "builder.Services.AddChummerLocalRuntimeClient(\n            contentPath,\n            contentPath," not in maui_program:
+    if "services.AddChummerLocalRuntimeClient(\n            contentPath,\n            contentPath," not in maui_program:
         issues.append("runtime-client-not-bound-to-materialized-content-root")
 
     required_materializer_fragments = (
@@ -293,7 +409,10 @@ def verify_project_contract(repo_root: Path) -> list[str]:
         "EnsureRegularDirectory(contentContainer);",
         "CleanupInterruptedStaging(contentContainer);",
         "RejectReparsePoint(directoryPath);",
-        "destination.Flush(flushToDisk: true);",
+        # Derived APK cache: flush managed buffers, then verify every staged
+        # byte before publishing. Warm verification repairs an interrupted or
+        # non-durable generation; per-file fsync is not runner-state durability.
+        "destination.Flush(flushToDisk: false);",
         '$"{ManifestSchema}\\n{CanonicalCoreRevision}\\n"',
         "SHA256.HashData(stream)",
         "ResolveDestinationPath(stagingRoot, relativePath)",
@@ -413,6 +532,15 @@ def main() -> int:
         default=Path(__file__).resolve().parents[1],
     )
     parser.add_argument("--core-root", type=Path)
+    parser.add_argument(
+        "--exported-source", action="store_true",
+        help="Check an export against the independent base and selected extension pins without Git metadata.",
+    )
+    parser.add_argument(
+        "--content-profile", choices=(CANONICAL_PROFILE, NATIVE_SR5_PROFILE),
+        default=CANONICAL_PROFILE,
+        help="canonical: raw Git base only; native-sr5-v1: that base plus all four approved SR5 extensions (exported check only).",
+    )
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--apk", type=Path)
     parser.add_argument("--receipt", type=Path)
@@ -420,6 +548,10 @@ def main() -> int:
     action.add_argument("--check", action="store_true")
     action.add_argument("--write-manifest", action="store_true")
     args = parser.parse_args()
+    if args.exported_source and (not args.check or args.core_root is None):
+        parser.error("--exported-source requires --check and an explicit --core-root")
+    if args.content_profile != CANONICAL_PROFILE and not args.exported_source:
+        parser.error("--content-profile native-sr5-v1 requires --exported-source")
 
     repo_root = args.repo_root.resolve()
     core_root = args.core_root or repo_root.parent / "chummer-core-engine"
@@ -452,10 +584,15 @@ def main() -> int:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         issues.append(f"content-manifest-unreadable:{manifest_path}:{error}")
 
-    if manifest:
-        issues.extend(verify_manifest_against_source(manifest, core_root))
+    manifest_issues = validate_manifest(manifest)
+    issues.extend(manifest_issues)
+    if not manifest_issues:
+        issues.extend(verify_manifest_against_source(
+            manifest, core_root, exported_source=args.exported_source,
+            content_profile=args.content_profile,
+        ))
     apk_file_count = 0
-    if args.apk is not None and manifest:
+    if args.apk is not None and not manifest_issues:
         apk_file_count, apk_issues = verify_apk(
             args.apk.resolve(),
             manifest,
@@ -463,9 +600,18 @@ def main() -> int:
         )
         issues.extend(apk_issues)
 
+    manifest_files = manifest.get("files")
+    if not isinstance(manifest_files, list):
+        manifest_files = []
     payload = {
         "status": "pass" if not issues else "blocked",
         "schema": SCHEMA,
+        "sourceVerificationMode": "exported-source" if args.exported_source else "git",
+        "contentProfile": args.content_profile,
+        "canonicalBaseBundleDigest": CANONICAL_BUNDLE_DIGEST,
+        "approvedExtensionFileCount": (
+            len(APPROVED_NATIVE_SR5_EXTENSIONS) if args.content_profile == NATIVE_SR5_PROFILE else 0
+        ),
         "coreRevision": CORE_REVISION,
         "bundleDigest": manifest.get("bundleDigest"),
         "manifestSha256": _sha256_bytes(manifest_bytes) if manifest_bytes else None,
@@ -474,10 +620,10 @@ def main() -> int:
             if args.apk is not None and args.apk.is_file()
             else None
         ),
-        "canonicalFileCount": len(manifest.get("files", [])),
+        "canonicalFileCount": len(manifest_files),
         "canonicalByteCount": sum(
             entry.get("size", 0)
-            for entry in manifest.get("files", [])
+            for entry in manifest_files
             if isinstance(entry, dict) and isinstance(entry.get("size"), int)
         ),
         "apkCanonicalFileCount": apk_file_count,

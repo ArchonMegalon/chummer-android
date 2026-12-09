@@ -14,15 +14,165 @@ using Chummer.Presentation.OriginBooks;
 using Chummer.Run.Contracts.Community;
 using Microsoft.Maui.Controls;
 
-internal static class OriginDossierBookRuntimeTests
+internal static partial class OriginDossierBookRuntimeTests
 {
+    public static async Task RunSuggestedAnswers9653Async(string contentRoot)
+    {
+        var catalog = new XmlLifeModulesCatalogService(Path.Combine(contentRoot, "data", "lifemodules.xml"));
+        var modules = catalog.GetOptionProjections();
+        var shop = modules.Single(module => module.ModuleId == "195a5953-42ee-40ab-80fd-8c5e4c9d5fac");
+        var cityPrompts = new[] { "7b009ba2-dbd6-47a2-a13f-28709a625374", "746cde0e-1ca3-46ae-96b6-cb3971656673" }
+            .Select(id => modules.Single(module => module.ModuleId == id).FollowUps
+                .Single(prompt => prompt.Label.Equals("Anarchist City", StringComparison.OrdinalIgnoreCase))).ToArray();
+        Require(shop.FollowUps.Select(prompt => prompt.Label).Order().SequenceEqual(new[] { "Vehicle Models", "Vehicle Parts" }),
+            "Shop Kid's real source prompts changed.");
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (string locale in new[] { "en-US", "de-DE", "es-ES" })
+            {
+                var copy = AndroidSurfaceStrings.Resolve(locale);
+                foreach (var city in cityPrompts)
+                {
+                    var guidance = OriginDossierLifeModuleDecisionPage.AnswerCopy(city, copy);
+                    Require(guidance.Question == copy["Origin.AnswerAnarchistCityQuestion"]
+                        && guidance.Hint.Contains(copy["Origin.AnswerAnarchistCityHint"], StringComparison.Ordinal)
+                        && guidance.Hint.Contains(city.DisplayLabel ?? city.Label, StringComparison.Ordinal),
+                        "Anarchist Brat/Anarcho-Teen must explain that the answer is a city name and retain source context.");
+                }
+                var unknown = shop.FollowUps[0] with { Label = "Any", DisplayLabel = "Street · Any" };
+                var streetCopy = OriginDossierLifeModuleDecisionPage.AnswerCopy(unknown, copy);
+                var interestCopy = OriginDossierLifeModuleDecisionPage.AnswerCopy(unknown with { DisplayLabel = "Interests · Any" }, copy);
+                Require(streetCopy.Question == copy.Format("Origin.AnswerEnter", "Street · Any")
+                    && streetCopy.Hint.Contains("Street · Any", StringComparison.Ordinal)
+                    && interestCopy.Question == copy.Format("Origin.AnswerEnter", "Interests · Any")
+                    && streetCopy.Question != interestCopy.Question,
+                    "Unknown source categories were collapsed or lost their answer instructions.");
+                Require(OriginDossierLifeModuleDecisionPage.AnswerCopy(unknown with { DisplayLabel = "Language · Any" }, copy).Question
+                        == copy["Origin.AnswerLanguageQuestion"], "A language-category prompt must ask for a spoken language.");
+                Require(OriginDossierLifeModuleDecisionPage.AnswerCopy(unknown with { Label = "OtherLanguage", DisplayLabel = null }, copy).Question
+                        == copy["Origin.AnswerOtherLanguageQuestion"], "An additional language must keep its own question.");
+                Require(OriginDossierLifeModuleDecisionPage.AnswerCopy(unknown with { DisplayLabel = "  " }, copy).Question
+                        == copy.Format("Origin.AnswerEnter", "Any"), "Blank display context must fall back to the semantic label.");
+                var constrained = shop.FollowUps[0] with
+                {
+                    InputKind = "single-select",
+                    Options = [new("issued-model", "Issued model", true, null, new Dictionary<string, string>(), "source-value")]
+                };
+                string constrainedBefore = JsonSerializer.Serialize(constrained);
+                var constrainedCopy = OriginDossierLifeModuleDecisionPage.AnswerCopy(constrained, copy);
+                Require(constrainedCopy.Question == copy.Format("Origin.AnswerChoose", constrained.DisplayLabel ?? constrained.Label)
+                    && constrainedCopy.Hint == copy["Origin.AnswerOptionHint"]
+                    && JsonSerializer.Serialize(constrained) == constrainedBefore,
+                    "A fixed legal list must retain its source-bound values and must not offer free text or examples.");
+                Require(!OriginDossierLifeModuleDecisionPage.AnswerCopy(constrained with { InputKind = "text" }, copy).Hint
+                        .Contains(copy["Origin.SetupCustom"], StringComparison.Ordinal),
+                    "A prompt without a suggestion picker must not instruct the reader to select Custom.");
+                var authority = new DecisionAuthority(3);
+                var choice = authority.Current.LegalChoices.Single();
+                var prompts = shop.FollowUps.Select(prompt => prompt with { SourceAnchorIds = choice.SourceAnchorIds }).ToArray();
+                authority.Current = authority.Current with { Locale = locale, LegalChoices = [choice with
+                {
+                    FollowUps = prompts,
+                    MechanicsPreview = choice.MechanicsPreview with { PendingFollowUpIds = prompts.Select(prompt => prompt.PromptId).ToArray() }
+                }] };
+                var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority));
+                var store = new SynchronousStore(interaction.Start("workspace-1").Value!);
+                var runtime = new OriginDossierLifeModulePhoneRuntime(new TestOrigin(interaction), store);
+                OriginDossierLifeModulePhoneResult Display(OriginDossierLifeModulePhoneResult value) => value with
+                {
+                    LifeModuleBudget = new(CharacterCreationBudgetIds.LifeModules, "Karma", 750, 0, 750, true, [], "karma"),
+                    FoundationSnapshotDigest = "sha256:" + Digest("foundation-" + value.State!.WorkspaceRevision)
+                };
+                int requests = 0;
+                async Task<OriginDossierLifeModuleDecisionPage> Page() => new(Display(await runtime.OpenAsync(TestOwner, "workspace-1")), locale,
+                    async (id, answers) => { requests++; return Display(await runtime.PrepareAsync(TestOwner, "workspace-1", id, followUpValues: answers)); },
+                    (_, _) => throw new InvalidOperationException("Suggestions must not confirm a module."));
+                var page = await Page();
+                Button Button(string id) => Elements(page).OfType<Button>().Single(button => button.AutomationId == id);
+                Task Click(string id) => ui.BeginAsyncVoid(() => ((IButtonController)Button(id)).SendClicked());
+                Picker Picker(string id) => Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == "origin-life-answer-suggestions-" + id);
+                Entry Entry(string id) => Elements(page).OfType<Entry>().Single(entry => entry.AutomationId == "origin-life-answer-" + id);
+                Label CustomLabel(string id) => Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-answer-custom-label-" + id);
+                Require(Button("origin-life-choice-0").Text == choice.Label, "Choice labels still contain narrative prefixes.");
+                await Click("origin-life-choice-0");
+                foreach (var prompt in prompts)
+                {
+                    var picker = Picker(prompt.PromptId);
+                    Require(picker.Items.Count == 4 && picker.Items.Last().StartsWith("Custom", StringComparison.Ordinal)
+                        && picker.SelectedIndex == -1 && !Entry(prompt.PromptId).IsVisible,
+                        "Suggestions must remain unanswered with Custom last and its field hidden.");
+                    string subject = prompt.Label switch
+                    {
+                        "Vehicle Models" => "VehicleModels",
+                        "Vehicle Parts" => "VehicleParts",
+                        _ => throw new InvalidOperationException("Unexpected Shop Kid question.")
+                    };
+                    string expectedQuestion = copy["Origin.Answer" + subject + "Question"];
+                    string expectedHint = copy.Format("Origin.AnswerHintContext", prompt.DisplayLabel ?? prompt.Label,
+                        copy["Origin.Answer" + subject + "Hint"] + " "
+                        + copy.Format("Origin.AnswerSuggestionHint", copy["Origin.SetupCustom"]));
+                    var question = Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-question-" + prompt.PromptId);
+                    var hint = Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-answer-hint-" + prompt.PromptId);
+                    var customLabel = CustomLabel(prompt.PromptId);
+                    Require(question.Text == expectedQuestion + " *" && hint.Text == expectedHint
+                        && hint.Text.Contains(copy["Origin.SetupCustom"], StringComparison.Ordinal)
+                        && Entry(prompt.PromptId).Placeholder == expectedQuestion,
+                        $"{locale}/{prompt.Label}: the question, hint and placeholder must explain what kind of vehicle or part to enter.");
+                    Require(customLabel.Text == question.Text + " · " + copy["Origin.SetupCustom"] && !customLabel.IsVisible
+                        && SemanticProperties.GetDescription(picker) == question.Text + ". " + hint.Text
+                        && SemanticProperties.GetDescription(Entry(prompt.PromptId)) == customLabel.Text + ". " + hint.Text,
+                        $"{locale}/{prompt.Label}: accessible descriptions must match the picker question and the labeled Custom input.");
+                }
+                string first = prompts[0].PromptId, second = prompts[1].PromptId;
+                Picker(first).SelectedIndex = 0;
+                Picker(second).SelectedIndex = 1;
+                Picker(first).SelectedIndex = Picker(first).Items.Count - 1;
+                Require(Entry(first).IsVisible && CustomLabel(first).IsVisible && string.IsNullOrEmpty(Entry(first).Text),
+                    "Custom must reveal its labeled, empty input without retaining a suggestion as an implicit answer.");
+                var scroll = (ScrollView)page.Content!;
+                ((IScrollViewController)scroll).ScrollToRequested += (_, _) => ((IScrollViewController)scroll).SendScrollFinished();
+                await Click("origin-life-review-answers");
+                Require(requests == 0 && Button("origin-life-review-answers").Text.Contains(
+                    OriginDossierLifeModuleDecisionPage.AnswerCopy(prompts[0], copy).Question, StringComparison.Ordinal),
+                    "Empty Custom bypassed the required answer or lost the clarified question.");
+                Entry(first).Text = "My own workshop specialty";
+                Picker(first).SelectedIndex = 0;
+                Require(!Entry(first).IsVisible && !CustomLabel(first).IsVisible, "Choosing a suggestion left Custom visible.");
+                Picker(first).SelectedIndex = Picker(first).Items.Count - 1;
+                Require(Entry(first).IsVisible && CustomLabel(first).IsVisible && Entry(first).Text == "My own workshop specialty",
+                    "Switching options lost the labeled custom draft.");
+                await Click("origin-life-review-answers");
+                Require(requests == 1 && authority.MutationCount == 0, "Review changed the runner or dispatched twice.");
+                page = await Page();
+                await Click("origin-life-choice-0");
+                Require(Picker(first).SelectedIndex == Picker(first).Items.Count - 1
+                    && Entry(first).IsVisible && CustomLabel(first).IsVisible && Entry(first).Text == "My own workshop specialty"
+                    && Picker(second).SelectedIndex == 1 && !Entry(second).IsVisible && !CustomLabel(second).IsVisible,
+                    "Reopening the saved draft lost custom or suggested answers.");
+            }
+            ui.AssertHealthy();
+        });
+        Console.WriteLine("PASS real Shop Kid prompts, three locales, exact labels, Custom last, required input, draft switching, review and reopen.");
+    }
+
+    public static async Task RunChoiceClarity9663Async(string contentRoot)
+    {
+        await RunSuggestedAnswers9653Async(contentRoot);
+        await RunFollowUpPageAsync();
+        await RunStoryChoiceCopyAsync();
+        await RunFinishChoiceOrderingAsync();
+    }
+
     public static async Task RunDecisionGuidanceAsync()
     {
         await RunFollowUpPageAsync();
         await RunMetatypePageAsync();
+        await RunMetavariantPageAsync();
         await RunReadBeforeNextChoiceAsync();
         await RunLiveContinuationPageAsync();
         await RunCitySuggestionsAsync();
+        await RunLanguageReuseAsync();
     }
 
     public static async Task RunCanonicalLanguageFollowUpsAsync(string contentRoot)
@@ -35,7 +185,276 @@ internal static class OriginDossierBookRuntimeTests
             .SequenceEqual(new[] { "french", "spanish", "dutch", "english" }),
             "The consumed Core package exposes rating metadata instead of the four canonical languages.");
         await RunFollowUpPageAsync(prompt.Options);
+        var all = catalog.GetOptionProjections();
+        var apprentice = all.Single(item => item.ModuleId == "469157a3-d76d-46d9-9562-031a48baa2be");
+        var repeated = apprentice.FollowUps.Where(item => item.Label == "Language").ToArray();
+        Require(repeated.Length == 2 && repeated.All(item => item.AnswerReuse?.Key == "spoken-language"),
+            "The real Apprentice source did not mark its repeated narrative language information.");
+        Require(apprentice.Effects.Where(effect => repeated.Any(item => item.EffectId == effect.EffectId))
+            .Select(effect => effect.Parameters["val"]).SequenceEqual(new[] { "2", "3" }),
+            "Answer reuse changed the source pool amounts.");
+        // Denver is a version of Native American Nations, not a module ID.
+        var denver = all.Single(item => item.ModuleId == "67023613-54af-4950-9a6e-a33bee9ecf59")
+            .Versions.Single(item => item.VersionId == "9c59f21b-1130-4277-b896-0d45bafcd9c6");
+        Require(denver.FollowUps.Single(item => item.Label == "Language").AnswerReuse is not null
+            && denver.FollowUps.Single(item => item.Label == "OtherLanguage").AnswerReuse is null,
+            "Denver collapsed an additional-language question or lost the repeated slot.");
+        Require(prompt.AnswerReuse is null && all.SelectMany(item => item.FollowUps.Concat(item.Versions.SelectMany(v => v.FollowUps)))
+            .Where(item => item.Label == "Any" || item.InputKind == "single-select").All(item => item.AnswerReuse is null),
+            "A specific language/option allocation was silently grouped.");
         Console.WriteLine("PASS canonical Life Modules language package: native picker, explicit selection and review reopen");
+    }
+
+    public static async Task RunMixedLanguageReuse9682Async(string contentRoot)
+    {
+        await RunLanguageReuseAsync(); // Existing owner/source/revision and distinct-slot guards.
+        const string moduleId = "36b14645-f416-4598-ae10-f60f80d93155";
+        const string versionId = "5129c5a5-066f-47b6-a37e-fae8d3e87471";
+        const string pickerId = moduleId + ":effect:5:follow-up:1";
+        const string textId = versionId + ":effect:2:follow-up:1";
+        string catalogPath = Path.Combine(contentRoot, "data", "lifemodules.xml");
+        var catalog = new XmlLifeModulesCatalogService(catalogPath);
+        var module = catalog.GetFoundationOptionProjections([moduleId]).Single(item => item.ModuleId == moduleId);
+        var version = module.Versions.Single(item => item.VersionId == versionId);
+        var pickerPrompt = module.FollowUps.Single(item => item.PromptId == pickerId);
+        var textPrompt = version.FollowUps.Single(item => item.PromptId == textId);
+        var effects = new[] { module.Effects.Single(item => item.EffectId == pickerPrompt.EffectId),
+            version.Effects.Single(item => item.EffectId == textPrompt.EffectId) };
+        Require(pickerPrompt.InputKind == "single-select" && pickerPrompt.AnswerReuse is null
+            && pickerPrompt.Options.Select(option => option.SourceValue).SequenceEqual(new[] { "Spanish", "German", "Japanese" })
+            && textPrompt.InputKind == "text" && textPrompt.AnswerReuse?.Key == "spoken-language",
+            "The actual Amazonian / Sao Paolo mixed prompt contract changed.");
+        string sourceBefore = JsonSerializer.Serialize(new { pickerPrompt, textPrompt, effects });
+        DecisionAuthority Authority(string locale, LifeModuleFollowUpPromptDto[]? prompts = null)
+        {
+            prompts ??= [pickerPrompt, textPrompt];
+            var authority = new DecisionAuthority(3);
+            var choice = authority.Current.LegalChoices.Single();
+            var anchors = effects.SelectMany(effect => effect.SourceAnchorIds).Distinct().ToArray();
+            authority.Current = authority.Current with { Locale = locale, OwnerId = TestOwner.Owner.NormalizedValue,
+                LegalChoices = [choice with { FollowUps = prompts, SourceAnchorIds = anchors,
+                    MechanicsPreview = choice.MechanicsPreview with { SourceAnchorIds = anchors,
+                        PendingFollowUpIds = prompts.Select(prompt => prompt.PromptId).ToArray(),
+                        Items = effects.Select(effect => new LifeModuleMechanicsPreviewItem(effect.EffectId,
+                            effect.Domain, effect.TargetId, effect.BeforeValue ?? string.Empty, effect.AfterValue ?? string.Empty,
+                            effect.BudgetDelta, effect.SourceAnchorIds, string.Empty)).ToArray() } }] };
+            // Controlled authority seam, not a substitute for native/rules acceptance.
+            // Keep both source contributions visible through the real Core review.
+            authority.Contributions = effects.Select(effect => new LifeModuleEffectContribution(effect.EffectId,
+                "knowledgeskilllevel", "Spanish", "Spanish", 1, "Spanish", new Dictionary<string, string>(),
+                effect.SourceAnchorIds, CharacterCreationFoundationEffectCompilationStatuses.Supported, null)).ToArray();
+            return authority;
+        }
+        OriginDossierLifeModulePhoneResult Display(OriginDossierLifeModulePhoneResult value) => value with
+        {
+            LifeModuleBudget = new(CharacterCreationBudgetIds.LifeModules, "Karma", 750, 0, 750, true, [], "karma"),
+            FoundationSnapshotDigest = "sha256:" + Digest("foundation-" + value.State!.WorkspaceRevision)
+        };
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (string locale in new[] { "en-US", "de-DE", "es-ES" })
+            {
+                string directory = Path.Combine(Path.GetTempPath(), "origin-mixed-language-9682-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(directory);
+                try
+                {
+                    var localizedPicker = pickerPrompt with { Options = pickerPrompt.Options.Select(option => option.SourceValue == "Spanish"
+                        ? option with { Label = locale == "de-DE" ? "Spanisch" : locale == "es-ES" ? "Español" : option.Label } : option).ToArray() };
+                    var authority = Authority(locale, [localizedPicker, textPrompt]);
+                    // Prepare first revalidates the persisted review with its old answers.
+                    // Resolve each request independently, including cold restore/confirmation.
+                    authority.ContributionsForRequest = request => effects.Select((effect, index) =>
+                        new LifeModuleEffectContribution(effect.EffectId, "knowledgeskilllevel",
+                            request.Values[index == 0 ? pickerId : textId], request.Values[index == 0 ? pickerId : textId],
+                            1, request.Values[index == 0 ? pickerId : textId], new Dictionary<string, string>(), effect.SourceAnchorIds,
+                            CharacterCreationFoundationEffectCompilationStatuses.Supported, null)).ToArray();
+                    var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority));
+                    var runtime = new OriginDossierLifeModulePhoneRuntime(new TestOrigin(interaction), new FileOriginDossierDraftTimelineStore(directory));
+                    int prepares = 0;
+                    async Task<OriginDossierLifeModuleDecisionPage> Page() => new(Display(await runtime.OpenAsync(TestOwner, "workspace-1")), locale,
+                        async (id, answers) =>
+                        {
+                            prepares++;
+                            var prepared = await runtime.PrepareAsync(TestOwner, "workspace-1", id, followUpValues: answers);
+                            Require(prepared.IsSuccess, "Mixed-language review failed: " + prepared.Outcome
+                                + " / " + string.Join(", ", prepared.Blockers));
+                            return Display(prepared);
+                        },
+                        async (id, digest) => Display(await runtime.ConfirmAsync(TestOwner, "workspace-1", id, digest)), languageCatalog: catalog);
+                    var page = await Page();
+                    Button Button(string id) => Elements(page).OfType<Button>().Single(button => button.AutomationId == id);
+                    Task Click(string id) => ui.BeginAsyncVoid(() => ((IButtonController)Button(id)).SendClicked());
+                    Picker Picker() => Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == "origin-life-answer-" + pickerId);
+                    Entry Text() => Elements(page).OfType<Entry>().Single(entry => entry.AutomationId == "origin-life-answer-" + textId);
+                    void Select(string value) => Picker().SelectedIndex = Array.FindIndex(Picker().ItemsSource!.Cast<LifeModuleFollowUpOptionDto>().ToArray(),
+                        option => option.SourceValue == value);
+                    await Click("origin-life-choice-0");
+                    Require(Picker().SelectedIndex == -1 && string.IsNullOrEmpty(Text().Text) && !Text().IsVisible
+                        && Button("origin-life-reuse-" + textId).IsVisible && prepares == 0,
+                        "An unanswered picker invented a language or left a second unanswered input.");
+                    ((IScrollViewController)(ScrollView)page.Content!).ScrollToRequested += (_, _) =>
+                        ((IScrollViewController)(ScrollView)page.Content!).SendScrollFinished();
+                    await Click("origin-life-review-answers");
+                    Require(prepares == 0, "A default picker index bypassed the required language answer.");
+                    Select("Spanish");
+                    Require(Text().Text == "Spanish" && !Text().IsVisible
+                        && Button("origin-life-reuse-" + textId).Text.Contains("Spanish", StringComparison.Ordinal),
+                        "The actual legal picker did not supply the exact source value to its editable summary.");
+                    Select("German");
+                    Require(Text().Text == "German", "Editing the original picker did not update untouched reuse.");
+                    ((IButtonController)Button("origin-life-reuse-" + textId)).SendClicked();
+                    Require(Text().IsVisible && !Button("origin-life-reuse-" + textId).IsVisible,
+                        "The mixed-language summary did not reveal an independent edit control.");
+                    Text().Text = "Japanese";
+                    Select("Spanish");
+                    Require(Text().Text == "Japanese", "An explicit text correction was overwritten by the shared original.");
+                    Text().Text = "Spanish";
+                    var detachedPicker = Picker();
+                    var detachedText = Text();
+                    await Click("origin-life-review-answers");
+                    var saved = await new FileOriginDossierDraftTimelineStore(directory).LoadAsync(TestOwner.Owner.NormalizedValue, "workspace-1");
+                    var pending = saved!.PendingPreview!;
+                    Require(prepares == 1 && authority.MutationCount == 0 && pending.InputResolution!.Values.Count == 2
+                        && pending.InputResolution.Values[pickerId] == "Spanish" && pending.InputResolution.Values[textId] == "Spanish"
+                        && pending.EffectReview!.Contributions.Select(item => item.EffectId).SequenceEqual(effects.Select(effect => effect.EffectId))
+                        && saved.Projection.CurrentTurn.LegalChoices.Single().MechanicsPreview.Items.Select(item => item.EffectId)
+                            .SequenceEqual(effects.Select(effect => effect.EffectId)),
+                        "Ask-once reuse dropped a prompt/grant, changed the two-effect review or confirmed before acceptance.");
+                    detachedPicker.SelectedIndex = 1;
+                    detachedText.Text = "Korean";
+                    Require(pending.InputResolution.Values[pickerId] == "Spanish" && pending.InputResolution.Values[textId] == "Spanish"
+                        && prepares == 1, "A detached control altered the saved canonical review.");
+                    // Cold runtime and disk store: restore must obtain fresh display
+                    // metadata and retain both canonical answers and reviewed grants.
+                    runtime = new(new TestOrigin(interaction), new FileOriginDossierDraftTimelineStore(directory));
+                    page = await Page();
+                    await Click("origin-life-choice-0");
+                    Require(Picker().SelectedItem is LifeModuleFollowUpOptionDto { SourceValue: "Spanish" }
+                        && Text().Text == "Spanish", "Cold reopen lost either exact prompt answer.");
+                    Text().Text = "Japanese";
+                    Select("German");
+                    Require(Text().Text == "Japanese", "A restored explicit override was overwritten by the picker.");
+                    await Click("origin-life-review-answers");
+                    var edited = await new FileOriginDossierDraftTimelineStore(directory).LoadAsync(TestOwner.Owner.NormalizedValue, "workspace-1");
+                    Require(prepares == 2 && edited?.PendingPreview is { InputResolution: { } editedInputs, EffectReview: { } editedReview }
+                        && editedInputs.Values.Count == 2 && editedInputs.Values[pickerId] == "German"
+                        && editedInputs.Values[textId] == "Japanese"
+                        && editedReview.Contributions.Select(item => item.TargetId)
+                            .SequenceEqual(new[] { "German", "Japanese" }),
+                        "The distinct edited answers and grants did not reach the saved review before cold reopen.");
+                    runtime = new(new TestOrigin(interaction), new FileOriginDossierDraftTimelineStore(directory));
+                    page = await Page();
+                    await Click("origin-life-choice-0");
+                    Require(Picker().SelectedItem is LifeModuleFollowUpOptionDto { SourceValue: "German" }
+                        && Text().Text == "Japanese", "A second cold reopen collapsed distinct saved language answers.");
+                    Select("Spanish");
+                    Require(Text().Text == "Japanese", "Editing the original replaced a saved explicit override.");
+                    await Click("origin-life-review-answers");
+                    await Click("origin-life-confirm");
+                    var confirmed = await new FileOriginDossierDraftTimelineStore(directory).LoadAsync(TestOwner.Owner.NormalizedValue, "workspace-1");
+                    Require(authority.MutationCount == 1 && confirmed!.PendingPreview is null
+                        && confirmed.Projection.VisibleChapters.Count == 1,
+                        "The unchanged explicit confirmation did not persist exactly one accepted module.");
+                    Require((await runtime.OpenAsync(TestOwner, "workspace-1")).IsSuccess,
+                        "The confirmed mixed-language checkpoint could not reopen.");
+                }
+                finally { Directory.Delete(directory, true); }
+            }
+
+            // Negative cases use the same real source identities, not string-only
+            // mocks of the page. No legal-source bridge means separate questions.
+            async Task RejectBridge(LifeModuleFollowUpPromptDto first, LifeModuleFollowUpPromptDto second,
+                ILifeModulesCatalogService source, bool customInput = false)
+            {
+                var authority = Authority("en-US", [first, second]);
+                var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority));
+                var runtime = new OriginDossierLifeModulePhoneRuntime(new TestOrigin(interaction), new SynchronousStore(interaction.Start("workspace-1").Value!));
+                var page = new OriginDossierLifeModuleDecisionPage(Display(await runtime.OpenAsync(TestOwner, "workspace-1")), "en-US",
+                    (_, _) => throw new InvalidOperationException("Negative reuse must not prepare."),
+                    (_, _) => throw new InvalidOperationException("Negative reuse must not confirm."), languageCatalog: source);
+                await ui.BeginAsyncVoid(() => ((IButtonController)Elements(page).OfType<Button>()
+                    .Single(button => button.AutomationId == "origin-life-choice-0")).SendClicked());
+                var picker = Elements(page).OfType<Picker>().Single(item => item.AutomationId == "origin-life-answer-" + first.PromptId);
+                var field = Elements(page).OfType<Entry>().Single(item => item.AutomationId == "origin-life-answer-" + second.PromptId);
+                picker.SelectedIndex = 0;
+                Require(string.IsNullOrEmpty(field.Text)
+                    && !Elements(page).OfType<Button>().Any(button => button.AutomationId == "origin-life-reuse-" + second.PromptId),
+                    $"{second.Label}: reuse crossed a different semantic role, changed legal source values or missing source evidence.");
+                if (customInput)
+                {
+                    // Without reusable-language metadata this is an ordinary open
+                    // question: no static examples, only an explicit Custom input.
+                    var independent = Elements(page).OfType<Picker>().Single(item => item.AutomationId == "origin-life-answer-suggestions-" + second.PromptId);
+                    var customLabel = Elements(page).OfType<Label>().Single(item => item.AutomationId == "origin-life-answer-custom-label-" + second.PromptId);
+                    Require(independent.IsVisible && independent.SelectedIndex == -1
+                        && independent.Items.SequenceEqual(new[] { AndroidSurfaceStrings.Resolve("en-US")["Origin.SetupCustom"] })
+                        && !field.IsVisible && !customLabel.IsVisible,
+                        $"{second.Label}: an independent question must stay unanswered with Custom last and its input hidden.");
+                    independent.SelectedIndex = independent.Items.Count - 1;
+                    Require(field.IsVisible && customLabel.IsVisible && string.IsNullOrEmpty(field.Text),
+                        $"{second.Label}: Custom must reveal a labeled empty input, not the other prompt's answer.");
+                }
+                else
+                    Require(field.IsVisible && !Elements(page).OfType<Picker>().Any(item => item.AutomationId == "origin-life-answer-suggestions-" + second.PromptId),
+                        "A source-backed native-language question must remain a separate visible input when its picker bridge is rejected.");
+                picker.SelectedIndex = 1;
+                Require(field.IsVisible && string.IsNullOrEmpty(field.Text),
+                    $"{second.Label}: editing the original picker filled an independent unanswered input.");
+                field.Text = "French";
+                picker.SelectedIndex = 2;
+                Require(field.Text == "French",
+                    $"{second.Label}: editing the original picker replaced an explicit independent answer.");
+            }
+            await RejectBridge(pickerPrompt, textPrompt with { Label = "OtherLanguage" }, catalog, customInput: true);
+            await RejectBridge(pickerPrompt, textPrompt with { Label = "Any" }, catalog, customInput: true);
+            await RejectBridge(pickerPrompt, textPrompt with { AnswerReuse = null }, catalog, customInput: true);
+            await RejectBridge(pickerPrompt with { Options = pickerPrompt.Options.Select((option, index) => index == 0
+                ? option with { SourceValue = "Español" } : option).ToArray() }, textPrompt, catalog);
+            var changed = XDocument.Load(catalogPath);
+            var sourceEffect = changed.Descendants("module").Single(item => item.Element("id")?.Value == moduleId)
+                .Element("bonus")!.Elements().ElementAt(4);
+            sourceEffect.Element("group")!.Value = "Academic";
+            sourceEffect.AddFirst(new XElement("name", "Language")); // Same label/target, different semantics.
+            await RejectBridge(pickerPrompt, textPrompt,
+                new XmlLifeModulesCatalogService(Encoding.UTF8.GetBytes(changed.ToString()).AsMemory()));
+            // Historical canonical-answer fixtures exercise the mixed route's
+            // allowed-value check too: a spoken language outside this source list
+            // must not turn its first enabled option into an inferred answer.
+            foreach (string known in new[] { "Spanish", "Italian" })
+            {
+                var authority = Authority("en-US");
+                var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority));
+                var initial = interaction.Start("workspace-1").Value!;
+                var source = textPrompt.AnswerReuse!.Sources.Single(item => item.PromptId == textId);
+                var fact = new OriginCanonicalNarrativeFact("module:accepted" + source.AnswerFactIdSuffix,
+                    "accepted-life-module-answer", source.Label + ": " + known, "accepted", source.SourceAnchorIds, Digest(known));
+                var checkpoint = initial with { Projection = initial.Projection with
+                {
+                    CanonicalLayer = initial.Projection.CanonicalLayer with { AcceptedDecisionIds = ["accepted"], Facts = [fact] },
+                    AllowedCanonicalFactIds = [fact.FactId]
+                } };
+                var display = Display(new(LifeModuleOriginDossierOutcomes.Success,
+                    OriginDossierLifeModuleInteractionProjector.Project(checkpoint), [], BoundContentDigest: checkpoint.BoundContentDigest,
+                    BoundSourceDigest: checkpoint.BoundSourceDigest, BoundMechanicsSnapshotDigest: checkpoint.BoundMechanicsSnapshotDigest,
+                    StoryCheckpoint: checkpoint));
+                var page = new OriginDossierLifeModuleDecisionPage(display, "en-US",
+                    (_, _) => throw new InvalidOperationException("History suggestions must not prepare."),
+                    (_, _) => throw new InvalidOperationException("History suggestions must not confirm."), languageCatalog: catalog);
+                await ui.BeginAsyncVoid(() => ((IButtonController)Elements(page).OfType<Button>()
+                    .Single(button => button.AutomationId == "origin-life-choice-0")).SendClicked());
+                var picker = Elements(page).OfType<Picker>().Single(item => item.AutomationId == "origin-life-answer-" + pickerId);
+                var text = Elements(page).OfType<Entry>().Single(item => item.AutomationId == "origin-life-answer-" + textId);
+                Require(text.Text == known && (known == "Spanish"
+                    ? picker.SelectedItem is LifeModuleFollowUpOptionDto { SourceValue: "Spanish" }
+                    : picker.SelectedIndex == -1 && picker.IsVisible),
+                    "Mixed history lost the admitted source value or inferred an illegal/default picker answer.");
+            }
+            Require(sourceBefore == JsonSerializer.Serialize(new { pickerPrompt, textPrompt, effects }),
+                "Native reuse mutated source prompts, IDs, option values or granted effects.");
+            ui.AssertHealthy();
+        });
+        Console.WriteLine("PASS mixed picker/text language reuse: real catalog IDs, exact source values, editable summaries, two-grant review, disk reopen and semantic/option rejection.");
     }
 
     public static async Task RunStoryFlowAsync()
@@ -50,6 +469,7 @@ internal static class OriginDossierBookRuntimeTests
         await RunOptionalOpeningDetailsAsync();
         await RunReadBeforeNextChoiceAsync();
         await RunCitySuggestionsAsync();
+        await RunLanguageReuseAsync();
     }
 
     private static readonly OwnerContextStamp TestOwner = new(OwnerScope.LocalSingleUser, "origin-test-owner", 0);
@@ -364,11 +784,13 @@ internal static class OriginDossierBookRuntimeTests
         await RunTextOnlyDecisionDisplayAsync();
         await RunStoryChoiceCopyAsync();
         await RunMetatypePageAsync();
+        await RunMetavariantPageAsync();
         await RunConfirmOffUiContextAsync();
         await RunLiveContinuationPageAsync();
         await RunFinishChoiceOrderingAsync();
         await RunFollowUpPageAsync();
         await RunCitySuggestionsAsync();
+        await RunLanguageReuseAsync();
         foreach (string scenario in new[] { "terminal", "two-chapters", "cancel-after-commit", "storage-failure", "tampered-pending", "stale-book" })
         {
             string directory = Path.Combine(Path.GetTempPath(), "chummer-origin-book-" + Guid.NewGuid().ToString("N"));
@@ -1454,6 +1876,9 @@ internal static class OriginDossierBookRuntimeTests
             Require(page.BackgroundColor == NativeTheme.Paper,
                 "Life Modules' fixed dark text must not inherit a system-dark page background.");
             Button Button(string id) => Elements(page).OfType<Button>().Single(button => button.AutomationId == id);
+            Entry Answer() => Elements(page).OfType<Entry>().Single(entry => entry.AutomationId == "origin-life-answer-name");
+            Picker Picker(string id) => Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == id);
+            Label CustomLabel() => Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-answer-custom-label-name");
             async Task Click(Button button) => await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
             await Click(Button("origin-life-choice-0"));
             var review = Button("origin-life-review-answers");
@@ -1464,11 +1889,29 @@ internal static class OriginDossierBookRuntimeTests
             Require(review.IsEnabled && review.Text.Contains("Street · Arcology", StringComparison.Ordinal)
                 && requests == 0 && authority.MutationCount == 0,
                 "Opening the form invented required answers or a mutation.");
-            Require(Elements(page).OfType<Label>().Any(label => label.Text == "Street · Arcology *")
-                && Elements(page).OfType<Label>().Any(label => label.Text == "Language *"),
+            Require(Elements(page).OfType<Label>().Any(label => label.Text == "Enter Street · Arcology *")
+                && Elements(page).OfType<Label>().Any(label => label.Text == "Choose Language *"),
                 "The form lost fresh display context or the canonical-label fallback.");
-            var answer = Elements(page).OfType<Entry>().Single();
-            var options = Elements(page).OfType<Picker>().Single();
+            var answer = Answer();
+            var options = Picker("origin-life-answer-language");
+            var answerOptions = Picker("origin-life-answer-suggestions-name");
+            var customLabel = CustomLabel();
+            var copy = AndroidSurfaceStrings.Resolve("en-US");
+            var answerHint = Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-answer-hint-name");
+            string expectedHint = copy.Format("Origin.AnswerHintContext", "Street · Arcology",
+                copy["Origin.AnswerTextHint"] + " " + copy.Format("Origin.AnswerSuggestionHint", copy["Origin.SetupCustom"]));
+            Require(answerOptions.IsVisible && answerOptions.SelectedIndex == -1
+                && answerOptions.Items.SequenceEqual(new[] { copy["Origin.SetupCustom"] })
+                && !answer.IsVisible && !customLabel.IsVisible && string.IsNullOrEmpty(answer.Text)
+                && options.IsVisible && options.SelectedIndex == -1,
+                "The open Arcology question must offer explicit Custom last, independently of the unanswered fixed Language picker.");
+            Require(answer.Placeholder == "Enter Street · Arcology"
+                && answerHint.Text == expectedHint && answerOptions.Title == "Enter Street · Arcology"
+                && customLabel.Text == "Enter Street · Arcology * · " + copy["Origin.SetupCustom"]
+                && SemanticProperties.GetDescription(answerOptions) == "Enter Street · Arcology *. " + expectedHint
+                && SemanticProperties.GetDescription(answer) == customLabel.Text + ". " + expectedHint
+                && options.Title == "Choose Language",
+                "Unknown-category guidance or the fixed-list accessible question lost its semantics.");
             var scroll = (ScrollView)page.Content!;
             Element? target = null;
             ((IScrollViewController)scroll).ScrollToRequested += (_, e) =>
@@ -1477,11 +1920,17 @@ internal static class OriginDossierBookRuntimeTests
                 ((IScrollViewController)scroll).SendScrollFinished();
             };
             await Click(review);
+            Require(ReferenceEquals(target, answerOptions) && requests == 0,
+                "Tapping Continue before Custom selection must lead to the unanswered picker without preparing a choice.");
+            answerOptions.SelectedIndex = answerOptions.Items.Count - 1;
+            Require(answer.IsVisible && customLabel.IsVisible && string.IsNullOrEmpty(answer.Text),
+                "Selecting Custom must reveal its labeled empty input without inventing a required answer.");
+            await Click(review);
             Require(ReferenceEquals(target, answer) && requests == 0,
-                "Tapping Continue with missing answers must lead to the field without preparing a choice.");
-            Require(Elements(page).OfType<Label>().Where(label => label.Text is "Street · Arcology *" or "Language *")
+                "Tapping Continue with empty Custom must lead to its input without preparing a choice.");
+            Require(Elements(page).OfType<Label>().Where(label => label.Text is "Enter Street · Arcology *" or "Choose Language *")
                 .All(label => label.GestureRecognizers.OfType<TapGestureRecognizer>().Count() == 1)
-                && answer.MinimumHeightRequest >= 48 && options.MinimumHeightRequest >= 48,
+                && answer.MinimumHeightRequest >= 48 && answerOptions.MinimumHeightRequest >= 48 && options.MinimumHeightRequest >= 48,
                 "Question labels must focus their field and inputs must remain tappable.");
             var displayedLanguages = options.ItemsSource!.Cast<LifeModuleFollowUpOptionDto>().ToArray();
             if (languageOptions is not null)
@@ -1503,15 +1952,17 @@ internal static class OriginDossierBookRuntimeTests
             Require(review.IsEnabled, "Explicit complete answers did not enable review.");
             preparation = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Task preparing = Click(review);
-            Require(!review.IsEnabled && review.Text == AndroidSurfaceStrings.Resolve("en-US")["Origin.PreparingChoice"],
+            Require(!review.IsEnabled && review.Text == copy["Origin.PreparingChoice"],
                 "Preparing answers lacks immediate in-place feedback.");
             ((IButtonController)review).SendClicked();
             Require(requests == 1, "A pending review was submitted twice.");
             preparation.SetResult();
             await preparing;
             preparation = null;
-            Require(requests == 1 && authority.MutationCount == 0 && store.Checkpoint.PendingPreview is not null,
-                "Review must only persist the bound preview.");
+            Require(requests == 1 && authority.MutationCount == 0
+                && store.Checkpoint.PendingPreview?.InputResolution?.Values is { } submitted && submitted.Count == 2
+                && submitted["name"] == "Renraku" && submitted["language"] == "English",
+                "Review must only persist the bound preview with the exact Custom and fixed-option answers.");
             Require(Elements(page).OfType<Label>().Any(label => label.Text == "Street · Arcology: Renraku")
                 && Elements(page).OfType<Label>().Any(label => label.Text == "Language: English"),
                 "The review lost the question context or changed the answer.");
@@ -1526,17 +1977,234 @@ internal static class OriginDossierBookRuntimeTests
                 && reopenedAnswers["language"] == "English",
                 "Reviewed answers did not survive reopen.");
             await Click(Button("origin-life-choice-0"));
-            Require(Elements(page).OfType<Entry>().Single().Text == "Renraku", "Editing lost the reviewed answers.");
-            Elements(page).OfType<Entry>().Single().Text = "NeoNET";
+            Require(Answer().Text == "Renraku" && Answer().IsVisible && CustomLabel().IsVisible
+                && Picker("origin-life-answer-suggestions-name").SelectedIndex == Picker("origin-life-answer-suggestions-name").Items.Count - 1
+                && Picker("origin-life-answer-language").SelectedItem is LifeModuleFollowUpOptionDto { SourceValue: "English" },
+                "Editing lost the reviewed Custom selection, labeled answer or exact fixed-option value.");
+            Answer().Text = "NeoNET";
             await Click(oldConfirm);
             Require(authority.MutationCount == 0, "Editing left the previous confirmation callable.");
             await Click(Button("origin-life-review-answers"));
-            Require(store.Checkpoint.PendingPreview!.InputResolution!.Values["name"] == "NeoNET", "Updated answer was not rebound.");
+            Require(store.Checkpoint.PendingPreview!.InputResolution!.Values["name"] == "NeoNET"
+                && store.Checkpoint.PendingPreview.InputResolution.Values["language"] == "English", "Updated answers were not rebound exactly.");
             await Click(Button("origin-life-confirm"));
             Require(authority.MutationCount == 1 && store.Checkpoint.Projection.VisibleChapters.Count == 1,
                 "Confirmed answers did not advance exactly one turn/chapter.");
         });
         Console.WriteLine("PASS Origin book: required input form, exact review, reopen and stale-confirm rejection");
+    }
+
+    private static void RunLanguageReuseMetadata()
+    {
+        const string xml = """
+            <chummer><stages><stage order="1">Nationality</stage><stage order="2">Formative Years</stage><stage order="3">Teen Years</stage><stage order="4">Further Education</stage><stage order="5">Real Life</stage></stages><modules>
+            <module><id>one</id><name>One</name><stage>Nationality</stage><karma>0</karma><source>RF</source><page>1</page><bonus>
+            <knowledgeskilllevel><name>[Language]</name><group>Language</group><val>2</val></knowledgeskilllevel>
+            <knowledgeskilllevel><name>[Language]</name><group>Language</group><val>3</val></knowledgeskilllevel>
+            <knowledgeskilllevel><name>[OtherLanguage]</name><group>Language</group><val>1</val></knowledgeskilllevel>
+            <knowledgeskilllevel><name>[Any]</name><group>Language</group><val>1</val></knowledgeskilllevel>
+            <knowledgeskilllevel><name>[Language]</name><group>Language</group><selectskill /></knowledgeskilllevel>
+            <sourceplaceholder><name>[Language]</name><spec>[Language]</spec></sourceplaceholder>
+            <knowledgeskilllevel><name>Language</name><options><english>English</english><german>German</german><val>2</val></options></knowledgeskilllevel>
+            </bonus><versions><version><id>version-one</id><name>Version</name><bonus>
+            <knowledgeskilllevel><name>[Language]</name><group>Language</group><val>0</val></knowledgeskilllevel>
+            </bonus></version></versions></module></modules></chummer>
+            """;
+        XmlLifeModulesCatalogService Catalog(string value) => new(Encoding.UTF8.GetBytes(value).AsMemory());
+        var catalog = Catalog(xml);
+        var module = catalog.GetOptionProjections().Single();
+        Require(module.FollowUps.Count(item => item.AnswerReuse is not null) == 2
+            && module.Versions.Single().FollowUps.Single().AnswerReuse?.Sources.Count == 3,
+            "Reusable source roles were inferred from a label, options, Any, OtherLanguage or sourceplaceholder multiplicity.");
+        var prompt = module.FollowUps[0];
+        Require(prompt.AnswerReuse!.Sources.All(source => source.AnswerFactIdSuffix == ":answer:"
+            + LifeModuleDecisionAcceptanceIntegrity.ComputeCanonicalDigest(source.PromptId)), "Historical prompt hashes diverged from Core.");
+        Require(JsonSerializer.Serialize(prompt) == JsonSerializer.Serialize(prompt with { AnswerReuse = null })
+            && JsonSerializer.Deserialize<LifeModuleFollowUpPromptDto>(JsonSerializer.Serialize(prompt))!.AnswerReuse is null,
+            "Display metadata changed persisted prompt bytes/decision identities.");
+        var firstSource = prompt.AnswerReuse.Sources[0];
+        ((LifeModuleFollowUpAnswerSourceDto[])prompt.AnswerReuse.Sources)[0] = firstSource with { Label = "corrupt" };
+        ((string[])firstSource.SourceAnchorIds)[0] = "corrupt";
+        var fresh = catalog.GetOptionProjections().Single().FollowUps[0];
+        Require(fresh.AnswerReuse!.Sources[0].Label == "Language"
+            && fresh.AnswerReuse.Sources[0].SourceAnchorIds.All(anchor => anchor != "corrupt"), "A caller mutated cached reuse evidence.");
+        var changed = Catalog(xml.Replace("<name>[Language]</name>", "<name>[OtherLanguage]</name>", StringComparison.Ordinal))
+            .GetOptionProjections().Single();
+        Require(changed.FollowUps.All(item => item.AnswerReuse is null), "Changed source retained an obsolete reuse role.");
+        Require(module.Effects.Take(2).Select(effect => effect.Parameters["val"]).SequenceEqual(new[] { "2", "3" })
+            && module.Effects.Take(2).All(effect => effect.BudgetDelta == 0 && effect.BudgetId is null),
+            "Presentation reuse altered projected effects or budgets.");
+    }
+
+    private static async Task RunLanguageReuseAsync()
+    {
+        RunLanguageReuseMetadata();
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var authority = new DecisionAuthority(3);
+            var interaction = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority));
+            var initial = interaction.Start("workspace-1").Value!;
+            var choice = initial.Projection.CurrentTurn.LegalChoices.Single();
+            LifeModuleFollowUpAnswerSourceDto Source(string id) => new(id, "Language",
+                ":answer:" + LifeModuleDecisionAcceptanceIntegrity.ComputeCanonicalDigest(id), choice.SourceAnchorIds);
+            var sources = new[] { Source("past-language"), Source("language-a"), Source("language-b") };
+            LifeModuleFollowUpPromptDto Text(string id, string label, bool reuse = false) =>
+                new(id, label, "text", true, [], choice.SourceAnchorIds, "effect-" + id, "name")
+                { AnswerReuse = reuse ? new("spoken-language", sources) : null };
+            var prompts = new[] { Text("language-a", "Language", true), Text("language-b", "Language", true),
+                Text("other", "OtherLanguage"), Text("any", "Any"), Text("placeholder", "Language"),
+                new LifeModuleFollowUpPromptDto("option", "Language", "single-select", true,
+                    [new("english", "English", true, null, new Dictionary<string, string>(), "English"),
+                     new("german", "German", true, null, new Dictionary<string, string>(), "German")], choice.SourceAnchorIds, "option-effect", "options") };
+            OriginCanonicalNarrativeFact Fact(string id, string answer, string decision = "accepted") => new(
+                "module:" + decision + sources.Single(source => source.PromptId == id).AnswerFactIdSuffix,
+                "accepted-life-module-answer", "Language: " + answer, decision, choice.SourceAnchorIds, Digest(answer));
+            var known = Fact("past-language", "English");
+            var future = Fact("past-language", "French", "future");
+            var story = initial.Projection with {
+                CurrentTurn = initial.Projection.CurrentTurn with { LegalChoices = [choice with { FollowUps = prompts }] },
+                CanonicalLayer = initial.Projection.CanonicalLayer with { AcceptedDecisionIds = ["accepted"], Facts = [known, future] },
+                AllowedCanonicalFactIds = [known.FactId, future.FactId] };
+            var checkpoint = initial with { Projection = story };
+            OriginDossierLifeModulePhoneResult Display(LifeModuleOriginDossierDraftCheckpoint value) => new(
+                LifeModuleOriginDossierOutcomes.Success, OriginDossierLifeModuleInteractionProjector.Project(value), [],
+                LifeModuleBudget: new(CharacterCreationBudgetIds.LifeModules, "Karma", 750, 0, 750, true, [], "karma"),
+                FoundationSnapshotDigest: "sha256:" + Digest("foundation"), BoundContentDigest: value.BoundContentDigest,
+                BoundSourceDigest: value.BoundSourceDigest, BoundMechanicsSnapshotDigest: value.BoundMechanicsSnapshotDigest, StoryCheckpoint: value);
+            var display = Display(checkpoint);
+            IReadOnlyDictionary<string, string>? submitted = null;
+            int prepares = 0;
+            OriginDossierLifeModuleDecisionPage Page() => new(display, "en-US", (_, values) =>
+            {
+                prepares++; submitted = values;
+                return Task.FromResult<OriginDossierLifeModulePhoneResult?>(null);
+            }, (_, _) => throw new InvalidOperationException("Answer reuse must never confirm a module."));
+            async Task Click(Button button) => await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            async Task Open(OriginDossierLifeModuleDecisionPage page) => await Click(Elements(page).OfType<Button>()
+                .Single(button => button.AutomationId == "origin-life-choice-0"));
+            var page = Page(); await Open(page);
+            Entry Field(string id) => Elements(page).OfType<Entry>().Single(entry => entry.AutomationId == "origin-life-answer-" + id);
+            Button Button(string id) => Elements(page).OfType<Button>().Single(button => button.AutomationId == id);
+            Picker Suggestions(string id) => Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == "origin-life-answer-suggestions-" + id);
+            Label CustomLabel(string id) => Elements(page).OfType<Label>().Single(label => label.AutomationId == "origin-life-answer-custom-label-" + id);
+            void RequireUnansweredDistinctPrompts()
+            {
+                foreach (string id in new[] { "other", "any", "placeholder" })
+                {
+                    var field = Field(id);
+                    var picker = Suggestions(id);
+                    Require(string.IsNullOrEmpty(field.Text) && !field.IsVisible && !CustomLabel(id).IsVisible
+                        && picker.IsVisible && picker.SelectedIndex == -1 && picker.Items.Count > 0
+                        && picker.Items.Last() == AndroidSurfaceStrings.Resolve("en-US")["Origin.SetupCustom"],
+                        $"Distinct prompt {id} must remain unanswered behind its Custom choice: value='{field.Text}', visible={field.IsVisible}, selection={picker.SelectedIndex}.");
+                }
+                var option = Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == "origin-life-answer-option");
+                Require(option.IsVisible && option.SelectedIndex == -1,
+                    $"Reuse answered or hid a distinct option decision: selection={option.SelectedIndex}, visible={option.IsVisible}.");
+            }
+            Require(Field("language-a").Text == "English" && Field("language-b").Text == "English"
+                && !Field("language-a").IsVisible && !Field("language-b").IsVisible && prepares == 0,
+                "Confirmed repeated information was asked again instead of showing editable summaries.");
+            // Open questions show an unanswered picker; only choosing Custom reveals their raw input.
+            RequireUnansweredDistinctPrompts();
+            ((IButtonController)Button("origin-life-reuse-language-a")).SendClicked();
+            Require(Field("language-a").IsVisible && !Button("origin-life-reuse-language-a").IsVisible,
+                "The synchronous language edit control did not reveal its own field.");
+            Field("language-a").Text = "German";
+            Require(Field("language-b").Text == "German" && Button("origin-life-reuse-language-b").Text.Contains("German", StringComparison.Ordinal),
+                "Editing reused information failed to update untouched duplicate slots.");
+            ((IButtonController)Button("origin-life-reuse-language-b")).SendClicked();
+            Require(Field("language-b").IsVisible && !Button("origin-life-reuse-language-b").IsVisible,
+                "The synchronous duplicate-language edit control did not reveal its own field.");
+            Field("language-b").Text = "Japanese";
+            Field("language-a").Text = "Spanish";
+            Require(Field("language-b").Text == "Japanese", "An explicit correction was overwritten.");
+            RequireUnansweredDistinctPrompts();
+            foreach (var (id, answer) in new[] { ("other", "French"), ("any", "Cantonese"), ("placeholder", "Korean") })
+            {
+                var picker = Suggestions(id);
+                picker.SelectedIndex = picker.Items.Count - 1;
+                Require(Field(id).IsVisible && CustomLabel(id).IsVisible && string.IsNullOrEmpty(Field(id).Text),
+                    $"Choosing Custom for {id} must reveal a labeled empty input, never infer another language.");
+                Field(id).Text = answer;
+            }
+            Elements(page).OfType<Picker>().Single(picker => picker.AutomationId == "origin-life-answer-option").SelectedIndex = 1;
+            await Click(Button("origin-life-review-answers"));
+            Require(prepares == 1 && submitted?.Count == prompts.Length && submitted["language-a"] == "Spanish"
+                && submitted["language-b"] == "Japanese" && submitted["other"] == "French" && submitted["any"] == "Cantonese"
+                && submitted["placeholder"] == "Korean" && submitted["option"] == "German" && authority.MutationCount == 0,
+                "Reuse lost exact prompt IDs or bypassed the prepare/individual-confirm boundary.");
+            var detached = Field("language-a");
+            typeof(OriginDossierLifeModuleDecisionPage).GetMethod("OnDisappearing",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)!.Invoke(page, null);
+            detached.Text = "stale";
+            Require(submitted!["language-a"] == "Spanish", "A detached form changed submitted answers.");
+            // Cold page has only admitted saved facts, not earlier page edits or locale.
+            page = Page(); await Open(page);
+            Require(Field("language-a").Text == "English" && !Field("language-a").IsVisible, "Cold reopen lost accepted information.");
+            var adopt = typeof(OriginDossierLifeModuleDecisionPage).GetMethod("TryAdoptPrepared",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            Require(!(bool)adopt.Invoke(page, [display with { State = display.State! with { OwnerId = "other-owner" } }])!
+                && !(bool)adopt.Invoke(page, [display with { State = display.State! with { WorkspaceRevision = 99 } }])!,
+                "A stale/foreign prepared result changed language authority.");
+            Require(OriginDossierLifeModuleDecisionPage.LastConfirmedLanguage(story with { AllowedCanonicalFactIds = [] }, prompts[0]) is null
+                && OriginDossierLifeModuleDecisionPage.LastConfirmedLanguage(story with { CanonicalLayer = story.CanonicalLayer with { AcceptedDecisionIds = [] } }, prompts[0]) is null
+                && OriginDossierLifeModuleDecisionPage.LastConfirmedLanguage(story, prompts[0] with { AnswerReuse = null }) is null,
+                "Unadmitted answers or missing fresh source evidence were reused.");
+            var conflicting = Fact("language-b", "German");
+            Require(OriginDossierLifeModuleDecisionPage.LastConfirmedLanguage(story with {
+                CanonicalLayer = story.CanonicalLayer with { Facts = [known, conflicting] },
+                AllowedCanonicalFactIds = [known.FactId, conflicting.FactId] }, prompts[0]) is null,
+                "Conflicting explicit answers were silently collapsed.");
+            var wrongAnchor = known with { SourceAnchorIds = ["different-source"] };
+            Require(OriginDossierLifeModuleDecisionPage.LastConfirmedLanguage(story with {
+                CanonicalLayer = story.CanonicalLayer with { Facts = [wrongAnchor] } }, prompts[0]) is null,
+                "An old source anchor supplied a fresh answer.");
+            foreach (var mismatched in new[] {
+                checkpoint with { BoundSourceDigest = Digest("changed") },
+                checkpoint with { OwnerId = "other-owner" },
+                checkpoint with { Projection = story with { CurrentTurn = story.CurrentTurn with { WorkspaceRevision = 9 } } } })
+            {
+                display = Display(checkpoint) with { StoryCheckpoint = mismatched };
+                page = Page(); await Open(page);
+                Require(string.IsNullOrEmpty(Field("language-a").Text), "A mismatched owner/source/revision supplied saved language data.");
+            }
+            // Core-admitted custody can differ from retained narrative lineage.
+            display = Display(checkpoint) with { State = Display(checkpoint).State! with { OwnerId = "adopted-owner" },
+                StoryCheckpoint = checkpoint with { OwnerId = "adopted-owner" } };
+            page = Page(); await Open(page);
+            Require(Field("language-a").Text == "English", "Admitted custody transfer was confused with a different runner's history.");
+            display = Display(checkpoint with { Projection = story with {
+                CanonicalLayer = story.CanonicalLayer with { Facts = [], AcceptedDecisionIds = [] }, AllowedCanonicalFactIds = [] } });
+            page = Page(); await Open(page);
+            Require(Field("language-a").IsVisible && !Field("language-b").IsVisible && string.IsNullOrEmpty(Field("language-a").Text),
+                "A new runner inherited a cached answer or repeated the same question.");
+            Field("language-a").Text = "Italian";
+            Require(Field("language-b").Text == "Italian", "The first answer did not fill the same-information prompt.");
+            RequireUnansweredDistinctPrompts();
+            // Resolve through the real interaction service; reused values still need
+            // a fresh canonical preview. Persisted explicit values win after resume.
+            var current = authority.Current.LegalChoices.Single();
+            authority.Current = authority.Current with { LegalChoices = [current with {
+                FollowUps = prompts, MechanicsPreview = current.MechanicsPreview with { PendingFollowUpIds = prompts.Select(p => p.PromptId).ToArray() } }] };
+            var start = interaction.Start("workspace-1").Value!;
+            var values = new Dictionary<string, string> { ["language-a"] = "Italian", ["language-b"] = "Portuguese",
+                ["other"] = "French", ["any"] = "Cantonese", ["placeholder"] = "Korean", ["option"] = "English" };
+            var pending = interaction.Prepare(start, choice.ChoiceId, values).Value!;
+            Require(pending?.PendingPreview?.InputResolution?.Values.Count == prompts.Length && authority.MutationCount == 0,
+                "The fresh canonical preview rejected complete exact prompt answers or confirmed early.");
+            var serialized = JsonSerializer.Serialize(pending);
+            var resumed = interaction.Restore(JsonSerializer.Deserialize<LifeModuleOriginDossierDraftCheckpoint>(serialized)!).Value!;
+            Require(resumed.Projection.CurrentTurn.LegalChoices.Single().FollowUps!.First().AnswerReuse is not null,
+                "Cold restore did not obtain fresh source display evidence.");
+            display = Display(resumed); page = Page(); await Open(page);
+            Require(Field("language-a").Text == "Italian" && Field("language-b").Text == "Portuguese", "Saved explicit answers were replaced by reuse.");
+            Field("language-a").Text = "Greek";
+            Require(Field("language-b").Text == "Portuguese", "Editing a restored answer overwrote an explicit second slot.");
+            ui.AssertHealthy();
+        });
+        Console.WriteLine("PASS language reuse: source roles, editable ask-once summaries, distinct slots, owner/source/revision guards, canonical preview and cold restore");
     }
 
     private static async Task RunCitySuggestionsAsync()
@@ -1748,6 +2416,8 @@ internal static class OriginDossierBookRuntimeTests
                 LifeModuleBudget = new(CharacterCreationBudgetIds.LifeModules, "Karma", 750, 145, 605, true, [], "karma"),
                 FoundationSnapshotDigest = "sha256:" + Digest("foundation-finish")
             };
+            Require(OriginStoryDecisionText.Choice(opened.State!, finish.ChoiceId) == finish.Label,
+                "The shared formatter replaced the exact stage-finish label with narrative copy.");
             string? preparedChoice = null;
             var page = new OriginDossierLifeModuleDecisionPage(opened, "en-US", (choice, _) =>
             {
@@ -1903,9 +2573,17 @@ internal static class OriginDossierBookRuntimeTests
                     (_, _) => throw new InvalidOperationException("Copy must not confirm a choice."));
                 var page = Page(50);
                 var button = Elements(page).OfType<Button>().Single(b => b.AutomationId == "origin-life-choice-0");
-                Require(button.Text == OriginStoryDecisionText.Choice(state, "school") && button.Text != school.Label
+                Require(button.Text == OriginStoryDecisionText.Choice(state, "school") && button.Text == school.Label
                     && button.LineBreakMode == LineBreakMode.WordWrap,
-                    "The native school control lost its shared narrative caption or text wrapping.");
+                    "The native school control changed the admitted label or lost text wrapping.");
+                foreach (int stage in new[] { LifeModuleJourneyStageOrders.Nationality, LifeModuleJourneyStageOrders.FormativeYears,
+                    LifeModuleJourneyStageOrders.TeenYears, LifeModuleJourneyStageOrders.FurtherEducation, LifeModuleJourneyStageOrders.RealLife })
+                    Require(OriginStoryDecisionText.Choice(state with { StageOrder = stage }, "school") == school.Label,
+                        "Choice copy added a stage prefix or known-path caption.");
+                bool foreignRejected = false;
+                try { OriginStoryDecisionText.Choice(state, "School"); }
+                catch (ArgumentException) { foreignRejected = true; }
+                Require(foreignRejected, "Choice copy accepted an ID not issued by the decision.");
                 Require(Elements(page).OfType<Label>().Single(l => l.AutomationId == "origin-life-prompt").Text
                         == OriginStoryDecisionText.Prompt(state)
                     && !Elements(page).OfType<Label>().Any(l => l.Text?.Contains("RAW", StringComparison.Ordinal) == true
@@ -1921,7 +2599,7 @@ internal static class OriginDossierBookRuntimeTests
             }
             ui.AssertHealthy();
         });
-        Console.WriteLine("PASS narrative choice captions DE/EN/ES: exact dispatch IDs, affordability, no source-template prose or mutation");
+        Console.WriteLine("PASS exact choice labels DE/EN/ES: issued-ID validation, affordability, no prefixes, captions or mutation");
     }
 
     private static void RunOpeningStoryDetailsStorage()
@@ -2567,6 +3245,208 @@ internal static class OriginDossierBookRuntimeTests
         });
     }
 
+    private static async Task RunMetavariantPageAsync()
+    {
+        // UI authority fixtures exercise typed identity and interaction boundaries;
+        // they do not establish stock Cyclops mechanics or native disk persistence.
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (var (locale, labels, childLabel, variantPrompt, nationalityPrompt) in new[]
+            {
+                ("en-US", new[] { "Human", "Elf", "Dwarf", "Ork", "Troll" }, "Cyclops",
+                    "Choose base metatype or variant", "Choose nationality"),
+                ("de-DE", new[] { "Mensch", "Elf", "Zwerg", "Ork", "Troll" }, "Zyklop",
+                    "Grundmetatyp oder Variante auswählen", "Nationalität auswählen"),
+                ("es-ES", new[] { "Humano", "Elfo", "Enano", "Orko", "Trol" }, "Cíclope",
+                    "Elegir metatipo base o variante", "Elegir nacionalidad")
+            })
+            {
+                // This fixture confirms one choice and adopts the next live decision.
+                // A terminal checkpoint is not valid input to the live-decision projector.
+                var authority = new DecisionAuthority(2);
+                var original = authority.Current.LegalChoices.Single();
+                string[] parents = ["human", "elf", "dwarf", "ork", "troll"];
+                // These synthetic catalog identities obey Core's canonical GUID contract.
+                var optionIds = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["human"] = "00000000-0000-0000-0000-000000000001",
+                    ["elf"] = "00000000-0000-0000-0000-000000000002",
+                    ["dwarf"] = "00000000-0000-0000-0000-000000000003",
+                    ["ork"] = "00000000-0000-0000-0000-000000000004",
+                    ["troll"] = "00000000-0000-0000-0000-000000000005",
+                    ["cyclops"] = "00000000-0000-0000-0000-000000000006"
+                };
+                LifeModuleDecisionAuthorityChoice Choice(string parent, string? child, string nation) => original with
+                {
+                    ChoiceId = parent + "-" + (child ?? "base") + "-" + nation,
+                    Label = nation, DecisionCommandDigest = Digest(parent + child + nation + locale),
+                    FollowUps = [new("name", "Arcology", "text", true, [], original.SourceAnchorIds, "effect", "text")],
+                    MechanicsPreview = original.MechanicsPreview with
+                    {
+                        PendingFollowUpIds = ["name"],
+                        Items = [new("parent-" + parent, "metatype-choice", optionIds[parent], string.Empty,
+                            labels[Array.IndexOf(parents, parent)], 0, ["metatypes.xml#" + optionIds[parent]], string.Empty),
+                            .. (child is null ? Array.Empty<LifeModuleMechanicsPreviewItem>() : new[]
+                            {
+                                new LifeModuleMechanicsPreviewItem("child-" + child, "metavariant-choice", optionIds[child],
+                                    string.Empty, childLabel, 0, ["metatypes.xml#" + optionIds[child]], string.Empty)
+                                    { ParentOptionId = optionIds[parent] }
+                            }),
+                            .. original.MechanicsPreview.Items]
+                    }
+                };
+                authority.Current = authority.Current with { Locale = locale, LegalChoices =
+                    [.. parents.Select(parent => Choice(parent, null, "UCAS")), Choice("troll", null, "CAS"),
+                        Choice("troll", "cyclops", "UCAS"), Choice("troll", "cyclops", "CAS")] };
+                var origin = new LifeModuleOriginDossierService(authority);
+                var interaction = new LifeModuleOriginDossierInteractionService(origin);
+                var startResult = interaction.Start("workspace-1");
+                Require(startResult.Outcome == LifeModuleOriginDossierOutcomes.Success && startResult.Value is not null,
+                    $"The hierarchy fixture failed Start (locale={locale}, outcome={startResult.Outcome}, blockers={string.Join(",", startResult.Blockers)}).");
+                var started = startResult.Value!;
+                OriginDossierLifeModulePhoneResult Display(LifeModuleOriginDossierDraftCheckpoint checkpoint) => new(
+                    LifeModuleOriginDossierOutcomes.Success, OriginDossierLifeModuleInteractionProjector.Project(checkpoint), [],
+                    LifeModuleBudget: new(CharacterCreationBudgetIds.LifeModules, "Karma", 750, 0, 750, true, [], "karma"),
+                    FoundationSnapshotDigest: "sha256:" + Digest("foundation"), BoundContentDigest: checkpoint.BoundContentDigest,
+                    BoundSourceDigest: checkpoint.BoundSourceDigest, BoundMechanicsSnapshotDigest: checkpoint.BoundMechanicsSnapshotDigest,
+                    StoryCheckpoint: checkpoint);
+                int prepared = 0, confirmed = 0;
+                LifeModuleOriginDossierDraftCheckpoint? pending = null;
+                IReadOnlyDictionary<string, string>? lastAnswers = null;
+                OriginDossierLifeModuleDecisionPage Page(OriginDossierLifeModulePhoneResult display) => new(display, locale,
+                    (id, answers) =>
+                    {
+                        prepared++;
+                        lastAnswers = answers;
+                        pending = interaction.Prepare(started, id, answers).Value;
+                        Require(pending is not null, "The explicit typed-pair preview failed.");
+                        return Task.FromResult<OriginDossierLifeModulePhoneResult?>(Display(pending!));
+                    }, (id, digest) =>
+                    {
+                        confirmed++;
+                        Require(pending?.PendingPreview?.SelectedChoice.ChoiceId == id, "Confirmation used another typed pair.");
+                        var accepted = interaction.Confirm(pending!, digest, "hierarchy-fixture-" + locale, true).Value;
+                        Require(accepted is not null, "The explicit fixture confirmation failed.");
+                        return Task.FromResult<OriginDossierLifeModulePhoneResult?>(Display(accepted!.Checkpoint));
+                    });
+                var initial = Display(started);
+                var page = Page(initial);
+                string Control(string id) => "origin-life-choice-" + Array.FindIndex(initial.State!.Choices.ToArray(), c => c.ChoiceId == id);
+                string ParentControl(string parent) => "origin-life-metatype-" + optionIds[parent];
+                string VariantControl(string child) => "origin-life-metavariant-" + optionIds[child];
+                Button Button(string id) => Elements(page).OfType<Button>().Single(b => b.AutomationId == id);
+                bool Visible(string id) => Elements(page).Any(e => e.AutomationId == id);
+                Entry Answer() => Elements(page).OfType<Entry>().Single(e => e.AutomationId == "origin-life-answer-name");
+                void Select(Button button) => ((IButtonController)button).SendClicked();
+                async Task Click(Button button) => await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                void Choices(params string[] ids) => Require(initial.State!.Choices.Where(c => Visible(Control(c.ChoiceId)))
+                    .Select(c => c.ChoiceId).OrderBy(id => id, StringComparer.Ordinal)
+                    .SequenceEqual(ids.OrderBy(id => id, StringComparer.Ordinal)), "Nationality escaped the exact parent/child filter.");
+                async Task TrollVariant()
+                {
+                    await Click(Button("origin-life-change-metatype"));
+                    Select(Button(ParentControl("troll")));
+                    Select(Button(VariantControl("cyclops")));
+                }
+
+                Require(Elements(page).OfType<Button>().Count(b => b.AutomationId?.StartsWith("origin-life-metatype-") == true) == 5
+                    && parents.Select((id, i) => Button(ParentControl(id)).Text == labels[i]).All(value => value)
+                    && !Visible(VariantControl("cyclops")), "Initial hierarchy lost the five localized parents or exposed a child.");
+                Choices();
+                var oldHuman = Button(ParentControl("human"));
+                Select(Button(ParentControl("troll")));
+                Require(Button("origin-life-metavariant-base-" + optionIds["troll"]).Text == labels[4]
+                    && Button(VariantControl("cyclops")).Text == childLabel
+                    && Elements(page).OfType<Label>().Any(l => l.Text == variantPrompt.ToUpperInvariant()), "The localized Troll child step is wrong.");
+                Choices();
+                Select(oldHuman);
+                Require(Visible(VariantControl("cyclops")), "A detached parent changed the active hierarchy.");
+                var oldChild = Button(VariantControl("cyclops"));
+                Select(Button("origin-life-metavariant-base-" + optionIds["troll"]));
+                Choices("troll-base-UCAS", "troll-base-CAS");
+                Select(oldChild);
+                Choices("troll-base-UCAS", "troll-base-CAS");
+                await TrollVariant();
+                Choices("troll-cyclops-UCAS", "troll-cyclops-CAS");
+                Require(Elements(page).OfType<Label>().Any(l => l.Text == nationalityPrompt.ToUpperInvariant())
+                    && prepared == 0 && confirmed == 0 && authority.MutationCount == 0, "Browsing silently prepared or applied a pair.");
+                await Click(Button(Control("troll-cyclops-UCAS")));
+                Answer().Text = "Discard this answer";
+                var oldAnswerReview = Button("origin-life-review-answers");
+                await Click(Button("origin-life-change-metatype"));
+                Select(Button(ParentControl("elf")));
+                Choices("elf-base-UCAS");
+                await Click(Button(Control("elf-base-UCAS")));
+                Require(string.IsNullOrEmpty(Answer().Text), "Changing parent retained a child answer.");
+                await Click(oldAnswerReview);
+                Require(prepared == 0 && confirmed == 0 && authority.MutationCount == 0, "A detached answer form dispatched preparation.");
+                await TrollVariant();
+                await Click(Button(Control("troll-cyclops-UCAS")));
+                Require(string.IsNullOrEmpty(Answer().Text), "Returning to the child restored an unreviewed answer.");
+                Answer().Text = "Cyclops answer";
+                await Click(Button("origin-life-review-answers"));
+                Require(prepared == 1 && Visible("origin-life-confirm") && confirmed == 0 && authority.MutationCount == 0,
+                    "Explicit review skipped the canonical preview or confirmed it early.");
+
+                var restored = new LifeModuleOriginDossierInteractionService(new LifeModuleOriginDossierService(authority))
+                    .Restore(JsonSerializer.Deserialize<LifeModuleOriginDossierDraftCheckpoint>(JsonSerializer.Serialize(pending))!).Value;
+                Require(restored is not null, "The pending exact-pair fixture failed checkpoint restore.");
+                var reopened = Page(Display(restored!));
+                Require(Elements(reopened).Any(e => e.AutomationId == "origin-life-confirm")
+                    && !Elements(reopened).Any(e => e.AutomationId == ParentControl("troll")
+                        || e.AutomationId == VariantControl("cyclops") || e.AutomationId == Control("troll-base-UCAS"))
+                    && Elements(reopened).OfType<Label>().Any(l => l.Text.Contains(labels[4] + " → " + childLabel, StringComparison.Ordinal)),
+                    "Checkpoint reopen lost the pending parent/child pair or reintroduced its base choice.");
+
+                // Malformed display copies deliberately bypass Core admission. Even
+                // outside the foundation journey they must never become base cards.
+                var projectedChild = initial.State!.Choices.Single(c => c.ChoiceId == "troll-cyclops-UCAS");
+                foreach (string? badParent in new string?[]
+                    { null, optionIds["elf"], "00000000-0000-0000-0000-000000000099" })
+                {
+                    var malformed = Page(initial with { State = initial.State! with { Choices = [projectedChild with
+                    {
+                        Effects = projectedChild.Effects.Select(e => e.Domain == "metavariant-choice"
+                            ? e with { ParentOptionId = badParent } : e).ToArray()
+                    }] } });
+                    Require(!Elements(malformed).OfType<Button>().Any(b => b.AutomationId?.StartsWith("origin-life-choice-") == true
+                        || b.AutomationId?.StartsWith("origin-life-metatype-") == true
+                        || b.AutomationId?.StartsWith("origin-life-metavariant-") == true),
+                        "Invalid parent metadata escaped through the no-metatype fallback.");
+                }
+                var orphan = Page(initial with { State = initial.State! with { Choices = [projectedChild with
+                    { Effects = projectedChild.Effects.Where(e => e.Domain != "metatype-choice").ToArray() }] } });
+                Require(!Elements(orphan).OfType<Button>().Any(b => b.AutomationId?.StartsWith("origin-life-choice-") == true),
+                    "A child without a typed parent became a base nationality card.");
+
+                var oldConfirm = Button("origin-life-confirm");
+                await Click(Button("origin-life-change-metatype"));
+                Select(Button(ParentControl("human")));
+                Choices("human-base-UCAS");
+                Require(!Visible("origin-life-confirm") && !Visible(VariantControl("cyclops")),
+                    "Changing parent retained the child review or invented a variant for Human.");
+                await Click(oldConfirm);
+                Select(oldChild);
+                Require(prepared == 1 && confirmed == 0 && authority.MutationCount == 0, "A stale child or confirmation dispatched an action.");
+                await TrollVariant();
+                Require(!Visible("origin-life-confirm"), "Returning to the old pair revived a dismissed review.");
+                await Click(Button(Control("troll-cyclops-UCAS")));
+                Require(string.IsNullOrEmpty(Answer().Text), "Returning to the old pair revived dismissed preview answers.");
+                Answer().Text = "Fresh answer";
+                await Click(Button("origin-life-review-answers"));
+                Require(prepared == 2 && lastAnswers?["name"] == "Fresh answer" && confirmed == 0 && authority.MutationCount == 0,
+                    "A fresh explicit preview reused old answers or applied mechanics early.");
+                await Click(Button("origin-life-confirm"));
+                Require(confirmed == 1 && authority.MutationCount == 1, "Explicit confirmation missed the authority boundary.");
+                Require(!authority.Current.IsTerminal && !Visible("origin-life-confirm") && Visible("origin-life-choice-0"),
+                    "The confirmed hierarchy did not adopt the next live Core decision.");
+            }
+            ui.AssertHealthy();
+            Console.WriteLine("PASS Origin book: typed metatype hierarchy, exact nationality, localized labels, stale controls, checkpoint reopen");
+        });
+    }
+
     private static IEnumerable<Element> Elements(Element root)
     {
         yield return root;
@@ -2614,6 +3494,7 @@ internal static class OriginDossierBookRuntimeTests
             [new("fixture-effect", "skilllevel", "fixture-skill", "Etiquette", 1, string.Empty,
                 new Dictionary<string, string>(), ["lifemodules.xml#module:fixture"],
                 CharacterCreationFoundationEffectCompilationStatuses.Supported, null)];
+        public Func<LifeModuleDecisionInputRequest, IReadOnlyList<LifeModuleEffectContribution>>? ContributionsForRequest { get; set; }
         public LifeModuleDecisionAuthorityStep Current { get; set; } = new(
             OriginDossierSchemas.DecisionAuthorityStepV1, "sr5", "workspace-1", 1,
             "local-single-user", "runner-1", "Neon", "en-US", "journey-1", "nationality", 1, "turn-1", 1,
@@ -2627,7 +3508,7 @@ internal static class OriginDossierBookRuntimeTests
         public LifeModuleDecisionAuthorityResult<LifeModuleEffectReview> ReviewEffects(LifeModuleDecisionInputRequest request)
             => new(LifeModuleOriginDossierOutcomes.Success, LifeModuleEffectReviewIntegrity.Seal(new(request,
                 "sha256:" + Digest("fixture-preview"), "sha256:" + Digest("fixture-compiler"), "sha256:" + Digest("fixture-compilation"),
-                Contributions, string.Empty)), []);
+                ContributionsForRequest?.Invoke(request) ?? Contributions, string.Empty)), []);
         public LifeModuleDecisionAuthorityResult<LifeModuleDecisionAcceptance> FindAcceptance(string workspaceId, string key)
             => _accepted.TryGetValue(key, out var found)
                 ? new(LifeModuleOriginDossierOutcomes.Success, found, [])

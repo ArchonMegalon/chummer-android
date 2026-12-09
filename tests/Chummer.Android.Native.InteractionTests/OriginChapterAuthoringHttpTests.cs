@@ -388,6 +388,7 @@ public class OriginSuccessorAccount : StrictPageProxy, IAndroidOriginChapterTran
     public int Reads { get; private set; }
     public int Requests, Acceptances;
     public bool FailAcceptance, CorruptPredecessor;
+    public bool LoseAcceptanceResponseAfterCommit;
     public bool LoseRequestResponse;
     public bool DropRequestBeforeCommit;
     public bool ConfirmMissingRegistration;
@@ -446,6 +447,8 @@ public class OriginSuccessorAccount : StrictPageProxy, IAndroidOriginChapterTran
         _previous = _previous with { ReaderAcceptedTextDigest = Convert.ToHexStringLower(
             System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(draftText))) };
         AfterAcceptance?.Invoke();
+        if (LoseAcceptanceResponseAfterCommit)
+            return new AndroidOriginChapterResult(AndroidOriginChapterOutcome.Unavailable, UnknownRemoteOutcome: true);
         return new AndroidOriginChapterResult(AndroidOriginChapterOutcome.Available, _previous);
     }
     public Task<AndroidOriginChapterResult> RequestChapterAsync(OwnerContextStamp owner, OriginChapterSource source,

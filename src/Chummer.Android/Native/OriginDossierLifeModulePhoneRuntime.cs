@@ -32,6 +32,8 @@ public sealed record OriginDossierLifeModulePhoneResult(
 /// </summary>
 public sealed class OriginDossierLifeModulePhoneRuntime
 {
+    internal const string SavedDraftUnreadable = "sr5-life-module-origin-draft-unreadable";
+
     private readonly IOwnerBoundLifeModuleOriginService _interaction;
     private readonly IOriginDossierDraftTimelineStore _store;
     private readonly AndroidAccountOwnerContextAccessor? _ownerReads;
@@ -118,6 +120,11 @@ public sealed class OriginDossierLifeModulePhoneRuntime
             return await ReadAsync(owner, () => _interaction.IsCurrent(owner), cancellationToken).ConfigureAwait(false)
                 ? Project(owner, result.Outcome, checkpoint, result.Blockers) : StaleOwner();
         }
+        catch (OriginDossierDraftReadException)
+        {
+            return _interaction.IsCurrent(owner)
+                ? Failed(LifeModuleOriginDossierOutcomes.Blocked, [SavedDraftUnreadable]) : StaleOwner();
+        }
         finally
         {
             _gate.Release();
@@ -150,6 +157,11 @@ public sealed class OriginDossierLifeModulePhoneRuntime
             if (!_interaction.IsCurrent(owner)) return StaleOwner();
             await _store.SaveAsync(next, cancellationToken).ConfigureAwait(false);
             return _interaction.IsCurrent(owner) ? Project(owner, prepared.Outcome, next, prepared.Blockers) : StaleOwner();
+        }
+        catch (OriginDossierDraftReadException)
+        {
+            return _interaction.IsCurrent(owner)
+                ? Failed(LifeModuleOriginDossierOutcomes.Blocked, [SavedDraftUnreadable]) : StaleOwner();
         }
         finally
         {
@@ -198,6 +210,11 @@ public sealed class OriginDossierLifeModulePhoneRuntime
             // previous pending preview still permits an idempotent recovery.
             await _store.SaveAsync(advance.Checkpoint, CancellationToken.None).ConfigureAwait(false);
             return _interaction.IsCurrent(owner) ? Project(owner, confirmed.Outcome, advance.Checkpoint, confirmed.Blockers) : StaleOwner();
+        }
+        catch (OriginDossierDraftReadException)
+        {
+            return _interaction.IsCurrent(owner)
+                ? Failed(LifeModuleOriginDossierOutcomes.Blocked, [SavedDraftUnreadable]) : StaleOwner();
         }
         finally
         {

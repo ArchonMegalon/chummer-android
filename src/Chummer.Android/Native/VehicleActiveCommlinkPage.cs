@@ -53,12 +53,12 @@ public sealed class VehicleActiveCommlinkPage : NativePageBase
             "A runner can have one active commlink. Enabling this persona-capable Vehicle clears the saved active flag from every other Matrix device.",
             NativeTheme.Muted));
 
-        _activeCommlink = new Switch
+        _activeCommlink = NativeTheme.WithColors(new Switch
         {
             IsToggled = semantics.ActiveCommlink,
             AutomationId = $"vehicle-active-commlink-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

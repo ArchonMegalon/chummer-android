@@ -59,7 +59,7 @@ public sealed class GearOverclockerPage : NativePageBase
             node,
             $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Cyberdeck Gear",
             ItemsSource = (System.Collections.IList)_options,
@@ -68,12 +68,12 @@ public sealed class GearOverclockerPage : NativePageBase
             AutomationId = $"gear-overclocker-target-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Cyberdeck"));
         body.Add(_target);
 
-        _attribute = new Picker
+        _attribute = NativeTheme.WithColors(new Picker
         {
             Title = "Boosted Matrix attribute",
             ItemsSource = (System.Collections.IList)AttributeOptions,
@@ -81,7 +81,7 @@ public sealed class GearOverclockerPage : NativePageBase
             AutomationId = $"gear-overclocker-attribute-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Overclocked attribute"));
         body.Add(_attribute);
 

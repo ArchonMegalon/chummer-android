@@ -51,6 +51,22 @@ internal static partial class AfterRunAuthorityHarness
                     .Single(x => x.AutomationId?.StartsWith("creation-gear-basket-") == true
                         && x.AutomationId.EndsWith("-remove"));
                 int loads = gear.LoadCalls;
+                string allRange = Control<Label>("creation-gear-catalog-range").Text;
+                search.Text = "no-such-equipment-2139";
+                var obsoleteSearch = page.SearchRefresh;
+                search.Text = "Micro-Transceiver";
+                Require(Rows().SequenceEqual(originalRows), "Typing rebuilt rows before the debounce.");
+                await page.SearchRefresh;
+                await obsoleteSearch;
+                Require(Rows().Length is > 0 and <= 12 && Rows().Any(row => MinimalVisible((Grid)row.Parent)
+                    .OfType<Label>().Any(x => x.Text == "Micro-Transceiver")),
+                    "Typed Micro-Transceiver query did not show its result without IME submission.");
+                Require(!Rows().Contains(add), "SETUP: original row was not filtered out.");
+                ((IButtonController)add).SendClicked();
+                Require(MinimalVisible(page).Contains(remove), "A detached filtered row changed the basket.");
+                search.Text = "";
+                Require(Control<Label>("creation-gear-catalog-range").Text == allRange,
+                    "Clearing search did not immediately restore the full catalog.");
                 // The fixed-price admitted fixture intentionally omits some
                 // familiar variable-price categories; use an actually offered type.
                 int categoryIndex = 2;
@@ -62,19 +78,40 @@ internal static partial class AfterRunAuthorityHarness
                 var filtered = Rows();
                 Require(filtered.Length > 0 && filtered.All(row => MinimalVisible((Grid)row.Parent)
                     .OfType<Label>().Any(x => x.Text?.Contains(selectedType) == true)), "Wrong type escaped the filter.");
+                string categoryRange = Control<Label>("creation-gear-catalog-range").Text;
                 search.Text = "no-such-equipment-1909";
+                await page.SearchRefresh;
+                Require(Rows().Length == 0, "Typed search did not combine with type without IME submission.");
+                search.Text = selectedType;
+                var submittedSearch = page.SearchRefresh;
                 ((ISearchBarController)search).OnSearchButtonPressed();
-                Require(Rows().Length == 0, "Search did not combine with type.");
+                Require(Rows().Length == filtered.Length, "IME submission did not immediately apply the typed query.");
+                var submittedRows = Rows();
+                await submittedSearch;
+                Require(Rows().SequenceEqual(submittedRows), "An obsolete debounce rerendered submitted results.");
                 Require(ReferenceEquals(search, Control<SearchBar>("creation-gear-search"))
+                    && search.Text == selectedType
                     && ReferenceEquals(type, Control<Picker>("creation-gear-type"))
                     && MinimalVisible(page).Contains(remove), "Filtering detached controls or the selected basket.");
+                search.Text = "no-such-equipment-1909";
+                var clearedSearch = page.SearchRefresh;
                 search.Text = "";
-                Require(type.SelectedIndex == categoryIndex, "Clearing search reset the type.");
+                Require(type.SelectedIndex == categoryIndex
+                    && Control<Label>("creation-gear-catalog-range").Text == categoryRange,
+                    "Clearing search did not immediately restore the selected type.");
+                var clearedRows = Rows();
+                await clearedSearch;
+                Require(Rows().SequenceEqual(clearedRows), "An obsolete debounce replaced cleared results.");
                 type.SelectedIndex = 0;
                 var obsoleteRefresh = page.CatalogRefresh;
+                search.Text = "no-such-equipment-1909";
                 type.SelectedIndex = categoryIndex;
                 await obsoleteRefresh;
                 await page.CatalogRefresh;
+                await page.SearchRefresh;
+                Require(Rows().Length == 0 && type.SelectedIndex == categoryIndex,
+                    "A category refresh discarded the latest typed query.");
+                search.Text = "";
                 Require(Rows().All(row => MinimalVisible((Grid)row.Parent)
                     .OfType<Label>().Any(x => x.Text?.Contains(selectedType) == true)),
                     "A superseded Picker callback replaced the latest category.");
@@ -86,17 +123,27 @@ internal static partial class AfterRunAuthorityHarness
                 Require(saved.ContentRevision == before.ContentRevision && saved.SavedRevision == before.SavedRevision,
                     "Filters changed the durable runner.");
                 type.SelectedIndex = 0;
+                search.Text = "no-such-equipment-1909";
+                var leavingSearch = page.SearchRefresh;
                 var leavingRows = Rows();
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await page.CatalogRefresh;
+                await leavingSearch;
                 Require(Rows().SequenceEqual(leavingRows), "Queued category rendering survived departure.");
                 type.SelectedIndex = categoryIndex;
                 await page.CatalogRefresh;
                 Require(gear.LoadCalls == loads && gear.ConfirmCalls == 0, "Departed type control dispatched Core.");
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                 Require(Control<Picker>("creation-gear-type").Items.Count > 2, "Re-entry lost equipment types.");
+                var currentRows = Rows();
+                search.Text = "Micro-Transceiver";
+                ((ISearchBarController)search).OnSearchButtonPressed();
+                await page.SearchRefresh;
+                Require(Rows().SequenceEqual(currentRows)
+                    && Control<SearchBar>("creation-gear-search").Text == "",
+                    "A detached search control filtered the new appearance.");
                 IssuedPageLifecycle(page, "OnDisappearing");
-                Console.WriteLine("PASS actual Core/MAUI equipment type+search, basket preservation/removal, no reread/write, re-entry");
+                Console.WriteLine("PASS actual Core/MAUI debounced typed search, immediate IME/clear, type+basket preservation, stale controls, no reread/write");
 
                 var qualities = new CreationQualitiesPage(runtime.Coordinator,
                     new CharacterCreationQualitiesCheckpointStore(new QualitiesFeedbackBackend()));

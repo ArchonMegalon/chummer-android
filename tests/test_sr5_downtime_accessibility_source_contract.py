@@ -8,14 +8,14 @@ LOCALIZATION = ROOT / "src/Chummer.Android/Resources/Localization"
 
 CONTROL_SEMANTICS = {
     "_operation": "Calendar action",
-    "_weekPicker": "Exact saved week",
+    "_weekPicker": "Saved week",
     "_year": "First year (empty calendar only)",
     "_week": "First ISO week",
     "_notes": "Downtime notes",
     "_notesColor": "Notes color (edit only)",
-    "_review": "Create exact preview",
-    "_confirm": "Confirm reviewed preview",
-    "_apply": "Save confirmed change",
+    "_review": "Review change",
+    "_discardReview": "Discard preview and continue",
+    "_apply": "Save change",
     "_clear": "Start another calendar change",
 }
 

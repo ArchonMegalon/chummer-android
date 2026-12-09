@@ -45,7 +45,7 @@ public sealed class MartialArtDeletePage : NativePageBase
             .Where(static target => target.CanDelete)
             .Select(target => new TargetOption(target, Label(target)))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Martial Art or Technique",
             ItemsSource = _options,
@@ -54,7 +54,7 @@ public sealed class MartialArtDeletePage : NativePageBase
             AutomationId = "martial-art-delete-target",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => RefreshEnabledState();
         body.Add(NativeTheme.FieldLabel("Selected Martial Art or Technique"));
         body.Add(_target);
@@ -66,7 +66,7 @@ public sealed class MartialArtDeletePage : NativePageBase
         body.Add(_warning);
 
         _delete = NativeTheme.PrimaryButton("Delete");
-        _delete.BackgroundColor = NativeTheme.Danger;
+        NativeTheme.BindColor(_delete, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Danger);
         _delete.AutomationId = "martial-art-delete-confirm";
         _delete.Clicked += async (_, _) => await RunAsync(DeleteAsync);
         body.Add(_delete);

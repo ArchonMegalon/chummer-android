@@ -313,6 +313,7 @@ internal static class CommerceSelectionRuntimeTests
         using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            await VerifyCatalogRetryAsync(ui);
             foreach (bool drug in new[] { false, true })
             foreach (string change in new[] { "none", "workspace", "revision", "character", "owner-aba", "page", "cancel", "throw", "draft", "preparation-revision" })
             {
@@ -434,6 +435,85 @@ internal static class CommerceSelectionRuntimeTests
                 await secondAppearance.WaitAsync(TimeSpan.FromSeconds(10));
             }
         });
+    }
+
+
+    private static async Task VerifyCatalogRetryAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui)
+    {
+        foreach (string kind in new[] { "purchase", "cyberware", "cyberware-grade", "recipe", "drug-grade", "drug-component" })
+        {
+            using var fixture = new Fixture(ownerBound: true);
+            typeof(RunnerSessionCoordinator).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(fixture.Coordinator, true);
+            ContentPage page = kind switch
+            {
+                "purchase" => new Sr5CareerCyberwarePurchasePage(fixture.Coordinator),
+                "cyberware" => new Sr5CareerCyberwareCatalogPage(fixture.Coordinator),
+                "cyberware-grade" => new Sr5CareerCyberwareGradePage(fixture.Coordinator),
+                "recipe" => new Sr5CareerCustomDrugRecipePage(fixture.Coordinator),
+                "drug-grade" => new Sr5CareerCustomDrugGradePage(fixture.Coordinator),
+                _ => new Sr5CareerCustomDrugComponentPage(fixture.Coordinator)
+            };
+            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+            void Lifecycle(string name) => page.GetType().GetMethod(name,
+                BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null)!.Invoke(page, null);
+            int preparations = 0;
+            fixture.BeforePrepare = () =>
+            {
+                Interlocked.Increment(ref preparations);
+                throw new IOException("injected-private-document-detail");
+            };
+            var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            body.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(body.IsEnabled) && body.IsEnabled) failed.TrySetResult();
+            };
+            int offUi = 0;
+            body.ChildAdded += (_, _) => { if (!ReferenceEquals(SynchronizationContext.Current, ui)) offUi++; };
+            Task appearance = ui.BeginAsyncVoid(() => Lifecycle("OnAppearing"));
+            try
+            {
+                await failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await appearance.WaitAsync(TimeSpan.FromSeconds(10));
+                Button Retry()
+                {
+                    Require(body.IsEnabled && body.Children.Count == 2
+                        && body.Children.OfType<Label>().Single().AutomationId == "career-commerce-load-failed",
+                        kind + ": failed load left disabled or stale controls.");
+                    Require(!body.Children.OfType<Label>().Single().Text.Contains("injected-private-document-detail"),
+                        kind + ": raw exception leaked into purchase feedback.");
+                    return body.Children.OfType<Button>().Single(button => button.AutomationId == "career-commerce-retry");
+                }
+                Button first = Retry();
+                await ui.BeginAsyncVoid(() => ((IButtonController)first).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(preparations == 2, kind + ": retry did not reload exactly once after another failure.");
+                Button second = Retry();
+                // A retained callback from the previous failed render cannot supersede the current one.
+                await ui.BeginAsyncVoid(() => ((IButtonController)first).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(preparations == 2, kind + ": stale retry started a load.");
+
+                fixture.BeforePrepare = () => Interlocked.Increment(ref preparations);
+                await ui.BeginAsyncVoid(() =>
+                {
+                    ((IButtonController)second).SendClicked();
+                    ((IButtonController)second).SendClicked();
+                }).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(preparations == 3 && body.IsEnabled && body.Children.Count > 1
+                    && !body.Children.OfType<ActivityIndicator>().Any()
+                    && !body.Children.OfType<Button>().Any(button => button.AutomationId == "career-commerce-retry"),
+                    kind + ": successful retry did not render once.");
+                Require(fixture.Writes == 0 && fixture.WorkspaceWrites == 0 && fixture.RuleMutations == 0,
+                    kind + ": retry mutated a draft, runner, or transaction.");
+                Require(offUi == 0 && fixture.Owners.ActiveLeases == 0,
+                    kind + ": retry left UI context or retained an owner lease.");
+                Lifecycle("OnDisappearing");
+                await ui.BeginAsyncVoid(() => ((IButtonController)second).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(preparations == 3 && !body.IsEnabled, kind + ": departed retry reloaded or enabled the page.");
+                Console.WriteLine("PASS commerce catalog retry/repeated failure/double tap/stale callback: " + kind);
+            }
+            finally { Lifecycle("OnDisappearing"); }
+            await appearance.WaitAsync(TimeSpan.FromSeconds(10));
+        }
     }
 
     private static void Reject(Action action)

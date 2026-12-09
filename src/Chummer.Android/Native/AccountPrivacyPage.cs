@@ -17,8 +17,138 @@ public sealed class AccountPrivacyPage : NativePageBase
         Content = new ScrollView { Content = _body };
     }
 
+    private int _aiPreferenceGeneration;
+    private long _accountViewAppearance;
+    private int _accountViewGeneration;
+    private AndroidAccountLinkSnapshot? _renderedAccount;
+    private Button? _accountActionButton;
+    private ActivityIndicator? _accountProgress;
+    private Label? _accountProgressLabel;
+    private AccountOperation _accountOperation;
+    private long _accountOperationAppearance;
+
+    private enum AccountOperation { None, Link, Unlink }
+
+    protected override void OnPageActionAvailabilityChanged()
+    {
+        if (!IsCurrentAppearanceGeneration(_accountViewAppearance)) return;
+        // A previous appearance's action may have completed while this page was
+        // away. Read current state rather than restoring labels from that action.
+        if (!IsPageActionRunning && !ReferenceEquals(_renderedAccount, Coordinator.Account))
+            Refresh();
+        else
+            UpdateAccountActionControls();
+    }
+
+    private bool IsAccountViewCurrent(long appearance, int generation)
+        => IsCurrentAppearanceGeneration(appearance) && generation == _accountViewGeneration;
+
+    private void UpdateAccountActionControls()
+    {
+        if (!IsCurrentAppearanceGeneration(_accountViewAppearance)) return;
+        bool localOperation = IsPageActionRunning
+            && _accountOperationAppearance == _accountViewAppearance
+            && _accountOperation != AccountOperation.None;
+        bool busy = localOperation || Coordinator.Account.IsLoading;
+        string progress = localOperation
+            ? _accountOperation == AccountOperation.Unlink
+                ? PhoneStrings.Get("AccountUnlinkingDevice", "Unlinking this device…")
+                : PhoneStrings.Get("AccountLinking", "Linking your account…")
+            : Coordinator.Account.Label;
+        if (_accountActionButton is { } button)
+            button.IsEnabled = !IsPageActionRunning && !Coordinator.Account.IsLoading;
+        if (_accountProgress is { } spinner)
+        {
+            spinner.IsRunning = busy;
+            spinner.IsVisible = busy;
+            SemanticProperties.SetDescription(spinner, progress);
+        }
+        if (_accountProgressLabel is { } label)
+        {
+            label.Text = progress;
+            label.IsVisible = busy;
+            SemanticProperties.SetDescription(label, progress);
+        }
+    }
+
+    private Task RunAccountActionAsync(long appearance, int generation, bool unlink)
+    {
+        if (!IsAccountViewCurrent(appearance, generation) || Coordinator.Account.IsLoading)
+            return Task.CompletedTask;
+        // Own the existing page gate before opening the prompt, so queued taps
+        // cannot open another prompt or initiate another account operation.
+        return RunAsync(async () =>
+        {
+            if (!IsAccountViewCurrent(appearance, generation)) return;
+            AndroidAccountUnlinkRequest? unlinkRequest = null;
+            if (unlink)
+            {
+                unlinkRequest = Coordinator.CaptureAccountUnlinkRequest();
+                if (unlinkRequest is null)
+                {
+                    await ShowExpiredUnlinkAsync(appearance);
+                    return;
+                }
+                bool confirmed = await DisplayAlertAsync(
+                    PhoneStrings.Get("AccountUnlinkDeviceQuestion", "Unlink this device?"),
+                    PhoneStrings.Get("AccountUnlinkImpact",
+                        "Online runners and groups will no longer be available here."),
+                    PhoneStrings.Get("AccountUnlink", "Unlink"),
+                    PhoneStrings.Get("Cancel", "Cancel"));
+                if (!confirmed || !IsCurrentAppearanceGeneration(appearance)) return;
+                if (!IsAccountViewCurrent(appearance, generation))
+                {
+                    await ShowExpiredUnlinkAsync(appearance);
+                    return;
+                }
+            }
+
+            _accountOperation = unlink ? AccountOperation.Unlink : AccountOperation.Link;
+            _accountOperationAppearance = appearance;
+            UpdateAccountActionControls();
+            // Feedback must precede the service's credential/owner gate wait.
+            try
+            {
+                try { Microsoft.Maui.Accessibility.SemanticScreenReader.Default.Announce(_accountProgressLabel!.Text); }
+                catch (NotImplementedException) { }
+                catch (FeatureNotSupportedException) { }
+                if (unlink)
+                {
+                    if (!await Coordinator.UnlinkAccountAsync(unlinkRequest!))
+                        await ShowExpiredUnlinkAsync(appearance);
+                }
+                else await Coordinator.BeginAccountLinkAsync();
+            }
+            finally
+            {
+                _accountOperation = AccountOperation.None;
+                _accountOperationAppearance = 0;
+                // RunAsync renders only its current appearance; its availability
+                // hook updates the current controls after releasing the same gate.
+            }
+        });
+    }
+
+    private async Task ShowExpiredUnlinkAsync(long appearance)
+    {
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        // Replace the former owner's labels before showing the generic feedback.
+        Refresh();
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        await DisplayAlertAsync(
+            PhoneStrings.Get("AccountUnlinkDeviceQuestion", "Unlink this device?"),
+            PhoneStrings.Get("AccountUnlinkContextChanged",
+                "The account link changed. Review the current account and try again."),
+            PhoneStrings.Get("OK", "OK"));
+    }
+
     protected override void Refresh()
     {
+        ++_aiPreferenceGeneration;
+        long appearance = _accountViewAppearance = CaptureAppearanceGeneration();
+        int generation = ++_accountViewGeneration;
+        _renderedAccount = Coordinator.Account;
+        _accountActionButton = null;
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("Account", "Account")));
         _body.Add(NativeTheme.Title(PhoneStrings.Get("AccountPrivacy", "Account & privacy")));
@@ -27,26 +157,28 @@ public sealed class AccountPrivacyPage : NativePageBase
         device.Add(NativeTheme.Metric(
             PhoneStrings.Get("AccountStatus", "Status"),
             Coordinator.Account.Label));
+        if (!string.IsNullOrWhiteSpace(Coordinator.Account.Detail))
+        {
+            Label detail = NativeTheme.Body(Coordinator.Account.Detail, NativeTheme.Muted);
+            detail.AutomationId = "account-privacy-link-detail";
+            device.Add(detail);
+        }
+        _accountProgress = NativeTheme.WithColors(new ActivityIndicator
+        {
+            AutomationId = "account-privacy-link-progress",
+            Color = NativeTheme.Ink
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+        _accountProgressLabel = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _accountProgressLabel.AutomationId = "account-privacy-link-progress-text";
+        device.Add(_accountProgress);
+        device.Add(_accountProgressLabel);
         if (Coordinator.Account.IsLinked)
         {
-            Button unlink = NativeTheme.SecondaryButton(
+            _accountActionButton = NativeTheme.SecondaryButton(
                 PhoneStrings.Get("AccountUnlinkDevice", "Unlink this device"));
-            unlink.Clicked += async (_, _) =>
-            {
-                bool confirmed = await DisplayAlertAsync(
-                    PhoneStrings.Get("AccountUnlinkDeviceQuestion", "Unlink this device?"),
-                    PhoneStrings.Get(
-                        "AccountUnlinkImpact",
-                        "Online runners and groups will no longer be available here."),
-                    PhoneStrings.Get("AccountUnlink", "Unlink"),
-                    PhoneStrings.Get("Cancel", "Cancel"));
-                if (confirmed)
-                {
-                    await RunAsync(() => Coordinator.UnlinkAccountAsync());
-                    Refresh();
-                }
-            };
-            device.Add(unlink);
+            _accountActionButton.AutomationId = "account-privacy-unlink";
+            _accountActionButton.Clicked += async (_, _) =>
+                await RunAccountActionAsync(appearance, generation, unlink: true);
         }
         else
         {
@@ -55,12 +187,15 @@ public sealed class AccountPrivacyPage : NativePageBase
                     "AccountLinkDeviceDetail",
                     "Link this device to open online runners, groups, and account controls."),
                 NativeTheme.Muted));
-            Button link = NativeTheme.PrimaryButton(PhoneStrings.Get("LinkAccount", "Link account"));
-            link.IsEnabled = !Coordinator.Account.IsLoading;
-            link.Clicked += async (_, _) => await RunAsync(() => Coordinator.BeginAccountLinkAsync());
-            device.Add(link);
+            _accountActionButton = NativeTheme.PrimaryButton(PhoneStrings.Get("LinkAccount", "Link account"));
+            _accountActionButton.AutomationId = "account-privacy-link";
+            _accountActionButton.Clicked += async (_, _) =>
+                await RunAccountActionAsync(appearance, generation, unlink: false);
         }
+        device.Add(_accountActionButton);
+        UpdateAccountActionControls();
         _body.Add(NativeTheme.Card(device));
+        if (Coordinator.Account.IsLinked) AddAiPreference();
 
         _body.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("AccountHowDeletionWorks", "How deletion works"),
@@ -75,6 +210,56 @@ public sealed class AccountPrivacyPage : NativePageBase
                 : PhoneStrings.Get("AccountLinkBeforeDeletion", "Link this device before deletion"),
             async () => await Navigation.PushAsync(new AccountDeletionPage(Coordinator))));
     }
+    private void AddAiPreference()
+    {
+        int generation = _aiPreferenceGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        bool ViewCurrent() => generation == _aiPreferenceGeneration && IsCurrentAppearanceGeneration(appearance);
+        var session = Coordinator.CreateAiPreferenceSession(ViewCurrent);
+        if (session is null) return;
+        var copy = AndroidSurfaceStrings.Resolve(System.Globalization.CultureInfo.CurrentUICulture.Name);
+        var card = new VerticalStackLayout { Spacing = 10 };
+        card.Add(NativeTheme.Title(copy["Origin.AiPreferenceTitle"]));
+        card.Add(NativeTheme.Body(copy["Origin.AiPreferenceDetail"], NativeTheme.Muted));
+        var status = NativeTheme.Body(copy["Origin.AiPreferenceUnread"], NativeTheme.Muted);
+        status.AutomationId = "account-ai-preference-status";
+        var read = NativeTheme.SecondaryButton(copy["Origin.AiPreferenceRead"]);
+        read.AutomationId = "account-ai-preference-read";
+        var enable = NativeTheme.SecondaryButton(copy["Origin.AiPreferenceEnable"]);
+        enable.AutomationId = "account-ai-preference-enable";
+        var disable = NativeTheme.SecondaryButton(copy["Origin.AiPreferenceDisable"]);
+        disable.AutomationId = "account-ai-preference-disable";
+        bool busy = false;
+        void Buttons()
+        {
+            bool ready = !busy && ViewCurrent() && session.IsCurrent;
+            read.IsEnabled = ready;
+            enable.IsEnabled = ready && session.Preference is { Enabled: false };
+            disable.IsEnabled = ready && session.Preference is { Enabled: true };
+        }
+        async Task Load(bool? enabled)
+        {
+            if (busy || !ViewCurrent() || !session.IsCurrent) return;
+            busy = true; Buttons();
+            try
+            {
+                var result = enabled is { } explicitValue ? await session.SetAsync(explicitValue) : await session.ReadAsync();
+                if (!ViewCurrent() || !session.IsCurrent) return;
+                string state = session.Preference is { } preference
+                    ? copy[preference.Enabled ? "Origin.AiPreferenceEnabled" : "Origin.AiPreferenceDisabled"]
+                    : copy["Origin.SuggestionsPermission"];
+                status.Text = result.Status is "conflict" or "outcome-unknown"
+                    ? copy["Origin.AiPreferenceReloaded"] + " " + state : state;
+            }
+            finally { busy = false; if (ViewCurrent()) Buttons(); }
+        }
+        read.Clicked += async (_, _) => await Load(null);
+        enable.Clicked += async (_, _) => await Load(true);
+        disable.Clicked += async (_, _) => await Load(false);
+        card.Add(status); card.Add(read); card.Add(enable); card.Add(disable);
+        Buttons();
+        _body.Add(NativeTheme.Card(card));
+    }
 }
 
 public sealed class AccountDeletionInfoPage : ContentPage
@@ -82,7 +267,7 @@ public sealed class AccountDeletionInfoPage : ContentPage
     public AccountDeletionInfoPage()
     {
         Title = "How deletion works";
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
 
         VerticalStackLayout removed = new() { Spacing = 10 };
         removed.Add(NativeTheme.Eyebrow("Removed"));
@@ -186,7 +371,7 @@ public sealed class AccountDeletionPage : NativePageBase
             ReturnType = ReturnType.Done
         };
         Button erase = NativeTheme.PrimaryButton("Delete account");
-        erase.BackgroundColor = NativeTheme.Danger;
+        NativeTheme.BindColor(erase, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Danger);
         erase.IsEnabled = false;
         phrase.TextChanged += (_, args) => erase.IsEnabled = string.Equals(
             args.NewTextValue,

@@ -234,8 +234,8 @@ internal sealed partial class LifeModuleCompletionPage : NativePageBase
     private void Search()
     {
         long render = _render, appearance = CaptureAppearanceGeneration();
-        var input = new SearchBar { Text = _search, Placeholder = CreationKarmaCopy.Search, AutomationId = "life-search",
-            BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text, PlaceholderColor = NativeTheme.Muted };
+        var input = NativeTheme.WithColors(new SearchBar { Text = _search, Placeholder = CreationKarmaCopy.Search, AutomationId = "life-search",
+            BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text, PlaceholderColor = NativeTheme.Muted }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty);
         SemanticProperties.SetDescription(input, CreationKarmaCopy.Search);
         input.TextChanged += (_, e) => { if (Current(render, appearance)) _search = e.NewTextValue ?? ""; };
         _body.Add(input);
@@ -412,8 +412,8 @@ internal sealed partial class LifeModuleCompletionPage : NativePageBase
         {
             Body(title);
             long render = _render, appearance = CaptureAppearanceGeneration();
-            var picker = new Picker { Title = title, AutomationId = id, ItemsSource = labels, SelectedIndex = selectedIndex,
-                BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted };
+            var picker = NativeTheme.WithColors(new Picker { Title = title, AutomationId = id, ItemsSource = labels, SelectedIndex = selectedIndex,
+                BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty);
             SemanticProperties.SetDescription(picker, title);
             picker.SelectedIndexChanged += (_, _) =>
             {

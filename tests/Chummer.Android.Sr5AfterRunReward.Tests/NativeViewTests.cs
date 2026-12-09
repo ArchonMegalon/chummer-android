@@ -9,6 +9,7 @@ internal static partial class RewardPhoneTests
     internal static IEnumerable<(string Name, Func<Task> Run)> NativeViewCases =>
     [
         (nameof(NativeRewardEditorsRemainStableAndInvalidateReview), NativeRewardEditorsRemainStableAndInvalidateReview),
+        (nameof(NativeRewardRejectsAnOversizedAmountWithoutTruncatingIt), NativeRewardRejectsAnOversizedAmountWithoutTruncatingIt),
         (nameof(NativeRewardButtonsPreviewConfirmAndFinishThroughRealCore), NativeRewardButtonsPreviewConfirmAndFinishThroughRealCore),
         (nameof(NativeRewardDefaultZeroNeedsExplicitNoAward), NativeRewardDefaultZeroNeedsExplicitNoAward),
         (nameof(NativeRewardQueuedClickCannotBorrowNewAppearance), NativeRewardQueuedClickCannotBorrowNewAppearance),
@@ -20,6 +21,30 @@ internal static partial class RewardPhoneTests
         (nameof(NativeRewardBusyControlsRejectSecondConfirmation), NativeRewardBusyControlsRejectSecondConfirmation),
         (nameof(NativeRewardReturningWhileOldActionFinishesDoesNotStayBusy), NativeRewardReturningWhileOldActionFinishesDoesNotStayBusy)
     ];
+
+    private static async Task NativeRewardRejectsAnOversizedAmountWithoutTruncatingIt()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var ui = await RewardView.Create(host);
+        const string oversized = "10000000000";
+        foreach (string field in new[] { "karma", "nuyen" })
+        {
+            ui.Enter("0", "0");
+            Entry entry = ui.Find<Entry>(field);
+            Require(entry.MaxLength >= oversized.Length, "The native editor would truncate the reward into a valid amount.");
+            entry.Text = oversized;
+            await ui.Click("preview");
+            Equal(oversized, entry.Text);
+            Equal(Sr5AfterRunRewardPhoneStatus.InvalidInput, ui.Model.Status);
+            Equal(0, host.Service.CommitCalls);
+        }
+
+        ui.Enter("8", "12500");
+        await ui.Click("preview");
+        Require(ui.Find<Button>("confirm").IsEnabled, "The corrected reward should be available for confirmation.");
+        Equal(0, host.Service.CommitCalls);
+    }
 
     private static async Task NativeRewardEditorsRemainStableAndInvalidateReview()
     {

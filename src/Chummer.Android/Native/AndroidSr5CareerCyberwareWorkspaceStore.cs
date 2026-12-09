@@ -1,4 +1,6 @@
+using Chummer.Application.Characters;
 using Chummer.Application.Workspaces;
+using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
 namespace Chummer.Android.Native;
@@ -9,8 +11,21 @@ namespace Chummer.Android.Native;
 /// </summary>
 public sealed class AndroidSr5CareerCyberwareWorkspaceStore(
     IWorkspaceStore store, CareerCommerceOwnerAdmission admission)
-    : ISr5CareerCyberwareWorkspaceStore
+    : ISr5CareerCyberwareWorkspaceStore, ISr5CareerAugmentationWorkspaceStore
 {
+    public CharacterAugmentationPurchaseCommitResult CommitAugmentation(
+        Sr5CareerCyberwareWorkspaceSnapshot expected,
+        CharacterAugmentationPurchaseCommand command,
+        ICharacterAugmentationPurchaseAuthority authority,
+        CancellationToken cancellationToken = default)
+    {
+        admission.RequireSnapshot(expected.WorkspaceId, expected);
+        var owner = admission.RequireOwner(expected.WorkspaceId);
+        if (store is not ICharacterAugmentationPurchaseCommitCapability atomic)
+            throw new InvalidOperationException("The saved runner store cannot commit this purchase.");
+        return atomic.CommitAugmentationPurchase(owner, expected.WorkspaceId, command, authority, cancellationToken);
+    }
+
     public Sr5CareerCyberwareWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId)
     {
         var owner = admission.RequireOwner(workspaceId);

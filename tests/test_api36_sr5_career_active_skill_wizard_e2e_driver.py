@@ -260,6 +260,85 @@ class Api36Sr5CareerActiveSkillWizardDriverTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     driver.android_device_observation(hostile)
 
+    def test_details_expand_once_or_preserve_expanded_panels_in_each_locale(self) -> None:
+        for language, (collapsed, expanded) in driver.TECHNICAL_DETAILS_LABELS_BY_LANGUAGE.items():
+            for initially_expanded in (False, True):
+                with self.subTest(language=language, initially_expanded=initially_expanded):
+                    device = mock.Mock(spec=driver.shared.Device)
+                    device._phone_ui_locale_binding = driver.shared.PhoneUiLocaleBinding(
+                        language, language, "test",
+                    )
+                    hidden = ui_node(collapsed, "[10,100][310,140]")
+                    visible = ui_node(expanded, "[10,100][310,140]")
+                    device.wait_exact_resource_id_bidirectional.return_value = (
+                        visible if initially_expanded else hidden
+                    )
+                    device.wait_for_single_exact_resource_id.side_effect = [hidden, visible]
+                    device.node_has_tappable_bounds.return_value = True
+                    toggle_id = "sr5-career-active-skill-receipt-details-toggle"
+                    with mock.patch.object(driver.time, "sleep"):
+                        driver.require_technical_details_expanded(device, toggle_id, swipes=30)
+                    acquisition = device.wait_exact_resource_id_bidirectional.call_args
+                    self.assertEqual((toggle_id,), acquisition.args)
+                    self.assertTrue(acquisition.kwargs["require_tappable"])
+                    if initially_expanded:
+                        device.shell.assert_not_called()
+                        device.wait_for_single_exact_resource_id.assert_not_called()
+                    else:
+                        device.shell.assert_called_once_with("input", "tap", "160", "120")
+                        self.assertEqual(2, device.wait_for_single_exact_resource_id.call_count)
+                    device.capture.assert_not_called()
+
+    def test_details_reject_unknown_or_unverified_expansion_without_retapping(self) -> None:
+        for failure in ("unknown", "unchanged", "offscreen", "missing", "duplicate"):
+            with self.subTest(failure=failure):
+                device = mock.Mock(spec=driver.shared.Device)
+                hidden = ui_node("Show technical details", "[10,100][310,140]")
+                visible = ui_node("Hide technical details", "[10,100][310,140]")
+                device.wait_exact_resource_id_bidirectional.return_value = (
+                    ui_node("unknown", "[10,100][310,140]") if failure == "unknown" else hidden
+                )
+                device.wait_for_single_exact_resource_id.return_value = (
+                    hidden if failure == "unchanged" else visible
+                )
+                device.node_has_tappable_bounds.return_value = failure != "offscreen"
+                if failure in ("missing", "duplicate"):
+                    device.wait_for_single_exact_resource_id.side_effect = RuntimeError(failure)
+                with (
+                    mock.patch.object(driver.time, "monotonic", side_effect=[0, 0, 31]),
+                    mock.patch.object(driver.time, "sleep"),
+                    self.assertRaises(RuntimeError),
+                ):
+                    driver.require_technical_details_expanded(
+                        device, "sr5-career-active-skill-review-details-toggle", swipes=18,
+                    )
+                self.assertEqual(0 if failure == "unknown" else 1, device.shell.call_count)
+
+    def test_review_and_receipt_expand_after_route_proof_before_metric_proof(self) -> None:
+        for reader, route, toggle_id, swipes in (
+            (driver.require_review_text, driver.REVIEW_ROUTE,
+             "sr5-career-active-skill-review-details-toggle", 18),
+            (driver.require_receipt_text, driver.RECEIPT_ROUTE,
+             "sr5-career-active-skill-receipt-details-toggle", 30),
+        ):
+            with self.subTest(route=route):
+                device = mock.Mock(spec=driver.shared.Device)
+                calls = mock.Mock()
+                with (
+                    mock.patch.object(driver, "wait_exact_route") as route_proof,
+                    mock.patch.object(driver, "require_technical_details_expanded") as expand,
+                    mock.patch.object(driver, "label_bound_value") as metric_proof,
+                ):
+                    calls.attach_mock(route_proof, "route")
+                    calls.attach_mock(expand, "expand")
+                    calls.attach_mock(metric_proof, "metric")
+                    metric_proof.side_effect = RuntimeError("metric proof still required")
+                    with self.assertRaisesRegex(RuntimeError, "metric proof still required"):
+                        reader(device, reviewed_checkpoint())
+                    self.assertEqual(["route", "expand", "metric"], [c[0] for c in calls.mock_calls])
+                    route_proof.assert_called_once_with(device, route)
+                    expand.assert_called_once_with(device, toggle_id, swipes=swipes)
+
     def test_receipt_metrics_are_label_bound_and_fail_on_cardinality(self) -> None:
         exact = FakeMetricDevice(
             [

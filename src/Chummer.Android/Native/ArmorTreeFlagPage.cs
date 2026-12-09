@@ -47,7 +47,7 @@ public sealed class ArmorTreeFlagPage : NativePageBase
             node,
             $"{KindLabel(node.Identity.Kind)} · {node.DisplayPath} · {NodeId(node.Identity).ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Armor-tree node",
             ItemsSource = (System.Collections.IList)_options,
@@ -56,7 +56,7 @@ public sealed class ArmorTreeFlagPage : NativePageBase
             AutomationId = $"armor-tree-flags-target-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected node"));
         body.Add(_target);
@@ -134,11 +134,11 @@ public sealed class ArmorTreeFlagPage : NativePageBase
 
     private static Switch Toggle(string label, string automationId)
     {
-        var toggle = new Switch
+        var toggle = NativeTheme.WithColors(new Switch
         {
             AutomationId = automationId,
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(toggle, label);
         return toggle;
     }

@@ -32,6 +32,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     private readonly ActivityIndicator _reviewProgress;
     private readonly Button _resume;
     private readonly Button _resolve;
+    private readonly Button _viewReceipt;
     private readonly Button _abandon;
     private CharacterCareerQualityQuote? _selected;
     private Sr5CareerQualityDraft? _recoveryDraft;
@@ -39,6 +40,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     private int _automaticResolutionStarted;
     private bool _selecting;
     private bool _reviewPending;
+    private bool _checkpointLoaded;
+    private bool _checkpointBlocked;
     private int _reviewQualityIndex;
     private int _reviewLevelIndex;
 
@@ -113,7 +116,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             Text("Choose a quality, then check its Karma cost before applying the change."),
             NativeTheme.Muted));
         body.Add(NativeTheme.FieldLabel(Text("Quality")));
-        _qualities = new Picker
+        _qualities = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-quality-picker",
             Title = Text("Quality"),
@@ -121,12 +124,12 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             SelectedIndex = _choices.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _qualities.SelectedIndexChanged += (_, _) => SelectQuality();
         body.Add(_qualities);
         _levelLabel = NativeTheme.FieldLabel(Text("Level"));
         body.Add(_levelLabel);
-        _levels = new Picker
+        _levels = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-quality-level-picker",
             Title = Text("Level"),
@@ -134,7 +137,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             SelectedIndex = _choices.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _levels.SelectedIndexChanged += (_, _) => SelectLevel();
         body.Add(_levels);
         _summary = NativeTheme.Body(string.Empty, NativeTheme.Text);
@@ -162,7 +165,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _review = NativeTheme.PrimaryButton(Text("Review quality"));
         _review.AutomationId = "sr5-career-quality-review";
         _review.Clicked += async (_, _) => await RunAsync(OpenReviewAsync);
-        _reviewProgress = new ActivityIndicator
+        _reviewProgress = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "sr5-career-quality-review-progress",
             Color = NativeTheme.Text,
@@ -171,7 +174,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             IsVisible = false,
             IsRunning = false,
             VerticalOptions = LayoutOptions.Center
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         Grid reviewRow = new()
         {
             ColumnDefinitions = new ColumnDefinitionCollection
@@ -188,22 +191,28 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _resume.AutomationId = "sr5-career-quality-resume";
         _resume.Clicked += async (_, _) => await RunAsync(ResumeReviewAsync);
         body.Add(_resume);
-        _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted atomic commit"));
+        _resolve = NativeTheme.PrimaryButton(Text("Check quality change"));
         _resolve.AutomationId = "sr5-career-quality-resolve-outcome";
         _resolve.Clicked += async (_, _) => await RunAsync(ResolveCheckpointAsync);
         body.Add(_resolve);
+        _viewReceipt = NativeTheme.PrimaryButton(Text("View saved result"));
+        _viewReceipt.AutomationId = "sr5-career-quality-view-receipt";
+        _viewReceipt.Clicked += async (_, _) => await RunAsync(ResolveCheckpointAsync);
+        body.Add(_viewReceipt);
         _abandon = NativeTheme.SecondaryButton(Text("Abandon reviewed draft"));
         _abandon.AutomationId = "sr5-career-quality-abandon-reviewed";
         _abandon.Clicked += async (_, _) => await RunAsync(AbandonReviewedAsync);
         body.Add(_abandon);
         Content = new ScrollView { Content = body };
-        LoadRecoveryCheckpoint();
         RefreshEnabledState();
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(
         CancellationToken cancellationToken)
     {
+        long appearance = CaptureAppearanceGeneration();
+        await LoadRecoveryCheckpointAsync(cancellationToken);
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
         cancellationToken.ThrowIfCancellationRequested();
         if (_checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
             or Sr5CareerCheckpointPhase.Applied)
@@ -349,7 +358,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
 
     private void RefreshEnabledState()
     {
-        bool revisionMatches = IsOfferDisplayCurrent();
+        bool revisionMatches = _checkpointLoaded && !_checkpointBlocked && IsOfferDisplayCurrent();
         bool completeAuthority = _editor.OmittedCandidateCount == 0
             && _editor.OmittedReceiptCount == 0;
         bool reviewedOwned = _checkpoint is not null
@@ -369,7 +378,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             : Text("Level");
         _levels.IsEnabled = _qualities.IsEnabled && _levels.IsVisible;
         _summary.Text = _checkpoint is not null && !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)
-            ? Text("The saved runner revision changed. Reopen quality advancement.")
+            ? Text("These choices are out of date. Reopen the quality list for the runner you want to change.")
             : _selected is null
             ? Text("No exact quality operation is available.")
             : _checkpoint is not null
@@ -379,10 +388,12 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 KarmaChangeLabel(_selected.CharacterKarmaDelta),
                 _selected.AvailableKarma,
                 _selected.AvailableKarma + _selected.CharacterKarmaDelta);
-        _blocker.Text = !revisionMatches
-            ? Text("The saved runner revision changed. Reopen quality advancement.")
+        _blocker.Text = !_checkpointLoaded ? Text("Checking…")
+            : _checkpointBlocked ? string.Empty
+            : !revisionMatches
+            ? Text("These choices are out of date. Reopen the quality list for the runner you want to change.")
             : !completeAuthority
-                ? Text("Ambiguous candidate or receipt authority was omitted. No quality operation may continue.")
+                ? Text("Some quality choices or past changes could not be verified. Reopen the quality list before making a change.")
                 : _selected is null
                     ? Text("No exact quality projection is available.")
                     : Sr5CareerQualityDraft.BlockerText(_selected.Blocker);
@@ -398,9 +409,12 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             && _selected.Authority.Effects.UnsupportedFamilies.Count == 0;
         _resume.IsVisible = reviewedOwned;
         _resume.IsEnabled = !_reviewPending && revisionMatches && reviewedOwned;
-        _resolve.IsVisible = _checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
-            or Sr5CareerCheckpointPhase.Applied);
-        _resolve.IsEnabled = !_reviewPending && _resolve.IsVisible
+        _resolve.IsVisible = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Applying;
+        _resolve.IsEnabled = _checkpointLoaded && !_checkpointBlocked && !_reviewPending && _resolve.IsVisible
+            && _checkpoint is not null
+            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        _viewReceipt.IsVisible = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Applied;
+        _viewReceipt.IsEnabled = _checkpointLoaded && !_checkpointBlocked && !_reviewPending && _viewReceipt.IsVisible
             && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
         _abandon.IsVisible = reviewedOwned;
@@ -433,11 +447,24 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             // navigate its result after this appearance has been retired.
             if (!CanAcceptReview(appearance, selected)) return;
             Sr5CareerQualityCheckpoint candidate = Sr5CareerQualityCheckpoint.FromDraft(draft);
-            if (!_store.TryCreate(candidate, out Sr5CareerQualityCheckpoint stored, out string blocker))
+            var created = await Task.Run(() =>
             {
-                await DisplayAlertAsync(Text("Review not checkpointed"), blocker, Text("OK"));
+                bool success = _store.TryCreate(candidate, out var saved, out var failure);
+                return (Success: success, Saved: saved, Blocker: failure);
+            });
+            // A durable review belongs to its original owner even if the page
+            // departed during Commit. Keep it for recovery; do not navigate.
+            if (!CanAcceptReview(appearance, selected)) return;
+            if (!created.Success)
+            {
+                await LoadRecoveryCheckpointAsync();
+                if (IsCurrentAppearanceGeneration(appearance)
+                    && _checkpointAuthority.CurrentOwnerId == draft.OwnerId
+                    && Coordinator.State.WorkspaceId == draft.WorkspaceId)
+                    await DisplayAlertAsync(Text("Review not checkpointed"), created.Blocker, Text("OK"));
                 return;
             }
+            Sr5CareerQualityCheckpoint stored = created.Saved;
             _checkpoint = stored;
             _recoveryDraft = draft;
             await Navigation.PushAsync(new Sr5CareerQualityReviewPage(
@@ -464,7 +491,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         => IsCurrentAppearanceGeneration(appearance)
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
             && Navigation.ModalStack.Count == 0
-            && IsOfferDisplayCurrent()
+            && _checkpointLoaded && !_checkpointBlocked && IsOfferDisplayCurrent()
             && _checkpoint is null
             && ReferenceEquals(_selected, selected);
 
@@ -498,42 +525,60 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
         {
             _recovery.Text = Text("This quality recovery lock belongs to another owner or runner revision.");
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
-        if (_checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
-            && await _authority.ResolveCorrectionAsync(_checkpoint) is { } corrected)
+        long appearance = CaptureAppearanceGeneration();
+        Sr5CareerQualityCheckpoint original = _checkpoint;
+        if (original.Phase == Sr5CareerCheckpointPhase.Applied
+            && await _authority.ResolveCorrectionAsync(original) is { } corrected)
         {
-            if (!_store.TryDeleteCorrected(Sr5CareerQualityCheckpointCas.From(_checkpoint),
-                corrected.Receipt, corrected.Correction, out string correctionBlocker))
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            var removed = await Task.Run(() =>
             {
-                _recovery.Text = correctionBlocker;
-                _recovery.TextColor = NativeTheme.Danger;
+                bool success = _store.TryDeleteCorrected(Sr5CareerQualityCheckpointCas.From(original),
+                    corrected.Receipt, corrected.Correction, out var failure);
+                return (Success: success, Blocker: failure);
+            });
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            if (!removed.Success)
+            {
+                _recovery.Text = removed.Blocker;
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
                 return;
             }
             await DisplayAlertAsync(Text("Correction saved"),
                 Text("Your previous qualities and Karma have been restored."), Text("OK"));
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
             await Navigation.PopToRootAsync();
             return;
         }
-        Sr5CareerQualityRecoveryResolution resolution = await _authority.ResolveAsync(_checkpoint);
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        Sr5CareerQualityRecoveryResolution resolution = await _authority.ResolveAsync(original);
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
         if (resolution.Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown)
         {
             _recovery.Text = resolution.Message;
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
-        Sr5CareerQualityCheckpoint stored = _checkpoint;
-        if (_checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
-            && !_store.TryRecordAuthoritativeResolution(
-                Sr5CareerQualityCheckpointCas.From(_checkpoint),
-                resolution,
-                out stored,
-                out string blocker))
+        Sr5CareerQualityCheckpoint stored = original;
+        if (original.Phase == Sr5CareerCheckpointPhase.Applying)
         {
-            _recovery.Text = blocker;
-            _recovery.TextColor = NativeTheme.Danger;
-            return;
+            var outcome = await Task.Run(() =>
+            {
+                bool success = _store.TryRecordAuthoritativeResolution(
+                    Sr5CareerQualityCheckpointCas.From(original), resolution, out var saved, out var failure);
+                return (Success: success, Saved: saved, Blocker: failure);
+            });
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            if (!outcome.Success)
+            {
+                _recovery.Text = outcome.Blocker;
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            stored = outcome.Saved;
         }
         _checkpoint = stored;
         if (resolution.Status == Sr5CareerQualityRecoveryStatus.AppliedVerified
@@ -548,9 +593,10 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 _checkpointAuthority));
             return;
         }
-        LoadRecoveryCheckpoint();
+        await LoadRecoveryCheckpointAsync();
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
         _recovery.Text = Text("Fresh authority proves the atomic transaction was not saved. Resume the reviewed draft.");
-        _recovery.TextColor = NativeTheme.Muted;
+        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
     }
 
     private async Task AbandonReviewedAsync()
@@ -559,18 +605,23 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         {
             return;
         }
+        long appearance = CaptureAppearanceGeneration();
+        Sr5CareerQualityCheckpoint original = _checkpoint;
         bool confirmed = await DisplayAlertAsync(
             Text("Abandon reviewed quality change?"),
             Text("This removes only the durable review checkpoint. It never changes the runner."),
             Text("Abandon"),
             Text("Keep"));
-        if (!confirmed)
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsReviewed(original)) return;
+        var removed = await Task.Run(() =>
         {
-            return;
-        }
-        if (!_store.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(_checkpoint), out string blocker))
+            bool success = _store.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(original), out var failure);
+            return (Success: success, Blocker: failure);
+        });
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        if (!removed.Success)
         {
-            await DisplayAlertAsync(Text("Checkpoint not deleted"), blocker, Text("OK"));
+            await DisplayAlertAsync(Text("Checkpoint not deleted"), removed.Blocker, Text("OK"));
             return;
         }
         _checkpoint = null;
@@ -579,14 +630,31 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         RefreshEnabledState();
     }
 
-    private void LoadRecoveryCheckpoint()
+    private async Task LoadRecoveryCheckpointAsync(CancellationToken cancellationToken = default)
     {
+        long appearance = CaptureAppearanceGeneration();
+        Guid owner = _checkpointAuthority.CurrentOwnerId;
+        var workspace = Coordinator.State.WorkspaceId;
+        _checkpointLoaded = false;
+        RefreshEnabledState();
+        // TryRead can reconcile a resolved shared owner, which commits a delete.
+        var loaded = await Task.Run(() =>
+        {
+            bool found = _store.TryRead(out var saved, out var failure);
+            return (Found: found, Saved: saved, Blocker: failure);
+        }, cancellationToken);
+        if (!IsCurrentAppearanceGeneration(appearance) || owner == Guid.Empty
+            || _checkpointAuthority.CurrentOwnerId != owner || Coordinator.State.WorkspaceId != workspace) return;
+        _checkpointLoaded = true;
+        _checkpointBlocked = !string.IsNullOrWhiteSpace(loaded.Blocker);
         _checkpoint = null;
         _recoveryDraft = null;
-        if (!_store.TryRead(out Sr5CareerQualityCheckpoint checkpoint, out string blocker))
+        Sr5CareerQualityCheckpoint checkpoint = loaded.Saved;
+        string blocker = loaded.Blocker;
+        if (!loaded.Found)
         {
             _recovery.Text = blocker;
-            _recovery.TextColor = string.IsNullOrWhiteSpace(blocker) ? NativeTheme.Muted : NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, string.IsNullOrWhiteSpace(blocker) ? NativeTheme.Muted : NativeTheme.Danger);
             return;
         }
         if (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
@@ -605,13 +673,13 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 _recovery.Text = string.IsNullOrWhiteSpace(blocker)
                     ? Text("A saved quality review is not authorized for this exact runner.")
                     : blocker;
-                _recovery.TextColor = NativeTheme.Danger;
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
                 return;
             }
             _checkpoint = checkpoint;
             _recoveryDraft = draft;
             _recovery.Text = Text("A durable reviewed quality operation can be resumed.");
-            _recovery.TextColor = NativeTheme.Muted;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
             int index = _choices.ToList().FindIndex(group => group.Options.Any(candidate =>
                 candidate.Operation == draft.Review.Quote.Operation
                 && candidate.Identity == draft.Review.Quote.Identity
@@ -622,7 +690,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         if (!_checkpointAuthority.OwnsCurrentRunner(checkpoint))
         {
             _recovery.Text = Text("A saved quality commit lock is not authorized for this owner and runner.");
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         _checkpoint = checkpoint;
@@ -630,7 +698,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _recovery.Text = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
             ? Text("An interrupted atomic commit is locked and will be resolved without replay.")
             : Text("A verified saved quality receipt is awaiting acknowledgement or correction.");
-        _recovery.TextColor = NativeTheme.Muted;
+        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
     }
 }
 
@@ -716,34 +784,50 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
 
     private async Task ApplyAsync()
     {
-        if (!_store.TryBeginApply(
-                Sr5CareerQualityCheckpointCas.From(_checkpoint),
-                out Sr5CareerQualityCheckpoint applying,
-                out string blocker))
+        long appearance = CaptureAppearanceGeneration();
+        if (!_checkpoint.MatchesActionDraft(_draft) || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
+        var expected = Sr5CareerQualityCheckpointCas.From(_checkpoint);
+        // Explicit confirmation admits one operation. Navigation retires its UI,
+        // while durable ownership and the exact runner still gate dispatch.
+        var transition = await Task.Run(() =>
         {
-            await DisplayAlertAsync(Text("Commit blocked"), blocker, Text("OK"));
+            bool success = _store.TryBeginApply(expected, out var saved, out var failure);
+            return (Success: success, Saved: saved, Blocker: failure);
+        });
+        if (!transition.Success)
+        {
+            if (IsCurrentAppearanceGeneration(appearance) && _checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+                await DisplayAlertAsync(Text("Commit blocked"), transition.Blocker, Text("OK"));
             return;
         }
+        Sr5CareerQualityCheckpoint applying = transition.Saved;
         _checkpoint = applying;
+        if (!_checkpointAuthority.OwnsCurrentRunner(applying)
+            || !_draft.Matches(Coordinator.State.WorkspaceId, Coordinator.State.ContentRevision, Coordinator.State.SavedRevision)
+            || Coordinator.State.IsDirty || !string.IsNullOrWhiteSpace(Coordinator.State.Error)) return;
         Sr5CareerQualityApplyResult result = await _authority.ApplyAsync(_draft, applying, _store);
         if (result.Status == Sr5CareerQualityApplyStatus.OutcomeUnknown)
         {
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(applying)) return;
             await DisplayAlertAsync(
                 Text("Outcome unresolved"),
                 Format("{0} The Applying lock cannot be cleared or replayed.", result.Message),
                 Text("OK"));
             return;
         }
-        if (!_store.TryRecordAuthoritativeResolution(
-                Sr5CareerQualityCheckpointCas.From(applying),
-                result.Resolution,
-                out Sr5CareerQualityCheckpoint resolved,
-                out blocker))
+        var outcome = await Task.Run(() =>
         {
-            await DisplayAlertAsync(Text("Outcome not checkpointed"), blocker, Text("OK"));
+            bool success = _store.TryRecordAuthoritativeResolution(
+                Sr5CareerQualityCheckpointCas.From(applying), result.Resolution, out var saved, out var failure);
+            return (Success: success, Saved: saved, Blocker: failure);
+        });
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(applying)) return;
+        if (!outcome.Success)
+        {
+            await DisplayAlertAsync(Text("Outcome not checkpointed"), outcome.Blocker, Text("OK"));
             return;
         }
-        _checkpoint = resolved;
+        _checkpoint = outcome.Saved;
         if (result.Status == Sr5CareerQualityApplyStatus.RejectedBeforeMutation)
         {
             await DisplayAlertAsync(
@@ -753,13 +837,9 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             return;
         }
         await Navigation.PushAsync(new Sr5CareerQualityReceiptPage(
-            Coordinator,
-            result.Receipt!,
-            resolved,
-            _authority,
-            _store,
-            _checkpointAuthority));
+            Coordinator, result.Receipt!, outcome.Saved, _authority, _store, _checkpointAuthority));
     }
+
 }
 
 public sealed class Sr5CareerQualityReceiptPage : NativePageBase
@@ -812,12 +892,17 @@ public sealed class Sr5CareerQualityReceiptPage : NativePageBase
         acknowledge.AutomationId = "sr5-career-quality-receipt-acknowledge";
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (!_store.TryDeleteApplied(
-                    Sr5CareerQualityCheckpointCas.From(_checkpoint),
-                    _receipt,
-                    out string blocker))
+            long appearance = CaptureAppearanceGeneration();
+            var removed = await Task.Run(() =>
             {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
+                bool success = _store.TryDeleteApplied(
+                    Sr5CareerQualityCheckpointCas.From(_checkpoint), _receipt, out var failure);
+                return (Success: success, Blocker: failure);
+            });
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+            if (!removed.Success)
+            {
+                await DisplayAlertAsync(Text("Receipt remains pending"), removed.Blocker, Text("OK"));
                 return;
             }
             await Navigation.PopToRootAsync();
@@ -836,6 +921,7 @@ public sealed class Sr5CareerQualityReceiptPage : NativePageBase
 
     private async Task CorrectAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
         string? reason = await DisplayPromptAsync(
             Text("Correct quality transaction"),
             Text("Why do you want to undo this change?"),
@@ -843,7 +929,8 @@ public sealed class Sr5CareerQualityReceiptPage : NativePageBase
             cancel: Text("Keep transaction"),
             initialValue: Text("User-requested correction"),
             maxLength: CharacterCareerQualityRules.MaximumReasonLength);
-        if (string.IsNullOrWhiteSpace(reason))
+        if (string.IsNullOrWhiteSpace(reason) || !IsCurrentAppearanceGeneration(appearance)
+            || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
         {
             return;
         }
@@ -852,28 +939,30 @@ public sealed class Sr5CareerQualityReceiptPage : NativePageBase
             Text("Your previous qualities and Karma will be restored."),
             Text("Correct"),
             Text("Cancel"));
-        if (!confirmed)
-        {
-            return;
-        }
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance)
+            || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
         CharacterCareerQualityCorrectionPlan correction = await _authority.CorrectAsync(
             _checkpoint,
             _receipt,
             Guid.NewGuid(),
             reason);
-        if (!_store.TryDeleteCorrected(
-                Sr5CareerQualityCheckpointCas.From(_checkpoint),
-                _receipt,
-                correction,
-                out string blocker))
+        var removed = await Task.Run(() =>
         {
-            await DisplayAlertAsync(Text("Correction saved; checkpoint remains locked"), blocker, Text("OK"));
+            bool success = _store.TryDeleteCorrected(
+                Sr5CareerQualityCheckpointCas.From(_checkpoint), _receipt, correction, out var failure);
+            return (Success: success, Blocker: failure);
+        });
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+        if (!removed.Success)
+        {
+            await DisplayAlertAsync(Text("Correction saved; checkpoint remains locked"), removed.Blocker, Text("OK"));
             return;
         }
         await DisplayAlertAsync(
             Text("Correction saved"),
             Text("Your previous qualities and Karma have been restored."),
             Text("OK"));
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
         await Navigation.PopToRootAsync();
     }
 
@@ -886,6 +975,6 @@ public sealed class Sr5CareerQualityReceiptPage : NativePageBase
         _durability.Text = exact
             ? Text("Your change is saved.")
             : Text("This runner has changed since this quality was saved.");
-        _durability.TextColor = exact ? NativeTheme.Muted : NativeTheme.Danger;
+        NativeTheme.BindColor(_durability, global::Microsoft.Maui.Controls.Label.TextColorProperty, exact ? NativeTheme.Muted : NativeTheme.Danger);
     }
 }
