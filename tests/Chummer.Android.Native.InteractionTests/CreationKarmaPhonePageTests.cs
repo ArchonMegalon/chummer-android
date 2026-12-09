@@ -57,13 +57,35 @@ internal static partial class AfterRunAuthorityHarness
             ((IButtonController)disabledContacts).SendClicked();
             Require(ReferenceEquals(root, Current()), "A disabled Contacts callback navigated before its prerequisites.");
             await Click("karma-open-metatype");
-            Require(Element<Label>("karma-metatype-bonuses-08f2c9cc-f9f8-4f1a-9efb-63555af71788").Text
-                    == CreationKarmaCopy.MetatypeBonuses(0, 0, 20)
-                && Element<Label>("karma-metatype-bonuses-77fa1ed8-f4e6-4763-9f0b-f125318b9782").Text
-                    == CreationKarmaCopy.MetatypeBonuses(1, 1, 100),
-                "Metatype choice must disclose Core-owned Dwarf/Troll bonuses and lifestyle surcharges before selection.");
+            var parentList = Current();
+            var staleParent = IssuedElements(parentList).OfType<Button>()
+                .First(button => button.AutomationId?.StartsWith("karma-metatype-parent-", StringComparison.Ordinal) == true);
+            typeof(CreationKarmaPage).GetMethod("Refresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(parentList, null);
+            await ui.BeginAsyncVoid(() => ((IButtonController)staleParent).SendClicked());
+            Require(ReferenceEquals(parentList, Current()) && Session().Selection is null,
+                "A retired parent callback must neither navigate nor select a metatype.");
+            foreach (var (metatypeId, armor, reach, lifestyle) in new[]
+            {
+                ("08f2c9cc-f9f8-4f1a-9efb-63555af71788", 0, 0, 20),
+                ("77fa1ed8-f4e6-4763-9f0b-f125318b9782", 1, 1, 100)
+            })
+            {
+                await Click("karma-metatype-parent-" + metatypeId);
+                Require(Session().Selection is null
+                    && Element<Label>("karma-metatype-bonuses-" + metatypeId).Text
+                        == CreationKarmaCopy.MetatypeBonuses(armor, reach, lifestyle),
+                    "Opening a metatype family must disclose Core bonuses without changing the selection.");
+                await Back();
+                Require(ReferenceEquals(parentList, Current()) && Session().Selection is null,
+                    "Back from a family must preserve the pending Karma draft.");
+            }
+            var chosenMetatype = Session().Authority!.Options.Single(option => option.Label == (attributeMetatype ?? "Human"));
+            await Click("karma-metatype-parent-" + chosenMetatype.OptionId);
             Button human = IssuedElements(Current()).OfType<Button>().Single(b => b.Text == (attributeMetatype ?? "Human"));
             await Click(human.AutomationId);
+            Require(ReferenceEquals(root, Current()) && Session().Selection?.MetatypeOptionId == chosenMetatype.OptionId,
+                "An exact Karma leaf must return to overview with its original Core option ID.");
             AssertPrerequisite("contacts", CreationKarmaCopy.ChooseStepFirst(CreationKarmaCopy.Talent));
             await Click("karma-open-talent");
             var unavailableTalents = IssuedElements(Current()).OfType<Button>()

@@ -4,6 +4,7 @@ using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Application.LifeModules;
+using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
@@ -55,6 +56,21 @@ internal static partial class AfterRunAuthorityHarness
         using var currentLifetime = new CancellationTokenSource();
         using var returnedLifetime = new CancellationTokenSource();
         view.SetLifetime(firstLifetime.Token);
+
+
+        var dateInput = RewardElement<DatePicker>(view, "sr5-reward-date");
+        var timeInput = RewardElement<TimePicker>(view, "sr5-reward-time");
+        var noAwardInput = RewardElement<CheckBox>(view, "sr5-reward-no-award");
+        var historyInput = RewardElement<Picker>(view, "sr5-reward-history");
+        foreach (View field in new View[] { dateInput, timeInput, noAwardInput, historyInput })
+        {
+            Require(field.MinimumHeightRequest >= 48, $"Reward touch target is too short: {field.AutomationId}");
+            Require(field.HeightRequest < 0, $"Reward field cannot grow: {field.AutomationId}");
+        }
+        Require(noAwardInput.MinimumWidthRequest >= 48, "No-reward checkbox is too narrow.");
+        Require(dateInput.Date == model.Draft.Date && timeInput.Time == model.Draft.Time,
+            "Reward date or time changed during presentation.");
+        Console.WriteLine("PASS four real MAUI reward controls meet the touch minimum and preserve the draft.");
 
         Button Button(string id) => RewardElement<Button>(view, id);
         bool Visible(string id) => MinimalVisible(view).Any(item => item.AutomationId == id);
@@ -822,10 +838,13 @@ internal static partial class AfterRunAuthorityHarness
         private readonly IPreferences _priorPreferences;
         private readonly MethodInfo _setPreferences;
         private readonly ServiceProvider _provider;
+        private readonly bool _preserveState;
+        public readonly CreationCompletionCustodyJournal CompletionCustody;
         public string StateDirectory { get; }
         public readonly TestOwner Owner = new(OwnerId);
         public readonly RuntimePreferences Settings = new();
         public readonly IChummerClient Client;
+        public ICharacterSourceDataResolver SourceResolver => _provider.GetRequiredService<ICharacterSourceDataResolver>();
         public readonly CharacterOverviewPresenter Presenter;
         public readonly ShellPresenter Shell;
         public readonly RunnerSessionCoordinator Coordinator;
@@ -887,13 +906,19 @@ internal static partial class AfterRunAuthorityHarness
                 IOwnerBoundCharacterCreationCompletionReader>? completionReaderDecorator = null,
             Func<IOwnerBoundCharacterCreationCompletionService,
                 IOwnerBoundCharacterCreationCompletionService>? completionServiceDecorator = null,
-            Func<IOwnerBoundCharacterCreationLoadoutService, IOwnerBoundCharacterCreationLoadoutService>? loadoutDecorator = null)
+            Func<IOwnerBoundCharacterCreationLoadoutService, IOwnerBoundCharacterCreationLoadoutService>? loadoutDecorator = null,
+            string? retainedStateDirectory = null, bool retainedRuleSources = false,
+            ICharacterSustainedSpellService? sustainedSpellService = null, bool durablePlay = false, Func<ISessionClient, ISessionClient>? localPlayClientDecorator = null,
+            ICharacterCareerGearEquipmentService? beforeRunGearService = null,
+            bool localRosterMetadata = false,
+            bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false)
         {
             _priorPreferences = Preferences.Default;
             _setPreferences = typeof(Preferences).GetMethod("SetDefault",
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                 ?? throw new InvalidOperationException("MAUI Preferences test adapter entry is unavailable.");
-            StateDirectory = Directory.CreateTempSubdirectory("chummer-native-reward-runtime-").FullName;
+            _preserveState = retainedStateDirectory is not null;
+            StateDirectory = retainedStateDirectory ?? Directory.CreateTempSubdirectory("chummer-native-reward-runtime-").FullName;
             try
             {
                 _setPreferences.Invoke(null, [Settings]);
@@ -911,8 +936,12 @@ internal static partial class AfterRunAuthorityHarness
                     services.AddSingleton<ICharacterCareerSkillGroupAdvanceWorkspace,
                         AndroidCharacterCareerSkillGroupAdvanceWorkspace>();
                 }
-                services.AddChummerLocalRuntimeClient(contentRoot, contentRoot);
-                services.Replace(ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
+                services.AddChummerLocalRuntimeClient(contentRoot, contentRoot, useLocalRosterMetadata: localRosterMetadata);
+                services.Replace(retainedRuleSources
+                    ? ServiceDescriptor.Singleton<IWorkspaceStore>(provider => FileWorkspaceStore.CreateWithRetainedRuleSources(
+                        StateDirectory, provider.GetRequiredService<ICharacterFileQueries>(),
+                        new FileWorkspaceStore.OriginTrustDomain(Path.Combine(StateDirectory, "app-no-backup", "workspace-origin-custody"))))
+                    : ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
                 if (linkedOwners is not null)
                     services.Replace(ServiceDescriptor.Singleton(linkedOwners));
                 if (persistenceRoaming is not null)
@@ -939,7 +968,14 @@ internal static partial class AfterRunAuthorityHarness
                 // without an active workspace and must fail closed.
                 services.AddSingleton<IWorkspaceOperationCoordinator, WorkspaceOperationCoordinator>();
                 services.AddChummerWorkspaceRecovery();
+                if (durablePlay)
+                {
+                    services.RemoveAll<FileSessionLedgerStore>();
+                    services.AddSingleton(_ => new FileSessionLedgerStore(StateDirectory));
+                }
                 _provider = services.BuildServiceProvider();
+                if (beforeRunGear)
+                    beforeRunGearService ??= _provider.GetRequiredService<ICharacterCareerGearEquipmentService>();
                 Client = _provider.GetRequiredService<IChummerClient>();
                 Require(Client is InProcessChummerClient, "Runtime integration must never use a network client.");
                 Shell = new ShellPresenter(beforeShellWorkspaceList is null ? Client
@@ -1006,8 +1042,12 @@ internal static partial class AfterRunAuthorityHarness
                         _provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>(),
                         _provider.GetRequiredService<IOwnerBoundLifeModuleOriginService>(), originReadings,
                         originScenes, originTimeline, completionDrafts, _provider.GetRequiredService<ICharacterFileQueries>());
+                string custodyDirectory = Path.Combine(StateDirectory, "completion-private");
+                CompletionCustody = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => custodyDirectory);
                 Coordinator = new RunnerSessionCoordinator(Presenter, Client, operations,
-                    null!, contactsPresenter!, creationLifestyles ? new CharacterCreationLifestylesInteractionPresenter(
+                    new CharacterCreationFoundationInteractionPresenter(
+                        _provider.GetRequiredService<ICharacterCreationFoundationService>()),
+                    contactsPresenter!, creationLifestyles ? new CharacterCreationLifestylesInteractionPresenter(
                         _provider.GetRequiredService<ICharacterCreationLifestylesService>(),
                         lifestylesDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>())
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>()) : null!, null!, Shell,
@@ -1027,12 +1067,18 @@ internal static partial class AfterRunAuthorityHarness
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationGearService>())) ?? new CharacterCreationGearInteractionPresenter(
                         _provider.GetRequiredService<ICharacterCreationGearService>(),
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationGearService>()),
+                    creationAugmentationService: _provider.GetRequiredService<CharacterCreationAugmentationService>(),
                     creationLoadoutPresenter: new CharacterCreationLoadoutInteractionPresenter(
                         loadoutDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationLoadoutService>())
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationLoadoutService>()),
                     afterRunSettlementService: governedConsequences ? _provider.GetRequiredService<ICharacterAfterRunSettlementService>() : null,
                     afterRunProposalCatalog: governedConsequences ? _provider.GetRequiredService<Sr5AfterRunManualProposalSource>() : null,
-                    afterRunRewardService: new WorkspaceCharacterAfterRunRewardService(store),
+                    // Contacts retain private rule sources and may use a linked owner.
+                    // Match MauiProgram's guarded reward service for that journey.
+                    afterRunRewardService: runContacts
+                        ? new WorkspaceCharacterAfterRunRewardService(store,
+                            (IOwnerContextLeaseAccessor)_provider.GetRequiredService<IOwnerContextAccessor>())
+                        : new WorkspaceCharacterAfterRunRewardService(store),
                     afterRunRewardCheckpoints: checkpoints,
                     ownerBoundCreationAttributesService: creationAttributes
                         ? attributesDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationAttributesService>())
@@ -1089,7 +1135,28 @@ internal static partial class AfterRunAuthorityHarness
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionReader>() : null,
                     creationCompletionService: creationCompletion
                         ? completionServiceDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>())
-                            ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>() : null);
+                            ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>() : null,
+                    completionCustody: CompletionCustody,
+                    continuationRoaming: persistenceRoaming as AndroidWorkspaceContinuationRoamingSync,
+                    careerGearPurchases: careerGearPurchases
+                        ? _provider.GetRequiredService<ICharacterCareerGearPurchaseService>() : null,
+                    careerGearPurchaseJournal: careerGearPurchases
+                        ? new CareerGearPurchaseJournal(Path.Combine(StateDirectory, "career-gear-purchases")) : null,
+                    careerGearEquipmentService: beforeRunGearService,
+                    beforeRunGearJournal: beforeRunGearService is null ? null
+                        : Sr5BeforeRunGearJournal.CreateDefault(StateDirectory, beforeRunGearService),
+                    localPlayClient: durablePlay ? localPlayClientDecorator?.Invoke(_provider.GetRequiredService<ISessionClient>()) ?? _provider.GetRequiredService<ISessionClient>() : null,
+                    localPlayRuntime: durablePlay ? _provider.GetRequiredService<Chummer.Application.Content.IActiveRuntimeStatusService>() : null,
+                    localPlayJournal: durablePlay ? new Sr5LocalPlayJournal(Path.Combine(StateDirectory, "sr5-local-play-requests")) : null,
+                    sustainedSpellService: sustainedSpellService,
+                    sustainedSpellJournal: sustainedSpellService is null ? null
+                        : Sr5BeforeRunSustainedSpellJournal.CreateDefault(StateDirectory, sustainedSpellService),
+                    completionContinuationExporter: creationCompletion
+                        ? ActivatorUtilities.CreateInstance<Chummer.Application.Workspaces.WorkspaceContinuationExportService>(_provider) : null,
+                    nativeCompletionReader: creationCompletion
+                        ? ActivatorUtilities.CreateInstance<Chummer.Application.Workspaces.WorkspaceContinuationCompletionReader>(_provider) : null,
+                    runContactWorkspaces: runContacts ? _provider.GetRequiredService<IWorkspaceService>() : null,
+                    runContactsJournal: runContacts ? new Sr5RunContactsJournal(Path.Combine(StateDirectory, "run-contact-plan")) : null);
             }
             catch
             {
@@ -1147,7 +1214,7 @@ internal static partial class AfterRunAuthorityHarness
             finally
             {
                 foreach (var pair in _environment) Environment.SetEnvironmentVariable(pair.Key, pair.Value);
-                Directory.Delete(StateDirectory, recursive: true);
+                if (!_preserveState) Directory.Delete(StateDirectory, recursive: true);
             }
         }
 

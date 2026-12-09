@@ -123,9 +123,9 @@ class CareerAttributeWizardSourceContractTests(unittest.TestCase):
         page = self.read("Sr5CareerAttributeWizardPage.cs")
         appearing = page.split("PrepareForAppearanceRefreshAsync(", maxsplit=1)[1]
         appearing = appearing.split("protected override void Refresh()", maxsplit=1)[0]
-        self.assertIn("LoadRecoveryCheckpoint();", appearing)
+        self.assertIn("await LoadRecoveryCheckpointAsync(cancellationToken);", appearing)
         self.assertLess(
-            appearing.index("LoadRecoveryCheckpoint();"),
+            appearing.index("await LoadRecoveryCheckpointAsync(cancellationToken);"),
             appearing.index("ResolveCheckpointAsync"),
         )
 
@@ -136,9 +136,9 @@ class CareerAttributeWizardSourceContractTests(unittest.TestCase):
         for source in (career, build):
             self.assertIn("Sr5CareerAttributeCoordinator", source)
             self.assertIn("new Sr5CareerAttributeWizardPage", source)
-        self.assertIn("OpenAttributeWizardAsync", career)
+        self.assertIn("PrepareAttributeWizardAsync", career)
         self.assertIn(
-            "Sr5CareerWizardActionIds.AdvanceAttribute => OpenAttributeWizardAsync()",
+            "Sr5CareerWizardActionIds.AdvanceAttribute => PrepareAttributeWizardAsync(token)",
             career,
         )
         self.assertIn("Sr5CareerWizardActionIds.AdvanceAttribute", phone_model)

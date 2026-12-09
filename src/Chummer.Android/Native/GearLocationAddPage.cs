@@ -32,14 +32,14 @@ public sealed class GearLocationAddPage : NativePageBase
             NativeTheme.Muted));
         body.Add(NativeTheme.FieldLabel("Location name"));
 
-        _name = new Entry
+        _name = NativeTheme.WithColors(new Entry
         {
             AutomationId = "gear-location-name",
             Placeholder = "Backpack",
             MaxLength = GearLocationAddRequest.MaximumNameLength,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _name.TextChanged += (_, _) => RefreshEnabledState();
         body.Add(_name);
 

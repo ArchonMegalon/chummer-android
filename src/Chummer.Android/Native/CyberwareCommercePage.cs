@@ -45,14 +45,14 @@ public sealed class CyberwareCommercePage : NativePageBase
             NativeTheme.Muted));
 
         CharacterCyberwareGradeOption[] grades = _snapshot?.GradeOptions.ToArray() ?? [];
-        _grade = new Picker
+        _grade = NativeTheme.WithColors(new Picker
         {
             Title = "Grade",
             AutomationId = $"cyberware-commerce-grade-{token}",
             ItemsSource = grades.Select(option => option.Name).ToArray(),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _grade.SelectedIndex = _snapshot is null
             ? -1
             : Array.FindIndex(grades, option => string.Equals(
@@ -62,34 +62,34 @@ public sealed class CyberwareCommercePage : NativePageBase
         body.Add(NativeTheme.FieldLabel("Upgrade grade"));
         body.Add(_grade);
 
-        _rating = new Entry
+        _rating = NativeTheme.WithColors(new Entry
         {
             Text = (_snapshot?.CurrentRating ?? 0).ToString(CultureInfo.InvariantCulture),
             Keyboard = Keyboard.Numeric,
             AutomationId = $"cyberware-commerce-rating-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Upgrade rating"));
         body.Add(_rating);
 
-        _refundPercentage = new Entry
+        _refundPercentage = NativeTheme.WithColors(new Entry
         {
             Text = CharacterCyberwareCommerceRules.DefaultRefundPercentage.ToString("0.00", CultureInfo.InvariantCulture),
             Keyboard = Keyboard.Numeric,
             AutomationId = $"cyberware-commerce-refund-percent-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Refund / sale percent (0.00–9999.99)"));
         body.Add(_refundPercentage);
 
-        _freeCost = new Switch
+        _freeCost = NativeTheme.WithColors(new Switch
         {
             IsToggled = false,
             AutomationId = $"cyberware-commerce-free-cost-{token}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid freeCostRow = new()
         {
             ColumnDefinitions =
@@ -111,7 +111,7 @@ public sealed class CyberwareCommercePage : NativePageBase
         body.Add(_upgrade);
 
         _sell = NativeTheme.PrimaryButton("Sell Cyberware");
-        _sell.BackgroundColor = NativeTheme.Danger;
+        NativeTheme.BindColor(_sell, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Danger);
         _sell.AutomationId = $"cyberware-commerce-sell-{token}";
         _sell.Clicked += async (_, _) => await RunAsync(SellAsync);
         body.Add(_sell);

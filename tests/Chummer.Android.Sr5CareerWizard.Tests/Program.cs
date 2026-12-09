@@ -4,7 +4,7 @@ using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 using System.Text.Json;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly CharacterWorkspaceId WorkspaceId = new("sr5-career-runner");
     private static readonly Guid SkillId = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -14,8 +14,11 @@ internal static class Program
     private static readonly DateTime ExpenseDate = new(2081, 6, 3, 19, 30, 0, 987, DateTimeKind.Local);
     private static readonly DateTime SerializedExpenseDate = new(2081, 6, 3, 19, 30, 0, DateTimeKind.Unspecified);
 
-    private static async Task Main()
+    private static async Task Main(string[] args)
     {
+#if DURABILITY_MODEL
+        if (args.Length != 0) { await RunDurabilityAsync(args); return; }
+#endif
         await CreatedSr5BoundaryRejectsOtherLifecycleAndEditionAsync();
         await CoordinatorBuildsReceiptOnlyFromReloadedSkillAndExpenseAsync();
         await CoordinatorRejectsWrongSkillAndMissingExpenseAsync();

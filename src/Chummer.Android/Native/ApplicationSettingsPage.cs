@@ -22,6 +22,12 @@ public sealed class ApplicationSettingsPage : NativePageBase
     private bool _diagnosticsEnabled;
     private bool _diagnosticsBusy;
     private bool? _diagnosticsRetryTarget;
+    private readonly NativeProblemLog? _recoveryDiagnostics;
+    private readonly Button? _viewRecoveryStages;
+    private readonly Button? _clearRecoveryStages;
+    private readonly Label? _recoveryStages;
+    private bool _recoveryBusy;
+    private int _recoveryViewRevision;
 
     public ApplicationSettingsPage(RunnerSessionCoordinator coordinator)
         : this(
@@ -142,6 +148,23 @@ public sealed class ApplicationSettingsPage : NativePageBase
                     : PhoneStrings.Get("SettingsDiagnosticsOtherDefault", "Automatic technical reports are off by default in this build. A saved explicit choice is retained."), NativeTheme.Muted));
                 body.Add(NativeTheme.Body(PhoneStrings.Get("SettingsDiagnosticsAutomaticDetail",
                     "When enabled, new failures and operations over 30 seconds are sent to the Chummer team at chummer.run while the app is running. Up to eight reports per two days; no old history. Reports stay in the private inbox for up to two days. Disable anytime to clear unsent reports; already received reports expire separately."), NativeTheme.Muted));
+                _recoveryDiagnostics = diagnostics;
+                body.Add(NativeTheme.Body(PhoneStrings.Get("SettingsRecoveryStagesDetail",
+                    "While technical reports are enabled, you can view the latest five saved-sheet or content recovery stages kept on this phone for up to two days. Only fixed codes and outcomes are shown. These stages are not shared or sent. A returned check does not prove the sheet opened."), NativeTheme.Muted));
+                _viewRecoveryStages = NativeTheme.SecondaryButton(PhoneStrings.Get("SettingsRecoveryStagesView", "View recent recovery stages"));
+                _viewRecoveryStages.AutomationId = "settings-view-recovery-stages";
+                _viewRecoveryStages.IsEnabled = false;
+                _viewRecoveryStages.Clicked += async (_, _) => await ShowRecoveryStagesAsync();
+                body.Add(_viewRecoveryStages);
+                _recoveryStages = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+                _recoveryStages.AutomationId = "settings-recovery-stages";
+                _recoveryStages.IsVisible = false;
+                body.Add(_recoveryStages);
+                _clearRecoveryStages = NativeTheme.SecondaryButton(PhoneStrings.Get("SettingsRecoveryStagesClear", "Clear local recovery stages"));
+                _clearRecoveryStages.AutomationId = "settings-clear-recovery-stages";
+                _clearRecoveryStages.IsEnabled = false;
+                _clearRecoveryStages.Clicked += async (_, _) => await ShowRecoveryStagesAsync(clear: true);
+                body.Add(_clearRecoveryStages);
             }
             body.Add(NativeTheme.Body(PhoneStrings.Get("SettingsDiagnosticsLocal",
                 "Chummer keeps up to 128 technical events for two days on this phone: app version, page category, operation, duration and error category. No runner, book, account data or error text."), NativeTheme.Muted));
@@ -203,6 +226,8 @@ public sealed class ApplicationSettingsPage : NativePageBase
     {
         if (_reports is null || _automaticDiagnostics is null || _diagnosticsStatus is null || _diagnosticsBusy) return;
         _diagnosticsBusy = true;
+        ResetRecoveryStagesView();
+        UpdateRecoveryStagesControls();
         _automaticDiagnostics.IsEnabled = false;
         if (_retryDiagnostics is not null) _retryDiagnostics.IsEnabled = false;
         _diagnosticsStatus.Text = PhoneStrings.Get("SettingsDiagnosticsLoading", "Loading diagnostic setting…");
@@ -227,13 +252,71 @@ public sealed class ApplicationSettingsPage : NativePageBase
             _diagnosticsBusy = false;
             _automaticDiagnostics.IsEnabled = true;
             if (_retryDiagnostics is not null) _retryDiagnostics.IsEnabled = true;
+            UpdateRecoveryStagesControls();
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        ResetRecoveryStagesView();
+        base.OnDisappearing();
+    }
+
+    private void ResetRecoveryStagesView()
+    {
+        ++_recoveryViewRevision; // Discard a read completing after opt-out or departure.
+        if (_recoveryStages is null) return;
+        _recoveryStages.Text = string.Empty;
+        _recoveryStages.IsVisible = false;
+    }
+
+    private void UpdateRecoveryStagesControls()
+    {
+        bool enabled = _diagnosticsEnabled && !_diagnosticsBusy && !_recoveryBusy;
+        if (_viewRecoveryStages is not null) _viewRecoveryStages.IsEnabled = enabled;
+        if (_clearRecoveryStages is not null) _clearRecoveryStages.IsEnabled = enabled;
+    }
+
+    private async Task ShowRecoveryStagesAsync(bool clear = false)
+    {
+        if (_recoveryDiagnostics is null || _recoveryStages is null
+            || !_diagnosticsEnabled || _diagnosticsBusy || _recoveryBusy) return;
+        _recoveryBusy = true;
+        int revision = ++_recoveryViewRevision;
+        UpdateRecoveryStagesControls();
+        string detail;
+        try
+        {
+            if (clear)
+                detail = await _recoveryDiagnostics.ClearRecoveryStagesAsync()
+                    ? PhoneStrings.Get("SettingsRecoveryStagesCleared", "Local recovery stages cleared. New stages may be collected while enabled.")
+                    : PhoneStrings.Get("SettingsRecoveryStagesClearFailed", "Could not clear local recovery stages. Try again.");
+            else
+            {
+                string[] stages = await _recoveryDiagnostics.ReadRecentRecoveryStagesAsync();
+                detail = stages.Length == 0
+                    ? PhoneStrings.Get("SettingsRecoveryStagesEmpty", "No recent recovery stages.")
+                    : string.Join("\n", stages);
+            }
+        }
+        catch (Exception)
+        {
+            detail = PhoneStrings.Get("SettingsRecoveryStagesUnavailable", "Recovery stages unavailable. Try again.");
+        }
+        finally
+        {
+            _recoveryBusy = false;
+            UpdateRecoveryStagesControls();
+        }
+        if (revision != _recoveryViewRevision || !_diagnosticsEnabled || _diagnosticsBusy) return;
+        _recoveryStages.Text = detail;
+        _recoveryStages.IsVisible = true;
     }
 
     private static Picker CreateLocalePicker(string automationId, string title,
         PhoneLocaleChoice[] choices, string selectedValue)
     {
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             AutomationId = automationId,
             Title = title,
@@ -243,7 +326,7 @@ public sealed class ApplicationSettingsPage : NativePageBase
             TextColor = NativeTheme.Text,
             BackgroundColor = NativeTheme.Surface,
             MinimumHeightRequest = 52
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         SemanticProperties.SetDescription(picker, title);
         return picker;
     }

@@ -4,6 +4,8 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Chummer.Application.Workspaces;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
@@ -14,7 +16,7 @@ namespace Chummer.Android.Native;
 /// clean saved character facts later consumed by Core's settlement workspace.
 /// It never writes or rewrites generic XML.
 /// </summary>
-internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore store) :
+internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore store, IOwnerContextAccessor? owners = null) :
     IAndroidAfterRunWorkspaceSnapshotSource
 {
     private const long MaximumCharacterXmlLength = 67_108_864;
@@ -35,9 +37,25 @@ internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore sto
         }
 
         WorkspaceStoreReadResult read;
+        string context = "";
+        OwnerContextStamp? capturedOwner = null;
         try
         {
-            read = _store.Get(workspaceId);
+            if (owners is null) read = _store.Get(workspaceId);
+            else
+            {
+                if (owners is not IOwnerContextLeaseAccessor authority || _store is not ICharacterAfterRunSettlementCurrentStore current)
+                    throw new InvalidOperationException("after_run_owner_lease_unavailable");
+                var stamp = authority.Capture();
+                if (!stamp.IsValid || !authority.TryAcquire(stamp, out var lease))
+                    throw new InvalidOperationException("after_run_owner_lease_unavailable");
+                using (lease)
+                {
+                    var result = current.ReadAfterRunSettlementSnapshot(authority, lease, workspaceId);
+                    read = result.Read; context = result.CurrentContextDigest;
+                    capturedOwner = stamp;
+                }
+            }
         }
         catch (Exception error) when (error is IOException
             or UnauthorizedAccessException
@@ -51,7 +69,7 @@ internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore sto
             || saved.Id != workspaceId
             || saved.ContentRevision <= 0
             || saved.SavedRevision != saved.ContentRevision
-            || saved.Document.Format != WorkspaceDocumentFormat.NativeXml
+            || !CharacterAfterRunRewardProjector.IsSupportedDocument(saved.Document)
             || !string.Equals(
                 saved.Document.RulesetId,
                 CharacterAfterRunSettlementRules.RulesetId,
@@ -76,12 +94,24 @@ internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore sto
                 saved.SavedRevision,
                 saved.Document.RulesetId,
                 ReadBool(root, "created"),
-                ReadNonNegativeInt(root, "streetcred"),
-                ReadNonNegativeInt(root, "notoriety"),
-                ReadNonNegativeInt(root, "publicawareness"),
+                ReadReputationAdjustment(root, "streetcred"),
+                ReadReputationAdjustment(root, "notoriety"),
+                ReadReputationAdjustment(root, "publicawareness"),
                 ReadNonNegativeInt(root, "karma"),
                 Convert.ToHexStringLower(SHA256.HashData(
-                    Encoding.UTF8.GetBytes(saved.Document.Content))));
+                    Encoding.UTF8.GetBytes(saved.Document.Content))))
+            {
+                CurrentContextDigest = context,
+                // The local store allocates N-format workspace UUIDs. Do not
+                // guess identities for arbitrary legacy aliases or XML fields.
+                GuidedFacts = capturedOwner is { } owner
+                    && Guid.TryParseExact(saved.Id.Value, "N", out var localId) && localId != Guid.Empty
+                    ? new(owner, localId,
+                        Array.AsReadOnly((saved.Document.AuxiliaryState.CharacterAfterRunRewardReceipts ?? []).ToArray()),
+                        Array.AsReadOnly((saved.Document.AuxiliaryState.CharacterAfterRunSettlementReceipts ?? []).ToArray()))
+                        { RunnerName = root.Elements("name").SingleOrDefault()?.Value ?? "" }
+                    : null
+            };
             if (!snapshot.IsExact())
             {
                 snapshot = null!;
@@ -132,6 +162,22 @@ internal sealed class AndroidAfterRunWorkspaceSnapshotSource(IWorkspaceStore sto
             && value is >= 0 and <= CharacterAfterRunSettlementRules.MaximumValue
                 ? value
                 : throw new InvalidOperationException($"invalid_{name}");
+
+    // Character.Load leaves these manual adjustments at zero when unwritten.
+    // Earned reputation comes from expenses/improvements/settings, not these
+    // fields. Never synthesize it into the saved adjustment or default a
+    // malformed present value. Reading must also preserve absence in the XML.
+    private static int ReadReputationAdjustment(XElement root, string name)
+    {
+        XElement[] values = root.Elements().Where(element => element.Name.LocalName == name).Take(2).ToArray();
+        if (values.Length == 0) return 0;
+        if (values.Length != 1 || values[0].Name != name)
+            throw new InvalidOperationException($"invalid_{name}");
+        XElement value = values[0];
+        if (value.HasAttributes || value.HasElements)
+            throw new InvalidOperationException($"invalid_{name}");
+        return ReadNonNegativeInt(root, name);
+    }
 
     private static XElement RequireSingle(XElement root, string name)
     {

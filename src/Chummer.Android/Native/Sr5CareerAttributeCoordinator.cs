@@ -182,12 +182,18 @@ public sealed class Sr5CareerAttributeCoordinator(
             .Where(candidate => candidate.TransactionId == checkpoint.Draft.Plan.ExpenseId)
             .Take(2)
             .ToArray();
+        CharacterCareerAttributeAdvanceQuote[] matchingQuotes = editor.Attributes
+            .Where(candidate => candidate.Identity == checkpoint.Draft.Quote.Identity)
+            .Take(2)
+            .ToArray();
         bool appliedRevision = checkpoint.Draft.ExpectedContentRevision < long.MaxValue
             && binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision;
         if (appliedRevision
             && matchingReceipts.Length == 1
-            && ReceiptMatchesDraft(checkpoint.Draft, matchingReceipts[0]))
+            && ReceiptMatchesDraft(checkpoint.Draft, matchingReceipts[0])
+            && matchingQuotes.Length == 1
+            && SavedAttributeMatchesDraft(checkpoint.Draft, matchingQuotes[0]))
         {
             return Sr5CareerAttributeRecoveryProof.Create(
                 checkpoint,
@@ -196,10 +202,6 @@ public sealed class Sr5CareerAttributeCoordinator(
                 "Fresh typed attribute and persisted receipt projections verify the exact saved advancement.");
         }
 
-        CharacterCareerAttributeAdvanceQuote[] matchingQuotes = editor.Attributes
-            .Where(candidate => candidate.Identity == checkpoint.Draft.Quote.Identity)
-            .Take(2)
-            .ToArray();
         bool originalQuoteStillExact = matchingQuotes.Length == 1
             && QuotesMatchExactly(matchingQuotes[0], checkpoint.Draft.Quote);
         bool notAppliedRevision = binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision
@@ -239,6 +241,22 @@ public sealed class Sr5CareerAttributeCoordinator(
             && string.Equals(receipt.LogicalRevision, draft.Quote.LogicalRevision, StringComparison.Ordinal)
             && string.Equals(receipt.SourceRevision, draft.Quote.SourceRevision, StringComparison.Ordinal)
             && string.Equals(receipt.RuleDigest, draft.Quote.RuleDigest, StringComparison.Ordinal);
+
+    private static bool SavedAttributeMatchesDraft(
+        Sr5CareerAttributeDraft draft,
+        CharacterCareerAttributeAdvanceQuote current)
+        // A receipt alone cannot establish that the fresh projection still
+        // contains the saved attribute and balance. Do not require CanAdvance:
+        // this purchase may reach the natural maximum or spend the last Karma.
+        => CharacterCareerAttributeAdvanceRules.IsCoherent(current)
+            && current.Identity == draft.Quote.Identity
+            && current.BasePoints == draft.Quote.BasePoints
+            && current.KarmaPoints == draft.Plan.SavedAttributeKarmaPoints
+            && current.EffectiveValue == draft.Quote.TargetValue
+            && current.NaturalMaximum == draft.Quote.NaturalMaximum
+            && current.MetatypeMinimum == draft.Quote.MetatypeMinimum
+            && current.AvailableKarma == draft.Plan.SavedCharacterKarma
+            && current.BurnedEdgePoints == draft.Plan.SavedBurnedEdgePoints;
 
     private static bool QuotesMatchExactly(
         CharacterCareerAttributeAdvanceQuote current,

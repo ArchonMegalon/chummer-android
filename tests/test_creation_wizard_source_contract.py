@@ -1,8 +1,11 @@
 import ast
+import importlib.util
 import re
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -11,7 +14,97 @@ MAUI_PROGRAM = REPO / "src" / "Chummer.Android" / "MauiProgram.cs"
 DRIVER = REPO / "tests" / "run_api36_creation_wizard_foundation_e2e.py"
 
 
+sys.path.insert(0, str(DRIVER.parent))
+SPEC = importlib.util.spec_from_file_location("creation_foundation_driver", DRIVER)
+assert SPEC is not None and SPEC.loader is not None
+driver = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(driver)
+
+
+class MetatypeNavigationDevice:
+    """Small rendered-navigation fixture; it never invokes device transport."""
+
+    parent_id = "creation-metatype-parent-fixture-core-parent"
+    option_id = "creation-metatype-option-fixture-core-leaf"
+
+    def __init__(self):
+        self.level = "foundation"
+        self.taps = []
+        self.backs = []
+
+    def hierarchy(self):
+        selector = self.parent_id if self.level == "families" else self.option_id
+        if self.level not in ("families", "leaves"):
+            raise AssertionError(f"Unexpected option scan on {self.level}")
+        return [driver.shared.UiNode({
+            "resource-id": selector,
+            "text": "Display text does not establish ancestry",
+            "enabled": "true", "clickable": "true", "bounds": "[20,100][900,200]",
+        })]
+
+    def node_has_tappable_bounds(self, _node):
+        return True
+
+    def shell(self, *args):
+        if args[:2] != ("input", "tap"):
+            raise AssertionError(args)
+        selector = self.hierarchy()[0].attributes["resource-id"]
+        self.tap(selector)
+
+    def tap(self, selector, **_kwargs):
+        expected, destination = {
+            "foundation": ("creation-foundation-open-metatype", "families"),
+            "families": (self.parent_id, "leaves"),
+            "leaves": (self.option_id, "preview"),
+        }[self.level]
+        if selector != expected:
+            raise AssertionError(f"{self.level}: expected {expected}, got {selector}")
+        self.taps.append(selector)
+        self.level = destination
+
+    def wait(self, selector, **_kwargs):
+        visible = {
+            "foundation": {"creation-foundation-open-metatype"},
+            "families": {"creation-metatype-page", "creation-metatype-budget", self.parent_id},
+            "leaves": {"creation-metatype-page", "creation-metatype-budget", self.option_id},
+            "preview": {"creation-metatype-preview-page"},
+        }[self.level]
+        if selector not in visible:
+            raise AssertionError(f"{selector} is absent on {self.level}")
+
+    def wait_for_single_exact_resource_id(self, selector, **kwargs):
+        self.wait(selector, **kwargs)
+
+    def back(self):
+        self.backs.append(self.level)
+        self.level = {"preview": "leaves", "leaves": "families", "families": "foundation"}[self.level]
+
+
 class CreationWizardSourceContractTests(unittest.TestCase):
+    def test_metatype_driver_enters_observed_parent_before_observed_leaf(self) -> None:
+        device = MetatypeNavigationDevice()
+        with mock.patch.object(driver.shared, "reset_scroll_to_top"):
+            selection = driver.open_metatype_preview(device)
+        self.assertEqual((device.parent_id, device.option_id), selection)
+        self.assertEqual("preview", device.level)
+        self.assertEqual([
+            "creation-foundation-open-metatype", device.parent_id, device.option_id,
+        ], device.taps)
+
+    def test_metatype_driver_reopens_same_ids_and_cancels_through_both_lists(self) -> None:
+        device = MetatypeNavigationDevice()
+        selection = (device.parent_id, device.option_id)
+        with mock.patch.object(driver.shared, "reset_scroll_to_top"), mock.patch.object(
+            driver, "tap_first_enabled_prefix", side_effect=AssertionError("Reopen must reuse observed IDs"),
+        ):
+            self.assertEqual(selection, driver.open_metatype_preview(device, selection=selection))
+            driver.cancel_metatype_preview(device, selection[0])
+        self.assertEqual("foundation", device.level)
+        self.assertEqual(["preview", "leaves", "families"], device.backs)
+        self.assertEqual([
+            "creation-foundation-open-metatype", device.parent_id, device.option_id,
+        ], device.taps)
+
     def test_prerequisite_missing_choices_reuse_exact_selection_and_grant_readiness(self) -> None:
         source = (NATIVE / "CreationPrerequisitePage.cs").read_text(encoding="utf-8")
         self.assertIn("missingRequired: selected is null", source)

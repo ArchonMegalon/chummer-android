@@ -43,7 +43,7 @@ public sealed class MartialArtNotesPage : NativePageBase
             NativeTheme.Muted));
 
         _options = editor.Targets.Select(target => new TargetOption(target, Label(target))).ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Martial Art or Technique",
             ItemsSource = _options,
@@ -52,12 +52,12 @@ public sealed class MartialArtNotesPage : NativePageBase
             AutomationId = "martial-art-notes-target",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Martial Art or Technique"));
         body.Add(_target);
 
-        _notes = new Editor
+        _notes = NativeTheme.WithColors(new Editor
         {
             AutomationId = "martial-art-notes-text",
             AutoSize = EditorAutoSizeOption.TextChanges,
@@ -65,18 +65,18 @@ public sealed class MartialArtNotesPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             Placeholder = "Notes"
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Editor.TextColorProperty);
         SemanticProperties.SetDescription(_notes, "Martial Arts notes");
         body.Add(NativeTheme.FieldLabel("Notes"));
         body.Add(_notes);
 
-        _notesColor = new Entry
+        _notesColor = NativeTheme.WithColors(new Entry
         {
             AutomationId = "martial-art-notes-color",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             Placeholder = "#RRGGBB or legacy HTML color name"
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         SemanticProperties.SetDescription(_notesColor, "Notes color");
         body.Add(NativeTheme.FieldLabel("Notes color"));
         body.Add(_notesColor);

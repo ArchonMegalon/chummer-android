@@ -16,6 +16,12 @@
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerKnowledgeSkillAdvanceRules.cs" Link="Core/CharacterCareerKnowledgeSkillAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerQualityRules.cs" Link="Core/CharacterCareerQualityRules.cs" />
     <Compile Include="$(ChummerPresentationRoot)/Chummer.Presentation/Overview/CareerQualityWorkflow.cs" Link="Presentation/CareerQualityWorkflow.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerQualityPersistence.cs" Link="Core/CharacterCareerQualityPersistence.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillGroupAdvanceRules.cs" Link="Core/CharacterCareerSkillGroupAdvanceRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillGroupAdvanceServiceContracts.cs" Link="Core/CharacterCareerSkillGroupAdvanceServiceContracts.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillSpecializationRules.cs" Link="Core/CharacterCareerSkillSpecializationRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterAfterRunSettlementRules.cs" Link="Core/CharacterAfterRunSettlementRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterAfterRunSettlementServiceContracts.cs" Link="Core/CharacterAfterRunSettlementServiceContracts.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerWizardModel.cs" Link="Native/Sr5CareerWizardModel.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeWizardModel.cs" Link="Native/Sr5CareerAttributeWizardModel.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeCoordinator.cs" Link="Native/Sr5CareerAttributeCoordinator.cs" />

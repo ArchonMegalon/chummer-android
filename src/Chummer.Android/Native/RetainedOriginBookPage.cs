@@ -8,8 +8,8 @@ namespace Chummer.Android.Native;
 internal sealed class RetainedOriginBookPage : NativePageBase
 {
     private readonly VerticalStackLayout _body = new() { Padding = 20, Spacing = 14 };
-    private readonly VerticalStackLayout _progress = new() { Padding = new Thickness(20, 8), Spacing = 4,
-        BackgroundColor = NativeTheme.Paper, IsVisible = false, AutomationId = "origin-reader-pinned-progress" };
+    private readonly VerticalStackLayout _progress = NativeTheme.WithColors(new VerticalStackLayout() { Padding = new Thickness(20, 8), Spacing = 4,
+        BackgroundColor = NativeTheme.Paper, IsVisible = false, AutomationId = "origin-reader-pinned-progress" }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
     private readonly AndroidSurfaceCopy _copy = AndroidSurfaceStrings.Resolve(CultureInfo.CurrentUICulture.Name);
     private RetainedOriginBook? _book;
     private OriginBookReaderLoad? _load;
@@ -170,6 +170,7 @@ internal sealed class RetainedOriginBookPage : NativePageBase
             _body.Add(refresh);
         }
         if (book.ScenesUnavailable) _body.Add(NativeTheme.Body(_copy["Origin.ScenesUnavailable"]));
+        AddIllustrationRecovery(book, appearance);
         // Unread full prose first, then saved prose. Missing chapters must not
         // bury text that already exists; their live status stays pinned above.
         foreach (var chapter in book.Chapters.OrderBy(c => book.ReadableChapter(c) is null ? 2
@@ -222,8 +223,8 @@ internal sealed class RetainedOriginBookPage : NativePageBase
                     OriginChapterAuthoringStates.ReconciliationRequired => 2d / 3,
                     _ => 0
                 };
-                var bar = new ProgressBar { Progress = progress, ProgressColor = NativeTheme.Ink,
-                    AutomationId = $"origin-reader-progress-{chapter.Sequence}" };
+                var bar = NativeTheme.WithColors(new ProgressBar { Progress = progress, ProgressColor = NativeTheme.Ink,
+                    AutomationId = $"origin-reader-progress-{chapter.Sequence}" }, global::Microsoft.Maui.Controls.ProgressBar.ProgressColorProperty);
                 SemanticProperties.SetDescription(bar, _copy["Origin.ReaderProgressStages"]);
                 _body.Add(bar);
                 string message = result?.Outcome switch
@@ -249,14 +250,17 @@ internal sealed class RetainedOriginBookPage : NativePageBase
                 && Coordinator.CanRequestOriginBookScene(book, chapter))
             {
                 _sceneStatus.TryGetValue(chapter.ChapterId, out var imageStatus);
-                bool pending = !_sceneObservationPaused && (imageStatus is null || imageStatus.State == "dispatching");
-                var status = NativeTheme.Body(_copy[pending ? "Origin.SceneAutomatic" : "Origin.SceneAutomaticPaused"], NativeTheme.Muted);
+                bool pending = !_sceneObservationPaused && (imageStatus is null
+                    || imageStatus.State is "dispatching" or "uncertain"
+                    || imageStatus.UnknownRemoteOutcome || imageStatus.RetryableReadFailure);
+                var illustrationCopy = IllustrationCopy.Resolve(CultureInfo.CurrentUICulture.Name);
+                var status = NativeTheme.Body(pending ? illustrationCopy.Preparing : illustrationCopy.Paused, NativeTheme.Muted);
                 status.AutomationId = $"origin-scene-status-{chapter.Sequence}";
                 _body.Add(status);
                 if (pending)
                 {
-                    _body.Add(new ProgressBar { Progress = imageStatus?.State == "dispatching" ? 0.5 : 0,
-                        ProgressColor = NativeTheme.Ink, AutomationId = $"origin-scene-progress-{chapter.Sequence}" });
+                    _body.Add(NativeTheme.WithColors(new ProgressBar { Progress = imageStatus?.State == "dispatching" ? 0.5 : 0,
+                        ProgressColor = NativeTheme.Ink, AutomationId = $"origin-scene-progress-{chapter.Sequence}" }, global::Microsoft.Maui.Controls.ProgressBar.ProgressColorProperty));
                     _body.Add(NativeTheme.Body(_copy["Origin.AuthoringEtaUnknown"], NativeTheme.Muted));
                 }
             }
@@ -301,12 +305,12 @@ internal sealed class RetainedOriginBookPage : NativePageBase
         message.AutomationId = "origin-reader-writing-status";
         SemanticProperties.SetDescription(message, _copy[detailKey]);
         _progress.Add(message);
-        var progress = new ProgressBar { Progress = result?.Job?.State switch
+        var progress = NativeTheme.WithColors(new ProgressBar { Progress = result?.Job?.State switch
             {
                 OriginChapterAuthoringStates.AwaitingAuthoring => 1d / 3,
                 OriginChapterAuthoringStates.ReconciliationRequired => 2d / 3,
                 _ => 0
-            }, ProgressColor = NativeTheme.Ink, AutomationId = "origin-reader-writing-progress" };
+            }, ProgressColor = NativeTheme.Ink, AutomationId = "origin-reader-writing-progress" }, global::Microsoft.Maui.Controls.ProgressBar.ProgressColorProperty);
         SemanticProperties.SetDescription(progress, _copy["Origin.ReaderProgressStages"]);
         _progress.Add(progress);
         var eta = NativeTheme.Body(_copy["Origin.ReaderEtaUnknownCompact"], NativeTheme.Muted);
@@ -410,6 +414,66 @@ internal sealed class RetainedOriginBookPage : NativePageBase
             || !Coordinator.CanAutomaticallyIllustrateOriginBook(book)) return;
         var lifetime = new CancellationTokenSource(); _sceneLifetime = lifetime;
         _ = WatchScenesAsync(appearance, lifetime);
+    }
+
+    private void AddIllustrationRecovery(RetainedOriginBook book, long appearance)
+    {
+        var copy = IllustrationCopy.Resolve(CultureInfo.CurrentUICulture.Name);
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(_book, book)
+            && Coordinator.IsRetainedOriginBookCurrent(book);
+        if (Coordinator.CanEnableOriginBookIllustrations(book))
+        {
+            var enable = NativeTheme.ReadingButton(copy.Enable);
+            enable.AutomationId = "origin-illustrations-enable";
+            enable.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                if (!Current() || !await DisplayAlertAsync(_copy["Origin.SceneTitle"], copy.Consent, copy.Enable, copy.Cancel)
+                    || !Current()) return;
+                var updated = await Coordinator.EnableOriginBookIllustrationsAsync(book, true, Current, default);
+                if (updated is null || !IsCurrentAppearanceGeneration(appearance)
+                    || !Coordinator.IsRetainedOriginBookCurrent(updated)) return;
+                _book = updated;
+                _sceneObservationPaused = false;
+            });
+            _body.Add(enable);
+        }
+        if (_sceneObservationPaused && Coordinator.CanAutomaticallyIllustrateOriginBook(book)
+            && book.Chapters.Any(c => book.Scene(c) is null && Coordinator.CanRequestOriginBookScene(book, c)))
+        {
+            var check = NativeTheme.ReadingButton(copy.Check);
+            check.AutomationId = "origin-illustrations-check";
+            check.IsEnabled = _sceneLifetime is null;
+            check.Clicked += async (_, _) =>
+            {
+                if (!Current() || _sceneLifetime is not null) return;
+                // Reset only this view's observation budget/status. Known remote
+                // admissions and actual writes remain fenced in _sceneChecked.
+                // A subsequent NotFound can never replay one of those requests.
+                foreach (var chapter in book.Chapters.Where(c => book.Scene(c) is null))
+                    _sceneStatus.Remove(chapter.ChapterId);
+                _sceneObservationPaused = false;
+                StartSceneWatch(appearance);
+                await RefreshAfterBackgroundReadAsync(appearance);
+            };
+            _body.Add(check);
+        }
+    }
+
+    private sealed record IllustrationCopy(string Enable, string Consent, string Cancel,
+        string Check, string Preparing, string Paused)
+    {
+        internal static IllustrationCopy Resolve(string locale) => locale.Split('-')[0].ToLowerInvariant() switch
+        {
+            "de" => new("Illustrationen aktivieren",
+                "Akzeptierte Kapitelausschnitte, Charakterdetails und die gespeicherte Charakterreferenz werden mit vorhandenen Credits an den eingerichteten Bildanbieter gesendet. Die Bilder werden privat in diesem Buch gespeichert. Aktivieren?",
+                "Abbrechen", "Illustrationen prüfen", "Illustration wird vorbereitet …", "Illustrationsprüfung pausiert."),
+            "es" => new("Activar ilustraciones",
+                "Se enviarán fragmentos de capítulos aceptados, detalles del personaje y su referencia guardada al proveedor de imágenes configurado, usando créditos existentes. Las imágenes se guardarán de forma privada en este libro. ¿Activar?",
+                "Cancelar", "Comprobar ilustraciones", "Preparando ilustración…", "Comprobación de ilustraciones pausada."),
+            _ => new("Enable illustrations",
+                "Accepted chapter excerpts, character details and the saved character reference will be sent to the configured image provider using existing credits. Images will be saved privately in this book. Enable?",
+                "Cancel", "Check illustrations", "Preparing illustration…", "Illustration checks paused.")
+        };
     }
 
     private async Task WatchScenesAsync(long appearance, CancellationTokenSource lifetime)

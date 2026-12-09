@@ -40,6 +40,8 @@ public sealed class ConditionMonitorEditPage : NativePageBase
 
         _body.Add(NativeTheme.Eyebrow(editor!.CareerEditable ? "Career condition" : "Creation preview"));
         _body.Add(NativeTheme.Title(track.Label));
+        if (!string.IsNullOrWhiteSpace(ReadableNotice))
+            _body.Add(NativeTheme.Body(ReadableNotice!, NativeTheme.Muted));
         VerticalStackLayout summary = new() { Spacing = 9 };
         summary.Add(NativeTheme.Metric("Filled", $"{track.Filled} / {track.EditableMaximum}"));
         summary.Add(NativeTheme.Metric("Base track", track.TrackMaximum.ToString(CultureInfo.InvariantCulture)));
@@ -59,6 +61,24 @@ public sealed class ConditionMonitorEditPage : NativePageBase
             _body.Add(NativeTheme.Body(
                 "Damage becomes editable after the runner enters career mode.",
                 NativeTheme.Muted));
+            return;
+        }
+
+        if (!editor.LegacySavedEditAvailable)
+        {
+            _body.Add(NativeTheme.Body(
+                "Record damage in live Play, then review the live and saved wounds and confirm the save before recovery.", NativeTheme.Muted));
+            Button play = NativeTheme.PrimaryButton("Record damage in live Play");
+            play.AutomationId = "condition-monitor-open-live-play";
+            play.Clicked += async (_, _) =>
+            {
+                if (generation != _renderGeneration || !IsCurrentAppearanceGeneration(appearance)
+                    || Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
+                    || Coordinator.State.WorkspaceId != original.WorkspaceId
+                    || Coordinator.State.ContentRevision != original.ContentRevision) return;
+                await Navigation.PushAsync(new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.Playtime));
+            };
+            _body.Add(play);
             return;
         }
 
@@ -94,7 +114,7 @@ public sealed class ConditionMonitorEditPage : NativePageBase
         string[] values = Enumerable.Range(0, track.EditableMaximum + 1)
             .Select(value => value.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        return new Picker
+        return NativeTheme.WithColors(new Picker
         {
             AutomationId = $"condition-monitor-filled-{Token(track.Track)}",
             Title = "Filled boxes",
@@ -102,7 +122,7 @@ public sealed class ConditionMonitorEditPage : NativePageBase
             SelectedIndex = Math.Clamp(track.Filled, 0, values.Length - 1),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
     }
 
     private static int SelectedNumber(Picker picker, int fallback)

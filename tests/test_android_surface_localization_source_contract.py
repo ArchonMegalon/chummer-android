@@ -84,11 +84,11 @@ def test_public_stories_filters_reader_and_accessibility_copy_are_resource_backe
 def test_scope_does_not_replace_stable_ids_or_dynamic_story_content() -> None:
     origin = _text(NATIVE / "OriginDossierLifeModuleDecisionPage.cs")
     archive = _text(NATIVE / "ShadowArchivePage.cs")
-    # The choice page uses the shared story-facing projection and opens the
+    # The choice page keeps admitted labels, uses the shared story prompt and opens the
     # dedicated reader. The old wizard lead-in is not an authored chapter and
     # must not be reintroduced merely to satisfy a localization assertion.
     assert "OriginStoryDecisionText.Prompt(_state)" in origin
-    assert "OriginStoryDecisionText.Choice(_state, choice.ChoiceId)" in origin
+    assert "string storyChoice = choice.Label;" in origin
     assert "string choiceId = choice.ChoiceId;" in origin
     assert "_state.VisibleStoryMarkdown" not in origin
     assert "if (_openBook is not null) await _openBook();" in origin
@@ -109,3 +109,16 @@ def test_every_literal_resource_reference_exists_in_all_three_catalogs() -> None
         references.update(re.findall(r'(?:_copy|copy)\.Format\("([A-Za-z][A-Za-z0-9.]+)"', source))
     assert references
     assert references <= catalog_keys, sorted(references - catalog_keys)
+
+
+def test_life_module_answer_copy_dynamic_keys_exist_in_all_three_catalogs() -> None:
+    helper = _text(HELPER)
+    # AnswerCopy builds these keys from canonical prompt semantics; the literal
+    # reference scan above cannot detect a missing question or hint translation.
+    subjects = ("City", "AnarchistCity", "VehicleModels", "VehicleParts", "Language", "OtherLanguage")
+    keys = {f"Origin.Answer{subject}Question" for subject in subjects}
+    keys.update(f"Origin.Answer{subject}Hint" for subject in subjects if subject != "OtherLanguage")
+    keys.update(("Origin.AnswerEnter", "Origin.AnswerChoose", "Origin.AnswerHintContext",
+                 "Origin.AnswerTextHint", "Origin.AnswerOptionHint", "Origin.AnswerSuggestionHint"))
+    for key in keys:
+        assert helper.count(f'("{key}",') == 3, key

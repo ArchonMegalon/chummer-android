@@ -75,6 +75,8 @@ public static class CreationAllocationStrings
     // changed. Every exact reason remains in the page's technical disclosure.
     public static string SkillBlocker(string code) => code switch
     {
+        CharacterCreationDraftEditBlockers.AugmentationContextLocked
+            => CreationFlowStrings.AugmentationContextLockMessage,
             CharacterCreationSkillsBlockers.AllocationDuplicate
                 or CharacterCreationSkillsBlockers.GroupAllocationDuplicate
                 => Get("Skills.Message.Duplicate", "A skill or group is selected more than once. Remove the duplicate choice."),
@@ -148,6 +150,8 @@ public static class CreationAllocationStrings
     // become permission to spend points or a guessed rule explanation.
     public static string AttributeBlocker(string code) => code switch
     {
+        CharacterCreationDraftEditBlockers.AugmentationContextLocked
+            => CreationFlowStrings.AugmentationContextLockMessage,
         "creation-attributes-special-not-enabled" or "creation-attributes-attribute-disabled"
             => Get("Attributes.NotEnabledByTalent", "Not enabled by this Talent"),
         "creation-attributes-essence-not-spendable"

@@ -10,6 +10,37 @@ RESOURCES = ROOT / "src/Chummer.Android/Resources/Localization"
 
 
 class SkillsReReviewSourceTests(unittest.TestCase):
+    def test_dashboard_uses_loaded_draft_evidence_consistently(self):
+        build = (NATIVE / "BuildPage.cs").read_text()
+        observation = build[build.index("internal static CreationSkillsDashboardRecovery SkillsRecovery("):
+                            build.index("internal static string SkillsRecoveryLabel(")]
+        self.assertIn("Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } state", observation)
+        self.assertIn("state.PendingDraft is not null", observation)
+        self.assertNotIn("LoadCreation", observation)
+        stages = build[build.index("private IReadOnlyDictionary<string, CreationBudgetRoute> AddWizardStages("):
+                       build.index("private void AddLegalNextSteps(")]
+        self.assertIn("skillsRecovery.CanCheck(canOpenSkills)", stages)
+        self.assertIn("SkillsRecovery: skillStage ? skillsRecovery : null", stages)
+        legal = build[build.index("private void AddLegalNextSteps("):
+                      build.index("private static string? ProjectionStageBlocker(")]
+        self.assertIn("skillsRoute?.SkillsRecovery", legal)
+        self.assertIn("skillsRecovery.CanCheck(canOpenSkills: false)", legal)
+        for surface in (stages, legal):
+            self.assertIn("BuildPageUiProjection.SkillsRecoveryLabel(skillsRecovery)", surface)
+
+    def test_neutral_check_and_attributes_dependency_have_three_resource_packs(self):
+        for locale in ("", ".de", ".es"):
+            allocation = ET.parse(RESOURCES / f"CreationAllocationStrings{locale}.resx").getroot()
+            flow = ET.parse(RESOURCES / f"CreationFlowStrings{locale}.resx").getroot()
+            neutral = allocation.find("data[@name='Skills.CheckAvailability']/value")
+            attributes = flow.find("data[@name='Finalization.ReviewAttributes']/value")
+            self.assertIsNotNone(neutral)
+            self.assertIsNotNone(attributes)
+            self.assertTrue(neutral.text.strip())
+            self.assertTrue(attributes.text.strip())
+        flow_source = (NATIVE / "CreationFlowStrings.cs").read_text()
+        self.assertIn('or "creation-skills-attributes-draft-required"', flow_source)
+
     def test_saved_review_continues_without_reapplying_and_keeps_exact_lifetime(self):
         page = (NATIVE / "CreationSkillsReReviewPage.cs").read_text()
         self.assertIn("if (CurrentPage()) await ContinueToSkillsAsync(_confirmation, confirmationAppearance)", page)

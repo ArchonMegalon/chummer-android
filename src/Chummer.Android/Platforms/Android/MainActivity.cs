@@ -28,7 +28,8 @@ namespace Chummer.Android;
                            | ConfigChanges.UiMode
                            | ConfigChanges.ScreenLayout
                            | ConfigChanges.SmallestScreenSize
-                           | ConfigChanges.Density)]
+                           | ConfigChanges.Density
+                           | ConfigChanges.FontScale)]
 [IntentFilter(
     [Intent.ActionView],
     Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
@@ -58,6 +59,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     private Handler? _reviewHandler;
     private ReviewHeartbeatRunnable? _reviewHeartbeat;
     private bool _destroyed;
+    private float _fontScale = 1f;
     private bool _resumed;
     private bool _reviewDebugOverride = false;
     private bool _googlePlayManaged;
@@ -67,6 +69,9 @@ public sealed class MainActivity : MauiAppCompatActivity
     private bool _updateFlowDeferred;
     private bool _updateCompletionDeferred;
     private bool _updateCompletionPromptVisible;
+    private bool _runtimeReady;
+    private bool _runtimeFailed;
+    private readonly Queue<Intent> _startupIntents = new();
 
     public bool IsGooglePlayManaged => _googlePlayManaged;
 
@@ -81,10 +86,13 @@ public sealed class MainActivity : MauiAppCompatActivity
             ReadE2EAuthorityOptIn(Intent));
 #endif
         base.OnCreate(savedInstanceState);
+        _fontScale = Resources?.Configuration?.FontScale ?? 1f;
+        ApplySystemBarAppearance();
 #if DEBUG
         ConfigurePlayReviewDebugOverride(Intent, resetWhenMissing: true);
 #endif
-        HandleAccountLinkIntent(Intent);
+        CaptureRuntimeIntent(Intent);
+        _ = InitializeRuntimeAsync();
         _installerPackageName = ResolveInstallerPackageName();
         _googlePlayManaged = string.Equals(
             _installerPackageName,
@@ -116,20 +124,84 @@ public sealed class MainActivity : MauiAppCompatActivity
                 ReadE2EAuthorityOptIn(intent));
             ConfigurePlayReviewDebugOverride(intent, resetWhenMissing: false);
 #endif
-            HandleAccountLinkIntent(intent);
+            CaptureRuntimeIntent(intent);
         }
     }
 
     protected override void OnResume()
     {
         base.OnResume();
+        ApplySystemBarAppearance();
         _resumed = true;
-        GetPlayReviewService()?.OnForegrounded();
-        ScheduleReviewHeartbeat(_reviewDebugOverride ? 1_000 : ReviewHeartbeatMilliseconds);
+        if (_runtimeReady) ResumeRuntime();
         if (_googlePlayManaged)
         {
             _ = CheckForPlayUpdateAsync(userInitiated: false);
         }
+    }
+
+    private async Task InitializeRuntimeAsync()
+    {
+        try
+        {
+            await IPlatformApplication.Current!.Services.GetRequiredService<AndroidStartupServices>().Ready.ConfigureAwait(false);
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                if (_destroyed) return;
+                _runtimeReady = true;
+#if DEBUG
+                GetPlayReviewService()?.ConfigureDebugOverride(_reviewDebugOverride);
+#endif
+                while (_startupIntents.TryDequeue(out Intent? intent))
+                {
+                    using (intent) DeliverRuntimeIntent(intent);
+                }
+                if (_resumed) ResumeRuntime();
+            });
+        }
+        catch (Exception exception)
+        {
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                _runtimeFailed = true;
+                _runtimeReady = false;
+                ClearStartupIntents();
+            });
+            System.Diagnostics.Trace.TraceError("Activity startup failed ({0}).", exception.GetType().Name);
+        }
+    }
+
+    private void CaptureRuntimeIntent(Intent? intent)
+    {
+        if (intent is null || _destroyed || _runtimeFailed) return;
+        if (_runtimeReady) DeliverRuntimeIntent(intent);
+        else _startupIntents.Enqueue(new Intent(intent));
+    }
+
+    private void DeliverRuntimeIntent(Intent intent)
+    {
+        HandleAccountLinkIntent(intent);
+        var notifications = IPlatformApplication.Current?.Services.GetService<AndroidOriginChapterNotifications>();
+        notifications?.CaptureIntent(intent);
+        if (_resumed && notifications is not null) _ = notifications.OpenPendingAsync();
+    }
+
+    private void ClearStartupIntents()
+    {
+        while (_startupIntents.TryDequeue(out Intent? intent)) intent.Dispose();
+    }
+
+    private void ResumeRuntime()
+    {
+        var chapterNotifications = IPlatformApplication.Current?.Services.GetService<Platform.AndroidOriginChapterNotifications>();
+        if (chapterNotifications is not null)
+        {
+            chapterNotifications.OnForegrounded();
+            _ = chapterNotifications.RestoreAsync();
+            _ = chapterNotifications.OpenPendingAsync();
+        }
+        GetPlayReviewService()?.OnForegrounded();
+        ScheduleReviewHeartbeat(_reviewDebugOverride ? 1_000 : ReviewHeartbeatMilliseconds);
         IAndroidAccountLinkService? accountLink = IPlatformApplication.Current?.Services
             .GetService<IAndroidAccountLinkService>();
         if (accountLink is not null)
@@ -138,8 +210,83 @@ public sealed class MainActivity : MauiAppCompatActivity
         }
     }
 
+    public override void OnConfigurationChanged(global::Android.Content.Res.Configuration newConfig)
+    {
+        bool fontScaleChanged = newConfig.FontScale != _fontScale;
+        base.OnConfigurationChanged(newConfig);
+        _fontScale = newConfig.FontScale;
+        ApplySystemBarAppearance();
+        if (fontScaleChanged)
+        {
+            // Keep the current native page, unsent inputs and picker selections.
+            // Refresh existing handlers against Android's new scaled density;
+            // do not rebuild the Shell or reload the character to resize text.
+            RefreshScaledText();
+        }
+        // Refresh existing native navigation controls without rebuilding pages.
+        Window?.DecorView?.Post(() => PhoneShellRenderer.RefreshChrome(Window?.DecorView));
+    }
+
+    private void ApplySystemBarAppearance()
+    {
+        var window = Window;
+        var decor = window?.DecorView;
+        if (window is null || decor is null)
+        {
+            return;
+        }
+        bool dark = (Resources?.Configuration?.UiMode & global::Android.Content.Res.UiMode.NightMask)
+            == global::Android.Content.Res.UiMode.NightYes;
+        var background = global::Android.Graphics.Color.ParseColor(dark ? "#142B2D" : "#FFFFFF");
+        // Android 15+ draws transparent system bars over the window background.
+        // Older versions still own separate opaque status/navigation colors.
+        window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(background));
+        if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+        {
+            window.SetStatusBarColor(background);
+            window.SetNavigationBarColor(background);
+        }
+        var controller = WindowCompat.GetInsetsController(window, decor);
+        if (controller is not null)
+        {
+            controller.AppearanceLightStatusBars = !dark;
+            controller.AppearanceLightNavigationBars = !dark;
+        }
+    }
+
+    private static void RefreshScaledText()
+    {
+        if (Microsoft.Maui.Controls.Application.Current is not IVisualTreeElement root)
+        {
+            return;
+        }
+        Stack<IVisualTreeElement> pending = new();
+        HashSet<IVisualTreeElement> seen = new(ReferenceEqualityComparer.Instance);
+        pending.Push(root);
+        while (pending.TryPop(out IVisualTreeElement? element))
+        {
+            if (!seen.Add(element))
+            {
+                continue;
+            }
+            if (element is ITextStyle && element is IElement { Handler: { } handler })
+            {
+                handler.UpdateValue(nameof(ITextStyle.Font));
+            }
+            if (element is IView view)
+            {
+                view.InvalidateMeasure();
+            }
+            foreach (IVisualTreeElement child in element.GetVisualChildren())
+            {
+                pending.Push(child);
+            }
+        }
+    }
+
     protected override void OnPause()
     {
+        IPlatformApplication.Current?.Services.GetService<Platform.AndroidOriginChapterNotifications>()?.OnBackgrounded();
         _resumed = false;
         CancelReviewHeartbeat();
         GetPlayReviewService()?.OnBackgrounded();
@@ -149,6 +296,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     protected override void OnDestroy()
     {
         _destroyed = true;
+        ClearStartupIntents();
         _resumed = false;
         Platform.DocumentIntentBroker.Cancel(this);
         CancelReviewHeartbeat();
@@ -389,7 +537,8 @@ public sealed class MainActivity : MauiAppCompatActivity
     {
         bool isDocumentResult = requestCode is Platform.DocumentIntentBroker.OpenRequestCode
             or Platform.DocumentIntentBroker.CreateRequestCode
-            or Platform.DocumentIntentBroker.ImageOpenRequestCode;
+            or Platform.DocumentIntentBroker.ImageOpenRequestCode
+            || Platform.PortableRunnerDocumentRequestCodes.Contains(requestCode);
         // Snapshot the granted URI before delegating to MAUI/AppCompat.  The Java
         // Intent belongs to this callback and must not be re-read after base
         // handlers have had an opportunity to consume or dispose its payload.
@@ -415,7 +564,7 @@ public sealed class MainActivity : MauiAppCompatActivity
 
         if (isDocumentResult)
         {
-            Platform.DocumentIntentBroker.Complete(this, requestCode, documentUri);
+            Platform.DocumentIntentBroker.Complete(this, requestCode, resultCode, documentUri);
         }
     }
 

@@ -38,6 +38,7 @@ namespace Chummer.Presentation.Overview
 
 }
 
+#if !ANDROID
 namespace Microsoft.Maui.Storage
 {
     public interface IPreferences
@@ -63,6 +64,8 @@ namespace Microsoft.Maui.Storage
         public static IPreferences Default { get; } = new MemoryPreferences();
     }
 }
+
+#endif
 
 namespace Chummer.Android.Native
 {
@@ -91,20 +94,24 @@ namespace Chummer.Android.Native
 
     public sealed class RunnerSessionStateStub
     {
-        public OwnerContextStamp? DisplayOwnerContext { get; init; }
-        public RunnerSessionProfileStub? Profile { get; init; }
-        public RunnerSessionRulesStub? Rules { get; init; }
-        public CharacterWorkspaceId? WorkspaceId { get; init; }
-        public long ContentRevision { get; init; }
-        public long SavedRevision { get; init; }
-        public bool IsDirty { get; init; }
-        public string? Error { get; init; }
+        public OwnerContextStamp? DisplayOwnerContext { get; set; }
+        public RunnerSessionProfileStub? Profile { get; set; }
+        public RunnerSessionRulesStub? Rules { get; set; }
+        public CharacterWorkspaceId? WorkspaceId { get; set; }
+        public long ContentRevision { get; set; }
+        public long SavedRevision { get; set; }
+        public bool IsDirty { get; set; }
+        public string? Error { get; set; }
     }
 
     public sealed class RunnerSessionCoordinator
     {
         public RunnerSessionStateStub State { get; } = new();
         public bool IsCareerQualityOwnerCurrent(OwnerContextStamp? owner, CharacterWorkspaceId workspaceId) => false;
+
+        public Task<CharacterCareerQualityCommitResult?> RecoverCareerQualityReceiptAsync(
+            CharacterCareerQualityPlan plan, CancellationToken ct, OwnerContextStamp? owner)
+            => Task.FromResult<CharacterCareerQualityCommitResult?>(null);
 
         public Task<Chummer.Presentation.Overview.CareerQualityAuthoritySnapshot?> ReadCareerQualityRecoverySnapshotAsync(
             CancellationToken ct, OwnerContextStamp? owner)

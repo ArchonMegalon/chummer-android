@@ -129,9 +129,9 @@ internal sealed class PreferencesSr5CareerCheckpointBackend : ISr5CareerCheckpoi
 {
     private const string StorageKey = "sr5.career.active-skill.draft.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    public string Read() => Sr5DurablePreferences.Get(StorageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(StorageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(StorageKey);
 }
 
 public sealed record Sr5CareerCheckpointCas(

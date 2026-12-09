@@ -11,6 +11,8 @@ namespace Chummer.Android.Native;
 public sealed class CreationMetatypePage : NativePageBase
 {
     private readonly CreationFoundationPhoneDraft _draft;
+    private readonly string? _parentMetatypeOptionId;
+    private long _render;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -19,9 +21,11 @@ public sealed class CreationMetatypePage : NativePageBase
 
     internal CreationMetatypePage(
         RunnerSessionCoordinator coordinator,
-        CreationFoundationPhoneDraft draft) : base(coordinator)
+        CreationFoundationPhoneDraft draft,
+        string? parentMetatypeOptionId = null) : base(coordinator)
     {
         _draft = draft ?? throw new ArgumentNullException(nameof(draft));
+        _parentMetatypeOptionId = parentMetatypeOptionId;
         Title = CreationAllocationStrings.Get("Metatype.PageTitle", "Metatype");
         AutomationId = "creation-metatype-page";
         Content = new ScrollView { Content = _body };
@@ -29,6 +33,7 @@ public sealed class CreationMetatypePage : NativePageBase
 
     protected override void Refresh()
     {
+        long render = ++_render, appearance = CaptureAppearanceGeneration();
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(CreationAllocationStrings.Get(
             "Metatype.Foundation",
@@ -45,7 +50,7 @@ public sealed class CreationMetatypePage : NativePageBase
             AddBlockers(
                 CreationAllocationStrings.Get(
                     "Metatype.AuthorityUnavailable",
-                    "Metatype authority unavailable"),
+                    "Metatype choices are unavailable"),
                 load.Blockers.Count > 0 ? load.Blockers : [load.Outcome]);
             return;
         }
@@ -55,10 +60,10 @@ public sealed class CreationMetatypePage : NativePageBase
             AddBlockers(
                 CreationAllocationStrings.Get(
                     "Metatype.SelectionStale",
-                    "Metatype selection is stale"),
+                    "Your runner has changed"),
                 [CreationAllocationStrings.Get(
                     "Metatype.SelectionStaleDetail",
-                    "The Foundation workspace, revision, or digest changed. Return and reload before selecting.")]);
+                    "Go back and reopen this step before choosing a metatype.")]);
             return;
         }
 
@@ -71,7 +76,10 @@ public sealed class CreationMetatypePage : NativePageBase
                 ShortDigest(state.FoundationSnapshotDigest)),
             NativeTheme.Muted);
         binding.AutomationId = "creation-metatype-binding";
-        _body.Add(binding);
+        VerticalStackLayout technicalDetails = new() { Spacing = 6 };
+        technicalDetails.Add(binding);
+        var disclosure = NativeTheme.TechnicalDetails(technicalDetails, "creation-metatype-details",
+            () => render == _render && IsCurrentAppearanceGeneration(appearance));
 
         AddBudget(state.LifeModuleBudget);
         if (state.AuthorityBlockers.Count > 0)
@@ -85,14 +93,43 @@ public sealed class CreationMetatypePage : NativePageBase
                 CreationAllocationStrings.Get("Metatype.NoLegalOptions", "No legal options"),
                 [CreationAllocationStrings.Get(
                     "Metatype.NoProjectedOptions",
-                    "No metatype options were projected by the authority.")]);
+                    "No metatypes are available with the current rules.")]);
             return;
         }
 
-        _body.Add(NativeTheme.Eyebrow(CreationAllocationStrings.Get(
-            "Metatype.AuthoritativeOptions",
-            "Authoritative options")));
-        foreach (CharacterCreationLegalOption option in state.MetatypeOptions)
+        // Only Core's typed parent identity defines a family. Legacy base rows
+        // remain standalone choices; labels are display data, never relationships.
+        var families = state.MetatypeOptions.GroupBy(
+            option => option.MetatypeIdentity?.ParentMetatypeOptionId ?? option.OptionId,
+            StringComparer.Ordinal).ToArray();
+        if (_parentMetatypeOptionId is null)
+        {
+            foreach (var family in families)
+            {
+                string label = family.FirstOrDefault(option => option.OptionId == family.Key)?.Label
+                    ?? family.First().ParentMetatypeLabel ?? family.First().Label;
+                var selected = family.FirstOrDefault(option => option.OptionId == _draft.ConfirmedMetatypeOptionId);
+                _body.Add(NativeTheme.NavigationRow(
+                    label,
+                    selected is null ? null : JoinDetails(
+                        selected.Label,
+                        CreationAllocationStrings.Get("Metatype.CurrentSelection", "Current selection")),
+                    () => IsCurrentSelection(render, appearance)
+                        ? Navigation.PushAsync(new CreationMetatypePage(Coordinator, _draft, family.Key))
+                        : Task.CompletedTask,
+                    true,
+                    $"creation-metatype-parent-{Token(family.Key)}"));
+            }
+            _body.Add(disclosure);
+            return;
+        }
+
+        var leaves = families.FirstOrDefault(family => family.Key == _parentMetatypeOptionId);
+        if (leaves is null)
+            return;
+        Title = leaves.FirstOrDefault(option => option.OptionId == leaves.Key)?.Label
+            ?? leaves.First().ParentMetatypeLabel ?? leaves.First().Label;
+        foreach (CharacterCreationLegalOption option in leaves)
         {
             bool uniquelyIdentified = state.MetatypeOptions.Count(candidate =>
                 string.Equals(candidate.OptionId, option.OptionId, StringComparison.Ordinal)) == 1;
@@ -119,17 +156,30 @@ public sealed class CreationMetatypePage : NativePageBase
             _body.Add(NativeTheme.NavigationRow(
                 option.Label,
                 detail,
-                () => Navigation.PushAsync(new CreationMetatypePreviewPage(
-                    Coordinator,
-                    _draft,
-                    option.OptionId)),
+                () => IsCurrentSelection(render, appearance)
+                    ? Navigation.PushAsync(new CreationMetatypePreviewPage(Coordinator, _draft, option.OptionId))
+                    : Task.CompletedTask,
                 option.IsEnabled
                 && string.IsNullOrWhiteSpace(option.DisableReasonKey)
                 && uniquelyIdentified
                 && !string.IsNullOrWhiteSpace(option.OptionId),
                 $"creation-metatype-option-{Token(option.OptionId)}"));
         }
+        _body.Add(disclosure);
     }
+
+    protected override void OnDisappearing()
+    {
+        _render++;
+        base.OnDisappearing();
+    }
+
+    private bool IsCurrentSelection(long render, long appearance)
+        => render == _render && IsCurrentAppearanceGeneration(appearance)
+           && Coordinator.State.Profile?.Created == false
+           && Coordinator.LoadCreationFoundation() is { State: { } current } load
+           && load.Outcome == CharacterCreationFoundationOutcomes.Success
+           && _draft.Matches(current);
 
     private void AddBudget(CharacterCreationBudgetState budget)
     {

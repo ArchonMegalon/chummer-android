@@ -48,7 +48,7 @@ internal sealed class CreationStartingCashPage : NativePageBase
             "Enter the starting-cash dice total for the displayed lifestyle. Core applies the carryover limits before adding this cash. Nothing is saved until you confirm the next review."), NativeTheme.Muted));
         if (sources.Length > 1)
         {
-            var picker = new Picker
+            var picker = NativeTheme.WithColors(new Picker
             {
                 Title = CreationAllocationStrings.Get("Finalization.StartingLifestyle", "Lifestyle for starting cash"),
                 TextColor = NativeTheme.Text,
@@ -57,7 +57,7 @@ internal sealed class CreationStartingCashPage : NativePageBase
                 ItemsSource = sources.Select(option => CreationKarmaCopy.StartingCash(
                     option.Name, option.Dice, option.Multiplier)).ToArray(),
                 SelectedIndex = Array.FindIndex(sources, option => option.AuthorityDigest == _sourceDigest)
-            };
+            }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             picker.SelectedIndexChanged += (_, _) =>
             {
                 if (!Current() || picker.SelectedIndex < 0 || picker.SelectedIndex >= sources.Length) return;
@@ -77,14 +77,14 @@ internal sealed class CreationStartingCashPage : NativePageBase
         _body.Add(NativeTheme.Body(source.SourceBook + " · " + source.Page, NativeTheme.Muted));
         _body.Add(NativeTheme.Body(CreationKarmaCopy.DiceTotal));
         _body.Add(NativeTheme.Body(CreationKarmaCopy.DiceTotalHelp, NativeTheme.Muted));
-        var input = new Entry
+        var input = NativeTheme.WithColors(new Entry
         {
             Text = _roll,
             Keyboard = Keyboard.Numeric,
             TextColor = NativeTheme.Text,
             BackgroundColor = NativeTheme.Surface,
             AutomationId = "creation-starting-cash-roll"
-        };
+        }, global::Microsoft.Maui.Controls.Entry.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         var preview = NativeTheme.PrimaryButton(CreationKarmaCopy.PreviewCompletion);
         preview.AutomationId = "creation-starting-cash-preview";
         preview.IsEnabled = TryRoll(out _);
@@ -173,11 +173,11 @@ public sealed class CreationFinalizationPage : NativePageBase
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 14
     };
-    private readonly VerticalStackLayout _footer = new()
+    private readonly VerticalStackLayout _footer = NativeTheme.WithColors(new VerticalStackLayout()
     {
         Padding = new Thickness(20, 12, 20, 16),
         BackgroundColor = NativeTheme.Surface
-    };
+    }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
     private readonly string _idempotencyKey;
     private CharacterCreationFinalizationResult<CharacterCreationFinalizationReceipt>? _completion;
     private bool _confirming;
@@ -511,6 +511,7 @@ public sealed class CreationFinalizationReceiptPage : NativePageBase
 {
     private readonly CharacterCreationFinalizationReceipt _receipt;
     private readonly IReadOnlyList<string> _warnings;
+    private readonly Action? _completionNavigationSucceeded;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -520,10 +521,17 @@ public sealed class CreationFinalizationReceiptPage : NativePageBase
     public CreationFinalizationReceiptPage(
         RunnerSessionCoordinator coordinator,
         CharacterCreationFinalizationReceipt receipt,
-        IReadOnlyList<string> warnings) : base(coordinator)
+        IReadOnlyList<string> warnings) : this(coordinator, receipt, warnings, null) { }
+
+    internal CreationFinalizationReceiptPage(
+        RunnerSessionCoordinator coordinator,
+        CharacterCreationFinalizationReceipt receipt,
+        IReadOnlyList<string> warnings,
+        Action? completionNavigationSucceeded) : base(coordinator)
     {
         _receipt = receipt ?? throw new ArgumentNullException(nameof(receipt));
         _warnings = warnings ?? [];
+        _completionNavigationSucceeded = completionNavigationSucceeded;
         Title = Copy("SavedTitle", "Creation saved");
         AutomationId = "creation-finalization-receipt-page";
         Content = new ScrollView { Content = _body };
@@ -592,8 +600,20 @@ public sealed class CreationFinalizationReceiptPage : NativePageBase
         done.IsEnabled = reopened;
         done.Clicked += async (_, _) =>
         {
-            if (Coordinator.IsCreationFinalizationReceiptCurrent(_receipt))
-                await Navigation.PopToRootAsync();
+            if (!Coordinator.IsCreationFinalizationReceiptCurrent(_receipt)) return;
+            try { await Navigation.PopToRootAsync(); }
+            catch (Exception error) when (_completionNavigationSucceeded is not null
+                && error is not OutOfMemoryException)
+            {
+                // Completion keeps custody on failed navigation; this same
+                // receipt can be opened again without another Apply.
+                return;
+            }
+            // Navigation can await while the owner/workspace changes. The
+            // receipt guard still refers to its original issued owner stamp.
+            if (_completionNavigationSucceeded is not null
+                && Coordinator.IsCreationFinalizationReceiptCurrent(_receipt))
+                _completionNavigationSucceeded();
         };
         _body.Add(done);
 

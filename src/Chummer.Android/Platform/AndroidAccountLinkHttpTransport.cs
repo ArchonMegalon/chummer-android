@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Chummer.Run.Contracts.Completion;
 
 namespace Chummer.Android.Platform;
 
@@ -21,8 +22,15 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
     }
 
     internal const long MaxResponseBodyBytes = 16L * 1024 * 1024;
+    internal const int MaxContinuationRequestBodyBytes = 768 * 1024;
     internal static readonly Uri TrustedOrigin = new("https://chummer.run/");
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
+    // Finish performs full Core preparation/replay and quality calculations,
+    // including on status reads. Use its existing bounded protocol window for
+    // these exact routes. Headers and body share one budget; cancellation and
+    // uncertain-outcome reconciliation still prohibit an automatic retry.
+    internal static readonly TimeSpan CompletionRequestTimeout =
+        TimeSpan.FromSeconds(CompletionRoundLimits.MaximumSupportedSeconds);
     // Scene creation is not a status lookup: Hub durably admits the request
     // before a bounded 120-second local renderer handoff. Live traces show
     // replay admission alone taking up to 16.5 seconds. Leave one minute for
@@ -48,6 +56,7 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
 
     private readonly HttpClient _httpClient;
     private readonly TimeSpan _responseReadTimeout;
+    private readonly TimeSpan _completionRequestTimeout;
     private readonly TimeSpan _originSceneRequestTimeout;
     private readonly TimeSpan _originSceneReadTimeout;
     private readonly ConditionalWeakTable<HttpResponseMessage, RequestStart> _requestStarts = new();
@@ -98,6 +107,7 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
             Timeout = Timeout.InfiniteTimeSpan
         };
         _responseReadTimeout = timeout;
+        _completionRequestTimeout = requestTimeout ?? CompletionRequestTimeout;
         _originSceneRequestTimeout = sceneTimeout;
         _originSceneReadTimeout = sceneReadTimeout;
     }
@@ -107,6 +117,12 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         {
             "/api/v2/android/linked/origin/scenes/request" => _originSceneRequestTimeout,
             "/api/v2/android/linked/origin/scenes/read" => _originSceneReadTimeout,
+            "/api/v2/android/linked/characters/completion-rounds/open"
+                or "/api/v2/android/linked/characters/completion-rounds/round"
+                or "/api/v2/android/linked/characters/completion-rounds/status"
+                or "/api/v2/android/linked/characters/completion-rounds/quality-status"
+                or "/api/v2/android/linked/characters/completion-rounds/quality-review"
+                or "/api/v2/android/linked/characters/completion-rounds/quality-confirm" => _completionRequestTimeout,
             _ => _responseReadTimeout
         };
 
@@ -123,7 +139,7 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         string path,
         object payload,
         AndroidAccountLinkRequestAuthority? authority,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool respondAsync = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(payload);
@@ -131,6 +147,16 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         Uri requestUri = ResolveTrustedRequestUri(path);
         EnsureAllowedRoute(requestUri.AbsolutePath, authority is not null);
         byte[] json = SerializeCredentialFreePayload(payload, authority?.AccessToken);
+        // Check the bytes actually signed and sent. Re-serializing a captured
+        // JsonElement can expand escaping (for example a timestamp's '+'), so
+        // the earlier typed-object bound alone is insufficient at the limit.
+        if (requestUri.AbsolutePath is "/api/v2/install-linking/continuation/workspaces/upsert"
+                or "/api/v2/install-linking/continuation/workspaces/publications/publish"
+            && json.Length > MaxContinuationRequestBodyBytes)
+        {
+            CryptographicOperations.ZeroMemory(json);
+            throw new JsonException("Continuation exceeds its request byte bound.");
+        }
         using HttpRequestMessage request = new RedactedAccountLinkRequestMessage(
             HttpMethod.Post,
             requestUri)
@@ -141,6 +167,14 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         {
             CharSet = Encoding.UTF8.WebName
         };
+        if (respondAsync)
+        {
+            if (authority is null || requestUri.AbsolutePath is not (
+                CompletionHostedIdentity.Root + "/open" or CompletionHostedIdentity.Root + "/round"
+                or CompletionHostedIdentity.Root + "/quality-review" or CompletionHostedIdentity.Root + "/quality-confirm"))
+                throw new InvalidDataException("Invalid hosted command route.");
+            request.Headers.Add("Prefer", "respond-async");
+        }
         if (authority is not null)
         {
             await authority.ApplyAsync(request, json, cancellationToken);
@@ -405,6 +439,19 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
                 or "/api/v2/install-linking/grants/revoke"
                 or "/api/v2/install-linking/continuation/workspaces/list"
                 or "/api/v2/install-linking/continuation/workspaces/upsert"
+                or "/api/v2/install-linking/continuation/workspaces/publications/publish"
+                or "/api/v2/install-linking/continuation/workspaces/publications/recover"
+                or "/api/v2/install-linking/continuation/environments/chunk/read"
+                or "/api/v2/install-linking/continuation/environments/chunks/read"
+                or "/api/v2/install-linking/continuation/environments/chunk/put"
+                or "/api/v2/install-linking/continuation/environments/chunks/put"
+                or "/api/v2/install-linking/continuation/environments/reference"
+                or "/api/v2/install-linking/continuation/environments/retire"
+                or "/api/v2/install-linking/continuation/environments/seal"
+                or "/api/v2/install-linking/origins/begin"
+                or "/api/v2/install-linking/origins/prove"
+                or "/api/v2/install-linking/origins/recover"
+                or "/api/v2/install-linking/origins/snapshot"
                 || exactPath.StartsWith("/api/v2/android/linked/", StringComparison.Ordinal)
             : string.Equals(
                 exactPath,
@@ -472,7 +519,8 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
 
     private static byte[] SerializeCredentialFreePayload(object payload, string? accessToken)
     {
-        byte[] json = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] json = payload is AndroidAccountLinkService.OriginalPublicationEnvelope original
+            ? original.Encode() : JsonSerializer.SerializeToUtf8Bytes(
             payload,
             payload.GetType(),
             JsonOptions);

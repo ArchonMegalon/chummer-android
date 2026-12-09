@@ -15,13 +15,25 @@ public sealed partial class RunnerSessionCoordinator
     private const string CompletionOutcomeUnknown = "creation-completion-apply-outcome-unknown";
 
     private sealed record CompletionInputsDisplay(CharacterOverviewState Display, string SnapshotDigest);
-    private sealed record CompletionProposalDisplay(CharacterOverviewState Display, string ProposalDigest);
+    private enum CompletionOperationMode { None, Draft, Career, Discarded }
+    private sealed record CompletionProposalDisplay(CharacterOverviewState Display, string ProposalDigest,
+        CompletionOodaReviewSession? Session = null)
+    {
+        public volatile CompletionOperationMode Mode;
+        public Func<bool>? RemoteCurrent { get; init; }
+        public Action? RetireRemote { get; init; }
+        public CompletionRoundSettlement? Settlement { get; init; }
+        public NativeCompletionExecution? NativeExecution { get; init; }
+    }
     private sealed class CompletionReviewDisplay(
-        CharacterOverviewState display, CharacterCreationCompletionApplyReview frozen, string digest)
+        CharacterOverviewState display, CharacterCreationCompletionApplyReview frozen, string digest,
+        CompletionOodaReviewSession? session, CompletionProposalDisplay proposal)
     {
         public CharacterOverviewState Display { get; } = display;
         public CharacterCreationCompletionApplyReview Frozen { get; } = frozen;
         public string Digest { get; } = digest;
+        public CompletionOodaReviewSession? Session { get; } = session;
+        public CompletionProposalDisplay Proposal { get; } = proposal;
         public volatile bool ApplyStarted;
         public CharacterCreationCompletionApplyRequest? Command { get; set; }
         public CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>? Result { get; set; }
@@ -41,14 +53,48 @@ public sealed partial class RunnerSessionCoordinator
         => _completionInputs.TryGetValue(inputs, out var issued) && CompletionDisplayCurrent(issued.Display);
 
     internal bool IsCreationCompletionProposalCurrent(CompletionAssistantProposal proposal)
-        => _completionProposals.TryGetValue(proposal, out var issued) && CompletionDisplayCurrent(issued.Display);
+        => _completionProposals.TryGetValue(proposal, out var issued)
+            && (issued.RemoteCurrent is { } current
+                ? issued.Mode == CompletionOperationMode.None && CompletionDisplayCurrent(issued.Display) && current()
+                : CompletionProposalCurrent(proposal, issued));
 
     internal bool IsCreationCompletionReviewCurrent(CharacterCreationCompletionApplyReview review)
-        => _completionReviews.TryGetValue(review, out var issued) && !issued.ApplyStarted
-           && CompletionDisplayCurrent(issued.Display);
+        => _completionReviews.TryGetValue(review, out var issued) && !issued.ApplyStarted && issued.Proposal.Mode == CompletionOperationMode.None
+           && CompletionDisplayCurrent(issued.Display)
+           && CompletionSessionCurrentForDisplay(issued.Proposal);
 
     public Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
         LoadCreationCompletionInputsAsync(CancellationToken cancellationToken = default)
+        => LoadCreationCompletionInputsAsync(CompletionInputPolicy.Legacy, cancellationToken);
+
+    // The normal screen selects saved display versus manual inputs from one
+    // current owner-bound workspace observation. AI entry points stay explicit.
+    internal Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
+        LoadCreationCompletionDisplayInputsAsync(CancellationToken cancellationToken = default)
+        => LoadCreationCompletionInputsAsync(CompletionInputPolicy.Display, cancellationToken);
+
+    // The explicitly invoked AI action loads the current consumer-policy inputs.
+    // Manual suggestions retain their historical observation.
+    internal Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
+        LoadCreationCompletionPolicyInputsAsync(CancellationToken cancellationToken = default)
+        => LoadCreationCompletionResultInputsAsync(cancellationToken);
+
+    // Explicit historical consumer-policy observation for scoped review. This
+    // does not select Complete or acquire source/profile execution authority.
+    internal Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
+        LoadCreationCompletionConsumerPolicyInputsAsync(CancellationToken cancellationToken = default)
+        => LoadCreationCompletionInputsAsync(CompletionInputPolicy.ConsumerPolicy, cancellationToken);
+
+    // Fresh AI requests explicitly capture Core V4. Recovery keeps the original
+    // frozen request and never calls this entry to replace retained semantics.
+    internal Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
+        LoadCreationCompletionResultInputsAsync(CancellationToken cancellationToken = default)
+        => LoadCreationCompletionInputsAsync(CompletionInputPolicy.ResultExecutionV4, cancellationToken);
+
+    private enum CompletionInputPolicy { Legacy, ConsumerPolicy, SourcebookExecution, ResultExecutionV4, Display }
+
+    private Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
+        LoadCreationCompletionInputsAsync(CompletionInputPolicy policy, CancellationToken cancellationToken)
     {
         var original = State;
         return WithWorkspaceActivationGateAsync(() => Task.Run(() =>
@@ -58,7 +104,18 @@ public sealed partial class RunnerSessionCoordinator
                 || original.DisplayOwnerContext is not { } owner || _creationCompletionReader is not { } reader)
                 return CompletionUnavailable<CharacterCreationCompletionReviewInputs>();
             var result = ReadCreationAuthority(original,
-                () => reader.LoadCompletionInputsWithLoadout(owner, new(workspaceId), cancellationToken), cancellationToken);
+                () => policy == CompletionInputPolicy.Display
+                    ? reader.LoadCompletionDisplayInputs(owner,
+                        new(workspaceId) { IncludeKarmaPurchasePolicy = true }, cancellationToken)
+                    : policy == CompletionInputPolicy.ResultExecutionV4
+                    ? LoadNativeCompletionResultInputs(reader, owner, workspaceId, cancellationToken)
+                    : policy == CompletionInputPolicy.SourcebookExecution
+                    ? LoadNativeCompletionExecutionInputs(reader, owner, workspaceId, cancellationToken)
+                    : policy == CompletionInputPolicy.ConsumerPolicy
+                        ? reader.LoadCompletionInputsWithConsumerPolicy(owner,
+                            new(workspaceId) { IncludeKarmaPurchasePolicy = true }, includeLoadout: true, cancellationToken)
+                    : reader.LoadCompletionInputsWithLoadout(owner,
+                        new(workspaceId) { IncludeKarmaPurchasePolicy = true }, cancellationToken), cancellationToken);
             if (!CompletionDisplayCurrent(original)) return CompletionUnavailable<CharacterCreationCompletionReviewInputs>();
             if (result.Value is { } inputs)
             {
@@ -107,30 +164,137 @@ public sealed partial class RunnerSessionCoordinator
         }, cancellationToken), cancellationToken);
     }
 
+    // Call on the analysis worker after the admitted advisor returns. Only the
+    // shared validator can mint the proposal/session; this is not a proposal or
+    // digest registration API. The caller supplies its page/input generation guard.
+    internal CompletionOodaReviewResult RegisterCreationCompletionOodaResult(
+        CharacterCreationCompletionReviewInputs inputs, CompletionAssistantIntent intent,
+        CharacterCreationCompletionPlanRequest authorizedBaseline, IReadOnlyList<CompletionOodaScope> scope,
+        CompletionOodaResult result, Func<bool> isCurrent, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(intent);
+        ArgumentNullException.ThrowIfNull(authorizedBaseline);
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_completionInputs.TryGetValue(inputs, out var issued)) return Refuse();
+        bool Current() => isCurrent() && CompletionDisplayCurrent(issued.Display)
+            && intent.OwnerContext == issued.Display.DisplayOwnerContext
+            && intent.InputsSnapshotDigest == issued.SnapshotDigest
+            && inputs.SnapshotDigest == issued.SnapshotDigest
+            && CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs) == issued.SnapshotDigest;
+        var handoff = CompletionOodaReview.Create(inputs, intent, authorizedBaseline, scope, result,
+            Current, cancellationToken);
+        if (handoff.Outcome != CompletionOodaOutcome.ReadyForReview
+            || handoff.Proposal is not { } proposal || handoff.Session is not { } session)
+            return handoff;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (session.CreateReviewRequest(cancellationToken).Value is null) return Refuse();
+        _completionProposals.Add(proposal, new(issued.Display, proposal.ProposalDigest, session));
+        return handoff;
+
+        CompletionOodaReviewResult Refuse() => new(CompletionOodaOutcome.Conflict, null, [],
+            [CharacterCreationFinalizationBlockers.StaleWorkspaceRevision], [], null, result.ScopeDigest);
+    }
+
+
+    internal bool CanReturnFromCreationCompletion(CharacterOverviewState original)
+        => IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)
+            && State.WorkspaceId == original.WorkspaceId
+            && State.DisplayOwnerContext == original.DisplayOwnerContext
+            && State.Session.OwnerContext == original.DisplayOwnerContext;
+
+    internal bool DiscardCreationCompletion(CompletionAssistantProposal proposal)
+    {
+        if (!_completionProposals.TryGetValue(proposal, out var issued)) return false;
+        lock (issued)
+        {
+            if (issued.Mode != CompletionOperationMode.None) return false;
+            // Only retire advice. This never restores an earlier workspace.
+            issued.Mode = CompletionOperationMode.Discarded;
+            issued.RetireRemote?.Invoke();
+            issued.Session?.Invalidate();
+            return true;
+        }
+    }
+
+    // UI hints never run the remote session's Core/digest currentness work.
+    // Request capture and Apply still validate that session on a worker.
+    private static bool CompletionSessionCurrentForDisplay(CompletionProposalDisplay issued)
+        => issued.RemoteCurrent is { } current ? current()
+            : issued.Session is null || issued.Session.CreateReviewRequest().Value is not null;
+
+    private bool CompletionProposalCurrent(CompletionAssistantProposal proposal, CompletionProposalDisplay issued)
+    {
+        try
+        {
+            return issued.Mode == CompletionOperationMode.None && CompletionDisplayCurrent(issued.Display)
+                && proposal.Intent.OwnerContext == issued.Display.DisplayOwnerContext
+                && proposal.ProposalDigest == issued.ProposalDigest
+                && CompletionAssistantRules.ComputeProposalDigest(proposal) == issued.ProposalDigest
+                && (issued.Session is null || issued.Session.CreateReviewRequest().Value is not null);
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NullReferenceException)
+        {
+            return false;
+        }
+    }
+
+    private bool TryCaptureCompletionRequest(CompletionAssistantProposal proposal, CancellationToken cancellationToken,
+        out CompletionProposalDisplay issued, out CharacterCreationCompletionReviewRequest request,
+        out string reviewDigest)
+    {
+        issued = null!;
+        request = null!;
+        reviewDigest = string.Empty;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_completionProposals.TryGetValue(proposal, out issued!) || !CompletionProposalCurrent(proposal, issued))
+            return false;
+        try
+        {
+            // Capture on the worker under the workspace gate, keeping the original
+            // owner stamp. The issued digest refuses changed caller-owned lists.
+            var frozen = FreezeCompletionValue(proposal);
+            frozen = frozen with { Intent = frozen.Intent with { OwnerContext = proposal.Intent.OwnerContext } };
+            if (CompletionAssistantRules.ComputeProposalDigest(frozen) != issued.ProposalDigest
+                || frozen.Evaluation.Value is not { } plan) return false;
+            // Copy the entire canonical request: policy identity and future handoff
+            // fields are part of the selected review, not inferred from selections.
+            request = issued.Session is { } session
+                ? session.CreateReviewRequest(cancellationToken).Value!
+                : FreezeCompletionValue(plan.Review.Request);
+            reviewDigest = plan.Review.ReviewDigest;
+            return request is not null && request.InputsSnapshotDigest == frozen.Intent.InputsSnapshotDigest
+                && CharacterCreationFinalizationDigest.Compute(request) == CharacterCreationFinalizationDigest.Compute(plan.Review.Request)
+                && CompletionProposalCurrent(proposal, issued);
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NullReferenceException)
+        {
+            return false;
+        }
+    }
+
     public Task<CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource>> LoadCreationCompletionStartingCashAsync(
         CompletionAssistantProposal proposal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(proposal);
-        return WithWorkspaceActivationGateAsync(() => Task.Run(() =>
+        return WithWorkspaceActivationGateAsync(() => Task.Run(async () =>
         {
+            if (!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out _))
+                return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_completionProposals.TryGetValue(proposal, out var issued) || !CompletionDisplayCurrent(issued.Display)
+            if (!CompletionProposalCurrent(proposal, issued)
                 || issued.Display.DisplayOwnerContext is not { } owner || issued.Display.WorkspaceId is not { } workspaceId
                 || _creationCompletionService is not { } service)
                 return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
-            var frozen = FreezeCompletionValue(proposal);
-            // Preserve the issued in-process trusted-local stamp, never rebuild
-            // authority from the owner name in a serialized proposal.
-            frozen = frozen with { Intent = frozen.Intent with { OwnerContext = proposal.Intent.OwnerContext } };
-            if (frozen.ProposalDigest != issued.ProposalDigest
-                || CompletionAssistantRules.ComputeProposalDigest(frozen) != issued.ProposalDigest
-                || frozen.Intent.OwnerContext != owner || frozen.Evaluation.Value is not { } plan)
-                return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
-            var request = new CharacterCreationCompletionReviewRequest(frozen.Intent.InputsSnapshotDigest, plan.Selections);
-            var result = ReadCreationAuthority(issued.Display,
-                () => service.LoadStartingCash(owner, workspaceId, request, cancellationToken), cancellationToken);
-            if (!CompletionDisplayCurrent(issued.Display)
-                || CompletionAssistantRules.ComputeProposalDigest(proposal) != issued.ProposalDigest)
+            var result = await ReviewNativeProposalAsync(issued, request,
+                () => ReadCreationAuthority(issued.Display,
+                    () => service.LoadStartingCash(owner, workspaceId, request, cancellationToken), cancellationToken),
+                live => service.LoadStartingCashWithCampaign(owner, workspaceId, request, live, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            if (!CompletionProposalCurrent(proposal, issued))
                 return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
             if (result.Value is { } source && (result.Outcome != CharacterCreationFoundationOutcomes.Success
                 || !CharacterCreationKarmaFinalizationBudgetRules.IsValidStartingCashSource(source)))
@@ -145,26 +309,23 @@ public sealed partial class RunnerSessionCoordinator
     {
         ArgumentNullException.ThrowIfNull(proposal);
         ArgumentNullException.ThrowIfNull(startingCash);
-        return WithWorkspaceActivationGateAsync(() => Task.Run(() =>
+        return WithWorkspaceActivationGateAsync(() => Task.Run(async () =>
         {
+            if (!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out var reviewDigest))
+                return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
+            var cash = FreezeCompletionValue(startingCash);
+            string requestDigest = CharacterCreationFinalizationDigest.Compute(request);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_completionProposals.TryGetValue(proposal, out var issued) || !CompletionDisplayCurrent(issued.Display)
+            if (!CompletionProposalCurrent(proposal, issued)
                 || issued.Display.DisplayOwnerContext is not { } owner || issued.Display.WorkspaceId is not { } workspaceId
                 || _creationCompletionService is not { } service)
                 return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
-            var frozen = FreezeCompletionValue(proposal);
-            // JSON cannot recreate OwnerScope's trusted-local identity. Retain
-            // the exact in-process stamp, still checked against the issued
-            // display below; never infer local authority from its stored name.
-            frozen = frozen with { Intent = frozen.Intent with { OwnerContext = proposal.Intent.OwnerContext } };
-            if (frozen.ProposalDigest != issued.ProposalDigest
-                || CompletionAssistantRules.ComputeProposalDigest(frozen) != issued.ProposalDigest
-                || frozen.Intent.OwnerContext != owner || frozen.Evaluation.Value is not { } plan)
-                return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
-            var request = new CharacterCreationCompletionReviewRequest(frozen.Intent.InputsSnapshotDigest, plan.Selections);
-            var result = ReadCreationAuthority(issued.Display,
-                () => service.Review(owner, workspaceId, request, startingCash, cancellationToken), cancellationToken);
-            if (!CompletionDisplayCurrent(issued.Display)) return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
+            var result = await ReviewNativeProposalAsync(issued, request,
+                () => ReadCreationAuthority(issued.Display,
+                    () => service.Review(owner, workspaceId, request, cash, cancellationToken), cancellationToken),
+                live => service.ReviewWithCampaign(owner, workspaceId, request, cash, live, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            if (!CompletionProposalCurrent(proposal, issued)) return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
             if (result.Value is { } review)
             {
                 var retained = FreezeCompletionValue(review);
@@ -174,12 +335,13 @@ public sealed partial class RunnerSessionCoordinator
                     || projection.Binding.ContentRevision != issued.Display.ContentRevision
                     || projection.Binding.SavedRevision != issued.Display.SavedRevision
                     || projection.InputsSnapshotDigest != request.InputsSnapshotDigest
-                    || projection.StartingCash.Choice != startingCash
-                    || CharacterCreationFinalizationDigest.Compute(retained.Proposal) != CharacterCreationFinalizationDigest.Compute(request)
+                    || projection.ReviewDigest != reviewDigest
+                    || projection.StartingCash.Choice != cash
+                    || CharacterCreationFinalizationDigest.Compute(retained.Proposal) != requestDigest
                     || projection.ProjectionDigest != CharacterCreationCompletionFinalizationRules.ComputeProjectionDigest(projection))
                     return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
                 _completionReviews.GetValue(review, _ => new(issued.Display, retained,
-                    CharacterCreationFinalizationDigest.Compute(retained)));
+                    CharacterCreationFinalizationDigest.Compute(retained), issued.Session, issued));
             }
             return result;
         }, cancellationToken), cancellationToken);
@@ -187,7 +349,7 @@ public sealed partial class RunnerSessionCoordinator
 
     public Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyCreationCompletionAsync(
         CharacterCreationCompletionApplyReview review, string idempotencyKey, bool explicitlyConfirmed,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Func<bool>? isCurrentPage = null)
     {
         ArgumentNullException.ThrowIfNull(review);
         if (!explicitlyConfirmed)
@@ -196,12 +358,12 @@ public sealed partial class RunnerSessionCoordinator
         if (!_completionReviews.TryGetValue(review, out var issued))
             return Task.FromResult(CompletionUnavailable<CharacterCreationFinalizationReceipt>());
         return WithWorkspaceActivationGateAsync(
-            () => ApplyIssuedCreationCompletionAsync(review, issued, idempotencyKey, cancellationToken), cancellationToken);
+            () => ApplyIssuedCreationCompletionAsync(review, issued, idempotencyKey, cancellationToken, isCurrentPage), cancellationToken);
     }
 
     private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyIssuedCreationCompletionAsync(
         CharacterCreationCompletionApplyReview review, CompletionReviewDisplay issued,
-        string idempotencyKey, CancellationToken cancellationToken)
+        string idempotencyKey, CancellationToken cancellationToken, Func<bool>? isCurrentPage)
     {
         if (issued.Display.DisplayOwnerContext is not { } owner || _creationCompletionService is not { } service)
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
@@ -213,37 +375,76 @@ public sealed partial class RunnerSessionCoordinator
             // it never calls Apply again, even if the first outcome was unknown.
             return await RecoverCreationCompletionAsync(issued, cancellationToken);
         }
-        if (!CompletionDisplayCurrent(issued.Display)
+        if (isCurrentPage?.Invoke() == false || issued.Proposal.Mode != CompletionOperationMode.None || !CompletionDisplayCurrent(issued.Display)
             || await Task.Run(() => CharacterCreationFinalizationDigest.Compute(review), cancellationToken) != issued.Digest
-            || !CompletionDisplayCurrent(issued.Display))
+            || issued.Proposal.Mode != CompletionOperationMode.None || !CompletionDisplayCurrent(issued.Display))
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
         var projection = issued.Frozen.Projection;
-        var command = new CharacterCreationCompletionApplyRequest(projection.Binding, issued.Frozen.Proposal,
-            projection.ReviewDigest, projection.StartingCash.Choice, projection.ProjectionDigest,
-            idempotencyKey, ExplicitlyConfirmed: true);
+        var command = issued.Session is { } session
+            ? await Task.Run(() => session.CreateApplyRequest(issued.Frozen, projection.StartingCash.Choice, idempotencyKey,
+                explicitlyConfirmed: true, cancellationToken: cancellationToken).Value, cancellationToken)
+            : new CharacterCreationCompletionApplyRequest(projection.Binding, issued.Frozen.Proposal,
+                projection.ReviewDigest, projection.StartingCash.Choice, projection.ProjectionDigest,
+                idempotencyKey, ExplicitlyConfirmed: true);
+        if (command is null) return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
         if (!CharacterCreationCompletionTransaction.IsConfirmed(command))
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>(CharacterCreationFinalizationBlockers.IdempotencyKeyInvalid);
+        // Receipt-only retry above and exact paid readback precede new admission.
+        using var campaignOperation = issued.Proposal.NativeExecution is null ? null
+            : await AdmitNativeProposalPhaseAsync(issued.Proposal, CharacterCreationCampaignPhase.Apply, cancellationToken, isCurrentPage)
+                .ConfigureAwait(false);
+        if ((command.Proposal.CampaignAuthority is null) != (issued.Proposal.NativeExecution is null)
+            || issued.Proposal.NativeExecution is not null && campaignOperation is null)
+            return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
         cancellationToken.ThrowIfCancellationRequested();
-        issued.Command = command;
-        issued.ApplyStarted = true;
+        lock (issued.Proposal)
+        {
+            if (isCurrentPage?.Invoke() == false || issued.Proposal.Mode != CompletionOperationMode.None
+                || !RetainDurableCompletionOperation(issued.Display, CompletionOperationMode.Career, review, idempotencyKey,
+                    CaptureCompletionCustody(owner, command, issued.Frozen)))
+                return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+            issued.Command = command;
+            issued.ApplyStarted = true;
+            issued.Proposal.Mode = CompletionOperationMode.Career;
+        }
         int entered = 0;
         try
         {
             issued.Result = await Task.Run(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!CompletionDisplayCurrent(issued.Display)) return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+                if (isCurrentPage?.Invoke() == false || !CompletionDisplayCurrent(issued.Display)
+                    || issued.Session is { } currentSession && currentSession.CreateReviewRequest(cancellationToken).Value is null)
+                    return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+                var live = campaignOperation is null ? null : CharacterCreationCampaignExecutionContext.Capture(
+                    campaignOperation, CharacterCreationCampaignPhase.Apply, cancellationToken);
+                if (campaignOperation is not null && live?.Binding != command.Proposal.CampaignAuthority)
+                    return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+                issued.Session?.Invalidate();
                 Interlocked.Exchange(ref entered, 1);
                 // Core acquires/releases its thread-affine owner lease inside
                 // this single synchronous delegate; none crosses the await.
-                return service.Apply(owner, command, cancellationToken);
+                // The retained command/mode already consumes this proposal. Its live
+                // campaign predicate still owns the remote lifetime during Core's
+                // revalidations (including the final write fence). Retire it only
+                // after this synchronous dispatch, also on an uncertain failure.
+                try
+                {
+                    return live is null ? service.Apply(owner, command, cancellationToken)
+                        : service.ApplyWithCampaign(owner, command, live, cancellationToken);
+                }
+                finally
+                {
+                    issued.Proposal.RetireRemote?.Invoke();
+                }
             }, cancellationToken);
         }
         catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
         {
-            issued.Command = null;
-            issued.ApplyStarted = false;
-            throw;
+            // Dispatch did not enter Core. Keep the consumed mode and identity;
+            // a canceled callback never becomes permission for a different save.
+            issued.Result = CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+            return issued.Result;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -261,6 +462,8 @@ public sealed partial class RunnerSessionCoordinator
     private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> RecoverCreationCompletionAsync(
         CompletionReviewDisplay issued, CancellationToken cancellationToken)
     {
+        if (issued.Proposal.Mode != CompletionOperationMode.Career)
+            return CompletionUnavailable<CharacterCreationFinalizationReceipt>(CharacterCreationFinalizationBlockers.IdempotencyConflict);
         if (issued.Result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } known }
             && CompletionReceiptMatches(issued, known))
             return await ReopenCreationCompletionAsync(issued, known, cancellationToken);
@@ -303,6 +506,9 @@ public sealed partial class RunnerSessionCoordinator
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return NeedsReopen();
             await SyncShellAsync(cancellationToken);
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return NeedsReopen();
+            if (!await RetireCompletionRoundAfterCareerAsync(issued, receipt, cancellationToken))
+                return new(CharacterCreationFoundationOutcomes.Success, receipt,
+                    ["completion.android.original-recovery-required"]);
             _notice = CreationAllocationStrings.Get("Finalization.Reopened",
                 "Your saved runner has reopened in Career mode.");
             NotifyChanged();

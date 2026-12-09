@@ -69,6 +69,7 @@ EXPECTED_OWNER_PACKAGES = (
     "Chummer.Campaign.Contracts",
     "Chummer.Play.Contracts",
     "Chummer.Run.Contracts",
+    "Chummer.Run.Completion",
     "Chummer.Hub.Registry.Contracts",
     "Chummer.Ui.Kit",
 )
@@ -76,6 +77,7 @@ OWNER_REPOSITORY_BY_PACKAGE = {
     "Chummer.Campaign.Contracts": "chummer6-hub",
     "Chummer.Play.Contracts": "chummer6-hub",
     "Chummer.Run.Contracts": "chummer6-hub",
+    "Chummer.Run.Completion": "chummer6-hub",
     "Chummer.Hub.Registry.Contracts": "chummer6-hub-registry",
     "Chummer.Ui.Kit": "chummer6-ui-kit",
 }
@@ -566,6 +568,10 @@ def validate_source_graph(raw: bytes, *, version_name: str, version_code: int) -
             and "Chummer.Play.Contracts" not in dependencies
         ):
             raise ValueError("source graph dependency closure omits Chummer.Play.Contracts")
+        if binding["package_id"] == "Chummer.Run.Completion" and dependencies != [
+            "Chummer.Application", "Chummer.Run.Contracts",
+        ]:
+            raise ValueError("source graph Completion closure must bind exact Application and Run edges")
 
     presentation = require_exact_fields(
         graph["presentationSource"],

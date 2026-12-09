@@ -11,6 +11,7 @@ using Chummer.Application.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.OriginBooks;
 using Chummer.Presentation.Shell;
@@ -24,169 +25,329 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         PhoneLocalePolicy.InitializeFromPreferences(Preferences.Default);
-        string contentPath = AndroidBundledContentMaterializer.Materialize();
+        var startup = new AndroidStartupServices(CreateRuntimeServices);
+        MauiAppBuilder builder = MauiApp.CreateBuilder();
+        builder
+            .UseMauiApp<App>();
+#if ANDROID
+        builder.ConfigureMauiHandlers(handlers =>
+        {
+            handlers.AddHandler<Shell, PhoneShellRenderer>();
+            handlers.AddHandler<LoadingVideoView, LoadingVideoHandler>();
+        });
+#endif
+
+        builder.Services.AddSingleton(startup);
+        builder.ConfigureContainer(new AndroidStartupServiceProviderFactory(startup));
+#if DEBUG
+        builder.Logging.AddDebug();
+#endif
+        return builder.Build();
+    }
+
+    private static IServiceProvider CreateRuntimeServices()
+    {
+        var problemLog = new NativeProblemLog(
+            Path.Combine(FileSystem.AppDataDirectory, "diagnostics"),
+            $"{AppInfo.Current.VersionString}+{AppInfo.Current.BuildString}");
+        var problemOutbox = new NativeProblemOutbox(
+            Path.Combine(FileSystem.AppDataDirectory, "diagnostics"),
+            internalTestBuild: NativeProblemPolicy.InternalTestBuild);
+        NativeProblemReporter.InitializeEarlyMeasurements(problemLog, problemOutbox);
+        string contentPath;
+        try { contentPath = AndroidBundledContentMaterializer.Materialize(); }
+        catch
+        {
+            problemLog.CollectRecoveryPhases(); // Best effort before startup propagates its original failure.
+            problemLog.Dispose();
+            throw;
+        }
         Environment.SetEnvironmentVariable("CHUMMER_REQUIRE_CONTENT_BUNDLE", "true");
         string statePath = Path.Combine(FileSystem.AppDataDirectory, "state");
         Directory.CreateDirectory(statePath);
         Environment.SetEnvironmentVariable("CHUMMER_STATE_PATH", statePath);
 
-        MauiAppBuilder builder = MauiApp.CreateBuilder();
-        builder
-            .UseMauiApp<App>();
-
-        builder.Services.AddSingleton(_ => new NativeProblemLog(
-            Path.Combine(FileSystem.AppDataDirectory, "diagnostics"),
-            $"{AppInfo.Current.VersionString}+{AppInfo.Current.BuildString}"));
-        builder.Services.AddSingleton(_ => new NativeProblemOutbox(
-            Path.Combine(FileSystem.AppDataDirectory, "diagnostics"),
-            internalTestBuild: NativeProblemPolicy.InternalTestBuild));
-        builder.Services.AddSingleton(_ => new NativeProblemHttpTransport(NativeProblemHttpTransport.CreateClient()));
-        builder.Services.AddSingleton(provider => new NativeProblemReporter(
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(_ => problemLog);
+        services.AddSingleton(_ => problemOutbox);
+        services.AddSingleton(_ => new NativeProblemHttpTransport(NativeProblemHttpTransport.CreateClient()));
+        services.AddSingleton(provider => new NativeProblemReporter(
             provider.GetRequiredService<NativeProblemLog>(), provider.GetRequiredService<NativeProblemOutbox>(),
             provider.GetRequiredService<NativeProblemHttpTransport>().SendAsync));
-        builder.Services.AddSingleton<IAndroidDocumentService, AndroidDocumentService>();
+        services.AddSingleton<IAndroidDocumentService, AndroidDocumentService>();
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
-        builder.Services.AddSingleton<Api36ProofStatePublisher>();
+        services.AddSingleton<Api36ProofStatePublisher>();
 #endif
-        builder.Services.AddSingleton<IAndroidImageDocumentService, AndroidImageDocumentService>();
-        builder.Services.AddSingleton<IAndroidLinkedCharacterFileService, AndroidLinkedCharacterFileService>();
-        builder.Services.AddSingleton<IAndroidSystemService, AndroidSystemService>();
-        builder.Services.AddSingleton(AndroidAccountLinkHttpTransport.CreateDefault());
-        builder.Services.AddSingleton<IAndroidAccountLinkKeyMetadataStore,
+        services.AddSingleton<IAndroidImageDocumentService, AndroidImageDocumentService>();
+        services.AddSingleton<IAndroidLinkedCharacterFileService, AndroidLinkedCharacterFileService>();
+        services.AddSingleton<IAndroidSystemService, AndroidSystemService>();
+        services.AddSingleton<IAndroidPdfShareService, AndroidPdfShareService>();
+        services.AddSingleton(AndroidAccountLinkHttpTransport.CreateDefault());
+        services.AddSingleton<IAndroidAccountLinkKeyMetadataStore,
             MauiSecureAndroidAccountLinkKeyMetadataStore>();
 #if ANDROID
-        builder.Services.AddSingleton<IAndroidDeviceKeyStore>(_ => new AndroidKeystoreDeviceKeyStore());
+        services.AddSingleton<IAndroidDeviceKeyStore>(_ => new AndroidKeystoreDeviceKeyStore());
 #else
-        builder.Services.AddSingleton<IAndroidDeviceKeyStore>(_ => new UnavailableAndroidDeviceKeyStore());
+        services.AddSingleton<IAndroidDeviceKeyStore>(_ => new UnavailableAndroidDeviceKeyStore());
 #endif
-        builder.Services.AddSingleton<AndroidAccountLinkKeyAuthority>();
-        builder.Services.AddSingleton<AndroidAccountLinkService>(provider =>
-            new AndroidAccountLinkService(
+        services.AddSingleton<AndroidAccountLinkKeyAuthority>();
+        services.AddSingleton<AndroidAccountLinkService>(provider =>
+        {
+            var account = new AndroidAccountLinkService(
                 provider.GetRequiredService<AndroidAccountLinkHttpTransport>(),
                 provider.GetRequiredService<IAndroidSystemService>(),
                 provider.GetRequiredService<AndroidAccountLinkKeyAuthority>(),
-                provider.GetRequiredService<IAndroidAccountLinkKeyMetadataStore>()));
-        builder.Services.AddSingleton<IAndroidAccountLinkService>(provider =>
+                provider.GetRequiredService<IAndroidAccountLinkKeyMetadataStore>());
+            account.ConfigureRuleEnvironmentTransfers(statePath,
+                () => (FileWorkspaceStore)provider.GetRequiredService<IWorkspaceStore>(),
+                () => (IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>());
+#if ANDROID
+            // Admissions must survive process death but must never be backed up
+            // or exported with a character. Missing private storage fails closed.
+            string? suggestionDirectory = global::Android.App.Application.Context.NoBackupFilesDir?.AbsolutePath;
+            if (!string.IsNullOrWhiteSpace(suggestionDirectory))
+            {
+                account.LifeModuleSuggestionFences = new LifeModuleSuggestionFenceStore(suggestionDirectory);
+                account.ConfigureLifeModuleSuggestionConsent(suggestionDirectory);
+            }
+#endif
+            return account;
+        });
+        services.AddSingleton<IAndroidAccountLinkService>(provider =>
             provider.GetRequiredService<AndroidAccountLinkService>());
-        builder.Services.AddSingleton<IAndroidWorkspaceContinuationTransport>(provider =>
+#if ANDROID
+        services.AddSingleton(provider => new AndroidOriginChapterNotifications(
+            provider.GetRequiredService<AndroidAccountLinkService>()));
+#endif
+        services.AddSingleton<IAndroidWorkspaceContinuationTransport>(provider =>
             provider.GetRequiredService<AndroidAccountLinkService>());
         // Hub transport and public-catalog composition are not present in this graph. Bind the
         // exact Presentation contract and keep the missing list capability separately fail-closed.
-        builder.Services.AddSingleton<IShadowArchivePresentationClient,
+        services.AddSingleton<IShadowArchivePresentationClient,
             UnavailableShadowArchivePresentationClient>();
-        builder.Services.AddSingleton<ShadowArchivePresenter>();
-        builder.Services.AddSingleton<IShadowArchivePublicCatalogPort,
+        services.AddSingleton<ShadowArchivePresenter>();
+        services.AddSingleton<IShadowArchivePublicCatalogPort,
             UnavailableShadowArchivePublicCatalogPort>();
-        builder.Services.AddSingleton<IPlayReviewClock, SystemPlayReviewClock>();
-        builder.Services.AddSingleton<IPlayReviewStateStore>(
+        services.AddSingleton<IPlayReviewClock, SystemPlayReviewClock>();
+        services.AddSingleton<IPlayReviewStateStore>(
             new FilePlayReviewStateStore(statePath));
-        builder.Services.AddSingleton<IPlayReviewLauncher, AndroidPlayReviewLauncher>();
-        builder.Services.AddSingleton<IPlayReviewService>(provider =>
+        services.AddSingleton<IPlayReviewLauncher, AndroidPlayReviewLauncher>();
+        services.AddSingleton<IPlayReviewService>(provider =>
             new PlayReviewService(
                 provider.GetRequiredService<IPlayReviewStateStore>(),
                 provider.GetRequiredService<IPlayReviewClock>(),
                 provider.GetRequiredService<IPlayReviewLauncher>(),
                 $"{AppInfo.Current.VersionString}+{AppInfo.Current.BuildString}",
                 AutomaticPlayReviewEnabled()));
-        builder.Services.AddSingleton<ICharacterRosterFavoriteStore>(
+        services.AddSingleton<ICharacterRosterFavoriteStore>(
             new FileCharacterRosterFavoriteStore(statePath));
-        builder.Services.AddSingleton<CharacterRosterFavoritePresenter>();
-        builder.Services.AddSingleton<IApplicationDeleteConfirmationStore>(
+        services.AddSingleton<CharacterRosterFavoritePresenter>();
+        services.AddSingleton<IApplicationDeleteConfirmationStore>(
             new FileApplicationDeleteConfirmationStore(
                 statePath,
                 typeof(MauiProgram).Assembly.GetName().Version ?? new Version(0, 0)));
-        builder.Services.AddSingleton<ApplicationDeleteConfirmationPresenter>();
-        builder.Services.AddSingleton(new FileOriginDossierDraftTimelineStore(statePath));
-        builder.Services.AddSingleton<IOriginDossierDraftTimelineStore>(provider =>
+        services.AddSingleton<ApplicationDeleteConfirmationPresenter>();
+        services.AddSingleton(new FileOriginDossierDraftTimelineStore(statePath));
+        services.AddSingleton<IOriginDossierDraftTimelineStore>(provider =>
             provider.GetRequiredService<FileOriginDossierDraftTimelineStore>());
-        builder.Services.AddSingleton(new LifeModuleCompletionDraftStore(statePath));
-        builder.Services.AddSingleton(new OriginBookReadingStore(statePath));
-        builder.Services.AddSingleton(new OriginBookSceneStore(statePath));
-        builder.Services.AddSingleton<ISr5AfterRunManualProposalBackend>(
+        services.AddSingleton(new LifeModuleCompletionDraftStore(statePath));
+        services.AddSingleton(new OriginBookReadingStore(statePath));
+        services.AddSingleton(new OriginBookSceneStore(statePath));
+        services.AddSingleton<ISr5AfterRunManualProposalBackend>(
             new FileSr5AfterRunManualProposalBackend(statePath));
-        builder.Services.AddSingleton<IAndroidAfterRunWorkspaceSnapshotSource>(provider =>
+        services.AddSingleton<IAndroidAfterRunWorkspaceSnapshotSource>(provider =>
             new AndroidAfterRunWorkspaceSnapshotSource(
-                provider.GetRequiredService<IWorkspaceStore>()));
-        builder.Services.AddSingleton<Sr5AfterRunManualProposalSource>(provider =>
+                provider.GetRequiredService<IWorkspaceStore>(),
+                provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()));
+        services.AddSingleton<Sr5AfterRunManualProposalSource>(provider =>
             new Sr5AfterRunManualProposalSource(
                 provider.GetRequiredService<IAndroidAfterRunWorkspaceSnapshotSource>(),
                 provider.GetRequiredService<ISr5AfterRunManualProposalBackend>()));
-        builder.Services.AddSingleton<
+        services.AddSingleton<
             ICharacterAfterRunSettlementProposalProjectionSource>(provider =>
                 provider.GetRequiredService<Sr5AfterRunManualProposalSource>());
-        builder.Services.AddSingleton<IAndroidAfterRunProposalCatalog>(provider =>
+        services.AddSingleton<IAndroidAfterRunProposalCatalog>(provider =>
             provider.GetRequiredService<Sr5AfterRunManualProposalSource>());
-        builder.Services.AddSingleton<ISr5AfterRunManualProposalAuthority>(provider =>
+        services.AddSingleton<ISr5AfterRunManualProposalAuthority>(provider =>
             provider.GetRequiredService<Sr5AfterRunManualProposalSource>());
-        builder.Services.AddSingleton<IAndroidCareerSkillGroupSettingsCatalog,
+        services.AddSingleton<IAndroidCareerSkillGroupSettingsCatalog,
             PreferencesAndroidCareerSkillGroupSettingsCatalog>();
-        builder.Services.AddSingleton<ICharacterCareerSkillGroupAdvanceWorkspace,
-            AndroidCharacterCareerSkillGroupAdvanceWorkspace>();
-        builder.Services.AddChummerLocalRuntimeClient(
+        services.AddSingleton<ICharacterCareerSkillGroupAdvanceWorkspace>(provider =>
+            new AndroidCharacterCareerSkillGroupAdvanceWorkspace(
+                provider.GetRequiredService<Chummer.Application.Workspaces.IWorkspaceStore>(),
+                provider.GetRequiredService<ICharacterSourceDataResolver>(),
+                provider.GetRequiredService<IAndroidCareerSkillGroupSettingsCatalog>(),
+                provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()));
+        services.AddChummerLocalRuntimeClient(
             contentPath,
             contentPath,
-            "android");
+            "android", useLocalRosterMetadata: true);
+        // Both Local Play journals reject linked ancestors. Rebase only Android's
+        // OS-owned application root; never resolve links inside files/state.
+        // ISessionPlayStore resolves this same concrete singleton through Core DI.
+        services.RemoveAll<FileSessionLedgerStore>();
+        services.AddSingleton(_ => new FileSessionLedgerStore(LocalPlayStateDirectory(statePath)));
+        // Android's private persistent state root admits saved rule environments
+        // through Core's owner-leased current-display reads and restore service.
+        // Origin custody is app-owned and excluded from Android backup/closure transfer.
+        // It survives process restarts and updates. Cross-installation historical recovery
+        // is unsupported; importing a closure cannot enroll its origin.
+        AndroidWorkspaceOriginTrustBootstrap.Register(services);
+        services.RemoveAll<FileWorkspaceStore.OriginTrustDomain>();
+#if ANDROID
+        services.AddSingleton<FileWorkspaceStore.OriginTrustDomain>(provider =>
+        {
+            string root = Path.Combine(global::Android.App.Application.Context.NoBackupFilesDir!.AbsolutePath, "workspace-origin-custody");
+            return provider.GetService<WorkspaceOriginTrustConfiguration>() is { } trusted
+                ? (trusted with { SyncDirectory = AndroidPrivateFileDurability.SyncDirectory }).Create(root)
+                : new FileWorkspaceStore.OriginTrustDomain(root);
+        });
+#else
+        services.AddSingleton<FileWorkspaceStore.OriginTrustDomain>(_ =>
+            throw new PlatformNotSupportedException("Android private origin custody requires Android."));
+#endif
+        services.RemoveAll<IWorkspaceStore>();
+        services.AddSingleton<IWorkspaceStore>(provider =>
+            FileWorkspaceStore.CreateWithRetainedRuleSources(statePath,
+                provider.GetRequiredService<ICharacterFileQueries>(),
+                provider.GetRequiredService<FileWorkspaceStore.OriginTrustDomain>()));
         // The shared runtime's desktop credential cache is not the Android
         // account. Override only after its default composition has completed.
-        builder.Services.RemoveAll<IOwnerContextAccessor>();
-        builder.Services.RemoveAll<IOwnerContextLeaseAccessor>();
-        builder.Services.AddSingleton<AndroidAccountOwnerContextAccessor>();
-        builder.Services.AddSingleton<IOwnerContextAccessor>(provider =>
+        services.RemoveAll<IOwnerContextAccessor>();
+        services.RemoveAll<IOwnerContextLeaseAccessor>();
+        services.AddSingleton<AndroidAccountOwnerContextAccessor>();
+        services.AddSingleton<IOwnerContextAccessor>(provider =>
             provider.GetRequiredService<AndroidAccountOwnerContextAccessor>());
-        builder.Services.AddSingleton<IOwnerContextLeaseAccessor>(provider =>
+        services.AddSingleton<IOwnerContextLeaseAccessor>(provider =>
             provider.GetRequiredService<AndroidAccountOwnerContextAccessor>());
-        builder.Services.AddSingleton(provider => new AndroidLocalRunnerAdoptionService(statePath,
+        services.AddSingleton(provider => new AndroidLocalRunnerAdoptionService(statePath,
             provider.GetRequiredService<IWorkspaceStore>(), provider.GetRequiredService<IOwnerContextAccessor>(),
             provider.GetRequiredService<IOwnerBoundLifeModuleOriginService>(),
             provider.GetRequiredService<OriginBookReadingStore>(), provider.GetRequiredService<OriginBookSceneStore>(),
             provider.GetRequiredService<FileOriginDossierDraftTimelineStore>(),
             provider.GetRequiredService<LifeModuleCompletionDraftStore>(), provider.GetRequiredService<ICharacterFileQueries>()));
-        builder.Services.RemoveAll<IDesktopWorkspaceRoamingSync>();
-        builder.Services.RemoveAll<IOwnerBoundDesktopWorkspaceRoamingSync>();
-        builder.Services.AddSingleton<AndroidWorkspaceContinuationRoamingSync>(provider => new(
+        services.RemoveAll<IDesktopWorkspaceRoamingSync>();
+        services.RemoveAll<IOwnerBoundDesktopWorkspaceRoamingSync>();
+        services.AddSingleton<IOwnerBoundWorkspaceRuleEnvironmentClient>(provider => new WorkspaceRuleEnvironmentClient(
+            provider.GetRequiredService<Chummer.Application.Workspaces.IWorkspaceStore>(),
+            provider.GetRequiredService<IOwnerContextAccessor>(),
+            provider.GetRequiredService<Chummer.Application.Characters.ICharacterSourceDataResolver>(),
+            provider.GetRequiredService<Chummer.Application.Characters.ICharacterFileQueries>()));
+        services.AddSingleton(_ => new AndroidRuleEnvironmentTransferJournal(statePath));
+        services.AddSingleton<AndroidWorkspaceContinuationRoamingSync>(provider => new(
             provider.GetRequiredService<IOwnerContextLeaseAccessor>(),
             provider.GetRequiredService<WorkspaceContinuationExportService>(),
-            provider.GetRequiredService<IAndroidWorkspaceContinuationTransport>(), statePath));
-        builder.Services.AddSingleton<IDesktopWorkspaceRoamingSync>(provider =>
+            provider.GetRequiredService<IAndroidWorkspaceContinuationTransport>(), statePath,
+            provider.GetRequiredService<IOwnerBoundWorkspaceRuleEnvironmentClient>()));
+        services.AddSingleton<IDesktopWorkspaceRoamingSync>(provider =>
             provider.GetRequiredService<AndroidWorkspaceContinuationRoamingSync>());
-        builder.Services.AddSingleton<IOwnerBoundDesktopWorkspaceRoamingSync>(provider =>
+        services.AddSingleton<IOwnerBoundDesktopWorkspaceRoamingSync>(provider =>
             provider.GetRequiredService<AndroidWorkspaceContinuationRoamingSync>());
-        builder.Services.AddSingleton(AndroidLinkedCharacterIntentJournal.CreateForCurrentApplication(statePath));
-        builder.Services.AddSingleton<IAndroidLinkedWorkspaceReader>(provider => new AndroidLinkedWorkspaceReader(
+        services.AddSingleton(CreationCompletionCustodyJournal.CreateForCurrentApplication());
+        services.AddSingleton(AndroidLinkedCharacterIntentJournal.CreateForCurrentApplication(statePath));
+        services.AddSingleton<IAndroidLinkedWorkspaceReader>(provider => new AndroidLinkedWorkspaceReader(
             provider.GetRequiredService<Chummer.Presentation.IChummerClient>(),
             provider.GetRequiredService<IWorkspaceStore>(),
             provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>(),
             provider.GetRequiredService<IRulesetWorkspaceCodecResolver>()));
         // The reward service uses the runtime's actual workspace store, never a
         // second Android store or a generic XML/currency mutation substitute.
-        builder.Services.AddSingleton<ICharacterAfterRunRewardService>(provider =>
-            new WorkspaceCharacterAfterRunRewardService(provider.GetRequiredService<IWorkspaceStore>()));
-        builder.Services.AddSingleton(Sr5AfterRunRewardCheckpointStore.CreateDefault(statePath));
+        services.AddSingleton<ICharacterAfterRunRewardService>(provider =>
+            new WorkspaceCharacterAfterRunRewardService(provider.GetRequiredService<IWorkspaceStore>(),
+                provider.GetRequiredService<IOwnerContextLeaseAccessor>()));
+        services.AddSingleton(Sr5AfterRunRewardCheckpointStore.CreateDefault(statePath));
         // Reputation is registered by the Core runtime over its actual store
         // and source resolver. Android only adds its app-private intent journal.
-        builder.Services.AddSingleton(provider => Sr5CareerReputationJournal.CreateDefault(
+        services.AddSingleton<CharacterComplexFormThreadingService>();
+        // Core registers ICharacterSustainedSpellService over the actual owner-bound workspace store.
+        services.AddSingleton(provider => Sr5BeforeRunSustainedSpellJournal.CreateDefault(
+            statePath, provider.GetRequiredService<ICharacterSustainedSpellService>()));
+        services.AddSingleton(provider => Sr5BeforeRunGearJournal.CreateDefault(
+            statePath, provider.GetRequiredService<ICharacterCareerGearEquipmentService>()));
+        services.AddSingleton(provider => Sr5CareerReputationJournal.CreateDefault(
             statePath, provider.GetRequiredService<ICharacterCareerReputationService>()));
-        builder.Services.AddSingleton<OriginDossierLifeModulePhoneRuntime>();
-        builder.Services.AddSingleton<ICareerQualityAtomicWorkspace,
+        services.AddSingleton(new CareerLifestyleMaintenanceJournal(
+            Path.Combine(statePath, "career-lifestyle-maintenance")));
+        services.AddSingleton<ICharacterSr5NaturalRecoveryService>(provider => new CharacterSr5NaturalRecoveryService(
+            provider.GetRequiredService<IWorkspaceStore>(), provider.GetRequiredService<ICharacterSourceDataResolver>(),
+            new Sr5NaturalRecoveryOwnerAdmission(provider.GetRequiredService<IOwnerContextLeaseAccessor>())));
+        services.AddSingleton<ISr5SessionRecoveryBridge>(provider => new Sr5SessionRecoveryBridge(
+            (FileWorkspaceStore)provider.GetRequiredService<IWorkspaceStore>(),
+            (Chummer.Application.Session.WorkspaceSessionPlayAuthorityResolver)provider.GetRequiredService<Chummer.Application.Session.ISessionPlayAuthorityResolver>(),
+            provider.GetRequiredService<ICharacterSourceDataResolver>(),
+            provider.GetRequiredService<IOwnerContextLeaseAccessor>(),
+            provider.GetRequiredService<Chummer.Application.Session.ISessionPlayStore>(),
+            provider.GetRequiredService<Chummer.Application.Session.DurableSessionPlayService>()));
+        services.AddSingleton(new Sr5NaturalRecoveryJournal(
+            Path.Combine(statePath, "natural-recovery")));
+        services.AddSingleton(_ => new Chummer.Presentation.Overview.Sr5LocalPlayJournal(
+            Path.Combine(LocalPlayStateDirectory(statePath), "sr5-local-play-requests")));
+        services.AddSingleton(new CareerLifestylePaymentJournal(
+            Path.Combine(statePath, "career-lifestyle-payments")));
+        services.AddSingleton(new CareerContactsJournal(
+            Path.Combine(statePath, "career-contacts")));
+        services.AddSingleton<ICharacterCareerCustomDrugPurchaseService, CharacterCareerCustomDrugPurchaseService>();
+        services.AddSingleton(new CareerCustomDrugPurchaseJournal(
+            Path.Combine(statePath, "career-custom-drug-purchases")));
+        services.AddSingleton<ICharacterCareerGearPurchaseService, WorkspaceCharacterCareerGearPurchaseService>();
+        services.AddSingleton(new CareerGearPurchaseJournal(
+            Path.Combine(statePath, "career-gear-purchases")));
+        services.AddSingleton<ICharacterCareerFreeSpriteConversionService, CharacterCareerFreeSpriteConversionService>();
+        services.AddSingleton(new CareerFreeSpriteConversionJournal(
+            Path.Combine(statePath, "career-free-sprite-conversion")));
+        services.AddSingleton(new CareerSpiritFetteringJournal(
+            Path.Combine(statePath, "career-spirit-fettering")));
+        services.AddSingleton(new CareerMartialAcquisitionJournal(
+            Path.Combine(statePath, "career-martial-acquisition")));
+        services.AddSingleton(new CareerFocusBondingJournal(
+            Path.Combine(statePath, "career-focus-bonding")));
+        // Core owns one lease across learning confirmation and reconciliation.
+        services.RemoveAll<ICharacterCareerSpellLearningService>();
+        services.AddSingleton<ICharacterCareerSpellLearningService>(provider =>
+            new CharacterCareerSpellLearningService(provider.GetRequiredService<IWorkspaceStore>(),
+                provider.GetRequiredService<ICharacterSourceDataResolver>(), provider.GetRequiredService<IOwnerContextAccessor>()));
+        services.RemoveAll<ICharacterCareerComplexFormLearningService>();
+        services.AddSingleton<ICharacterCareerComplexFormLearningService>(provider =>
+            new CharacterCareerComplexFormLearningService(provider.GetRequiredService<IWorkspaceStore>(),
+                provider.GetRequiredService<ICharacterSourceDataResolver>(), provider.GetRequiredService<IOwnerContextAccessor>()));
+        services.AddSingleton(new CareerSpellLearningJournal(
+            Path.Combine(statePath, "career-spell-learning")));
+        services.AddSingleton(new CareerComplexFormLearningJournal(
+            Path.Combine(statePath, "career-complex-form-learning")));
+        // Core registers the commerce service/authority. Its owner dependency resolves to the
+        // actual Android IOwnerContextLeaseAccessor registered above; do not add an adapter lease.
+        // The typed sale service is registered by Core over its guarded workspace store.
+        services.AddSingleton(new CareerGearSaleJournal(Path.Combine(statePath, "career-gear-sales")));
+        services.AddSingleton(new CareerImplantCommerceJournal(
+            Path.Combine(statePath, "career-implant-commerce")));
+        services.AddSingleton<OriginDossierLifeModulePhoneRuntime>();
+        services.AddSingleton<ICareerQualityAtomicWorkspace,
             AndroidCareerQualityAtomicWorkspace>();
-        builder.Services.AddSingleton<CareerCommerceOwnerAdmission>();
-        builder.Services.AddSingleton<ISr5CareerCyberwarePurchaseCheckpointStore,
+        services.AddSingleton<CareerCommerceOwnerAdmission>();
+        services.AddSingleton<ISr5CareerCyberwarePurchaseCheckpointStore,
             PreferencesSr5CareerCyberwarePurchaseCheckpointStore>();
-        builder.Services.AddSingleton<ISr5CareerCyberwareWorkspaceStore,
+        services.AddSingleton<ISr5CareerCyberwareWorkspaceStore,
             AndroidSr5CareerCyberwareWorkspaceStore>();
-        builder.Services.AddSingleton<Sr5CareerCyberwarePurchaseService>();
-        builder.Services.AddSingleton<ISr5CareerCustomDrugRecipeCheckpointStore,
+        services.AddSingleton<Sr5CareerCyberwarePurchaseService>();
+        services.AddSingleton<ISr5CareerAugmentationWorkspaceStore>(provider =>
+            (ISr5CareerAugmentationWorkspaceStore)provider.GetRequiredService<ISr5CareerCyberwareWorkspaceStore>());
+        services.AddSingleton<ISr5CareerAugmentationOwnerContext, AndroidSr5CareerAugmentationOwnerContext>();
+        services.AddSingleton<ISr5CareerAugmentationPurchaseJournal>(new Sr5CareerAugmentationPurchaseJournal(
+            Path.Combine(statePath, "career-bioware-purchases")));
+        services.AddSingleton<Sr5CareerAugmentationPurchaseService>();
+        services.AddSingleton<ISr5CareerCustomDrugRecipeCheckpointStore,
             PreferencesSr5CareerCustomDrugRecipeCheckpointStore>();
-        builder.Services.AddSingleton<ISr5CareerCustomDrugWorkspaceStore,
+        services.AddSingleton<ISr5CareerCustomDrugWorkspaceStore,
             AndroidSr5CareerCustomDrugWorkspaceStore>();
-        builder.Services.AddSingleton<Sr5CareerCustomDrugRecipeService>();
-        builder.Services.AddSingleton<ISr5CareerVehicleWorkshopCheckpointStore,
+        services.AddSingleton<Sr5CareerCustomDrugRecipeService>();
+        services.AddSingleton<ISr5CareerVehicleWorkshopCheckpointStore,
             PreferencesSr5CareerVehicleWorkshopCheckpointStore>();
-        builder.Services.AddSingleton<ISr5CareerVehicleWorkshopWorkspaceStore,
+        services.AddSingleton<ISr5CareerVehicleWorkshopWorkspaceStore,
             AndroidSr5CareerVehicleWorkshopWorkspaceStore>();
-        builder.Services.AddSingleton<Sr5CareerVehicleWorkshopService>();
-        builder.Services.AddSingleton<IShellBootstrapDataProvider, ShellBootstrapDataProvider>();
-        builder.Services.AddSingleton<IWorkspaceOverviewStateFactory>(provider =>
+        services.AddSingleton<Sr5CareerVehicleWorkshopService>();
+        services.AddSingleton<IShellBootstrapDataProvider, ShellBootstrapDataProvider>();
+        services.AddSingleton<IWorkspaceOverviewStateFactory>(provider =>
             new WorkspaceOverviewStateFactory(
                 provider.GetRequiredService<ICharacterCreationFoundationService>(),
                 provider.GetService<ICharacterCreationContactsService>(),
@@ -198,56 +359,65 @@ public static class MauiProgram
                 ownerBoundFoundationReader: provider.GetRequiredService<IOwnerBoundCharacterCreationLifeModuleFinalizationService>(),
                 ownerBoundCreationQualitiesService: provider.GetRequiredService<IOwnerBoundCharacterCreationQualitiesService>(),
                 ownerBoundCreationMagicResonanceService: provider.GetRequiredService<IOwnerBoundCharacterCreationMagicResonanceService>()));
-        builder.Services.AddSingleton<ICharacterCreationFoundationInteractionPresenter>(provider =>
+        services.AddSingleton<ICharacterCreationFoundationInteractionPresenter>(provider =>
             new CharacterCreationFoundationInteractionPresenter(
                 provider.GetRequiredService<ICharacterCreationFoundationService>()));
-        builder.Services.AddSingleton<ICharacterCreationContactsInteractionPresenter>(provider =>
+        services.AddSingleton<ICharacterCreationContactsInteractionPresenter>(provider =>
             new CharacterCreationContactsInteractionPresenter(
                 provider.GetRequiredService<ICharacterCreationContactsService>(),
                 provider.GetRequiredService<IOwnerBoundCharacterCreationContactsService>()));
-        builder.Services.AddSingleton<ICharacterCreationLifestylesInteractionPresenter>(provider =>
+        services.AddSingleton<ICharacterCreationLifestylesInteractionPresenter>(provider =>
             new CharacterCreationLifestylesInteractionPresenter(
                 provider.GetRequiredService<ICharacterCreationLifestylesService>(),
                 provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>()));
-        builder.Services.AddSingleton<ICharacterCreationResourcesInteractionPresenter>(provider =>
+        services.AddSingleton<ICharacterCreationResourcesInteractionPresenter>(provider =>
             new CharacterCreationResourcesInteractionPresenter(
                 provider.GetRequiredService<ICharacterCreationResourcesService>(),
                 provider.GetRequiredService<IOwnerBoundCharacterCreationResourcesService>()));
-        builder.Services.AddSingleton<ICharacterCreationGearInteractionPresenter>(provider =>
+        services.AddSingleton<ICharacterCreationGearInteractionPresenter>(provider =>
             new CharacterCreationGearInteractionPresenter(
                 provider.GetRequiredService<ICharacterCreationGearService>(),
                 provider.GetRequiredService<IOwnerBoundCharacterCreationGearService>()));
-        builder.Services.AddSingleton<ICharacterCreationLoadoutInteractionPresenter, CharacterCreationLoadoutInteractionPresenter>();
-        builder.Services.AddSingleton<IWorkspaceOperationCoordinator, WorkspaceOperationCoordinator>();
-        builder.Services.AddChummerWorkspaceRecovery();
-        builder.Services.AddSingleton<ICharacterOverviewPresenter, CharacterOverviewPresenter>();
-        builder.Services.AddSingleton<IShellPresenter, ShellPresenter>();
-        builder.Services.AddSingleton<ICommandAvailabilityEvaluator, DefaultCommandAvailabilityEvaluator>();
-        builder.Services.AddSingleton<IShellSurfaceResolver, ShellSurfaceResolver>();
-        builder.Services.AddSingleton<RunnerSessionCoordinator>();
-        builder.Services.AddTransient<HomePage>();
-        builder.Services.AddTransient<ShadowArchivePage>();
-        builder.Services.AddTransient<RunnersPage>();
-        builder.Services.AddTransient<PhoneStoriesPage>();
-        builder.Services.AddTransient<RosterFavoritesPage>();
-        builder.Services.AddTransient<ApplicationSettingsPage>();
-        builder.Services.AddTransient<BuildPage>();
-        builder.Services.AddTransient<TabletBuildPage>();
-        builder.Services.AddTransient<PlayPage>();
-        builder.Services.AddTransient<CampaignPage>();
-        builder.Services.AddTransient<MorePage>();
-        builder.Services.AddTransient<PhoneMorePage>();
-        builder.Services.AddTransient<MainShell>();
-        builder.Services.AddSingleton<Func<MainShell>>(provider =>
+        services.AddSingleton<ICharacterCreationLoadoutInteractionPresenter, CharacterCreationLoadoutInteractionPresenter>();
+        services.AddSingleton<IWorkspaceOperationCoordinator, WorkspaceOperationCoordinator>();
+        services.AddChummerWorkspaceRecovery();
+        services.AddSingleton<ICharacterOverviewPresenter, CharacterOverviewPresenter>();
+        services.AddSingleton<IShellPresenter, ShellPresenter>();
+        services.AddSingleton<ICommandAvailabilityEvaluator, DefaultCommandAvailabilityEvaluator>();
+        services.AddSingleton<IShellSurfaceResolver, ShellSurfaceResolver>();
+        services.AddSingleton<WorkspaceContinuationCompletionReader>();
+        services.AddAndroidCareerMagic(statePath);
+        services.AddSingleton<Chummer.Application.Characters.ICharacterCareerSpecializationService,
+            Chummer.Infrastructure.Workspaces.WorkspaceCharacterCareerSpecializationService>();
+        services.AddSingleton(Sr5CareerSpecializationJournal.CreateForStateDirectory(statePath));
+        // Explicit edition-era policy for SR5 Origin, independent of the device
+        // clock. A campaign-year override needs its own bound setting authority.
+        services.AddSingleton(new OriginLifeModuleSuggestionSetting("sr5", 2075));
+        services.AddSingleton(new Sr5RccConfigurationJournal(
+            Path.Combine(LocalPlayStateDirectory(statePath), "sr5-rcc-configuration")));
+        services.AddSingleton<OwnerBoundCharacterCreationContactsRebaseService>();
+        services.AddSingleton<Chummer.Application.Session.ISessionDroneManeuverReader, Chummer.Infrastructure.Workspaces.WorkspaceDroneManeuverReader>();
+        services.AddSingleton<RunnerSessionCoordinator>();
+        services.AddSingleton(new Sr5RunContactsJournal(Path.Combine(statePath, "run-contact-plan")));
+        services.AddTransient<HomePage>();
+        services.AddTransient<ShadowArchivePage>();
+        services.AddTransient<RunnersPage>();
+        services.AddTransient<PhoneStoriesPage>();
+        services.AddTransient<RosterFavoritesPage>();
+        services.AddTransient<ApplicationSettingsPage>();
+        services.AddTransient<BuildPage>();
+        services.AddTransient<TabletBuildPage>();
+        services.AddTransient<PlayPage>();
+        services.AddTransient<CampaignPage>();
+        services.AddTransient<MorePage>();
+        services.AddTransient<PhoneMorePage>();
+        services.AddTransient<MainShell>();
+        services.AddSingleton<Func<MainShell>>(provider =>
             () => provider.GetRequiredService<MainShell>());
 
-#if DEBUG
-        builder.Logging.AddDebug();
-#endif
-
-        MauiApp app = builder.Build();
-        app.Services.GetRequiredService<NativeProblemReporter>().Start();
-        return app;
+        ServiceProvider runtime = services.BuildServiceProvider();
+        runtime.GetRequiredService<NativeProblemReporter>().Start();
+        return runtime;
     }
 
     private static bool AutomaticPlayReviewEnabled()
@@ -263,4 +433,18 @@ public static class MauiProgram
                    "1",
                    StringComparison.Ordinal);
     }
+
+    private static string LocalPlayStateDirectory(string stateDirectory)
+    {
+#if ANDROID
+        string applicationRoot = global::Android.App.Application.Context.ApplicationInfo?.DataDir
+            ?? throw new IOException("The private application data root is unavailable.");
+        using var root = new Java.IO.File(applicationRoot);
+        return AndroidLinkedCharacterIntentJournal.RebasePrivateStateDirectory(
+            stateDirectory, applicationRoot, root.CanonicalPath);
+#else
+        return stateDirectory;
+#endif
+    }
+
 }

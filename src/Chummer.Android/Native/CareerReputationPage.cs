@@ -146,7 +146,7 @@ public sealed class CareerReputationPage : NativePageBase
         string[] values = Enumerable.Range(0, 101)
             .Select(candidate => candidate.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             AutomationId = automationId,
             Title = label,
@@ -154,7 +154,7 @@ public sealed class CareerReputationPage : NativePageBase
             SelectedIndex = Math.Clamp(value, 0, 100),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(picker);
         return picker;
     }

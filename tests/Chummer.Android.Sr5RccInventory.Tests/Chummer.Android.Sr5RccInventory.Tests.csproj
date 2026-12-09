@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Chummer.Android</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Chummer.Android/Native/Sr5RccConfigurationPanel.Inventory.cs" Link="Native/Sr5RccConfigurationPanel.Inventory.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/Sr5CareerFlowStrings*.resx" Link="Resources/Localization/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

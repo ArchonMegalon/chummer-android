@@ -208,6 +208,18 @@ public sealed class LatestBackgroundProjectionQueue<TKey, TResult> : IDisposable
         cancelled?.CancelAndDisposeWhenSafe();
     }
 
+    /// <summary>
+    /// Cancels the current generation and joins any synchronous loader still
+    /// running. Its external read leases are released before this completes.
+    /// The caller must prevent new requests while coordinating a mutation.
+    /// </summary>
+    public async Task CancelAndWaitAsync(CancellationToken cancellationToken = default)
+    {
+        Cancel();
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        _executionGate.Release();
+    }
+
     private async Task ExecuteAsync(
         Work work,
         Func<BackgroundProjectionRequest<TKey>, CancellationToken, TResult> loader)

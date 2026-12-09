@@ -101,6 +101,10 @@ public sealed class Sr5CareerCyberwarePurchaseService(
                 throw new InvalidOperationException(
                     "Resolve or explicitly reopen the durable Cyberware purchase before editing.");
             }
+            // Explicit input must be admitted as entered. Rebinding on a
+            // changed catalog may clamp a saved draft, never a user's input.
+            if (!Sr5CareerCyberwarePurchaseSelectionModel.IsAdmitted(live.Preparation!, selection))
+                throw new InvalidOperationException("The selected Cyberware source, grade or rating is unavailable.");
             CharacterCyberwarePurchaseSelection rebound = RebindSelection(
                 live.Preparation!,
                 selection);
@@ -122,10 +126,12 @@ public sealed class Sr5CareerCyberwarePurchaseService(
         lock (_gate)
         {
             Sr5CareerCyberwarePurchaseSnapshot live = RequireReady(LoadLocked(workspaceId));
+            if (!live.CanReview)
+                throw new InvalidOperationException("The Cyberware preview is stale. Update the exact quote before review.");
             CharacterCyberwarePurchasePreparation preparation = live.Preparation!;
             CharacterCyberwarePurchaseQuote quote = authority.Quote(preparation, live.Selection);
-            if (!quote.Exact)
-                throw new InvalidOperationException(quote.BlockReason);
+            if (quote != live.Quote)
+                throw new InvalidOperationException("The Cyberware quote changed before review.");
 
             CharacterCyberwareInstanceId instanceId = NewDistinctInstanceId(live.Selection);
             Guid expenseId = NewDistinctExpenseId(live.Selection, instanceId);
@@ -563,7 +569,7 @@ public sealed class Sr5CareerCyberwarePurchaseService(
         CharacterCyberwarePurchaseGrade? grade = source?.Grades.FirstOrDefault();
         return source is null || grade is null
             ? EmptySelection
-            : EmptySelection with { SourceId = source.SourceId, GradeId = grade.Id };
+            : Sr5CareerCyberwarePurchaseSelectionModel.ForSource(source);
     }
 
     private static CharacterCyberwarePurchaseSelection RebindSelection(
@@ -582,7 +588,9 @@ public sealed class Sr5CareerCyberwarePurchaseService(
         {
             SourceId = source.SourceId,
             GradeId = grade.Id,
-            Rating = 0,
+            Rating = source.MinimumRating >= 0 && source.MaximumRating >= source.MinimumRating
+                ? Math.Clamp(selection.Rating, source.MinimumRating, source.MaximumRating)
+                : selection.Rating,
             EssenceDiscountPercent = preparation.Settings.AllowEssenceDiscounts
                 ? selection.EssenceDiscountPercent
                 : 0,

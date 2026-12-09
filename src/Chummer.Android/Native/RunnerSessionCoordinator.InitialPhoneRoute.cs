@@ -53,3 +53,55 @@ public sealed partial class RunnerSessionCoordinator
             overview.WorkspaceId, overview.Profile is not null);
     }
 }
+
+// Temporary local failure metadata. These fixed labels confer no readiness or
+// mutation authority; an unknown stage stays silent, and sink failures stay local.
+internal enum InitialPhoneRouteFailureStage
+{
+    Initialize,
+    Queue,
+    Navigate,
+    OwnerCheck,
+    SelectedRestore,
+    SelectedRestoreRejected
+}
+
+internal static class InitialPhoneRouteFailureDiagnostic
+{
+    internal static void Write(InitialPhoneRouteFailureStage stage, Exception exception)
+    {
+        try
+        {
+            string? label = stage switch
+            {
+                InitialPhoneRouteFailureStage.Initialize => "initialize",
+                InitialPhoneRouteFailureStage.Queue => "queue",
+                InitialPhoneRouteFailureStage.Navigate => "navigate",
+                InitialPhoneRouteFailureStage.OwnerCheck => "post-presenter-owner-check",
+                InitialPhoneRouteFailureStage.SelectedRestore => "selected-workspace-restore",
+                InitialPhoneRouteFailureStage.SelectedRestoreRejected => "selected-workspace-rejected",
+                _ => null
+            };
+            if (label is null) return;
+            string category = exception switch
+            {
+                InvalidOperationException => "invalid-operation",
+                OperationCanceledException => "cancelled",
+                System.IO.IOException => "io",
+                UnauthorizedAccessException => "unauthorized",
+                _ => "other"
+            };
+            // Never serialize the exception, its type name, message, stack,
+            // inner exception, owner/workspace, or any presenter error text.
+            string payload = "CHUMMER_INITIAL_PHONE_ROUTE_FAILURE "
+                + "{\"schema\":\"chummer.android.initial-phone-route-failure/v1\","
+                + $"\"stage\":\"{label}\",\"exceptionCategory\":\"{category}\"}}";
+#if ANDROID
+            global::Android.Util.Log.Info("ChummerBootstrap", payload);
+#else
+            Console.Out.WriteLine(payload);
+#endif
+        }
+        catch { } // Diagnostics must not replace the original failure or alert.
+    }
+}

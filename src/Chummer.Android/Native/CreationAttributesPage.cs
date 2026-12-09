@@ -8,6 +8,9 @@ namespace Chummer.Android.Native;
 /// </summary>
 public sealed class CreationAttributesPage : CreationAutosavePage
 {
+    // Navigation remains with the autosave base; only draft mutations are locked.
+    private new bool CanEditAllocation => base.CanEditAllocation && _authority?.IsAugmentationContextLocked != true;
+
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
     private readonly CreationAttributesPhoneDraft _draft = new();
     private readonly VerticalStackLayout _body = new()
@@ -154,6 +157,13 @@ public sealed class CreationAttributesPage : CreationAutosavePage
         }
 
         _draft.Bind(state, Coordinator.State);
+        if (state.IsAugmentationContextLocked)
+        {
+            var notice = NativeTheme.Body(CreationFlowStrings.AugmentationContextLockMessage, NativeTheme.Muted);
+            notice.AutomationId = "creation-attributes-augmentation-lock";
+            _body.Add(notice);
+            ShowAllocationFeedback(CreationFlowStrings.AugmentationContextLockMessage);
+        }
         AddBinding(state);
         AddBudgets(state);
         if (!CreationAttributesPhoneAuthority.IsReady(state, Coordinator.State)
@@ -165,6 +175,15 @@ public sealed class CreationAttributesPage : CreationAutosavePage
                     : [CharacterCreationAttributesBlockers.AuthorityUnavailable],
                 "creation-attributes-blockers");
             return;
+        }
+
+        if (state.PendingDraft is null)
+        {
+            Label notice = NativeTheme.Body(CreationAllocationStrings.Get(
+                "Attributes.FoundationLockNotice",
+                "Attributes save automatically. Saving locks priorities, heritage and talent. Review them before changing an attribute."));
+            notice.AutomationId = "creation-attributes-foundation-lock-notice";
+            _body.Insert(1, notice);
         }
 
         _renderedAttributes = _draft.Attributes(state).ToArray();
@@ -392,7 +411,7 @@ public sealed class CreationAttributesPage : CreationAutosavePage
         var slider = new CreationIntegerSlider($"creation-attributes-slider-{token}",
             AttributeLabel(attribute.AttributeId), () => Current().Current,
             () => (Current().Current - (karma ? Current().KarmaLevels : Current().PriorityPointsSpent),
-                Current().Maximum, attribute.IsEnabled),
+                Current().Maximum, attribute.IsEnabled && !state.IsAugmentationContextLocked),
             target => RunWithConditionalRefreshAsync(() =>
             {
                 if (!CanEditAllocation || render != _renderGeneration || !IsCurrentAppearanceGeneration(appearance)
@@ -586,7 +605,7 @@ public sealed class CreationAttributesPage : CreationAutosavePage
                 + CreationAllocationStrings.Get("Common.Used", "Used") + " " + FormatBudget(current.Used, current.Unit)
                 + " / " + FormatBudget(current.Total, current.Unit)
                 + (current.IsExact ? string.Empty : " · " + CreationAllocationStrings.Get("Common.BudgetNotExact", "Budget is not exact"));
-            detail.TextColor = current.IsExact ? NativeTheme.Muted : NativeTheme.Danger;
+            NativeTheme.BindColor(detail, global::Microsoft.Maui.Controls.Label.TextColorProperty, current.IsExact ? NativeTheme.Muted : NativeTheme.Danger);
             SemanticProperties.SetDescription(border, CreationAllocationStrings.Format(
                 "Common.BudgetSemanticDescription", "{0}. Total {1}. Used {2}. Remaining {3}.",
                 label, FormatBudget(current.Total, current.Unit), FormatBudget(current.Used, current.Unit),
@@ -658,12 +677,12 @@ public sealed class CreationAttributeAllocationPage : NativePageBase
     private Button? _retryButton;
     private string? _failure;
     private IReadOnlyList<string> _adjustmentBlockers = [];
-    private readonly Label _progress = new()
+    private readonly Label _progress = NativeTheme.WithColors(new Label()
     {
         Text = CreationAllocationStrings.Get("AttributeAllocation.Checking", "Checking points…"),
         TextColor = NativeTheme.Text, FontSize = 16, IsVisible = false,
         AutomationId = "creation-attribute-allocation-loading"
-    };
+    }, global::Microsoft.Maui.Controls.Label.TextColorProperty);
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -1172,7 +1191,7 @@ public sealed class CreationAttributesPreviewPage : NativePageBase
             row.Add(NativeTheme.Title(name, 18));
             Label remaining = NativeTheme.Title(budget.Remaining.ToString("0.##", CultureInfo.CurrentCulture), 28);
             remaining.AutomationId = row.AutomationId + "-remaining";
-            remaining.TextColor = budget.IsExact ? NativeTheme.Text : NativeTheme.Danger;
+            NativeTheme.BindColor(remaining, global::Microsoft.Maui.Controls.Label.TextColorProperty, budget.IsExact ? NativeTheme.Text : NativeTheme.Danger);
             row.Add(remaining, 1);
             Label detail = NativeTheme.Body(
                 CreationAllocationStrings.Get("Common.Remaining", "Remaining") + " · "

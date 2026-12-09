@@ -1,5 +1,7 @@
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 
 namespace Chummer.Android.Native;
 
@@ -22,6 +24,22 @@ public sealed partial class RunnerSessionCoordinator
     public bool SupportsAfterRunRewardEntry
         => !_disposed && _afterRunRewardService is not null && _afterRunRewardCheckpoints is not null;
 
+    // Display only: these Core transactions save locally, without invoking the
+    // explicit More > Save roaming callback. Never save or recover an upload here.
+    internal string? AfterRunSavedSyncHint(CharacterWorkspaceId workspaceId, OwnerContextStamp? expectedOwner)
+    {
+        var state = State;
+        if (_disposed || state.IsBusy || state.IsDirty || state.Error is not null
+            || state.WorkspaceId != workspaceId || state.ContentRevision <= 0
+            || state.SavedRevision != state.ContentRevision
+            || expectedOwner is not { IsValid: true } owner
+            || state.DisplayOwnerContext != owner || state.Session.OwnerContext != owner
+            || !IsNativePersistenceOwnerCurrent(owner)) return null;
+        return owner.Owner.IsLocalSingleUser
+            ? PhoneStrings.Get("SyncSavedLocal", "Saved on this device.")
+            : PhoneStrings.SavedAfterRunSyncHint();
+    }
+
     internal Sr5AfterRunRewardPhoneModel CreateAfterRunRewardModel(DateTime localNow,
         ISr5CareerCheckpointOwnerAuthority? owner = null)
     {
@@ -32,7 +50,7 @@ public sealed partial class RunnerSessionCoordinator
         if (!host.Current.IsCleanSavedSr5())
             throw new InvalidOperationException("Open a clean saved SR5 Career runner before recording rewards.");
         return new(new Sr5AfterRunRewardCoordinator(_afterRunRewardService!, host,
-            _afterRunRewardCheckpoints!), host, host, localNow);
+            _afterRunRewardCheckpoints!), host, host, localNow, ReadPreparedRunRewardIdAsync);
     }
 
     /// <summary>
@@ -108,28 +126,92 @@ public sealed partial class RunnerSessionCoordinator
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        long refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        TraceAfterRunRewardRefreshTiming("reload-started", refreshStarted);
         await _workspaceActivationGate.WaitAsync(cancellationToken);
         try
         {
+            TraceAfterRunRewardRefreshTiming("activation-entered", refreshStarted);
+            var original = State;
             var before = CaptureAfterRunRewardBinding(expected.OwnerId);
-            if (!expected.CanReloadSavedSr5() || before != expected)
+            if (!expected.CanReloadSavedSr5() || before != expected
+                || original.WorkspaceId != expected.WorkspaceId)
                 throw new InvalidOperationException("The selected reward runner changed before reload.");
 
-            // Read the existing runtime store into the existing presenter. This
-            // is neither Save nor SwitchWorkspace and cannot credit a reward.
-            await _presenter.LoadAsync(expected.WorkspaceId, cancellationToken);
-            RequireRewardReloadSelection(expected);
-            await SyncShellAsync(cancellationToken);
-            RequireRewardReloadSelection(expected);
+            async Task<bool> RefreshAndSynchronizeAsync(CancellationToken token)
+            {
+                // Read the existing runtime store into the existing presenter.
+                // Keep the original owner and every fresh read/admission fence.
+                // Neither this callback nor its display scope can credit a reward.
+                await RefreshAfterRunSavedWorkspaceAsync(
+                    original.DisplayOwnerContext, expected.WorkspaceId, token);
+                TraceAfterRunRewardRefreshTiming("presenter-reloaded", refreshStarted);
+                token.ThrowIfCancellationRequested();
+                RequireRewardReloadSelection(expected, original.DisplayOwnerContext);
+                await SyncShellAsync(token);
+                TraceAfterRunRewardRefreshTiming("shell-synchronized", refreshStarted);
+                RequireRewardReloadSelection(expected, original.DisplayOwnerContext);
+                return true;
+            }
+
+            if (original.DisplayOwnerContext is { } owner
+                && _client is IOwnerBoundWorkspaceRefreshObservationClient observations)
+                await observations.ObserveWorkspaceRefreshAsync(owner, expected.WorkspaceId,
+                    RefreshAndSynchronizeAsync, cancellationToken);
+            else
+                await RefreshAndSynchronizeAsync(cancellationToken);
+            RequireRewardReloadSelection(expected, original.DisplayOwnerContext);
             NotifyChanged();
+            TraceAfterRunRewardRefreshTiming("host-reload-completed", refreshStarted);
         }
         finally { _workspaceActivationGate.Release(); }
     }
 
-    private void RequireRewardReloadSelection(Sr5AfterRunRewardRunnerBinding expected)
+    // Call under the workspace activation gate with the caller's original
+    // selection checks. A canceled post-commit read must retain the admitted
+    // display owner so the same durable reward or settlement can be recovered.
+    private async Task RefreshAfterRunSavedWorkspaceAsync(OwnerContextStamp? expectedOwner,
+        CharacterWorkspaceId workspaceId, CancellationToken cancellationToken)
+    {
+        if (expectedOwner is { } owner)
+        {
+            if (_presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh)
+                throw new InvalidOperationException("Owner-bound After Run refresh is unavailable.");
+            // Both reward and settlement callers validate the refreshed owner
+            // and perform their own shell sync under the activation gate. Avoid
+            // a second roster/inbound pass inside this presenter reload.
+            await refresh.LoadBeforeShellSyncAsync(owner, workspaceId, cancellationToken).ConfigureAwait(false);
+        }
+        else
+            await _presenter.LoadAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Local diagnostic metadata only. Fixed stages and cumulative durations do
+    // not contain runner/account data and never grant acknowledgement authority.
+    private static void TraceAfterRunRewardRefreshTiming(string stage, long started)
+    {
+        try
+        {
+            long elapsed = checked((long)Math.Round(
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                MidpointRounding.AwayFromZero));
+            string payload = FormattableString.Invariant(
+                $"CHUMMER_REWARD_REFRESH {{\"schema\":\"chummer.android.reward-refresh-timing/v1\",\"stage\":\"{stage}\",\"elapsedMs\":{elapsed}}}");
+#if ANDROID
+            global::Android.Util.Log.Info("ChummerRewardRefresh", payload);
+#else
+            Console.WriteLine(payload);
+#endif
+        }
+        catch (Exception) { /* Diagnostics must not alter the reward/read outcome. */ }
+    }
+
+    private void RequireRewardReloadSelection(Sr5AfterRunRewardRunnerBinding expected,
+        OwnerContextStamp? originalOwner)
     {
         var current = CaptureAfterRunRewardBinding(expected.OwnerId);
-        if (!current.IsCleanSavedSr5() || !current.SameSelection(expected))
+        if (!current.IsCleanSavedSr5() || !current.SameSelection(expected)
+            || State.DisplayOwnerContext != originalOwner)
             throw new InvalidOperationException("The saved reward runner could not be reloaded in its original selection.");
     }
 }

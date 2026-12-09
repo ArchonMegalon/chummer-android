@@ -37,17 +37,17 @@ public sealed class GearSleazeSwapPage : NativePageBase
         body.Add(NativeTheme.Body("Swap the saved raw Sleaze value. Bonuses, active/home state, and cost stay unchanged.", NativeTheme.Muted));
         _nodes = editor.Nodes.Select(node => new NodeOption(node,
             $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}")).ToArray();
-        _gear = new Picker { Title = "Matrix Gear", ItemsSource = _nodes,
+        _gear = NativeTheme.WithColors(new Picker { Title = "Matrix Gear", ItemsSource = _nodes,
             ItemDisplayBinding = new Binding(nameof(NodeOption.Label)), SelectedIndex = 0,
-            AutomationId = $"gear-sleaze-swap-target-{token}", BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text };
+            AutomationId = $"gear-sleaze-swap-target-{token}", BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _gear.SelectedIndexChanged += (_, _) => RefreshValues();
         body.Add(_gear);
         _values = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _values.AutomationId = $"gear-sleaze-swap-values-{token}";
         body.Add(_values);
-        _target = new Picker { Title = "Swap Sleaze with", ItemsSource = Targets,
+        _target = NativeTheme.WithColors(new Picker { Title = "Swap Sleaze with", ItemsSource = Targets,
             ItemDisplayBinding = new Binding(nameof(TargetOption.Label)), SelectedIndex = 0,
-            AutomationId = $"gear-sleaze-swap-attribute-{token}", BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text };
+            AutomationId = $"gear-sleaze-swap-attribute-{token}", BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(_target);
         _save = NativeTheme.PrimaryButton("Swap saved Sleaze value");
         _save.AutomationId = $"gear-sleaze-swap-save-{token}";

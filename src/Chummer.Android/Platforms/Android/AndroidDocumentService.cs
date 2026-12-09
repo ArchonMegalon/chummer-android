@@ -15,10 +15,16 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
 {
     private const int MaxDocumentBytes = 8 * 1024 * 1024;
 
-    public async Task<AndroidDocument?> OpenAsync(CancellationToken cancellationToken)
+    public Task<AndroidDocument?> OpenAsync(CancellationToken cancellationToken)
+        => OpenCoreAsync(false, cancellationToken);
+
+    public Task<AndroidDocument?> OpenPortableRunnerAsync(CancellationToken cancellationToken)
+        => OpenCoreAsync(true, cancellationToken);
+
+    private async Task<AndroidDocument?> OpenCoreAsync(bool portable, CancellationToken cancellationToken)
     {
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
-        Api36ProofStatePublisher.TryBeginDocumentImport();
+        var proofOperation = Api36ProofStatePublisher.TryBeginDocumentImport();
 #endif
         try
         {
@@ -28,7 +34,9 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
             intent.AddCategory(Intent.CategoryOpenable);
             intent.SetType("*/*");
             intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantPersistableUriPermission);
-            intent.PutExtra(Intent.ExtraMimeTypes, new[] { "application/xml", "text/xml", "application/json", "application/octet-stream" });
+            intent.PutExtra(Intent.ExtraMimeTypes, portable
+                ? new[] { Chummer.Presentation.WorkspacePortableRunnerFile.MediaType, "application/octet-stream" }
+                : new[] { "application/xml", "text/xml", "application/json", "application/octet-stream" });
 
             global::Android.Net.Uri? uri = await DocumentIntentBroker.LaunchAsync(
                 activity,
@@ -43,10 +51,10 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
             ContentResolver resolver = activity.ContentResolver
                 ?? throw new IOException("Android did not provide a content resolver.");
             AndroidDocument document = await DocumentProviderWorkScheduler.RunAsync(
-                token => OpenDocumentAsync(resolver, uri, token),
+                token => OpenDocumentAsync(resolver, uri, portable, token),
                 cancellationToken);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
-            Api36ProofStatePublisher.TryRecordDocumentStream(document);
+            Api36ProofStatePublisher.TryRecordDocumentStream(proofOperation, document);
 #endif
             return document;
         }
@@ -54,8 +62,8 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
         {
             _ = error;
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
-            Api36ProofStatePublisher.TryRecordDocumentImportFailure(
-                "document-open-" + error.GetType().Name);
+            Api36ProofStatePublisher.TryRecordDocumentImportFailure(proofOperation,
+                error is OperationCanceledException ? "document-open-canceled" : "document-open-failed");
 #endif
             throw;
         }
@@ -68,8 +76,19 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
         CancellationToken cancellationToken)
         => SaveAsAsync(suggestedName, mediaType, content, static () => true, cancellationToken);
 
-    public async Task<bool> SaveAsAsync(
-        string suggestedName, string mediaType, Stream content,
+    public Task<bool> SaveAsAsync(string suggestedName, string mediaType, Stream content,
+        Func<bool> isOriginalContextCurrent, CancellationToken cancellationToken)
+        => SaveCoreAsync(DocumentIntentBroker.CreateRequestCode, suggestedName, mediaType, content,
+            isOriginalContextCurrent, cancellationToken);
+
+    public Task<bool> SavePortableRunnerAsync(int requestCode, string suggestedName, string mediaType, Stream content,
+        Func<bool> isOriginalContextCurrent, CancellationToken cancellationToken)
+    {
+        if (!PortableRunnerDocumentRequestCodes.Contains(requestCode)) throw new ArgumentOutOfRangeException(nameof(requestCode));
+        return SaveCoreAsync(requestCode, suggestedName, mediaType, content, isOriginalContextCurrent, cancellationToken);
+    }
+
+    private async Task<bool> SaveCoreAsync(int requestCode, string suggestedName, string mediaType, Stream content,
         Func<bool> isOriginalContextCurrent, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(suggestedName);
@@ -92,7 +111,7 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
         global::Android.Net.Uri? uri = await DocumentIntentBroker.LaunchAsync(
             activity,
             intent,
-            DocumentIntentBroker.CreateRequestCode,
+            requestCode,
             cancellationToken);
         if (uri is null)
         {
@@ -111,12 +130,13 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
     private static async Task<AndroidDocument> OpenDocumentAsync(
         ContentResolver resolver,
         global::Android.Net.Uri uri,
+        bool portable,
         CancellationToken cancellationToken)
     {
         TryPersistDocumentGrant(resolver, uri, ActivityFlags.GrantReadUriPermission);
         await using Stream source = resolver.OpenInputStream(uri)
             ?? throw new IOException("Android did not provide a readable document stream.");
-        byte[] content = await ReadBoundedAsync(source, cancellationToken).ConfigureAwait(false);
+        byte[] content = await ReadBoundedAsync(source, portable ? Chummer.Presentation.WorkspacePortableRunnerFile.MaximumFileBytes : MaxDocumentBytes, cancellationToken).ConfigureAwait(false);
         return new AndroidDocument(
             ResolveDisplayName(resolver, uri) ?? "Chummer document",
             uri.ToString() ?? string.Empty,
@@ -195,7 +215,7 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
         }
     }
 
-    private static async Task<byte[]> ReadBoundedAsync(Stream source, CancellationToken cancellationToken)
+    private static async Task<byte[]> ReadBoundedAsync(Stream source, int maximumBytes, CancellationToken cancellationToken)
     {
         using MemoryStream destination = new();
         byte[] buffer = ArrayPool<byte>.Shared.Rent(32 * 1024);
@@ -204,9 +224,9 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
             int read;
             while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
             {
-                if (destination.Length + read > MaxDocumentBytes)
+                if (destination.Length + read > maximumBytes)
                 {
-                    throw new IOException("The selected document is larger than Chummer's 8 MB import limit.");
+                    throw new IOException("The selected file exceeds the size limit for this import format.");
                 }
 
                 await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);

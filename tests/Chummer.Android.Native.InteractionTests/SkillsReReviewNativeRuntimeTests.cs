@@ -20,6 +20,23 @@ internal static partial class AfterRunAuthorityHarness
         ICharacterSourceDataResolver resolver, CharacterWorkspaceId id, CharacterCreationSkillsState sourceState,
         CharacterCreationSkillsPreview sourcePreview, CharacterCreationSkillsReceipt sourceReceipt)
     {
+        // Pure dashboard projection cases; these do not claim a native Activity
+        // journey or fabricate saved history from a stage's position/readiness.
+        var freshSkills = new CharacterCreationFoundationResult<CharacterCreationSkillsState>(
+            CharacterCreationFoundationOutcomes.Success,
+            sourceState with { PendingDraft = null, AttributesDraft = null, CanEdit = false,
+                Blockers = [CharacterCreationSkillsBlockers.AttributesDraftRequired] },
+            [CharacterCreationSkillsBlockers.AttributesDraftRequired]);
+        var freshRecovery = BuildPageUiProjection.SkillsRecovery(freshSkills);
+        Require(freshRecovery.HasSavedDraft == false && !freshRecovery.CanCheck(false),
+            "An authoritative fresh blocked snapshot offered saved Skills recovery.");
+        Require(BuildPageUiProjection.SkillsRecovery(null) is { HasSavedDraft: null } unknown
+            && unknown.CanCheck(false) && unknown.CheckResourceKey == "Skills.CheckAvailability",
+            "Unloaded Skills asserted a saved draft or lost its neutral check.");
+        var failedSkills = new CharacterCreationFoundationResult<CharacterCreationSkillsState>(
+            CharacterCreationFoundationOutcomes.Blocked, null, [CharacterCreationSkillsBlockers.WorkspaceUnavailable]);
+        Require(BuildPageUiProjection.SkillsRecovery(failedSkills).HasSavedDraft is null,
+            "Failed loading was confused with authoritative absence or saved history.");
         foreach (var locale in new[] { "de-AT", "en-GB", "es-MX" })
             foreach (var key in new[] { "Title", "Intro", "ConfirmBody", "Removed", "Restore", "Check", "Unavailable", "CheckSave" })
                 Require(CreationAllocationStrings.Get("SkillsReReview." + key, "missing", CultureInfo.GetCultureInfo(locale)) != "missing",
@@ -56,6 +73,13 @@ internal static partial class AfterRunAuthorityHarness
             var loaded = runtime.Coordinator.LoadCreationSkillsReReview();
             Require(loaded.Value is not null, "Actual native re-review unavailable: " + string.Join(",", loaded.Blockers));
             var state = loaded.Value!;
+            var savedSkills = new CharacterCreationFoundationResult<CharacterCreationSkillsState>(
+                CharacterCreationFoundationOutcomes.Success,
+                state.CurrentState with { PendingDraft = state.HistoricalDraft }, state.CurrentState.Blockers);
+            var savedRecovery = BuildPageUiProjection.SkillsRecovery(savedSkills);
+            Require(savedRecovery.HasSavedDraft == true && savedRecovery.CanCheck(false)
+                && !savedRecovery.CanCheck(true) && savedRecovery.CheckResourceKey == "SkillsReReview.Check",
+                "A real historical draft lost guarded re-review or replaced an editable Skills route.");
             if (entryProbe is not null)
             {
                 await SkillsReReviewDashboardEntryAsync(runtime.Coordinator, entryProbe, obsolete);

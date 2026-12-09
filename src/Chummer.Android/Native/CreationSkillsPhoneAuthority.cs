@@ -48,7 +48,7 @@ internal static class CreationSkillsPhoneAuthority
            == state.Authority.KnowledgeSkills.Count;
 
     private static bool HasValidCoreIntegrity(CharacterCreationSkillsState state) =>
-        CharacterCreationSkillsDraftIntegrity.IsValidStateProjection(state)
+        CharacterCreationSkillsService.IsValidEditorStateProjection(state)
         && CharacterCreationSkillsDigest.EqualsFixedTime(
             state.Binding.SkillsAuthorityDigest,
             state.Authority.AuthorityDigest)
@@ -135,8 +135,9 @@ internal static class CreationSkillsPhoneAuthority
         && Exact(preview.SkillGroupPointBudget)
         && Exact(preview.KnowledgeSkillPointBudget)
         && CharacterCreationSkillsDigest.IsCanonical(preview.PreviewDigest)
-        && AllocationsEqual(preview.Skills, allocations)
-        && GroupsEqual(preview.SkillGroups, groups);
+        && (state.CompositeInputs is not null
+            ? CharacterCreationSkillsService.MatchesCompositePointSelection(state, preview, allocations, groups)
+            : AllocationsEqual(preview.Skills, allocations) && GroupsEqual(preview.SkillGroups, groups));
 
     public static bool CanonicallyEquals(CharacterCreationSkillsPreview left, CharacterCreationSkillsPreview right) =>
         CharacterCreationSkillsDigest.EqualsFixedTime(

@@ -65,12 +65,12 @@ public sealed class WeaponHomeNodePage : NativePageBase
                 NativeTheme.Danger));
         }
 
-        _homeNode = new Switch
+        _homeNode = NativeTheme.WithColors(new Switch
         {
             IsToggled = semantics.HomeNode,
             AutomationId = $"weapon-home-node-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

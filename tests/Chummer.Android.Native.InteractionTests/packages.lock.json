@@ -1,0 +1,333 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Chummer.Control.Contracts": {
+        "type": "Transitive",
+        "resolved": "0.1.2-androiddiag.20261009.fef48022f",
+        "contentHash": "cvZzZLrDkASKAjPbF6HTQvmmXLNIPJMsuTmjM7xNr1vV4BXxHGA/12e6I0GZi6qMijWO76dlyXddbMCou7/s+g=="
+      },
+      "Microsoft.Extensions.Configuration": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "H4SWETCh/cC5L1WtWchHR6LntGk3rDTTznZMssr4cL8IbDmMWBxY+MOGDc/ASnqNolLKPIWHWeuC1ddiL/iNPw==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Primitives": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Configuration.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "d2kDKnCsJvY7mBVhcjPSp9BkJk48DsaHPg5u+Oy4f8XaOqnEedRy/USyvnpHL92wpJ6DrTPy7htppUUzskbCXQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Primitives": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "f0RBabswJq+gRu5a+hWIobrLWiUYPKMhCD9WO3sYBAdSy3FFH14LMvLVFZc2kPSCimBLxSuitUhsd6tb0TAY6A==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "L3AdmZ1WOK4XXT5YFPEwyt0ep6l8lGIPs7F5OOBZc77Zqeo01Of7XXICy47628sdVl0v/owxYJTe86DTgFwKCA=="
+      },
+      "Microsoft.Extensions.Diagnostics.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "SfK89ytD61S7DgzorFljSkUeluC1ncn6dtZgwc0ot39f/BEYWBl5jpgvodxduoYAs1d9HG8faCDRZxE95UMo2A==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Options": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.FileProviders.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "/ppSdehKk3fuXjlqCDgSOtjRK/pSHU8eWgzSHfHdwVm5BP4Dgejehkw+PtxKG2j98qTDEHDst2Y99aNsmJldmw==",
+        "dependencies": {
+          "Microsoft.Extensions.Primitives": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Hosting.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "KrN6TGFwCwqOkLLk/idW/XtDQh+8In+CL9T4M1Dx+5ScsjTq4TlVbal8q532m82UYrMr6RiQJF2HvYCN0QwVsA==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Diagnostics.Abstractions": "10.0.0",
+          "Microsoft.Extensions.FileProviders.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Logging": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "BStFkd5CcnEtarlcgYDBcFzGYCuuNMzPs02wN3WBsOFoYIEmYoUdAiU+au6opzoqfTYJsMTW00AeqDdnXH2CvA==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Options": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "FU/IfjDfwaMuKr414SSQNTIti/69bHEMb+QKrskRb26oVqpx3lNFXMjs/RC9ZUuhBhcwDM2BwOgoMw+PZ+beqQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Logging.Debug": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "A/4vBtVaySLBGj4qluye+KSbeVCCMa6GcTbxf2YgnSDHs9b9105+VojBJ1eJPel8F1ny0JOh+Ci3vgCKn69tNQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Options": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "8oCAgXOow5XDrY9HaXX1QmH3ORsyZO/ANVHBlhLyCeWTH5Sg4UuqZeOTWJi6484M+LqSx0RqQXDJtdYy2BNiLQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Primitives": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Primitives": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "inRnbpCS0nwO/RuoZIAqxQUuyjaknOOnCEZB55KSMMjRhl0RQDttSmLSGsUJN3RQ3ocf5NDLFd2mOQViHqMK5w=="
+      },
+      "Microsoft.Maui.Controls": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "c/Tsp1TGBQNkqpKd/aNkTnFV0FOtjyMyV04Naigg/7MphJwdc0ZI0Dw2P0TvC+tm//Ut+SnviTqlDow6V4tSmA==",
+        "dependencies": {
+          "Microsoft.Maui.Controls.Build.Tasks": "10.0.20",
+          "Microsoft.Maui.Controls.Core": "10.0.20",
+          "Microsoft.Maui.Controls.Xaml": "10.0.20",
+          "Microsoft.Maui.Resizetizer": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Controls.Build.Tasks": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "8DbAwGgvgf3QPV1WCu6CabRDTZjtq7kd11sELwYhZ2ZFCdHtGTeLyvpMgnbAtMUwix4hnGyWH8fZKQJlVDBuYA==",
+        "dependencies": {
+          "Microsoft.Maui.Controls.Core": "10.0.20",
+          "Microsoft.Maui.Controls.Xaml": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Controls.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "Go8C7a0QaGiQ2EBMsxbbm52DI5+HipgT7C9AslfyfkCU8/H6gicLsPUxae5r9TyrZbgsw5KUnnPEUPJlUwtBcw==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0",
+          "Microsoft.Extensions.DependencyInjection": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0",
+          "Microsoft.Maui.Core": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Controls.Xaml": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "Ih2rMfJ5B8HbFeNgwsOi31Ngo1A31Zixl8lEuJME+7mXE8VFwVcZcfeKljKG0XTULWxe4/ALZ/nL5tTMMjIFnw==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0",
+          "Microsoft.Maui.Controls.Core": "10.0.20",
+          "Microsoft.Maui.Core": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "xbrQSNTMJzwpR80ga7eWVTU544NJUJM6zXdmfx1LenuizoFc8oejr1nJ1zRgISTQ0ZuQEs6flF72DyF/YemP8w==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0",
+          "Microsoft.Extensions.DependencyInjection": "10.0.0",
+          "Microsoft.Extensions.Hosting.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.0",
+          "Microsoft.Maui.Essentials": "10.0.20",
+          "Microsoft.Maui.Graphics": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Essentials": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "jalsUhCCL+T5qng/OXAkJhSaV/Uhml3s4LLExx/RBVz4z/kSIOjyXLkV/O66BBUxy/0nPFILeNx9p21TVqWrMg==",
+        "dependencies": {
+          "Microsoft.Maui.Graphics": "10.0.20"
+        }
+      },
+      "Microsoft.Maui.Graphics": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "X1IfBjN/0KcrcbaDU47xNrZufQeI/PJyBVPxt+3a/yNDhduGS+jlihi4sByil7E4VbQTFVPxclevnbhLtWxNQw=="
+      },
+      "Microsoft.Maui.Resizetizer": {
+        "type": "Transitive",
+        "resolved": "10.0.20",
+        "contentHash": "6MVR9wsKgfN25AuEL/KzDLd5x8TpuBrC0DRvlUq2Ddi0WdO1q0B9VsTePJF8mdDmdLybo4h/F5F59kfOTPzIXA=="
+      },
+      "SharpCompress": {
+        "type": "Transitive",
+        "resolved": "0.50.1",
+        "contentHash": "VY90K8BBvaAMvvRDJ8EvsfI/GgoIYxlgxMpxdgwpzaesJ0pGSHTLbZ7SD4JYxsGCnOibzua/+8HvDjV6KTw4jA=="
+      },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "qy6C3gQRTrfhFfuiIYU1jNwWfFdJpBVo1BARW7jgMm1zTEm3LRzLLyOLJGaAuKE+nZCGkEP71y4rj9NWjqLGdQ=="
+      },
+      "chummer.android.native.compilecheck": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Control.Contracts": "[0.1.2-androiddiag.20261009.fef48022f, )",
+          "Chummer.Desktop.Runtime": "[1.0.0, )",
+          "Chummer.Presentation": "[1.0.0, )",
+          "Microsoft.Extensions.Logging.Debug": "[10.0.0, )",
+          "Microsoft.Maui.Controls": "[10.0.20, )"
+        }
+      },
+      "chummer.application": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Hub.Registry.Contracts": "[0.0.0-packageplane.20260718.1, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )"
+        }
+      },
+      "chummer.campaign.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Engine.Contracts": "[0.0.0-local, )"
+        }
+      },
+      "chummer.desktop.runtime": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Campaign.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Hub.Registry.Contracts": "[0.0.0-packageplane.20260718.1, )",
+          "Chummer.Infrastructure": "[0.0.0-local, )",
+          "Chummer.Presentation": "[1.0.0, )",
+          "Chummer.Rulesets.Hosting": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr4": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr5": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr6": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )",
+          "System.Security.Cryptography.ProtectedData": "[10.0.0, )"
+        }
+      },
+      "Chummer.Engine.Contracts": {
+        "type": "Project"
+      },
+      "chummer.hub.registry.contracts": {
+        "type": "Project"
+      },
+      "chummer.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Hub.Registry.Contracts": "[0.0.0-packageplane.20260718.1, )",
+          "Chummer.Rulesets.Hosting": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr5": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr6": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )",
+          "SharpCompress": "[0.50.1, )"
+        }
+      },
+      "chummer.play.contracts": {
+        "type": "Project"
+      },
+      "chummer.presentation": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Campaign.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Infrastructure": "[0.0.0-local, )",
+          "Chummer.Rulesets.Hosting": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr4": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr5": "[0.0.0-local, )",
+          "Chummer.Rulesets.Sr6": "[0.0.0-local, )",
+          "Chummer.Run.Completion": "[1.0.0, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Chummer.Ui.Kit": "[0.1.0-preview, )"
+        }
+      },
+      "chummer.rulesets.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )"
+        }
+      },
+      "chummer.rulesets.sr4": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Infrastructure": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )"
+        }
+      },
+      "chummer.rulesets.sr5": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )"
+        }
+      },
+      "chummer.rulesets.sr6": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Microsoft.Extensions.DependencyInjection": "[10.0.0, )"
+        }
+      },
+      "chummer.run.completion": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Application": "[0.0.0-local, )",
+          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )"
+        }
+      },
+      "chummer.run.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Chummer.Engine.Contracts": "[0.0.0-local, )",
+          "Chummer.Hub.Registry.Contracts": "[0.0.0-packageplane.20260718.1, )",
+          "Chummer.Play.Contracts": "[0.1.1-packageplane.20260927.1, )"
+        }
+      },
+      "chummer.ui.kit": {
+        "type": "Project"
+      }
+    }
+  }
+}

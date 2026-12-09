@@ -1,3 +1,4 @@
+using Chummer.Contracts.Workspaces;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -78,6 +79,16 @@ public sealed record Sr5TableWizardTransactionJournal(
     Sr5TableWizardTransactionReceipt? Receipt,
     string JournalDigest)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceWizardRequest? CoreRequest { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CoreOwnerId { get; init; }
+
+    // Alternative to an observed postcondition receipt. Never project an old
+    // commit's result from the current, possibly later, character snapshot.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceWizardReceipt? CommittedReceipt { get; init; }
+
     public const int CurrentSchemaVersion = 1;
 
     public bool IsExact()
@@ -99,7 +110,7 @@ public static class Sr5TableWizardTypedTransactionPresenter
         Sr5TableWizardSession session,
         Guid ownerId,
         Guid transactionId,
-        long version = 1)
+        long version = 1, string? coreOwnerId = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         Sr5TableWizardState state = session.State;
@@ -134,7 +145,21 @@ public static class Sr5TableWizardTypedTransactionPresenter
             expectedPostcondition,
             Receipt: null,
             JournalDigest: string.Empty);
-        Sr5TableWizardTransactionJournal signed = Sign(unsigned);
+        WorkspaceWizardAction action;
+        if (quote.Identity.Kind == Sr5TableWizardActionKind.FireWeapon)
+        {
+            var fire = session.CreateWeaponRequest(confirmed: true);
+            action = new WorkspaceWeaponFire(fire.Identity, fire.ExpectedNodeRevision, fire.Mode, fire.ConfirmedPartial);
+        }
+        else
+        {
+            var edge = session.CreateEdgeRequest(confirmed: true);
+            action = new WorkspaceEdgeUse(edge.ExpectedState, edge.Action);
+        }
+        var core = new WorkspaceWizardRequest(state.Snapshot.WorkspaceId,state.Snapshot.WorkspaceRevision,
+            Chummer.Application.Workspaces.WorkspaceWizardTransaction.OperationIdentity(state.Snapshot.WorkspaceId,
+                state.Snapshot.WorkspaceRevision,action),action);
+        Sr5TableWizardTransactionJournal signed = Sign(unsigned with { CoreRequest = core, CoreOwnerId = coreOwnerId });
         return signed.IsExact()
             ? signed
             : throw new InvalidOperationException("The typed table review is incoherent.");
@@ -300,17 +325,27 @@ public static class Sr5TableWizardTypedTransactionPresenter
         }
 
         bool receiptMatches = journal.Phase == Sr5TableWizardTransactionPhase.Applied
-            ? journal.Receipt is { } receipt
+            ? journal.CommittedReceipt is { } committed
+                ? journal.Receipt is null && Sr5WizardReceiptRecovery.Matches(committed, journal.CoreRequest,
+                    journal.CoreOwnerId, new(journal.Review.WorkspaceId), committed.CommittedRevision)
+                : journal.Receipt is { } receipt
               && receipt.IsExact()
               && receipt.TransactionId == journal.TransactionId
+              && receipt.WorkspaceId == journal.Review.WorkspaceId
+              && receipt.ExpectedWorkspaceRevision == journal.Review.WorkspaceRevision
+              && receipt.ActionId == journal.Quote.Identity.ActionId
+              && receipt.ActionKind == journal.Quote.Identity.Kind
               && string.Equals(receipt.IdempotencyKey, journal.IdempotencyKey, StringComparison.Ordinal)
               && string.Equals(receipt.ActionDigest, journal.Quote.Identity.ActionDigest, StringComparison.Ordinal)
               && string.Equals(
                   receipt.ExpectedPostconditionDigest,
                   journal.ExpectedPostconditionDigest,
                   StringComparison.Ordinal)
-            : journal.Receipt is null;
-        return receiptMatches
+            : journal.Receipt is null && journal.CommittedReceipt is null;
+        return (journal.CoreRequest is null || Chummer.Application.Workspaces.WorkspaceWizardTransaction.Valid(journal.CoreRequest)
+                   && journal.CoreRequest.WorkspaceId.Value == journal.Review.WorkspaceId
+                   && journal.CoreRequest.ExpectedContentRevision == journal.Review.WorkspaceRevision)
+               && receiptMatches
                && string.Equals(journal.JournalDigest, ComputeJournalDigest(journal), StringComparison.Ordinal);
     }
 
@@ -339,6 +374,34 @@ public static class Sr5TableWizardTypedTransactionPresenter
         => journal with { JournalDigest = ComputeJournalDigest(journal) };
 
     private static string ComputeJournalDigest(Sr5TableWizardTransactionJournal journal)
+    {
+        string digest = journal.CoreRequest is null ? ComputeLegacyJournalDigest(journal)
+            : Hash(ComputeLegacyJournalDigest(journal), Chummer.Application.Workspaces.WorkspaceWizardTransaction.RequestDigest(journal.CoreRequest));
+        digest = journal.CoreOwnerId is null ? digest : Hash(digest, journal.CoreOwnerId);
+        return journal.CommittedReceipt is null ? digest : Hash(digest, journal.CommittedReceipt.ReceiptDigest);
+    }
+
+    internal static Sr5TableWizardTransactionJournal RecoverCommitted(
+        Sr5TableWizardTransactionJournal applying, Sr5TableWizardSnapshot current,
+        WorkspaceWizardResult result, string? ownerId)
+    {
+        _ = new Sr5TableWizardSession().Bind(current);
+        if (!applying.IsExact() || applying.Phase != Sr5TableWizardTransactionPhase.Applying
+            || current.Lane != applying.Review.Lane || !result.Applied
+            || applying.CoreOwnerId != ownerId
+            || !Sr5WizardReceiptRecovery.Matches(result.Receipt, applying.CoreRequest,
+                applying.CoreOwnerId, current.WorkspaceId, current.WorkspaceRevision))
+            throw new InvalidOperationException("The original table commit could not be verified.");
+        return Sign(applying with
+        {
+            Version = checked(applying.Version + 1),
+            Phase = Sr5TableWizardTransactionPhase.Applied,
+            Receipt = null,
+            CommittedReceipt = result.Receipt
+        });
+    }
+
+    private static string ComputeLegacyJournalDigest(Sr5TableWizardTransactionJournal journal)
     {
         byte[] reviewBytes = Sr5TableWizardSession.SerializeCheckpoint(journal.Review);
         byte[] quoteBytes = JsonSerializer.SerializeToUtf8Bytes(journal.Quote);
@@ -486,7 +549,7 @@ public sealed class Sr5TableWizardTransactionStore
             if (string.IsNullOrEmpty(encoded))
                 return Sr5TableWizardCheckpointReadStatus.Empty;
             if (encoded.Length > MaximumEncodedCharacters)
-                return InvalidAndRemove();
+                return InvalidPreserved();
             try
             {
                 byte[] payload = Convert.FromBase64String(encoded);
@@ -495,13 +558,13 @@ public sealed class Sr5TableWizardTransactionStore
                     if (payload.Length is 0 or > MaximumPayloadBytes
                         || !string.Equals(Convert.ToBase64String(payload), encoded, StringComparison.Ordinal))
                     {
-                        return InvalidAndRemove();
+                        return InvalidPreserved();
                     }
                     journal = JsonSerializer.Deserialize<Sr5TableWizardTransactionJournal>(payload);
                     if (journal is null || !journal.IsExact())
                     {
                         journal = null;
-                        return InvalidAndRemove();
+                        return InvalidPreserved();
                     }
                     return Sr5TableWizardCheckpointReadStatus.Ready;
                 }
@@ -513,7 +576,7 @@ public sealed class Sr5TableWizardTransactionStore
             catch (Exception exception) when (exception is FormatException or JsonException)
             {
                 journal = null;
-                return InvalidAndRemove();
+                return InvalidPreserved();
             }
         }
     }
@@ -522,7 +585,7 @@ public sealed class Sr5TableWizardTransactionStore
         Sr5TableWizardSession session,
         Guid ownerId,
         Guid transactionId,
-        out Sr5TableWizardTransactionJournal? review)
+        out Sr5TableWizardTransactionJournal? review, string? coreOwnerId = null)
     {
         lock (ProcessSync)
         {
@@ -543,7 +606,7 @@ public sealed class Sr5TableWizardTransactionStore
                     session,
                     ownerId,
                     transactionId,
-                    version);
+                    version, coreOwnerId);
             }
             catch (Exception exception) when (exception is InvalidOperationException or OverflowException)
             {
@@ -587,6 +650,12 @@ public sealed class Sr5TableWizardTransactionStore
 
     public bool TryClearApplied(Sr5TableWizardTransactionJournal expected)
         => TryClear(expected, Sr5TableWizardTransactionPhase.Applied);
+
+    public bool TryRecoverCommitted(Sr5TableWizardTransactionJournal expected,
+        Sr5TableWizardSnapshot current, WorkspaceWizardResult result, string? ownerId,
+        out Sr5TableWizardTransactionJournal? applied)
+        => TryTransition(expected, Sr5TableWizardTransactionPhase.Applying,
+            value => Sr5TableWizardTypedTransactionPresenter.RecoverCommitted(value, current, result, ownerId), out applied);
 
     public bool TryDiscardReview(Sr5TableWizardTransactionJournal expected)
         => TryClear(expected, Sr5TableWizardTransactionPhase.Reviewed);
@@ -662,7 +731,7 @@ public sealed class Sr5TableWizardTransactionStore
         if (string.IsNullOrEmpty(encoded))
             return Sr5TableWizardCheckpointReadStatus.Empty;
         if (encoded.Length > MaximumEncodedCharacters)
-            return InvalidAndRemove();
+            return InvalidPreserved();
         try
         {
             byte[] payload = Convert.FromBase64String(encoded);
@@ -671,13 +740,13 @@ public sealed class Sr5TableWizardTransactionStore
                 if (payload.Length is 0 or > MaximumPayloadBytes
                     || !string.Equals(Convert.ToBase64String(payload), encoded, StringComparison.Ordinal))
                 {
-                    return InvalidAndRemove();
+                    return InvalidPreserved();
                 }
                 journal = JsonSerializer.Deserialize<Sr5TableWizardTransactionJournal>(payload);
                 if (journal is null || !journal.IsExact())
                 {
                     journal = null;
-                    return InvalidAndRemove();
+                    return InvalidPreserved();
                 }
                 return Sr5TableWizardCheckpointReadStatus.Ready;
             }
@@ -688,7 +757,7 @@ public sealed class Sr5TableWizardTransactionStore
         }
         catch (Exception exception) when (exception is FormatException or JsonException)
         {
-            return InvalidAndRemove();
+            return InvalidPreserved();
         }
     }
 
@@ -722,16 +791,8 @@ public sealed class Sr5TableWizardTransactionStore
         }
     }
 
-    private Sr5TableWizardCheckpointReadStatus InvalidAndRemove()
-    {
-        try
-        {
-            _backend.Remove();
-            return Sr5TableWizardCheckpointReadStatus.Invalid;
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            return Sr5TableWizardCheckpointReadStatus.Unavailable;
-        }
-    }
+    private static Sr5TableWizardCheckpointReadStatus InvalidPreserved()
+        // An unreadable Applying journal may be the only surviving dispatch identity.
+        // Reading it must not clear evidence or reopen confirmation for another write.
+        => Sr5TableWizardCheckpointReadStatus.Unavailable;
 }

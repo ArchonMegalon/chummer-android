@@ -3,7 +3,7 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
-public sealed class FreeSpriteConversionPage : NativePageBase
+public sealed partial class FreeSpriteConversionPage : NativePageBase
 {
     private readonly FreeSpriteConversionEditorState _editor;
     private readonly Button _convert;
@@ -48,7 +48,11 @@ public sealed class FreeSpriteConversionPage : NativePageBase
         RefreshEnabledState();
     }
 
-    protected override void Refresh() => RefreshEnabledState();
+    protected override void Refresh()
+    {
+        if (_careerEntry is not null) RefreshCareerConversion();
+        else RefreshEnabledState();
+    }
 
     private void RefreshEnabledState()
         => _convert.IsEnabled = Coordinator.State.WorkspaceId == _editor.WorkspaceId
@@ -68,6 +72,9 @@ public sealed class FreeSpriteConversionPage : NativePageBase
             return;
         }
 
+        if (!await DisplayAlertAsync("Confirm Free Sprite conversion",
+            $"{_editor.Conversion.MetatypeCategory} → Free Sprite. Add Denial without using the Critter Power limit. Karma and Nuyen stay unchanged.",
+            "Confirm conversion", "Cancel")) return;
         await Coordinator.ApplyFreeSpriteConversionAsync(new FreeSpriteConversionRequest(
             _editor.WorkspaceId,
             _editor.ContentRevision,

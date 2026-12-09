@@ -1,12 +1,15 @@
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using System.Text.Json;
 
 internal static partial class AfterRunAuthorityHarness
 {
-    private static readonly CharacterWorkspaceId WorkspaceId = new("workspace-41");
+    private static readonly CharacterWorkspaceId WorkspaceId = new("33333333333333333333333333333333");
     private static readonly CharacterAfterRunSettlementIdentity Identity = new(
         Guid.Parse("11111111-1111-1111-1111-111111111111"),
         Guid.Parse("22222222-2222-2222-2222-222222222222"),
@@ -42,12 +45,22 @@ internal static partial class AfterRunAuthorityHarness
                 () => Sync(ReviewedCheckpointCanBeDiscardedAfterCatalogAndRevisionChange)),
             (nameof(DiscardReviewRetainsOwnerPhaseAndCasBoundaries),
                 () => Sync(DiscardReviewRetainsOwnerPhaseAndCasBoundaries)),
-            (nameof(RestartReplaysOnlyExactCommandAndRecoversReceiptAsync),
-                RestartReplaysOnlyExactCommandAndRecoversReceiptAsync),
+            (nameof(RestartLooksUpOnlyExactCommandAndRecoversReceiptAsync),
+                RestartLooksUpOnlyExactCommandAndRecoversReceiptAsync),
+#if !DURABILITY_MODEL
             (nameof(ManualProposalPublishesToBothSeamsAndSurvivesRestart),
                 () => Sync(ManualProposalPublishesToBothSeamsAndSurvivesRestart)),
             (nameof(IncompleteStaleAndTamperedManualProposalsFailClosed),
                 () => Sync(IncompleteStaleAndTamperedManualProposalsFailClosed)),
+            (nameof(GuidedIntakeSelectsSavedRewardAndPublishesExactProposal),
+                () => Sync(GuidedIntakeSelectsSavedRewardAndPublishesExactProposal)),
+            (nameof(GuidedIntakeRejectsUnboundAndTamperedFacts),
+                () => Sync(GuidedIntakeRejectsUnboundAndTamperedFacts)),
+            (nameof(GuidedPublicationRejectsChangedRewardOwnerAndContext),
+                () => Sync(GuidedPublicationRejectsChangedRewardOwnerAndContext)),
+            (nameof(GuidedUnknownOutcomeObservesOriginalWithoutWriting),
+                () => Sync(GuidedUnknownOutcomeObservesOriginalWithoutWriting)),
+#endif
         };
 
         int failed = 0;
@@ -483,7 +496,7 @@ internal static partial class AfterRunAuthorityHarness
         Require(checkpointBackend.Payload.Length == 0, "Later saved revisions stranded the acknowledged receipt.");
     }
 
-    private static async Task RestartReplaysOnlyExactCommandAndRecoversReceiptAsync()
+    private static async Task RestartLooksUpOnlyExactCommandAndRecoversReceiptAsync()
     {
         Sr5AfterRunSettlementEditorState editor = Editor(Input());
         Sr5AfterRunSettlementDraft draft = Draft(editor);
@@ -522,10 +535,16 @@ internal static partial class AfterRunAuthorityHarness
             && recoveredApplying.Draft.SemanticallyEquals(applying.Draft),
             "Restart did not recover the exact Applying command.");
         int calls = 0;
-        presenter.SettleHandler = command =>
+        int settlements = 0;
+        presenter.SettleHandler = _ =>
+        {
+            settlements++;
+            throw new InvalidOperationException("Recovery must never redispatch settlement.");
+        };
+        presenter.LookupHandler = command =>
         {
             calls++;
-            Require(command == draft.ToCommand(), "Restart replayed a different command.");
+            Require(command == draft.ToCommand(), "Restart looked up a different command.");
             presenter.Binding = Binding(42);
             return SuccessResult(draft, receipt, command, replayed: true);
         };
@@ -533,7 +552,8 @@ internal static partial class AfterRunAuthorityHarness
         Sr5AfterRunSettlementRecoveryResolution resolution = await coordinator.ResolveAsync(
             recoveredApplying,
             restartedStore);
-        Require(calls == 1, "Restart recovery did not issue exactly one idempotent replay.");
+        Require(calls == 1 && settlements == 0,
+            "Restart recovery must issue exactly one read-only lookup and no settlement.");
         Require(resolution.Status == Sr5AfterRunSettlementRecoveryStatus.AppliedVerified,
             resolution.Message);
         Require(restartedStore.TryRecordAuthoritativeResolution(
@@ -545,9 +565,10 @@ internal static partial class AfterRunAuthorityHarness
             "Restart recovery stored a different receipt.");
     }
 
+#if !DURABILITY_MODEL
     private static void ManualProposalPublishesToBothSeamsAndSurvivesRestart()
     {
-        var snapshots = new ManualSnapshotSource(ManualSnapshot(41, 'f'));
+        var snapshots = new ManualSnapshotSource(ManualSnapshot(41));
         var backend = new ManualProposalBackend();
         var source = new Sr5AfterRunManualProposalSource(snapshots, backend);
         Sr5AfterRunManualProposalSubmission submission = ManualSubmission();
@@ -568,7 +589,8 @@ internal static partial class AfterRunAuthorityHarness
                 WorkspaceId,
                 41,
                 Identity,
-                snapshots.Snapshot.CharacterProjectionDigest));
+                snapshots.Snapshot.CharacterProjectionDigest)
+                { CurrentContextDigest = snapshots.Snapshot.CurrentContextDigest });
         Require(
             projection.Outcome
                 == CharacterAfterRunSettlementProposalProjectionOutcome.Available
@@ -594,7 +616,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static void IncompleteStaleAndTamperedManualProposalsFailClosed()
     {
-        var snapshots = new ManualSnapshotSource(ManualSnapshot(41, 'f'));
+        var snapshots = new ManualSnapshotSource(ManualSnapshot(41));
         var backend = new ManualProposalBackend();
         var source = new Sr5AfterRunManualProposalSource(snapshots, backend);
         Sr5AfterRunManualProposalPublishResult pending = source.Publish(
@@ -613,7 +635,7 @@ internal static partial class AfterRunAuthorityHarness
             "Tampered durable proposal remained available.");
 
         backend.Payload = durable;
-        snapshots.Snapshot = ManualSnapshot(42, 'e');
+        snapshots.Snapshot = ManualSnapshot(42);
         Require(source.Load(WorkspaceId).Status == Sr5AfterRunCatalogStatus.Missing,
             "Proposal from an old saved revision remained discoverable.");
         CharacterAfterRunSettlementProposalProjectionResult stale = source.Read(
@@ -621,11 +643,171 @@ internal static partial class AfterRunAuthorityHarness
                 WorkspaceId,
                 42,
                 Identity,
-                snapshots.Snapshot.CharacterProjectionDigest));
+                snapshots.Snapshot.CharacterProjectionDigest)
+                { CurrentContextDigest = snapshots.Snapshot.CurrentContextDigest });
         Require(
             stale.Outcome
                 == CharacterAfterRunSettlementProposalProjectionOutcome.Conflict,
             "Core projection accepted a stale workspace/revision binding.");
+    }
+
+    private static void GuidedIntakeSelectsSavedRewardAndPublishesExactProposal()
+    {
+        var snapshots = new ManualSnapshotSource(ManualSnapshot(41));
+        var backend = new ManualProposalBackend();
+        var source = new Sr5AfterRunManualProposalSource(snapshots, backend);
+        Require(source.TryReadIntake(WorkspaceId, out var snapshot, out string blocker), blocker);
+        var draft = new Sr5AfterRunGuidedDraft(snapshot);
+        CharacterAfterRunRewardReceipt reward = snapshot.GuidedFacts!.Rewards.Single();
+        Require(draft.Choices.Single() == reward && draft.Select(reward.RewardId),
+            "Guided intake did not admit the exact saved reward.");
+        Require(draft.Identity == Sr5AfterRunGuidedDraft.IdentityFor(snapshot, reward)
+            && draft.Identity.RunId == reward.RewardId
+            && draft.Identity.CharacterId == snapshot.GuidedFacts.LocalCharacterId,
+            "Guided proposal identity was not linked to the saved runner and reward.");
+        Sr5AfterRunManualProposalSubmission submission = GuidedSubmission(snapshot);
+        Require(draft.GmReviewId == submission.GmReviewId
+            && draft.OwnerReviewId == submission.OwnerReviewId
+            && draft.IsCurrent(snapshot), "Guided review authority changed.");
+        var result = source.Publish(draft.Freeze(submission));
+        Require(result.Published && !result.Replayed && backend.Writes == 1, result.Blocker);
+        var projection = source.Read(new(WorkspaceId, snapshot.ContentRevision,
+            submission.Identity, snapshot.CharacterProjectionDigest)
+            { CurrentContextDigest = snapshot.CurrentContextDigest });
+        Require(projection.Outcome == CharacterAfterRunSettlementProposalProjectionOutcome.Available
+            && projection.Projection is not null
+            && CombinedInputCreatesSettleableQuote(snapshot, projection.Projection),
+            "Guided proposal failed the production Core quote preflight.");
+        Require(result.Proposal!.RewardContext.RewardReceiptDigest == reward.ReceiptDigest,
+            "Guided reward digest was synthesized or lost.");
+        var reopened = new Sr5AfterRunGuidedDraft(snapshot);
+        Require(reopened.Select(reward.RewardId) && reopened.Identity == draft.Identity
+            && reopened.GmReviewId == draft.GmReviewId && reopened.OwnerReviewId == draft.OwnerReviewId,
+            "Reopening allocated replacement proposal/review identities.");
+    }
+
+    private static void GuidedIntakeRejectsUnboundAndTamperedFacts()
+    {
+        var exact = ManualSnapshot(41);
+        var facts = exact.GuidedFacts!;
+        var reward = facts.Rewards.Single();
+        Sr5AfterRunWorkspaceSnapshot[] invalid =
+        [
+            exact with { GuidedFacts = null },
+            exact with { GuidedFacts = facts with { Owner = default } },
+            exact with { GuidedFacts = facts with { LocalCharacterId = Guid.NewGuid() } },
+            exact with { CurrentContextDigest = "" },
+            exact with { CurrentContextDigest = "sha256:invalid" },
+            exact with { WorkspaceId = new("imported-alias") },
+            exact with { SavedRevision = 40 },
+            exact with { ContentRevision = 40, SavedRevision = 40 },
+            exact with { GuidedFacts = facts with { Rewards = [reward, reward] } },
+            exact with { GuidedFacts = facts with { Rewards = [reward with { KarmaAfter = reward.KarmaAfter + 1 }] } },
+            exact with { GuidedFacts = facts with { Settlements = null! } }
+        ];
+        foreach (var snapshot in invalid)
+        {
+            var backend = new ManualProposalBackend();
+            var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(snapshot), backend);
+            Require(!source.TryReadIntake(snapshot.WorkspaceId, out _, out _),
+                "Invalid owner/runner/reward facts entered guided intake.");
+            bool rejected = false;
+            try { _ = new Sr5AfterRunGuidedDraft(snapshot); }
+            catch (ArgumentException) { rejected = true; }
+            Require(rejected && backend.Writes == 0, "Invalid guided facts were repaired or persisted.");
+        }
+    }
+
+    private static void GuidedPublicationRejectsChangedRewardOwnerAndContext()
+    {
+        var snapshot = ManualSnapshot(41);
+        var exact = GuidedSubmission(snapshot);
+        Sr5AfterRunManualProposalSubmission[] invalid =
+        [
+            exact with { RecordedRewardId = Guid.NewGuid() },
+            exact with { RecordedRewardId = null },
+            exact with { Identity = exact.Identity with { ProposalId = Guid.NewGuid() } },
+            exact with { KarmaAward = exact.KarmaAward + 1 },
+            exact with { NuyenAward = exact.NuyenAward + 1 },
+            exact with { RewardReceiptDigest = new string('0', 64) },
+            exact with { ExpectedOwner = null },
+            exact with { ExpectedOwner = IntakeOwner with { TransitionRevision = 8 } },
+            exact with { ExpectedCurrentContextDigest = "sha256:" + new string('0', 64) },
+            exact with { ExpectedWorkspaceRevision = 42 },
+            exact with { GmApproved = false },
+            exact with { OwnerApproved = false }
+        ];
+        foreach (var submission in invalid)
+        {
+            var backend = new ManualProposalBackend();
+            var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(snapshot), backend);
+            Require(!source.Publish(submission).Published && backend.Writes == 0,
+                "Changed saved reward/owner/context or missing approval published a guided proposal.");
+        }
+        var draft = new Sr5AfterRunGuidedDraft(snapshot);
+        Require(draft.Select(exact.RecordedRewardId!.Value), "Saved reward selection failed.");
+        Sr5AfterRunWorkspaceSnapshot[] changed =
+        [
+            snapshot with { GuidedFacts = snapshot.GuidedFacts! with
+                { Owner = IntakeOwner with { TransitionRevision = 8 } } },
+            snapshot with { CurrentContextDigest = "sha256:" + new string('0', 64) },
+            ManualSnapshot(42)
+        ];
+        foreach (var current in changed)
+        {
+            var backend = new ManualProposalBackend();
+            var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(current), backend);
+            Require(!draft.IsCurrent(current) && !source.Publish(exact).Published && backend.Writes == 0,
+                "A stale guided draft survived a changed authority or saved runner.");
+        }
+    }
+
+    private static void GuidedUnknownOutcomeObservesOriginalWithoutWriting()
+    {
+        var snapshots = new ManualSnapshotSource(ManualSnapshot(41));
+        var backend = new ManualProposalBackend { ThrowAfterWrite = true };
+        var source = new Sr5AfterRunManualProposalSource(snapshots, backend);
+        var draft = new Sr5AfterRunGuidedDraft(snapshots.Snapshot);
+        var submission = GuidedSubmission(snapshots.Snapshot);
+        Require(draft.Select(submission.RecordedRewardId!.Value), "Saved reward selection failed.");
+        var frozen = draft.Freeze(submission);
+        var unknown = source.Publish(frozen);
+        Require(!unknown.Published && unknown.OutcomeUnknown && backend.Writes == 1,
+            "Lost publication acknowledgement was not retained as uncertain.");
+        draft.Observe(unknown);
+        Require(ReferenceEquals(draft.Dispatched, frozen) && !draft.Select(Guid.NewGuid())
+            && ReferenceEquals(draft.Freeze(submission with { KarmaAward = 99 }), frozen),
+            "Unknown publication permitted replacement of the frozen submission.");
+        string original = backend.Payload;
+        var restarted = new Sr5AfterRunManualProposalSource(snapshots, backend);
+        var observed = restarted.ObservePublished(frozen);
+        Require(observed.Published && observed.Replayed && backend.Writes == 1
+            && backend.Payload == original && observed.Proposal!.Projection.Identity == frozen.Identity,
+            "Read-only observation did not find the exact original publication.");
+        snapshots.Snapshot = snapshots.Snapshot with
+            { CurrentContextDigest = "sha256:" + new string('0', 64) };
+        var stale = restarted.ObservePublished(frozen);
+        Require(!stale.Published && stale.OutcomeUnknown && backend.Writes == 1
+            && backend.Payload == original, "Stale observation rewrote the uncertain publication.");
+    }
+
+    private static Sr5AfterRunManualProposalSubmission GuidedSubmission(Sr5AfterRunWorkspaceSnapshot snapshot)
+    {
+        var reward = snapshot.GuidedFacts!.Rewards.Single();
+        var draft = new Sr5AfterRunGuidedDraft(snapshot);
+        Require(draft.Select(reward.RewardId), "Saved reward selection failed.");
+        return ManualSubmission() with
+        {
+            Identity = draft.Identity!, RecordedRewardId = reward.RewardId,
+            ExpectedOwner = snapshot.GuidedFacts.Owner,
+            ExpectedWorkspaceRevision = snapshot.ContentRevision,
+            ExpectedCurrentContextDigest = snapshot.CurrentContextDigest,
+            RewardReceiptDigest = reward.ReceiptDigest,
+            KarmaAward = reward.Command.KarmaAmount, NuyenAward = reward.Command.NuyenAmount,
+            GmReviewId = draft.GmReviewId, OwnerReviewId = draft.OwnerReviewId,
+            ExpectedGmActorId = Sr5AfterRunGuidedDraft.ManualActor(draft.GmReviewId),
+            ExpectedOwnerActorId = Sr5AfterRunGuidedDraft.ManualActor(draft.OwnerReviewId)
+        };
     }
 
     private static Sr5AfterRunManualProposalSubmission ManualSubmission()
@@ -637,7 +819,7 @@ internal static partial class AfterRunAuthorityHarness
             CompletedAt: new DateTimeOffset(2026, 8, 26, 20, 0, 0, TimeSpan.Zero),
             KarmaAward: 8,
             NuyenAward: 12_500m,
-            RewardReceiptDigest: new string('a', 64),
+            RewardReceiptDigest: SavedReward(41).ReceiptDigest,
             TargetOwnedByCharacter: true,
             RunCompleted: true,
             CurrentHeat: 1,
@@ -656,20 +838,46 @@ internal static partial class AfterRunAuthorityHarness
             OwnerReviewReason: "Complete proposal accepted",
             OwnerApproved: true);
 
-    private static Sr5AfterRunWorkspaceSnapshot ManualSnapshot(
-        long revision,
-        char digestCharacter)
-        => new(
-            WorkspaceId,
-            revision,
-            revision,
-            CharacterAfterRunSettlementRules.RulesetId,
-            Created: true,
-            CurrentStreetCred: 10,
-            CurrentNotoriety: 4,
-            CurrentPublicAwareness: 6,
-            CurrentKarma: 30,
-            new string(digestCharacter, 64));
+    private static readonly OwnerContextStamp IntakeOwner = new(
+        OwnerScope.LocalSingleUser, "settlement-test-authority", 7);
+
+    private static CharacterAfterRunRewardReceipt SavedReward(long committedRevision)
+    {
+        var document = new WorkspaceDocument(
+            "<character><created>True</created><karma>22</karma><nuyen>1000</nuyen>"
+            + "<contacts/><expenses/><notes>Synthetic saved runner</notes></character>", "sr5");
+        var saved = new WorkspaceStoredDocument(WorkspaceId, document,
+            committedRevision - 1, committedRevision - 1, DateTimeOffset.UnixEpoch);
+        Require(CharacterAfterRunRewardProjector.TryRead(saved, out var before, out string error), error);
+        var command = new CharacterAfterRunRewardCommand(
+            WorkspaceId, Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"), Identity.RunId,
+            saved.ContentRevision, before.SourceDigest, before.AuxiliaryStateDigest,
+            8, 12_500, new DateTime(2026, 8, 26, 20, 0, 0, DateTimeKind.Unspecified),
+            "Operation Glass Harbor");
+        Require(CharacterAfterRunRewardProjector.TryPreview(saved, command, out var preview, out error), error);
+        command = command with { ExplicitlyConfirmed = true, ExpectedPreviewDigest = preview.PreviewDigest };
+        Require(CharacterAfterRunRewardProjector.TryBuild(saved, command, out _, out var receipt, out error), error);
+        Require(CharacterAfterRunRewardReceiptLedgerIntegrity.IsCoherent(WorkspaceId, receipt),
+            "Synthetic saved reward must pass the production receipt integrity rules.");
+        return receipt;
+    }
+
+    private static Sr5AfterRunWorkspaceSnapshot ManualSnapshot(long revision)
+    {
+        CharacterAfterRunRewardReceipt receipt = SavedReward(revision);
+        return new(
+            WorkspaceId, revision, revision, CharacterAfterRunSettlementRules.RulesetId,
+            Created: true, CurrentStreetCred: 10, CurrentNotoriety: 4,
+            CurrentPublicAwareness: 6, CurrentKarma: receipt.KarmaAfter,
+            receipt.CharacterPayloadDigestAfter)
+        {
+            // Synthetic host context, not an issued store lease or account token.
+            CurrentContextDigest = "sha256:" + CharacterAfterRunRewardProjector.PayloadDigest(
+                $"settlement-fixture/{IntakeOwner}/{revision}/{receipt.ReceiptDigest}"),
+            GuidedFacts = new(IntakeOwner, Identity.CharacterId, [receipt], [])
+                { RunnerName = "Synthetic runner" }
+        };
+    }
 
     private static bool CombinedInputCreatesSettleableQuote(
         Sr5AfterRunWorkspaceSnapshot snapshot,
@@ -708,6 +916,7 @@ internal static partial class AfterRunAuthorityHarness
             && quote.CanSettle;
     }
 
+#endif
     private static Sr5AfterRunSettlementEditorState Editor(
         CharacterAfterRunSettlementInput input)
     {
@@ -1092,11 +1301,19 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+#if !DURABILITY_MODEL
     private sealed class ManualProposalBackend : ISr5AfterRunManualProposalBackend
     {
         public string Payload { get; set; } = string.Empty;
+        public int Writes { get; private set; }
+        public bool ThrowAfterWrite { get; init; }
         public string Read() => Payload;
-        public void Write(string payload) => Payload = payload;
+        public void Write(string payload)
+        {
+            Writes++;
+            Payload = payload;
+            if (ThrowAfterWrite) throw new IOException("Injected lost publication acknowledgement.");
+        }
     }
 
     private sealed class ManualSnapshotSource(Sr5AfterRunWorkspaceSnapshot snapshot) :
@@ -1115,12 +1332,23 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+#endif
     private sealed class FakePresenter(Sr5CareerRunnerBinding binding) :
         ISr5AfterRunSettlementPresenter
     {
         public Sr5CareerRunnerBinding Binding { get; set; } = binding;
         public Func<CharacterAfterRunSettlementCommand,
             CharacterAfterRunSettlementResult?>? SettleHandler { get; set; }
+
+        public Func<CharacterAfterRunSettlementCommand,
+            CharacterAfterRunSettlementResult?>? LookupHandler { get; set; }
+
+        public Task<CharacterAfterRunSettlementResult?> LookupAsync(
+            CharacterAfterRunSettlementCommand command,
+            CancellationToken cancellationToken)
+            => Task.FromResult(LookupHandler?.Invoke(command));
+
+        public Func<CharacterAfterRunSettlementCommand, Task<CharacterAfterRunSettlementResult?>>? SettleAsyncHandler { get; init; }
 
         public Task<Sr5AfterRunSettlementEditorState> LoadAsync(
             CancellationToken cancellationToken)
@@ -1129,6 +1357,6 @@ internal static partial class AfterRunAuthorityHarness
         public Task<CharacterAfterRunSettlementResult?> SettleAsync(
             CharacterAfterRunSettlementCommand command,
             CancellationToken cancellationToken)
-            => Task.FromResult(SettleHandler?.Invoke(command));
+            => SettleAsyncHandler?.Invoke(command) ?? Task.FromResult(SettleHandler?.Invoke(command));
     }
 }

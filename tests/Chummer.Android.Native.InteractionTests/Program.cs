@@ -1,9 +1,12 @@
+global using Microsoft.Maui;
+
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Rulesets;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Files;
+
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Infrastructure.Xml;
 using Chummer.Presentation.Overview;
@@ -13,6 +16,310 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--loaded-drone-attack", _, _, "stock" or "amended" or "empty", _])
+        {
+            await LoadedDroneAttackRuntimeTests.RunAsync(args[1], args[2], typeof(Program).Assembly, args[3], args[4]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--drone-preview-content-root")
+        {
+            await DroneAttackPreviewRuntimeTests.RunAsync(args[1], File.ReadAllText(args[2]), typeof(Program).Assembly);
+            return;
+        }
+        if (args is ["--action-button-styles"])
+        {
+            using var resources = new ProductionApplicationResources();
+            ProductionApplicationResources.Verify();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--before-run-rcc-saved-copy-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunRccSavedCopyPickerAsync(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--after-run-manual-proposal-progress")
+        {
+            await AfterRunAuthorityHarness.RunManualProposalProgressAsync();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--condition-receipt5412-content-root")
+        {
+            await AfterRunAuthorityHarness.RunConditionReceipt5412Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--automatic-saved-runner-sync")
+        {
+            await AfterRunAuthorityHarness.RunAutomaticSavedRunnerSyncAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--career-numeric-input-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerNumericInputAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--completion-source-recovery")
+        {
+            await AfterRunAuthorityHarness.RunCompletionSourceRecoveryAsync(args[1]);
+            return;
+        }
+
+        if (args.Length == 6 && args[0] == "--native-import-feedback")
+        {
+            await AfterRunAuthorityHarness.RunNativeImportFeedback10865Async(args[1..]);
+            return;
+        }
+        if (args.Length is 2 or 3 && args[0] == "--before-run-gear-copies-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunGearCopiesAsync(args[1], args.Length == 3 ? File.ReadAllText(args[2]) : null);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--owned-gear-revision-content-root")
+        {
+            await AfterRunAuthorityHarness.RunOwnedGearRevisionAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--loadout-revision-refresh-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLoadoutRevisionRefresh10819Async(args[1]);
+            return;
+        }
+        if (args is ["--before-run-weapon-swap", var swapContentRoot, var swapFixture])
+        {
+            await AfterRunAuthorityHarness.RunOwnedWeaponSwap10858Async(swapContentRoot, File.ReadAllText(swapFixture));
+            return;
+        }
+        if (args is ["--before-run-gear-recovery"])
+        {
+            BeforeRunGearRecoveryTests.Run();
+            return;
+        }
+        if (args.Length == 4 && args[0] == "--before-run-rigger-read-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunRiggerReadsAsync(args[1],
+                File.ReadAllText(args[2]), File.ReadAllText(args[3]));
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--life-module-centaur10691")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleMetatypeCoverageAsync(args[1], caseFilter: "Centaur", includeCentaur10691: true);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--creation-augmentation-loadout-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCreationAugmentationLoadoutEntryAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--creation-augmentation-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCreationAugmentationAsync(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--workspace-origin-trust10037")
+        {
+            WorkspaceOriginTrustBootstrap10037Tests.Run();
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--startup-timing9730")
+        {
+            AfterRunAuthorityHarness.RunStartupTimingDiagnostics9730();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--life-module-suggestions9714-content-root")
+        {
+            await LifeModuleSuggestionTests.RunAsync();
+            await AccountAiPreferenceTests.RunAsync();
+            await AfterRunAuthorityHarness.RunLifeModuleSuggestionHttp9694Async();
+            await AfterRunAuthorityHarness.RunAiPreferenceHttp9714Async();
+            OriginDossierBookRuntimeTests.RunSuggestionProjection9694(args[1]);
+            await OriginDossierBookRuntimeTests.RunSuggestionAcceptedTurn9714Async(args[1]);
+            await AfterRunAuthorityHarness.RunSuggestionNationality9714Async(args[1]);
+            await OriginDossierBookRuntimeTests.RunSuggestionUi9694Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--gear-return9645-content-root")
+        {
+            await AfterRunAuthorityHarness.RunGearReturn9645Async(args[1]);
+            return;
+        }
+        if (args.Length == 5 && args[0] == "--gear-read9605-content-root")
+        {
+            await AfterRunAuthorityHarness.RunGearRead9605Async(args[1], args[2], args[3], args[4]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--gear-cancellation9605-content-root")
+        {
+            await AfterRunAuthorityHarness.RunGearCancellation9605Async(args[1]);
+            return;
+        }
+        if (args.Length == 4 && args[0] == "--current-condition-client-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCurrentConditionClient9590Async(args[1], args[2], args[3]);
+            return;
+        }
+        if (args.Length == 4 && args[0] == "--current-condition-scope-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCurrentConditionScope9600Async(args[1], args[2], args[3]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--before-run-lazy-catalog-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunLazyCatalog9590Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--before-run-navigation-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunNavigation9597Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--before-run-purchase-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunPurchaseEntryAsync(args[1]);
+            return;
+        }
+if (args.Length == 2 && args[0] == "--before-run-contacts-content-root")
+{
+    await AfterRunAuthorityHarness.RunBeforeRunContactSelectionAsync(args[1]);
+    return;
+}
+if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
+{
+    await AfterRunAuthorityHarness.RunBeforeRunContactSelectionAsync(args[1], args[2]);
+    return;
+}
+        if (args.Length == 2 && args[0] == "--sustained-cancellation-content-root")
+        {
+            await AfterRunAuthorityHarness.RunSustainedCancellation9590Async(args[1]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--export-assassin-language-unread")
+        {
+            await AfterRunAuthorityHarness.ExportAssassinLanguageUnreadAsync(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--completion-profile-comparison")
+        {
+            AfterRunAuthorityHarness.RunProfileComparison8559();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--completion-equipment-apply-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompletionAmmunition8547Async(args[1], verifyApply: true);
+            return;
+        }
+        if (args.Length == 8 && args[0] == "--completion-equipment-reopen")
+        {
+            await AfterRunAuthorityHarness.ReopenEquipmentCareer8552Async(args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--completion-ammunition-career-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompletionAmmunition8547Async(args[1], verifyCareer: true);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--completion-ammunition-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompletionAmmunition8547Async(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--completion-identity-preservation")
+        {
+            AfterRunAuthorityHarness.RunIdentityPreservation8546();
+            return;
+        }
+        if ((args.Length == 2 || args.Length == 3 && args[2] is "--reuse-diagnostic-proof" or "--profile-source-accounting")
+            && args[0] == "--completion-quality-native-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityNative8539Async(args[1], verifyDiagnostics: args.Length == 2,
+                profileSources: args.Length == 3 && args[2] == "--profile-source-accounting");
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--completion-quality-final-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityFinal8535Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--career-journal729-recovery-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerJournal729RecoveryCasesAsync(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--career-journal729-codec")
+        {
+            AfterRunAuthorityHarness.RunCareerJournal729CodecCases();
+            AfterRunAuthorityHarness.RunCareerJournal729StrictWireCases();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--career-magic721-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerMagic721NativeAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--career-magic-core-persistence-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerMagicCorePersistenceAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--career-magic-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerMagicNativeAsync(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--completion-round-retirement")
+        {
+            AfterRunAuthorityHarness.RunCompletionRoundRetirementCases();
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--native-completion-lifetime")
+        {
+            await AfterRunAuthorityHarness.RunNativeCompletionLifetime1494Async();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-intent-roundtrip-content-root")
+        {
+            await AfterRunAuthorityHarness.RunNativeIntentRoundtrip1480Async(args[1]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--native-completion-case-content-root")
+        {
+            await AfterRunAuthorityHarness.RunNativeCompletionCase577Async(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-historical-content-root")
+        {
+            Console.WriteLine("START native577:historical-cold-comparisons");
+            await AfterRunAuthorityHarness.RunNativeCompletionHistorical577Async(args[1]);
+            Console.WriteLine("PASS native577:historical-cold-comparisons");
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--native-completion-result-transport")
+        {
+            Console.WriteLine("START native577:result-transport");
+            await AfterRunAuthorityHarness.Native1349ResultTransportAsync();
+            Console.WriteLine("PASS native577:result-transport");
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-post-execution-content-root")
+        {
+            Console.WriteLine("START native completion post-execution checks");
+            await AfterRunAuthorityHarness.RunNativeCompletionPostExecutionCasesAsync(args[1]);
+            Console.WriteLine("PASS native completion post-execution checks");
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-ai-content-root")
+        {
+            await AfterRunAuthorityHarness.RunNativeCompletionAiCasesAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-sourcebooks-content-root")
+        {
+            await AfterRunAuthorityHarness.RunNativeCompletionSourcebooks1408Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--native-completion-ai-recovery-content-root")
+        {
+            await AfterRunAuthorityHarness.RunNativeCompletionAiRecoveryAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-reputation-finish-content-root")
         {
             await AfterRunAuthorityHarness.RunReputationFinishAsync(args[1]);
@@ -38,6 +345,11 @@ internal static class Program
         {
             await AfterRunAuthorityHarness.RunCalendarWizardAsync(args[1]);
             await AfterRunAuthorityHarness.RunCalendarStaleReviewAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--downtime-training-read-retry-content-root")
+        {
+            await AfterRunAuthorityHarness.CheckTrainingReadRetryAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--career-calendar-recovery-content-root")
@@ -121,12 +433,22 @@ internal static class Program
             Console.WriteLine("PASS 10 existing Creation navigation lease regressions");
             return;
         }
+        if (args.Length == 1 && args[0] == "--display-denial10780")
+        {
+            await DisplayDenial10780Tests.RunAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--native-problem-log")
         {
             await NativeProblemLogTests.RunAsync();
             await NativeProblemOutboxTests.RunAsync();
             await NativeProblemHttpTransportTests.RunAsync();
             await NativeProblemReporterTests.RunAsync();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--origin-suggestions9653-content-root")
+        {
+            await OriginDossierBookRuntimeTests.RunSuggestedAnswers9653Async(args[1]);
             return;
         }
         if (args.Length == 1 && args[0] == "--origin-decision-guidance")
@@ -167,6 +489,16 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--local-runner-adoption-content-root")
         {
             await AfterRunAuthorityHarness.RunLocalRunnerAdoptionAsync(args[1]);
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--settlement-apply-feedback")
+        {
+            await AfterRunAuthorityHarness.RunSettlementApplyFeedbackAsync();
+            return;
+        }
+        if (args.Length == 1 && args[0] == "--settlement-review-result-check")
+        {
+            await AfterRunAuthorityHarness.RunSettlementReviewResultCheckAsync();
             return;
         }
         if (args.Length == 1 && args[0] == "--native-action-departure")
@@ -263,6 +595,21 @@ internal static class Program
             await AfterRunAuthorityHarness.RunGearBasketRenderingAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--creation-dashboard-save-contention-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCreationDashboardSaveContentionAsync(args[1]);
+            return;
+        }
+        if (args.Length == 5 && args[0] == "--creation-resources-saved-reopen-record")
+        {
+            await AfterRunAuthorityHarness.CheckSavedResourcesDashboardRecordAsync(args[1], args[2], args[3], args[4]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--creation-resources-composite-save-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCompositeResourcesSaveAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--creation-resources-save-feedback-content-root")
         {
             await AfterRunAuthorityHarness.RunResourcesSaveFeedbackAsync(args[1]);
@@ -338,6 +685,21 @@ internal static class Program
             await AfterRunAuthorityHarness.RunOriginEditorialRefreshAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--origin-chapter-two-continue-content-root")
+        {
+            await AfterRunAuthorityHarness.RunOriginChapterTwoContinue9683Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--origin-language-reuse9682-content-root")
+        {
+            await OriginDossierBookRuntimeTests.RunMixedLanguageReuse9682Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--origin-choice-clarity9663-content-root")
+        {
+            await OriginDossierBookRuntimeTests.RunChoiceClarity9663Async(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--origin-illustration-acceptance-content-root")
         {
             await AfterRunAuthorityHarness.RunOriginIllustrationAcceptanceAsync(args[1]);
@@ -346,6 +708,16 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--origin-illustration-after-decision-content-root")
         {
             await AfterRunAuthorityHarness.RunOriginIllustrationAfterDecisionAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--origin-illustration-lost-ack-content-root")
+        {
+            await AfterRunAuthorityHarness.RunOriginIllustrationAcceptanceAsync(args[1], lostAcceptanceAfterCommit: true);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--origin-illustration-legacy-consent-content-root")
+        {
+            await AfterRunAuthorityHarness.RunOriginIllustrationAcceptanceAsync(args[1], legacyConsent: true);
             return;
         }
         if (args.Length == 2 && args[0] == "--origin-illustration-read-recovery-content-root")
@@ -395,6 +767,12 @@ internal static class Program
             await AfterRunAuthorityHarness.RunLifeModuleToolbarSaveBoundariesAsync(args[1]);
             return;
         }
+        if (args.Length == 1 && args[0] == "--origin-chapter-notifications")
+        {
+            await OriginChapterNotificationTests.RunAsync();
+            await AfterRunAuthorityHarness.RunOriginChapterNotificationHttpCasesAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--origin-chapter-http")
         {
             await AfterRunAuthorityHarness.RunOriginChapterHttpCasesAsync();
@@ -413,6 +791,55 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--life-module-input-return-content-root")
         {
             await AfterRunAuthorityHarness.RunLifeModuleInputReturnAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--life-module-cyclopean-eye-effects-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleCyclopeanEyeEffects8583Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--life-module-variant-source-drift-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleVariantSourceDrift8618Async(args[1]);
+            return;
+        }
+        if (args.Length is 2 or 3 && args[0] == "--life-module-racial-grants-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleRacialGrants8590Async(args[1], args.Length == 3 ? args[2] : null);
+            return;
+        }
+        if (args.Length is 2 or 3 && args[0] == "--life-module-variant-coverage-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleVariantCoverage8589Async(args[1], args.Length == 3 ? args[2] : null);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--life-module-pixie-profile-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModulePixieRoute10679Async(args[1], "Mundane", profilesOnly10679: true);
+            return;
+        }
+
+        if (args.Length == 3 && args[0] == "--pixie-quality-source-probe10679")
+        {
+            await AfterRunAuthorityHarness.RunPixieQualitySourceProbe10679Async(args[1], args[2]);
+            return;
+        }
+
+        if (args.Length == 3 && args[0] == "--life-module-pixie-route-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModulePixieRoute10679Async(args[1], args[2]);
+            return;
+        }
+
+        if (args.Length == 2 && args[0] == "--life-module-pixie-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModulePixie9115Async(args[1]);
+            return;
+        }
+
+        if (args.Length is 2 or 3 && args[0] == "--life-module-metatype-coverage-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLifeModuleMetatypeCoverageAsync(args[1], caseFilter: args.Length == 3 ? args[2] : null);
             return;
         }
         if (args.Length == 2 && args[0] == "--life-module-wizard-flow-content-root")
@@ -466,6 +893,11 @@ internal static class Program
             OriginDossierBookRuntimeTests.RunIllustratedBookStorage();
             return;
         }
+        if (args.Length == 1 && args[0] == "--origin-draft-durability")
+        {
+            await OriginDossierBookRuntimeTests.RunDraftDurabilityAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--origin-book-continuity")
         {
             await OriginDossierBookRuntimeTests.RunAsync();
@@ -509,6 +941,8 @@ internal static class Program
             await ExactTypedCreationAuthorityCanEnterItsUnstartedFinalizationDraftAsync();
             await ExactTypedCompletedStageEntryRequiresConsistentCompletionAsync();
             await ExactTypedCreationAuthorityCannotSelectAnotherDomainAsync();
+            await ExactResourcesEditorCanReopenForCompositeRevalidationAsync();
+            await ResourcesStageRehydrationRejectsEveryHostileAuthorityShapeAsync();
             Console.WriteLine("PASS creation dashboard render scope and exact typed entry guards");
             return;
         }
@@ -656,6 +1090,12 @@ internal static class Program
             await AfterRunAuthorityHarness.RunAndroidContinuationNativeCasesAsync(args[1]);
             return;
         }
+        if (args.Length == 1 && args[0] == "--completion-round-transport")
+        {
+            await AfterRunAuthorityHarness.RunCompletionRoundHttpCasesAsync();
+            return;
+        }
+
         if (args.Length == 1 && args[0] == "--android-continuation-transport")
         {
             await AfterRunAuthorityHarness.RunAndroidContinuationTransportCasesAsync();
@@ -664,6 +1104,11 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--android-continuation-roaming")
         {
             await AfterRunAuthorityHarness.RunAndroidContinuationRoamingCasesAsync();
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--shell-inbound-owner-admission-content-root")
+        {
+            await AfterRunAuthorityHarness.RunShellInboundOwnerAdmission9852Async(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--account-resume-admission-content-root")
@@ -675,6 +1120,12 @@ internal static class Program
         {
             await AfterRunAuthorityHarness.RunAndroidAccountOwnerCasesAsync(args[1]);
             await AfterRunAuthorityHarness.RunInitialPhoneRouteCasesAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--local-roster-metadata-content-root")
+        {
+            await AfterRunAuthorityHarness.RunLocalRosterMetadataStartupAsync(args[1]);
+            await AfterRunAuthorityHarness.RunLocalRosterMetadataRestartAsync(args[1]);
             return;
         }
         if (args.Length == 4 && args[0] == "--startup-saved-roster-content-root")
@@ -701,8 +1152,14 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--home-transition-feedback-content-root")
         {
             await AfterRunAuthorityHarness.RunHomeRunnerActionAsync(args[1]);
+            await AfterRunAuthorityHarness.RunHomeSavedRosterLayoutAsync(args[1]);
             await AfterRunAuthorityHarness.RunHomeStartupFeedbackAsync(args[1]);
             await AfterRunAuthorityHarness.RunHomeTransitionFeedbackAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--startup-owner-recovery-content-root")
+        {
+            await AfterRunAuthorityHarness.RunStartupOwnerRecoveryAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--initial-phone-route-content-root")
@@ -725,9 +1182,24 @@ internal static class Program
             await AfterRunAuthorityHarness.RunDamageSaveReceiptCasesAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--damage-picker-refresh-content-root")
+        {
+            await AfterRunAuthorityHarness.RunDamagePickerRefresh10813Async(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--damage-correction-contract-content-root")
+        {
+            await AfterRunAuthorityHarness.RunDamageCorrectionContractAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--damage-journal-account-content-root")
         {
             await AfterRunAuthorityHarness.RunDamageJournalAccountCasesAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--damage-overflow-authority-content-root")
+        {
+            await AfterRunAuthorityHarness.RunDamageOverflowAuthorityCasesAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--damage-review-owner-dispatch-content-root")
@@ -865,6 +1337,7 @@ internal static class Program
             (nameof(TabletInspectorBindingTests.RunAsync), TabletInspectorBindingTests.RunAsync),
             (nameof(SettlementRecoveryUsesActualNativeAndCoreAssembliesAsync), SettlementRecoveryUsesActualNativeAndCoreAssembliesAsync),
             (nameof(AfterRunAuthorityHarness.RunNativePageCasesAsync), AfterRunAuthorityHarness.RunNativePageCasesAsync),
+            (nameof(AfterRunAuthorityHarness.RunSettlementReviewResultCheckAsync), AfterRunAuthorityHarness.RunSettlementReviewResultCheckAsync),
             (nameof(AfterRunAuthorityHarness.RunNativeDialogBusyCaseAsync), AfterRunAuthorityHarness.RunNativeDialogBusyCaseAsync),
             (nameof(QueuedOlderUnfocusedCannotOverwriteActionInputAsync), QueuedOlderUnfocusedCannotOverwriteActionInputAsync),
             (nameof(StaleGenerationAndSameIdShapeChangesFailClosedAsync), StaleGenerationAndSameIdShapeChangesFailClosedAsync),
@@ -920,6 +1393,7 @@ internal static class Program
             (nameof(ExactContactsEntryDoesNotRequireLifestyleReadinessAsync), ExactContactsEntryDoesNotRequireLifestyleReadinessAsync),
             (nameof(ExactTypedCreationAuthorityCanEnterItsUnstartedFinalizationDraftAsync), ExactTypedCreationAuthorityCanEnterItsUnstartedFinalizationDraftAsync),
             (nameof(ExactTypedResourcesAuthorityCanReopenItsCompletedStageAsync), ExactTypedResourcesAuthorityCanReopenItsCompletedStageAsync),
+            (nameof(ExactResourcesEditorCanReopenForCompositeRevalidationAsync), ExactResourcesEditorCanReopenForCompositeRevalidationAsync),
             (nameof(ExactTypedCompletedStageEntryRequiresConsistentCompletionAsync), ExactTypedCompletedStageEntryRequiresConsistentCompletionAsync),
             (nameof(ExactTypedCreationAuthorityCannotSelectAnotherDomainAsync), ExactTypedCreationAuthorityCannotSelectAnotherDomainAsync),
             (nameof(ResourcesAuxiliaryStateDigestUsesRawLowerSha256Async), ResourcesAuxiliaryStateDigestUsesRawLowerSha256Async),
@@ -1840,6 +2314,39 @@ internal static class Program
         return Task.CompletedTask;
     }
 
+    private static Task ExactResourcesEditorCanReopenForCompositeRevalidationAsync()
+    {
+        ResourcesFixture fixture = NewResourcesFixture();
+        bool ready = BuildPageUiProjection.HasExactTypedResourcesAuthority(fixture.Load, fixture.Overview);
+        Require(ready, "The Resources revalidation fixture lost exact typed authority.");
+        CharacterCreationWizardStageState stage = ConservativeStage(CharacterCreationWizardStepIds.Resources) with
+        {
+            Blockers = ["creation-composite-stage-rebase-required", CharacterCreationFinalizationBlockers.ResourcesDraftRequired]
+        };
+        string before = System.Text.Json.JsonSerializer.Serialize(stage);
+        Require(BuildPageUiProjection.CanOpenExactTypedCreationStage(stage, stage.StepId, ready)
+            && BuildPageUiProjection.CanOpenExactTypedCreationStage(
+                stage with { Blockers = stage.Blockers.Reverse().ToArray() }, stage.StepId, ready),
+            "Current Resources editing was stranded behind composite finalization revalidation.");
+        Require(!BuildPageUiProjection.CanOpenExactTypedCreationStage(stage, stage.StepId, false)
+            && !BuildPageUiProjection.CanOpenExactTypedCreationStage(stage, CharacterCreationWizardStepIds.Skills, ready),
+            "Resources revalidation bypassed exact typed authority or domain identity.");
+        foreach (CharacterCreationWizardStageState invalid in new[]
+        {
+            stage with { IsComplete = true },
+            stage with { Status = CharacterCreationWizardStepStatuses.Complete },
+            stage with { IsComplete = true, Status = CharacterCreationWizardStepStatuses.Complete },
+            stage with { Blockers = [.. stage.Blockers, "creation-stage-prerequisite-incomplete"] },
+            stage with { Blockers = ["creation-composite-stage-rebase-required", CharacterCreationFinalizationBlockers.SkillsDraftRequired] },
+            stage with { Blockers = ["creation-composite-stage-rebase-required", "creation-composite-stage-rebase-required"] }
+        })
+            Require(!BuildPageUiProjection.CanOpenExactTypedCreationStage(invalid, invalid.StepId, ready),
+                "Resources revalidation discarded another blocker or an invalid completion state.");
+        Require(!stage.IsComplete && before == System.Text.Json.JsonSerializer.Serialize(stage),
+            "Opening Resources changed its finalization/completion evidence.");
+        return Task.CompletedTask;
+    }
+
     private static Task ExactTypedResourcesAuthorityCanReopenItsCompletedStageAsync()
     {
         // The shared wizard projector retains Resources IsAvailable=false when
@@ -2173,6 +2680,12 @@ internal static class Program
         {
             bool ready = BuildPageUiProjection.HasExactTypedResourcesAuthority(load, overview);
             Require(!ready, $"Hostile Resources authority shape '{name}' was accepted.");
+            Require(!BuildPageUiProjection.CanOpenExactTypedCreationStage(
+                    ConservativeStage(CharacterCreationWizardStepIds.Resources) with
+                    {
+                        Blockers = ["creation-composite-stage-rebase-required", CharacterCreationFinalizationBlockers.ResourcesDraftRequired]
+                    }, CharacterCreationWizardStepIds.Resources, ready),
+                $"Hostile Resources authority shape '{name}' opened through composite revalidation.");
             Require(
                 !BuildPageUiProjection.CanOpenExactTypedCreationStage(
                     ConservativeStage(CharacterCreationWizardStepIds.Resources) with { IsAvailable = true },
@@ -3202,9 +3715,24 @@ internal static class Program
         Require(
             sumToTen.Prerequisite == CreationDashboardAuthorityPhaseState.Loading
             && sumToTen.Attributes == CreationDashboardAuthorityPhaseState.Loading
-            && sumToTen.Skills == CreationDashboardAuthorityPhaseState.NotApplicable
-            && sumToTen.Contacts == CreationDashboardAuthorityPhaseState.Loading,
-            "Contacts must remain an independent Core phase even when Priority-only Skills do not apply.");
+            && sumToTen.Skills == CreationDashboardAuthorityPhaseState.Loading
+            && sumToTen.Contacts == CreationDashboardAuthorityPhaseState.Loading
+            && sumToTen.Resources == CreationDashboardAuthorityPhaseState.Loading
+            && sumToTen.LoadingCount == 5,
+            "Sum-to-Ten must load its supported Skills authority independently of Contacts.");
+        foreach (string buildMethod in new[] { CharacterCreationBuildMethods.Karma, CharacterCreationBuildMethods.LifeModules })
+        {
+            CreationDashboardAuthorityPhaseProgress independentContacts =
+                CreationDashboardAuthorityPhaseProgress.ForBuildMethod(buildMethod);
+            Require(
+                independentContacts.Prerequisite == CreationDashboardAuthorityPhaseState.NotApplicable
+                && independentContacts.Attributes == CreationDashboardAuthorityPhaseState.NotApplicable
+                && independentContacts.Skills == CreationDashboardAuthorityPhaseState.NotApplicable
+                && independentContacts.Contacts == CreationDashboardAuthorityPhaseState.Loading
+                && independentContacts.Resources == CreationDashboardAuthorityPhaseState.NotApplicable
+                && independentContacts.LoadingCount == 1,
+                "Contacts must remain an independent Core phase without a Priority-based allocation.");
+        }
         return Task.CompletedTask;
     }
 
@@ -4501,6 +5029,93 @@ internal static class Program
                 []),
             "A canonical Core Skills projection must be adopted.");
 
+        Require(CharacterCreationSkillsDigest.EqualsFixedTime(fixture.Preview.PreviewDigest,
+                CharacterCreationSkillsDigest.Compute(fixture.Preview with { PreviewDigest = string.Empty })),
+            "The adopted Skills preview must carry Core's exact projection digest.");
+        Require(fixture.Preview.ActiveSkillPointBudget is { Total: 28, Used: 3, Remaining: 25 }
+                && fixture.Preview.SkillGroupPointBudget is { Total: 2, Used: 0, Remaining: 2 }
+                && fixture.Preview.KnowledgeSkillPointBudget is { Total: 10, Used: 0, Remaining: 10 }
+                && fixture.Preview.KnowledgePointOverflowToActive == 0,
+            "Core must charge two Pistols ranks and a specialization while the native language is free.");
+
+        CharacterCreationAttributesDraft attributes = fixture.State.AttributesDraft!;
+        (string Name, CharacterCreationSkillsState State)[] invalidStates =
+        [
+            ("missing Attributes draft", fixture.State with { AttributesDraft = null }),
+            ("missing INT row", fixture.State with
+            {
+                AttributesDraft = attributes with
+                { Attributes = attributes.Attributes.Where(row => row.AttributeId != "INT").ToArray() }
+            }),
+            ("missing LOG row", fixture.State with
+            {
+                AttributesDraft = attributes with
+                { Attributes = attributes.Attributes.Where(row => row.AttributeId != "LOG").ToArray() }
+            }),
+            ("mismatched INT scalar", fixture.State with { IntuitionUnaugmented = 4 }),
+            ("mismatched LOG scalar", fixture.State with { LogicUnaugmented = 3 }),
+            ("wrong knowledge total", fixture.State with
+            { KnowledgeSkillPointBudget = NewBudget("knowledge-skills", 12, 0) }),
+            ("uncommitted knowledge spend", fixture.State with
+            { KnowledgeSkillPointBudget = NewBudget("knowledge-skills", 10, 1) }),
+            ("wrong active total", fixture.State with
+            { ActiveSkillPointBudget = NewBudget("active-skills", 29, 0) }),
+            ("wrong group total", fixture.State with
+            { SkillGroupPointBudget = NewBudget("skill-groups", 3, 0) })
+        ];
+        foreach (var (name, invalid) in invalidStates)
+        {
+            CharacterCreationSkillsState resealed = invalid;
+            if (invalid.AttributesDraft is { } changedAttributes)
+            {
+                changedAttributes = changedAttributes with
+                {
+                    DraftDigest = CharacterCreationSkillsDigest.Compute(
+                        changedAttributes with { DraftDigest = string.Empty })
+                };
+                resealed = resealed with
+                {
+                    AttributesDraft = changedAttributes,
+                    Binding = resealed.Binding with { AttributesDraftDigest = changedAttributes.DraftDigest }
+                };
+            }
+            resealed = resealed with
+            {
+                SnapshotDigest = CharacterCreationSkillsDigest.Compute(resealed with { SnapshotDigest = string.Empty })
+            };
+            Require(!CharacterCreationSkillsDraftIntegrity.IsValidStateProjection(resealed),
+                $"Core must reject a re-sealed Skills state with {name}.");
+            Require(!CreationSkillsPhoneAuthority.IsReady(resealed, fixture.Overview)
+                    && CharacterCreationSkillsService.CreateDraftSession(resealed) is null,
+                $"Neither the phone gate nor Core draft session may admit {name}.");
+            Require(!phoneDraft.TryAdopt(resealed, fixture.Overview, success, fixture.Allocations, []),
+                $"A preview must not make a Skills state with {name} adoptable.");
+        }
+        Require(phoneDraft.Skills.SequenceEqual(fixture.Allocations) && phoneDraft.Preview == fixture.Preview,
+            "Rejected Skills state projections must preserve the previously adopted draft and preview.");
+
+        var session = CharacterCreationSkillsService.CreateDraftSession(fixture.State)!;
+        CharacterCreationSkillAllocation[] withoutNative = fixture.Allocations
+            .Where(item => !item.IsNativeLanguage).ToArray();
+        var incomplete = session.Preview(withoutNative, []);
+        Require(incomplete.Outcome == CharacterCreationFoundationOutcomes.Blocked
+                && incomplete.Blockers.SequenceEqual(new[] { CharacterCreationSkillsBlockers.NativeLanguageRequired })
+                && incomplete.Value is { CanConfirm: false },
+            "Core must retain the native-language requirement after the fixture projection is repaired.");
+        Require(CreationSkillsPhoneAuthority.CanStagePreview(fixture.State, fixture.Overview, incomplete, withoutNative, [])
+                && !CreationSkillsPhoneAuthority.CanConfirmPreview(fixture.State, fixture.Overview, incomplete.Value!, withoutNative, [])
+                && !CreationSkillsPhoneAuthority.CanAdoptPreview(fixture.State, fixture.Overview, incomplete, withoutNative, []),
+            "A valid incomplete preview may be staged but must not be treated as confirmable.");
+        var stagedDraft = new CreationSkillsPhoneDraft();
+        stagedDraft.Bind(fixture.State, fixture.Overview);
+        Require(stagedDraft.TryAdopt(fixture.State, fixture.Overview, incomplete, withoutNative, [])
+                && stagedDraft.Skills.SequenceEqual(withoutNative) && stagedDraft.Preview == incomplete.Value,
+            "Local draft adoption must retain Core's incomplete native-language projection for further editing.");
+        Require(!CreationSkillsPhoneAuthority.CanStagePreview(fixture.State, fixture.Overview,
+                incomplete with { Value = incomplete.Value! with { PreviewDigest = CanonicalDigest('9') } },
+                withoutNative, []),
+            "A forged incomplete-preview digest must not bypass the staging gate.");
+
         CharacterCreationSkillAllocation increased = phoneDraft
             .WithSkill(fixture.ActiveSource, 1)
             .Single(item => item.SourceSkillId == fixture.ActiveSource.SourceSkillId);
@@ -4537,38 +5152,113 @@ internal static class Program
                 fixture.Allocations,
                 []),
             "A stale Core Skills projection must fail closed.");
+        Require(phoneDraft.Skills.SequenceEqual(fixture.Allocations) && phoneDraft.Preview == fixture.Preview,
+            "A rejected stale preview must leave the adopted Skills draft intact.");
         return Task.CompletedTask;
     }
 
     private static Task SkillsCommittedRefreshFailureRemainsCommittedAsync()
     {
         SkillsFixture fixture = NewSkillsFixture();
+        CharacterCreationSkillsBinding binding = fixture.State.Binding;
+        CharacterCreationSkillsPreview preview = fixture.Preview;
+        string idempotencyKey = CreationSkillsPhoneAuthority.ComputeIdempotencyKey(preview, fixture.Allocations, []);
+        string keyDigest = CharacterCreationSkillsDigest.ComputeUtf8(idempotencyKey);
+        string commandDigest = CharacterCreationSkillsDigest.ComputeUtf8("skills-committed-refresh-fixture-command");
+        CharacterCreationSkillsDraft draft = new(
+            CharacterCreationSkillsSchemas.DraftV1,
+            binding.WorkspaceId,
+            DraftRevision: 1,
+            binding.ContentRevision,
+            binding.RawCharacterXmlDigest,
+            binding.PrerequisiteDraftRevision,
+            binding.PrerequisiteDraftDigest,
+            binding.PrerequisiteAuthorityDigest,
+            binding.AttributesDraftRevision,
+            binding.AttributesDraftDigest,
+            binding.SkillsAuthorityDigest,
+            binding.RuntimeDigest,
+            binding.ContributionInputsDigest,
+            (int)preview.ActiveSkillPointBudget.Total,
+            (int)preview.ActiveSkillPointBudget.Used,
+            (int)preview.SkillGroupPointBudget.Total,
+            (int)preview.SkillGroupPointBudget.Used,
+            (int)preview.KnowledgeSkillPointBudget.Total,
+            (int)preview.KnowledgeSkillPointBudget.Used,
+            preview.KnowledgePointOverflowToActive,
+            fixture.Allocations,
+            [],
+            preview.Skills,
+            preview.SkillGroups,
+            preview.KnowledgePointContributions,
+            fixture.State.PrerequisiteDraft!.SourceAnchorIds.Concat(fixture.State.Authority.SourceAnchorIds)
+                .Distinct(StringComparer.Ordinal).OrderBy(item => item, StringComparer.Ordinal).ToArray(),
+            CharacterEffectsApplied: false,
+            keyDigest,
+            preview.PreviewDigest,
+            commandDigest,
+            string.Empty);
+        draft = draft with { DraftDigest = CharacterCreationSkillsDraftIntegrity.ComputeDigest(draft) };
+        long committedRevision = binding.ContentRevision + 1;
+        CharacterCreationSkillsState committedState = fixture.State with
+        {
+            Binding = binding with { ContentRevision = committedRevision, SavedRevision = committedRevision },
+            PendingDraft = draft,
+            Skills = preview.Skills,
+            SkillGroups = preview.SkillGroups,
+            ActiveSkillPointBudget = preview.ActiveSkillPointBudget,
+            SkillGroupPointBudget = preview.SkillGroupPointBudget,
+            KnowledgeSkillPointBudget = preview.KnowledgeSkillPointBudget,
+            SnapshotDigest = string.Empty
+        };
+        committedState = committedState with
+        {
+            SnapshotDigest = CharacterCreationSkillsDigest.Compute(committedState with { SnapshotDigest = string.Empty })
+        };
         CharacterCreationSkillsReceipt receipt = new(
             CharacterCreationSkillsSchemas.ReceiptV1,
-            fixture.State.Binding.WorkspaceId,
-            PreviousContentRevision: 6,
-            ContentRevision: 7,
-            SavedRevision: 7,
-            DraftRevision: 1,
-            CanonicalDigest('1'),
-            fixture.Preview.PreviewDigest,
-            CanonicalDigest('2'),
-            CanonicalDigest('3'),
+            binding.WorkspaceId,
+            binding.ContentRevision,
+            committedRevision,
+            committedRevision,
+            draft.DraftRevision,
+            draft.DraftDigest,
+            preview.PreviewDigest,
+            keyDigest,
+            commandDigest,
             CharacterCreationSkillsDigest.ReceiptLedgerRootDigest,
-            fixture.State.Authority.AuthorityDigest,
-            fixture.State.Authority.RuntimeDigest,
-            ActivePointsRemaining: 25,
-            SkillGroupPointsRemaining: 2,
-            KnowledgePointsRemaining: 10,
-            KnowledgePointOverflowToActive: 0,
+            binding.SkillsAuthorityDigest,
+            binding.RuntimeDigest,
+            (int)preview.ActiveSkillPointBudget.Remaining,
+            (int)preview.SkillGroupPointBudget.Remaining,
+            (int)preview.KnowledgeSkillPointBudget.Remaining,
+            preview.KnowledgePointOverflowToActive,
             CharacterDocumentChanged: false,
-            CanonicalDigest('4'));
+            string.Empty);
+        receipt = receipt with { ReceiptDigest = CharacterCreationSkillsDigest.ComputeReceipt(receipt) };
+        CharacterOverviewState committedOverview = NewCreationOverview(binding.WorkspaceId, committedRevision, committedRevision);
+        Require(CharacterCreationSkillsDraftIntegrity.IsValidStateProjection(committedState)
+                && CharacterCreationSkillsDraftIntegrity.IsValidReceiptLedger([receipt], binding.WorkspaceId, committedRevision),
+            "The refresh-failure fixture must contain a Core-valid committed projection and receipt ledger.");
+        Require(CreationSkillsPhoneAuthority.ReceiptMatches(receipt, preview, committedState, committedOverview, idempotencyKey)
+                && CreationSkillsPhoneAuthority.ReceiptMatchesBeforeActivation(receipt, preview, committedState,
+                    fixture.Overview, idempotencyKey),
+            "The receipt must match the exact Core preview and committed draft before and after activation.");
+        Require(!CreationSkillsPhoneAuthority.ReceiptMatches(
+                receipt with { ReceiptDigest = CanonicalDigest('9') }, preview, committedState, committedOverview, idempotencyKey),
+            "The receipt gate must reject a forged receipt digest.");
+        CharacterCreationSkillsReceipt wrongBudget = receipt with { KnowledgePointsRemaining = receipt.KnowledgePointsRemaining + 1 };
+        wrongBudget = wrongBudget with { ReceiptDigest = CharacterCreationSkillsDigest.ComputeReceipt(wrongBudget) };
+        Require(!CreationSkillsPhoneAuthority.ReceiptMatches(wrongBudget, preview, committedState, committedOverview, idempotencyKey)
+                && !CreationSkillsPhoneAuthority.ReceiptMatchesBeforeActivation(wrongBudget, preview, committedState,
+                    fixture.Overview, idempotencyKey),
+            "Re-sealing a receipt cannot authorize a knowledge budget that differs from Core's preview.");
         CreationSkillsPhoneConfirmResult result = CreationSkillsPhoneAuthority
-            .CommittedRefreshRequired(receipt, fixture.State, ["presenter-refresh-failed"]);
+            .CommittedRefreshRequired(receipt, committedState, ["presenter-refresh-failed"]);
         Require(
             result.Outcome == CharacterCreationFoundationOutcomes.Success
             && result.Receipt == receipt
-            && result.RefreshedState == fixture.State,
+            && result.RefreshedState == committedState,
             "A validated durable commit must not be relabeled as an uncommitted conflict.");
         Require(
             result.Blockers.Contains(
@@ -4583,6 +5273,20 @@ internal static class Program
         AttributesFixture attributesFixture = NewAttributesFixture();
         CharacterWorkspaceId workspaceId = attributesFixture.State.Binding.WorkspaceId;
         CharacterCreationPrerequisiteDraft prerequisite = attributesFixture.State.PrerequisiteDraft!;
+        // Skills evaluates knowledge points from the retained Attributes rows.
+        // Keep the shared BOD/AGI-only Attributes fixture scoped to its own tests.
+        CharacterCreationAttributeAllocation[] attributeAllocations =
+        [
+            .. attributesFixture.Allocations,
+            new("INT", 2, 0),
+            new("LOG", 1, 0)
+        ];
+        CharacterCreationAttributeProjection[] attributeProjections =
+        [
+            .. attributesFixture.Preview.Attributes,
+            NewAttribute("INT", current: 3, priorityPoints: 2),
+            NewAttribute("LOG", current: 2, priorityPoints: 1)
+        ];
         CharacterCreationAttributesDraft attributes = new(
             CharacterCreationAttributesSchemas.DraftV1,
             workspaceId,
@@ -4596,16 +5300,20 @@ internal static class Program
             CanonicalDigest('4'),
             HalvesNormalAttributePoints: false,
             NormalPointTotal: 10,
-            NormalPointUsed: 1,
+            NormalPointUsed: 4,
             SpecialPointTotal: 0,
             SpecialPointUsed: 0,
             CreationKarmaTotal: 25,
             CreationKarmaUsed: 0,
-            attributesFixture.Allocations,
-            attributesFixture.Preview.Attributes,
+            attributeAllocations,
+            attributeProjections,
             ["metatypes.xml#human"],
             CharacterEffectsApplied: false,
-            CanonicalDigest('5'));
+            string.Empty);
+        attributes = attributes with
+        {
+            DraftDigest = CharacterCreationSkillsDigest.Compute(attributes with { DraftDigest = string.Empty })
+        };
         string effectiveInputs = CanonicalDigest('6');
         var specialization = new CharacterCreationSkillSpecializationOption(
             "spec-pistols",
@@ -4711,19 +5419,9 @@ internal static class Program
             new(activeId, CharacterCreationSkillKinds.Active, 2, specialization.OptionId, false),
             new(languageId, CharacterCreationSkillKinds.Knowledge, null, null, true)
         ];
-        CharacterCreationSkillProjection[] projections =
-        [
-            new(activeId, CharacterCreationSkillKinds.Active, "Pistols", "Combat Active", "AGI", null,
-                2, 2, 3, specialization.OptionId, specialization.Name, false, true, [], activeAnchors),
-            new(languageId, CharacterCreationSkillKinds.Knowledge, "English", "Language", "INT", null,
-                null, null, 0, null, null, true, true, [], languageAnchors)
-        ];
         CharacterCreationBudgetState stateActiveBudget = NewBudget("active-skills", 28, 0);
         CharacterCreationBudgetState stateGroupBudget = NewBudget("skill-groups", 2, 0);
         CharacterCreationBudgetState stateKnowledgeBudget = NewBudget("knowledge-skills", 10, 0);
-        CharacterCreationBudgetState previewActiveBudget = NewBudget("active-skills", 28, 3);
-        CharacterCreationBudgetState previewGroupBudget = NewBudget("skill-groups", 2, 0);
-        CharacterCreationBudgetState previewKnowledgeBudget = NewBudget("knowledge-skills", 10, 0);
         var state = new CharacterCreationSkillsState(
             CharacterCreationSkillsSchemas.SnapshotV1,
             binding,
@@ -4751,24 +5449,16 @@ internal static class Program
             SnapshotDigest = CharacterCreationSkillsDigest.Compute(
                 state with { SnapshotDigest = string.Empty })
         };
-        var preview = new CharacterCreationSkillsPreview(
-            CharacterCreationSkillsSchemas.PreviewV1,
-            binding,
-            projections,
-            [],
-            [],
-            previewActiveBudget,
-            previewGroupBudget,
-            previewKnowledgeBudget,
-            KnowledgePointOverflowToActive: 0,
-            [],
-            RequiresExplicitConfirmation: true,
-            CanConfirm: true,
-            CanonicalDigest('a'));
+        var session = CharacterCreationSkillsService.CreateDraftSession(state);
+        Require(session is not null, "The Skills fixture must open a validated Core draft session.");
+        var preview = session!.Preview(allocations, []);
+        Require(preview.Outcome == CharacterCreationFoundationOutcomes.Success
+                && preview.Value is { CanConfirm: true } && preview.Blockers.Count == 0,
+            $"Core must project the Skills fixture selections: {string.Join(",", preview.Blockers)}");
         return new SkillsFixture(
             state,
             NewCreationOverview(workspaceId, 6, 6),
-            preview,
+            preview.Value!,
             allocations,
             active,
             language,
@@ -5023,127 +5713,170 @@ internal static class Program
         return Task.CompletedTask;
     }
 
-    private static Task ResourcesTechnicalDisclosureIsReadOnlyAndLocalizedAsync()
+    private static async Task ResourcesTechnicalDisclosureIsReadOnlyAndLocalizedAsync()
     {
-        var previousCulture = System.Globalization.CultureInfo.CurrentUICulture;
-        try
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
         {
-            foreach ((string locale, string show, string hide) in new[]
+            var previousCulture = System.Globalization.CultureInfo.CurrentUICulture;
+            try
             {
-                ("en-GB", "Show technical details", "Hide technical details"),
-                ("de-AT", "Technische Details anzeigen", "Technische Details ausblenden"),
-                ("es-MX", "Mostrar detalles técnicos", "Ocultar detalles técnicos")
-            })
-            foreach (bool blocked in new[] { false, true })
-            {
-                System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
-                ResourcesFixture fixture = NewResourcesFixture();
-                var state = blocked ? fixture.State with { CanEdit = false } : fixture.State;
-                var resources = new DisclosureResourcesPresenter(fixture.Load with { State = state });
-                var overview = StrictPageProxy.Create<ICharacterOverviewPresenter>(() => fixture.Overview);
-                using var coordinator = new RunnerSessionCoordinator(overview,
-                    null!, null!, null!, null!, null!, null!,
-                    StrictPageProxy.Create<Chummer.Presentation.Shell.IShellPresenter>(),
-                    null!, null!, null!, null!, null!,
-                    StrictPageProxy.Create<Chummer.Android.Platform.IAndroidAccountLinkService>(), null!, null!);
-                var page = new CreationResourcesPage(coordinator, resources, overview, null, state);
-                var refresh = typeof(CreationResourcesPage).GetMethod("Refresh",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-                refresh.Invoke(page, null);
-                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
-                var toggle = body.Children.OfType<Button>().Single(button =>
-                    button.AutomationId == "creation-resources-technical-details-toggle");
-                int toggleIndex = body.Children.IndexOf(toggle);
-                var details = (VerticalStackLayout)body.Children[toggleIndex + 1];
-                Require(toggle.Text == show && !details.IsVisible,
-                    $"{locale}: Resources diagnostics were not initially collapsed.");
-                Require(body.Children.IndexOf(body.Children.Single(item =>
-                    item is Border { AutomationId: "creation-resources-budget" })) < toggleIndex,
-                    "Technical data displaced the useful budget.");
-                if (blocked)
-                    Require(body.Children.IndexOf(body.Children.Single(item =>
-                        item is Border { AutomationId: "creation-resources-blockers" })) < toggleIndex,
-                        "Blocked Resources did not retain blockers before diagnostic access.");
-                ((IButtonController)toggle).SendClicked();
-                Require(details.IsVisible && toggle.Text == hide,
-                    $"{locale}: Actual disclosure click did not reveal diagnostics.");
-                var expected = new Dictionary<string, string>
+                foreach ((string locale, string show, string hide) in new[]
                 {
-                    ["creation-resources-binding-content-revision"] = "8",
-                    ["creation-resources-binding-saved-revision"] = "8",
-                    ["creation-resources-binding-snapshot-digest"] = state.SnapshotDigest,
-                    ["creation-resources-binding-raw-character-xml-digest"] = state.Binding.RawCharacterXmlDigest,
-                    ["creation-resources-binding-auxiliary-state-digest"] = state.Binding.AuxiliaryStateDigest,
-                    ["creation-resources-binding-prerequisite-draft-digest"] = state.Binding.PrerequisiteDraftDigest,
-                    ["creation-resources-budget-priority-nuyen"] = "50000",
-                    ["creation-resources-budget-karma-investment"] = "0",
-                    ["creation-resources-budget-total-starting-nuyen"] = "50000"
-                };
-                if (!blocked)
+                    ("en-GB", "Show technical details", "Hide technical details"),
+                    ("de-AT", "Technische Details anzeigen", "Technische Details ausblenden"),
+                    ("es-MX", "Mostrar detalles técnicos", "Ocultar detalles técnicos")
+                })
+                foreach (bool blocked in new[] { false, true })
+                foreach (bool cached in new[] { false, true })
                 {
-                    expected["creation-resources-authority-digest"] = state.Binding.AuthorityDigest;
-                    expected["creation-resources-source-digest"] = state.Binding.SourceDigest;
-                    expected["creation-resources-rules-digest"] = state.Binding.RulesDigest;
-                    expected["creation-resources-runtime-digest"] = state.Binding.RuntimeDigest;
-                }
-                void AssertExactDetails()
-                {
-                    Label[] labels = details.Children.OfType<VerticalStackLayout>()
-                        .SelectMany(row => row.Children.OfType<Label>())
-                        .Where(label => !string.IsNullOrEmpty(label.AutomationId)).ToArray();
-                    Require(labels.Length == expected.Count, "Resources duplicated or omitted diagnostic values.");
-                    foreach ((string id, string value) in expected)
+                    System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
+                    ResourcesFixture fixture = NewResourcesFixture();
+                    var state = blocked ? fixture.State with { CanEdit = false } : fixture.State;
+                    var resources = new DisclosureResourcesPresenter(fixture.Load with { State = state })
                     {
-                        Label label = labels.Single(candidate => candidate.AutomationId == id);
-                        Require(label.Text == value && label.LineBreakMode == LineBreakMode.CharacterWrap,
-                            $"Resources {id} lost its full text or character wrapping.");
+                        UiThreadId = Environment.CurrentManagedThreadId
+                    };
+                    using var host = new ResourcesDisclosureHost(fixture.Overview);
+                    var coordinator = host.Coordinator;
+                    var page = new CreationResourcesPage(coordinator, resources, host.Overview, null, cached ? state : null);
+                    var window = new Window(new NavigationPage(page));
+                    using var alerts = new AfterRunAuthorityHarness.IssuedPageAlerts(page, window);
+                    await alerts.PreflightAsync();
+                    alerts.Messages.Clear();
+                    try
+                    {
+                        // Join NativePageBase's actual async-void appearance, including the
+                        // Resources background authority read and its final current-owner render.
+                        await ui.BeginAsyncVoid(() => ResourcesDisclosureLifecycle(page, "OnAppearing"))
+                            .WaitAsync(TimeSpan.FromSeconds(30));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(alerts.Messages.Count == 0,
+                            $"{locale}/{blocked}/{cached}: Resources appearance reported an error.");
+                        host.RequireInitialized();
+                        Require(coordinator.IsCreationCatalogDisplayCurrent(host.Display),
+                            "Resources fixture did not admit the original owner/display through the coordinator.");
+                        int initialLoads = cached && !blocked ? 0 : 1;
+                        Require(resources.Loads == initialLoads,
+                            "Resources appearance did not use exactly its cached authority or one background load.");
+                        var refresh = typeof(CreationResourcesPage).GetMethod("Refresh",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+                        var toggle = body.Children.OfType<Button>().Single(button =>
+                            button.AutomationId == "creation-resources-technical-details-toggle");
+                        int toggleIndex = body.Children.IndexOf(toggle);
+                        var details = (VerticalStackLayout)body.Children[toggleIndex + 1];
+                        Require(toggle.Text == show && !details.IsVisible,
+                            $"{locale}: Resources diagnostics were not initially collapsed.");
+                        Require(body.Children.IndexOf(body.Children.Single(item =>
+                            item is Border { AutomationId: "creation-resources-budget" })) < toggleIndex,
+                            "Technical data displaced the useful budget.");
+                        if (blocked)
+                            Require(body.Children.IndexOf(body.Children.Single(item =>
+                                item is Border { AutomationId: "creation-resources-blockers" })) < toggleIndex,
+                                "Blocked Resources did not retain blockers before diagnostic access.");
+                        ((IButtonController)toggle).SendClicked();
+                        Require(details.IsVisible && toggle.Text == hide,
+                            $"{locale}: Actual disclosure click did not reveal diagnostics.");
+                        var expected = new Dictionary<string, string>
+                        {
+                            ["creation-resources-binding-content-revision"] = "8",
+                            ["creation-resources-binding-saved-revision"] = "8",
+                            ["creation-resources-binding-snapshot-digest"] = state.SnapshotDigest,
+                            ["creation-resources-binding-raw-character-xml-digest"] = state.Binding.RawCharacterXmlDigest,
+                            ["creation-resources-binding-auxiliary-state-digest"] = state.Binding.AuxiliaryStateDigest,
+                            ["creation-resources-binding-prerequisite-draft-digest"] = state.Binding.PrerequisiteDraftDigest,
+                            ["creation-resources-budget-priority-nuyen"] = "50000",
+                            ["creation-resources-budget-karma-investment"] = "0",
+                            ["creation-resources-budget-total-starting-nuyen"] = "50000"
+                        };
+                        if (!blocked)
+                        {
+                            expected["creation-resources-authority-digest"] = state.Binding.AuthorityDigest;
+                            expected["creation-resources-source-digest"] = state.Binding.SourceDigest;
+                            expected["creation-resources-rules-digest"] = state.Binding.RulesDigest;
+                            expected["creation-resources-runtime-digest"] = state.Binding.RuntimeDigest;
+                        }
+                        void AssertExactDetails()
+                        {
+                            Label[] labels = details.Children.OfType<VerticalStackLayout>()
+                                .SelectMany(row => row.Children.OfType<Label>())
+                                .Where(label => !string.IsNullOrEmpty(label.AutomationId)).ToArray();
+                            Require(labels.Length == expected.Count, "Resources duplicated or omitted diagnostic values.");
+                            foreach ((string id, string value) in expected)
+                            {
+                                Label label = labels.Single(candidate => candidate.AutomationId == id);
+                                Require(label.Text == value && label.LineBreakMode == LineBreakMode.CharacterWrap,
+                                    $"Resources {id} lost its full text or character wrapping.");
+                            }
+                            Button[] options = body.Children.OfType<Border>()
+                                .Select(border => border.Content).OfType<Grid>()
+                                .SelectMany(grid => grid.Children.OfType<Button>())
+                                .Where(button => button.AutomationId?.StartsWith(
+                                    "creation-resources-option-", StringComparison.Ordinal) == true).ToArray();
+                            Require(options.Length == (blocked ? 0 : 1),
+                                "Resources disclosure hid an available option or exposed a blocked conversion.");
+                            if (!blocked)
+                                Require(options[0].AutomationId == "creation-resources-option-karma-0" && options[0].IsEnabled,
+                                    "Resources disclosure changed the exact available conversion option.");
+                        }
+                        AssertExactDetails();
+                        ((IButtonController)toggle).SendClicked();
+                        Require(!details.IsVisible && toggle.Text == show,
+                            $"{locale}: Second read-only click did not collapse diagnostics.");
+                        Require(resources.Loads == initialLoads,
+                            "Disclosure clicks reloaded Core or ignored the exact cached authority.");
+                        refresh.Invoke(page, null);
+                        Require(body.Children.OfType<Button>().Count(button =>
+                            button.AutomationId == "creation-resources-technical-details-toggle") == 1,
+                            "Repeated Resources refresh duplicated its disclosure control.");
+                        AssertExactDetails();
+                        Require(!details.IsVisible, "Repeated Resources refresh did not collapse diagnostics.");
+                        var currentToggle = body.Children.OfType<Button>().Single(button =>
+                            button.AutomationId == "creation-resources-technical-details-toggle");
+                        Require(!ReferenceEquals(toggle, currentToggle) && toggle.Parent is null,
+                            "Repeated Resources refresh did not detach the old disclosure control.");
+                        ((IButtonController)toggle).SendClicked();
+                        Require(!details.IsVisible && currentToggle.Text == show,
+                            "A departed Resources control changed the replacement disclosure state.");
+                        ((IButtonController)currentToggle).SendClicked();
+                        Require(details.IsVisible && currentToggle.Text == hide,
+                            "Rejecting the departed control disabled the current disclosure.");
+                        Require(resources.Loads == initialLoads && alerts.Messages.Count == 0,
+                            "Resources refresh or detached/current disclosure clicks performed an extra load or failed.");
+                        Require(ReferenceEquals(coordinator.State, host.Display),
+                            "Read-only disclosure replaced the original overview.");
                     }
-                    Button[] options = body.Children.OfType<Border>()
-                        .Select(border => border.Content).OfType<Grid>()
-                        .SelectMany(grid => grid.Children.OfType<Button>())
-                        .Where(button => button.AutomationId?.StartsWith(
-                            "creation-resources-option-", StringComparison.Ordinal) == true).ToArray();
-                    Require(options.Length == (blocked ? 0 : 1),
-                        "Resources disclosure hid an available option or exposed a blocked conversion.");
-                    if (!blocked)
-                        Require(options[0].AutomationId == "creation-resources-option-karma-0" && options[0].IsEnabled,
-                            "Resources disclosure changed the exact available conversion option.");
+                    finally
+                    {
+                        ResourcesDisclosureLifecycle(page, "OnDisappearing");
+                    }
                 }
-                AssertExactDetails();
-                ((IButtonController)toggle).SendClicked();
-                Require(!details.IsVisible && toggle.Text == show,
-                    $"{locale}: Second read-only click did not collapse diagnostics.");
-                Require(resources.Loads == (blocked ? 1 : 0),
-                    "Disclosure clicks reloaded Core or ignored the exact cached authority.");
-                refresh.Invoke(page, null);
-                Require(body.Children.OfType<Button>().Count(button =>
-                    button.AutomationId == "creation-resources-technical-details-toggle") == 1,
-                    "Repeated Resources refresh duplicated its disclosure control.");
-                AssertExactDetails();
-                var currentToggle = body.Children.OfType<Button>().Single(button =>
-                    button.AutomationId == "creation-resources-technical-details-toggle");
-                ((IButtonController)toggle).SendClicked();
-                Require(!details.IsVisible && currentToggle.Text == show,
-                    "A departed Resources control changed the replacement disclosure state.");
-                ((IButtonController)currentToggle).SendClicked();
-                Require(details.IsVisible && currentToggle.Text == hide,
-                    "Rejecting the departed control disabled the current disclosure.");
             }
-        }
-        finally
-        {
-            System.Globalization.CultureInfo.CurrentUICulture = previousCulture;
-        }
-        return Task.CompletedTask;
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
     }
+
+    private static void ResourcesDisclosureLifecycle(NativePageBase page, string method)
+        => typeof(NativePageBase).GetMethod(method,
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.DeclaredOnly,
+            binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
 
     private sealed class DisclosureResourcesPresenter(CharacterCreationResourcesInteractionLoadResult load)
         : ICharacterCreationResourcesInteractionPresenter
     {
-        public int Loads { get; private set; }
+        private int _loads;
+        public int Loads => Volatile.Read(ref _loads);
+        public int UiThreadId { get; init; }
         public CharacterCreationResourcesInteractionLoadResult Load(CharacterOverviewState overview)
         {
-            Loads++;
+            Require(Environment.CurrentManagedThreadId != UiThreadId,
+                "Resources authority was loaded on the managed UI thread.");
+            Interlocked.Increment(ref _loads);
             return load;
         }
         public CharacterCreationResourcesInteractionPrepareResult Prepare(CharacterOverviewState overview, string optionId)
@@ -5154,6 +5887,94 @@ internal static class Program
         public CharacterCreationResourcesInteractionReceiptLookupResult LookupReceipt(CharacterOverviewState overview,
             string idempotencyKey)
             => throw new InvalidOperationException("Read-only disclosure attempted to recover a mutation.");
+    }
+
+    // Controlled outer presenter/account inputs; the coordinator initializes
+    // normally and the real page owns all authority/loading/appearance state.
+    private sealed class ResourcesDisclosureHost : IDisposable
+    {
+        private readonly string _directory = Directory.CreateTempSubdirectory("resources-disclosure-").FullName;
+        private readonly Microsoft.Maui.Storage.IPreferences _priorPreferences = Microsoft.Maui.Storage.Preferences.Default;
+        private readonly System.Reflection.MethodInfo _setPreferences = typeof(Microsoft.Maui.Storage.Preferences)
+            .GetMethod("SetDefault", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Static)!;
+        private int _overviewInitializations;
+        private int _shellInitializations;
+        private int _shellSynchronizations;
+        public CharacterOverviewState Display { get; }
+        public ICharacterOverviewPresenter Overview { get; }
+        public RunnerSessionCoordinator Coordinator { get; }
+
+        public ResourcesDisclosureHost(CharacterOverviewState original)
+        {
+            var owner = new Chummer.Application.Owners.OwnerContextStamp(
+                new Chummer.Contracts.Owners.OwnerScope("resources-disclosure"), "controlled-disclosure-host", 1);
+            Display = original with
+            {
+                DisplayOwnerContext = owner,
+                Session = original.Session with { OwnerContext = owner }
+            };
+            var shellState = Chummer.Presentation.Shell.ShellState.Empty with
+            {
+                OwnerContext = owner,
+                ActiveWorkspaceId = Display.WorkspaceId
+            };
+            Overview = ResourcesDisclosureDependencyProxy.Create<ICharacterOverviewPresenter>((method, args) =>
+            {
+                if (method == "get_State") return Display;
+                if (method == "InitializeAsync") { _overviewInitializations++; return Task.CompletedTask; }
+                throw new InvalidOperationException("Unexpected Resources overview call: " + method);
+            });
+            var shell = ResourcesDisclosureDependencyProxy.Create<Chummer.Presentation.Shell.IShellPresenter>((method, args) =>
+            {
+                if (method == "get_State") return shellState;
+                if (method == "InitializeAsync") { _shellInitializations++; return Task.CompletedTask; }
+                if (method == "SyncWorkspaceContextAsync")
+                {
+                    Require(args is { Length: 3 } && Equals(args[0], owner) && Equals(args[1], Display.WorkspaceId),
+                        "Resources initialization lost the exact owner/workspace shell binding.");
+                    _shellSynchronizations++;
+                    return Task.CompletedTask;
+                }
+                throw new InvalidOperationException("Unexpected Resources shell call: " + method);
+            });
+            var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, args) =>
+                method == "CaptureOwnerContext" ? owner
+                    : throw new InvalidOperationException("Read-only Resources fixture called the client: " + method));
+            var account = ResourcesDisclosureDependencyProxy.Create<Chummer.Android.Platform.IAndroidAccountLinkService>((method, args) =>
+                method == "InitializeAsync" ? Task.CompletedTask
+                    : throw new InvalidOperationException("Unexpected Resources account call: " + method));
+            _setPreferences.Invoke(null, [new AfterRunAuthorityHarness.RuntimePreferences()]);
+            try
+            {
+                Coordinator = new RunnerSessionCoordinator(Overview, client,
+                    null!, null!, null!, null!, null!, shell,
+                    ResourcesDisclosureDependencyProxy.Create<Chummer.Presentation.Shell.IShellSurfaceResolver>((method, args) =>
+                        method == "Resolve" ? Chummer.Presentation.Shell.ShellSurfaceState.Empty
+                            : throw new InvalidOperationException("Unexpected Resources surface call: " + method)),
+                    new Chummer.Presentation.Shell.DefaultCommandAvailabilityEvaluator(),
+                    null!, null!, null!, account,
+                    new CharacterRosterFavoritePresenter(new FileCharacterRosterFavoriteStore(_directory)),
+                    new ApplicationDeleteConfirmationPresenter(new FileApplicationDeleteConfirmationStore(_directory, new Version(0, 1))));
+            }
+            catch
+            {
+                _setPreferences.Invoke(null, [_priorPreferences]);
+                Directory.Delete(_directory, recursive: true);
+                throw;
+            }
+        }
+
+        public void RequireInitialized()
+            => Require(_overviewInitializations == 1 && _shellInitializations == 1 && _shellSynchronizations == 1,
+                "Resources appearance did not initialize and synchronize its actual coordinator exactly once.");
+
+        public void Dispose()
+        {
+            Coordinator.Dispose();
+            _setPreferences.Invoke(null, [_priorPreferences]);
+            Directory.Delete(_directory, recursive: true);
+        }
     }
 
     private static ResourcesFixture NewResourcesFixture()
@@ -5683,5 +6504,27 @@ internal static class Program
         {
             throw new InvalidOperationException(message);
         }
+    }
+}
+
+// DispatchProxy requires a public base/interface. Only outer fixture inputs are
+// adapted here; unexpected calls (including all workspace mutations) fail closed.
+public interface IResourcesDisclosureClient : Chummer.Presentation.IChummerClient,
+    Chummer.Presentation.IOwnerBoundWorkspaceMutationClient, Chummer.Presentation.Shell.IOwnerBoundShellStateClient { }
+
+public class ResourcesDisclosureDependencyProxy : System.Reflection.DispatchProxy
+{
+    private Func<string, object?[]?, object?> _invoke = null!;
+    public static T Create<T>(Func<string, object?[]?, object?> invoke) where T : class
+    {
+        var instance = Create<T, ResourcesDisclosureDependencyProxy>();
+        ((ResourcesDisclosureDependencyProxy)(object)instance)._invoke = invoke;
+        return instance;
+    }
+    protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+    {
+        string name = method?.Name ?? throw new InvalidOperationException("Missing Resources fixture method.");
+        if (name.StartsWith("add_", StringComparison.Ordinal) || name.StartsWith("remove_", StringComparison.Ordinal)) return null;
+        return _invoke(name, args);
     }
 }

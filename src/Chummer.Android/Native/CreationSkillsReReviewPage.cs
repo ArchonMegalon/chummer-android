@@ -24,7 +24,7 @@ public sealed class CreationSkillsReReviewPage : NativePageBase
             _draft.Bind(state, coordinator.State);
         Title = Text("Title", "Review older Skills choices");
         AutomationId = "creation-skills-rereview-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body }, explicitPrevious: true);
         _body.IsEnabled = false;
     }
 
@@ -69,6 +69,7 @@ public sealed class CreationSkillsReReviewPage : NativePageBase
                 next.AutomationId = "creation-skills-rereview-continue";
                 next.IsEnabled = _attached && !_openingEditor && IsCurrentAppearanceGeneration(appearance);
                 next.Clicked += async (_, _) => await RunAsync(() => ContinueToSkillsAsync(confirmation, appearance));
+                SetReviewNavigationNext(next);
                 _body.Add(next);
             }
             AddTechnicalDetails();
@@ -325,6 +326,7 @@ public sealed class CreationSkillsReReviewPage : NativePageBase
         var back = NativeTheme.SecondaryButton(Text("Back", "Back without further changes"));
         back.AutomationId = "creation-skills-rereview-back";
         back.Clicked += async (_, _) => await RunAsync(async () => { if (_attached) await Navigation.PopAsync(); });
+        SetReviewNavigationPrevious(back);
         _body.Add(back);
     }
 

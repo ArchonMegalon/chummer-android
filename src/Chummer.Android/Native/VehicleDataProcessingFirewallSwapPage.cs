@@ -53,21 +53,21 @@ public sealed class VehicleDataProcessingFirewallSwapPage : NativePageBase
         values.AutomationId = $"vehicle-dp-firewall-swap-values-{token}";
         body.Add(values);
 
-        _changed = new Picker
+        _changed = NativeTheme.WithColors(new Picker
         {
             Title = "Changed Matrix attribute", ItemsSource = ChangedOptions,
             ItemDisplayBinding = new Binding(nameof(StatOption.Label)), SelectedIndex = 0,
             AutomationId = $"vehicle-dp-firewall-swap-changed-{token}",
             BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _changed.SelectedIndexChanged += (_, _) => RefreshTargets();
         body.Add(NativeTheme.FieldLabel("Changed saved attribute")); body.Add(_changed);
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Swap with", ItemDisplayBinding = new Binding(nameof(StatOption.Label)),
             AutomationId = $"vehicle-dp-firewall-swap-target-{token}",
             BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Other saved attribute")); body.Add(_target);
         _save = NativeTheme.PrimaryButton("Swap saved raw values");
         _save.AutomationId = $"vehicle-dp-firewall-swap-save-{token}";

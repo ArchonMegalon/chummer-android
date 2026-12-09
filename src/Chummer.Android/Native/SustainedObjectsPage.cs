@@ -73,7 +73,8 @@ public sealed class SustainedObjectsPage : NativePageBase
                 string token = Token(state.Identity);
                 body.Add(NativeTheme.NavigationRow(
                     state.DisplayName,
-                    $"{state.Identity.LinkedObjectType} · Force {state.Force} · Net Hits {state.NetHits}",
+                    $"{state.Identity.LinkedObjectType} · Force {state.Force} · Net Hits {state.NetHits}"
+                        + (state.QuickeningKarma > 0 ? $" · Quickened ({state.QuickeningKarma} Karma)" : ""),
                     () => Navigation.PushAsync(new SustainedObjectEditPage(
                         Coordinator,
                         editor.WorkspaceId,
@@ -95,12 +96,12 @@ public sealed class SustainedObjectsPage : NativePageBase
         string automationId,
         CharacterPsycheActiveSurface surface)
     {
-        Switch toggle = new()
+        Switch toggle = NativeTheme.WithColors(new Switch()
         {
             AutomationId = automationId,
             IsToggled = _editor.PsycheActive.Active,
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         toggle.Toggled += async (_, args) =>
         {
             if (_handlingPsyche || args.Value == _editor.PsycheActive.Active)
@@ -232,12 +233,12 @@ public sealed class SustainedObjectEditPage : NativePageBase
 
         if (state.SelfSustainedEditable)
         {
-            _selfSustained = new Switch
+            _selfSustained = NativeTheme.WithColors(new Switch
             {
                 AutomationId = $"sustained-effect-self-{token}",
                 IsToggled = state.SelfSustained,
                 OnColor = NativeTheme.Signal
-            };
+            }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
             Grid row = new()
             {
                 ColumnDefinitions =
@@ -253,7 +254,9 @@ public sealed class SustainedObjectEditPage : NativePageBase
         else
         {
             values.Add(NativeTheme.Body(
-                "Self-Sustained is unavailable for Critter Powers, matching Chummer5.",
+                state.QuickeningKarma > 0
+                    ? $"Quickened with {state.QuickeningKarma} Karma. Force and net hits are fixed. Ending this spell does not refund Karma."
+                    : "Self-Sustained is unavailable for Critter Powers, matching Chummer5.",
                 NativeTheme.Muted));
         }
         body.Add(NativeTheme.Card(values));
@@ -263,14 +266,14 @@ public sealed class SustainedObjectEditPage : NativePageBase
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
 
-        _delete = NativeTheme.SecondaryButton("Stop sustaining");
+        _delete = NativeTheme.SecondaryButton(state.QuickeningKarma > 0 ? "End quickened spell" : "Stop sustaining");
         _delete.AutomationId = $"sustained-effect-delete-{token}";
-        _delete.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(_delete, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         _delete.Clicked += async (_, _) =>
         {
             bool confirmed = await DisplayAlertAsync(
-                "Stop sustaining?",
-                $"Remove the sustained effect for {state.DisplayName}?",
+                state.QuickeningKarma > 0 ? "End quickened spell?" : "Stop sustaining?",
+                $"Remove the sustained effect for {state.DisplayName}?" + (state.QuickeningKarma > 0 ? " Karma will not be refunded." : ""),
                 "Remove",
                 "Cancel");
             if (confirmed)
@@ -289,13 +292,13 @@ public sealed class SustainedObjectEditPage : NativePageBase
     {
         bool revisionMatches = Coordinator.State.WorkspaceId == _workspaceId
             && Coordinator.State.ContentRevision == _contentRevision;
-        _force.IsEnabled = revisionMatches;
-        _netHits.IsEnabled = revisionMatches;
+        _force.IsEnabled = revisionMatches && _state.QuickeningKarma == 0;
+        _netHits.IsEnabled = revisionMatches && _state.QuickeningKarma == 0;
         if (_selfSustained is not null)
         {
             _selfSustained.IsEnabled = revisionMatches;
         }
-        _save.IsEnabled = revisionMatches;
+        _save.IsEnabled = revisionMatches && _state.QuickeningKarma == 0;
         _delete.IsEnabled = revisionMatches;
     }
 
@@ -358,7 +361,7 @@ public sealed class SustainedObjectEditPage : NativePageBase
                 CharacterSustainedObjectRules.MaximumForce - CharacterSustainedObjectRules.MinimumForce + 1)
             .Select(static value => value.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        return new Picker
+        return NativeTheme.WithColors(new Picker
         {
             AutomationId = automationId,
             ItemsSource = values,
@@ -366,6 +369,6 @@ public sealed class SustainedObjectEditPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             Title = selected.ToString(CultureInfo.InvariantCulture)
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
     }
 }

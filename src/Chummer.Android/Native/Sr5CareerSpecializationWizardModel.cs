@@ -217,6 +217,8 @@ public sealed record Sr5CareerSpecializationCheckpoint(
     Sr5CareerSpecializationDraft Draft,
     string IdempotencyKey)
 {
+    // Explicit legacy schema. New confirmed operations use SpecializationJournalEntry v2.
+    // Never change this constant to accept v1 as a confirmed durable Core command.
     public const int CurrentSchemaVersion = 1;
 
     public static Sr5CareerSpecializationCheckpoint FromDraft(Sr5CareerSpecializationDraft draft)
@@ -253,9 +255,8 @@ public enum Sr5CareerSpecializationRecoveryStatus
 }
 
 /// <summary>
-/// This receipt is deliberately Android/process scoped. Core currently has no
-/// persisted specialization receipt authority, so it can never resolve a
-/// restarted Applying checkpoint.
+/// This receipt is deliberately Android/process scoped. This legacy proof is not a Core durable receipt and cannot resolve
+/// a migrated Applying/Applied checkpoint. New operations use the v2 journal.
 /// </summary>
 public sealed record Sr5CareerSpecializationReceipt(
     string WorkspaceId,

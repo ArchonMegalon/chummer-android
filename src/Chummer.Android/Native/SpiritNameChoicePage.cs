@@ -48,7 +48,7 @@ public sealed class SpiritNameChoicePage : NativePageBase
         body.Add(NativeTheme.FieldLabel("Spirit/Sprite metatype"));
 
         string[] options = state.AllowedNames.ToArray();
-        _name = new Picker
+        _name = NativeTheme.WithColors(new Picker
         {
             Title = "Spirit/Sprite metatype",
             ItemsSource = options,
@@ -59,7 +59,7 @@ public sealed class SpiritNameChoicePage : NativePageBase
             AutomationId = $"spirit-name-choice-picker-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _name.SelectedIndexChanged += (_, _) => RefreshEnabledState();
         body.Add(_name);
 
@@ -97,6 +97,43 @@ public sealed class SpiritNameChoicePage : NativePageBase
         if (string.Equals(selected, _state.CurrentName, StringComparison.Ordinal))
         {
             await Navigation.PopAsync();
+            return;
+        }
+
+        if (Coordinator.State.Profile?.Created != false)
+        {
+            if (Coordinator.CaptureCareerSocialEntry() is not { } career)
+            {
+                await DisplayAlertAsync("Spirit/Sprite metatype unavailable", "Reopen the saved Career runner before changing its spirit.", "OK");
+                return;
+            }
+            bool Current() => Navigation.NavigationStack.LastOrDefault() == this;
+            if (career.Runner.WorkspaceId != _workspaceId || career.Runner.SavedRevision != _contentRevision) return;
+            var screen = await Coordinator.LoadCareerSpiritFetteringAsync(career, Current, default);
+            var entity = screen?.Spirits?.SingleOrDefault(s => s.SpiritId == _state.SpiritId);
+            if (!Current()) return;
+            if (screen is null || screen.Pending is not null || entity is null)
+            {
+                await DisplayAlertAsync("Spirit/Sprite metatype unavailable",
+                    screen?.Pending is not null ? "Check the original saved result in Career · Spirits and sprites."
+                        : "The saved spirit and its selected sources could not be verified.", "OK");
+                return;
+            }
+            var preview = await Coordinator.PreviewCareerSpiritName5724Async(screen, entity, selected, Current, default);
+            if (!Current()) return;
+            if (preview?.Review is not { } review)
+            {
+                await DisplayAlertAsync("Spirit/Sprite metatype unavailable", preview?.Blocker
+                    ?? "The selected name could not be verified against the saved tradition or stream.", "OK");
+                return;
+            }
+            if (!await DisplayAlertAsync("Confirm Spirit/Sprite metatype", review.Preview.Quote.Name + " → "
+                + review.Preview.Quote.TargetName + ". Karma and services stay the same.", "Confirm", "Cancel"))
+            { Coordinator.CancelCareerSpiritFettering(review); return; }
+            var saved = await Coordinator.ConfirmCareerSpiritFetteringAsync(review, Current, default);
+            if (!Current()) return;
+            if (saved?.Status == CareerSpiritFetteringStatus.Saved) await Navigation.PopAsync();
+            else await DisplayAlertAsync("Saved result pending", "Check the original saved result in Career · Spirits and sprites.", "OK");
             return;
         }
 

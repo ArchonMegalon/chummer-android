@@ -240,6 +240,8 @@ internal static partial class AfterRunAuthorityHarness
             ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-remove-" + token)).SendClicked();
             AssertCompletionFilesUnchanged(runtime, files);
             ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-add-" + token)).SendClicked();
+            if (scenario == "manual-both" && kind == CharacterCreationLoadoutKinds.Weapon)
+                ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-add-" + token)).SendClicked();
             await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-loadout-preview"));
             var canceledConfirm = CompletionPageControl<Button>(page, "creation-loadout-confirm");
             ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-cancel")).SendClicked();
@@ -352,16 +354,99 @@ internal static partial class AfterRunAuthorityHarness
         var reopenedPage = (CreationGearPage)navigation.NavigationStack.Last();
         IssuedPageLifecycle(root, "OnDisappearing");
         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reopenedPage, "OnAppearing")));
-        Require(MinimalVisible(reopenedPage).Count(row => row.AutomationId?.StartsWith("creation-loadout-retained-", StringComparison.Ordinal) == true)
+        Require(MinimalVisible(reopenedPage).Count(row => row.AutomationId?.StartsWith("creation-loadout-remove-", StringComparison.Ordinal) == true)
                 == kinds.Length
-            && !MinimalVisible(reopenedPage).Any(row => row.AutomationId?.StartsWith("creation-loadout-remove-", StringComparison.Ordinal) == true),
-            "Reopened saved entries must be retained, without editable saved-row controls.");
+            && !MinimalVisible(reopenedPage).Any(row => row.AutomationId?.StartsWith("creation-loadout-retained-", StringComparison.Ordinal) == true),
+            "Only exact receipt-owned manual draft entries should reopen with correction controls.");
+        if (scenario == "manual-both")
+        {
+            reopened = await CorrectSavedManualLoadoutAsync(ui, runtime, owners, reopenedPage, reopened, probe);
+            IssuedPageLifecycle(reopenedPage, "OnDisappearing");
+            await navigation.PopAsync(false);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            await HydrateFinalizationOwnerAsync(runtime, owners, reopened);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
+            await WaitForManualGearRouteAsync(ui, root);
+            await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-stage-gear"));
+            reopenedPage = (CreationGearPage)navigation.NavigationStack.Last();
+            IssuedPageLifecycle(root, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reopenedPage, "OnAppearing")));
+            var loaded = (CharacterCreationLoadoutState)typeof(CreationGearPage)
+                .GetField("_loadoutState", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(reopenedPage)!;
+            Require(loaded.Inputs.PendingDraft!.DraftDigest == reopened.Document.AuxiliaryState.CharacterCreationLoadoutDraft!.DraftDigest
+                && loaded.Inputs.Receipts!.Count == 3 && loaded.Correction is not null
+                && !CompletionPageControl<Button>(reopenedPage, "creation-loadout-preview").IsEnabled,
+                "A fresh Gear page did not reopen the corrected saved basket without a pending mutation.");
+        }
         IssuedPageLifecycle(reopenedPage, "OnDisappearing");
         await navigation.PopAsync(false);
         await ui.DrainDispatchedAsyncVoidAsync();
         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
         await ui.DrainDispatchedAsyncVoidAsync();
         return reopened;
+    }
+
+    private static async Task<WorkspaceStoredDocument> CorrectSavedManualLoadoutAsync(
+        IssuedPageUiContext ui, NativeRewardRuntime runtime, ControlledLinkedOwner owners,
+        CreationGearPage page, WorkspaceStoredDocument before, ManualLoadoutServiceProbe probe)
+    {
+        var loaded = runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationLoadoutService>()
+            .Prepare(owners.Capture(), runtime.Id).Value!;
+        Require(loaded.Correction is not null, "Saved manual draft has no exact correction binding.");
+        var draft = loaded.Inputs.PendingDraft!;
+        var weapon = draft.Lines.Single(row => row.Kind == CharacterCreationLoadoutKinds.Weapon);
+        var armor = draft.Lines.Single(row => row.Kind == CharacterCreationLoadoutKinds.Armor);
+        var replacement = loaded.Inputs.Authority.Options.Where(row => row.Kind == CharacterCreationLoadoutKinds.Armor
+                && row.IsSelectable && row.OptionId != armor.OptionId && row.UnitCost > 0)
+            .OrderBy(row => row.UnitCost).First();
+        string Token(string id) => new(id.Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-').ToArray());
+        var files = CompletionFiles(runtime);
+        int calls = probe.ConfirmCalls;
+        ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-reduce-" + Token(weapon.OptionId))).SendClicked();
+        ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-remove-" + Token(armor.OptionId))).SendClicked();
+        CompletionPageControl<Picker>(page, "creation-loadout-type").SelectedIndex = 1;
+        var search = CompletionPageControl<SearchBar>(page, "creation-loadout-search");
+        search.Text = replacement.Name;
+        ((ISearchBarController)search).OnSearchButtonPressed();
+        ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-add-" + Token(replacement.OptionId))).SendClicked();
+        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-loadout-preview"));
+        var canceled = CompletionPageControl<Button>(page, "creation-loadout-confirm");
+        ((IButtonController)CompletionPageControl<Button>(page, "creation-loadout-cancel")).SendClicked();
+        await ClickCompletionControlAsync(ui, canceled);
+        Require(probe.ConfirmCalls == calls, "A canceled correction dispatched a purchase/refund.");
+        AssertCompletionFilesUnchanged(runtime, files);
+        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-loadout-preview"));
+        var prepared = (CharacterCreationLoadoutPreparedPreview)typeof(CreationGearPage)
+            .GetField("_loadoutPrepared", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        Require(prepared.Preview.Request.Correction?.DraftDigest == draft.DraftDigest
+            && prepared.Preview.RemainingNuyen == loaded.Budget.RemainingNuyen + draft.PurchaseCost - weapon.UnitCost - replacement.UnitCost,
+            "Correction preview did not bind the saved draft and replace its exact shared-budget cost.");
+        probe.LoseReply = true;
+        probe.ContinueConfirm.TrySetResult();
+        var confirm = CompletionPageControl<Button>(page, "creation-loadout-confirm");
+        await ClickCompletionControlAsync(ui, confirm);
+        Require(probe.ConfirmCalls == calls + 1
+            && MinimalVisible(page).Any(row => row.AutomationId == "creation-loadout-recover")
+            && !MinimalVisible(page).Any(row => row.AutomationId == "creation-loadout-confirm"),
+            "A lost correction acknowledgement must offer receipt recovery only.");
+        await ClickCompletionControlAsync(ui, confirm);
+        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-loadout-recover"));
+        var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+        var receipts = saved.Document.AuxiliaryState.CharacterCreationLoadoutReceipts!;
+        var corrected = saved.Document.AuxiliaryState.CharacterCreationLoadoutDraft!;
+        Require(probe.ConfirmCalls == calls + 1 && saved.ContentRevision == before.ContentRevision + 1
+            && saved.Document.Content == before.Document.Content && receipts.Count == 3
+            && receipts.Take(2).Select(row => row.ReceiptDigest).SequenceEqual(before.Document.AuxiliaryState.CharacterCreationLoadoutReceipts!.Select(row => row.ReceiptDigest))
+            && corrected.Selections.Weapons.Single().Quantity == 1
+            && corrected.Selections.Armor.Single().OptionId == replacement.OptionId
+            && corrected.Instances.Single(row => row.OptionId == weapon.OptionId).InstanceIds.Single()
+                == draft.Instances.Single(row => row.OptionId == weapon.OptionId).InstanceIds[0],
+            "Correction must preserve source/history/surviving identity and commit exactly once.");
+        var cold = new OwnerBoundCharacterCreationLoadoutService(new FileWorkspaceStore(runtime.StateDirectory), owners,
+            runtime.Services.GetRequiredService<ICharacterSourceDataResolver>()).Prepare(owners.Capture(), runtime.Id);
+        Require(cold.Value?.Budget.RemainingNuyen == prepared.Preview.RemainingNuyen,
+            "Cold store reopen did not preserve the corrected shared funds.");
+        return saved;
     }
 
     private static async Task<WorkspaceStoredDocument> PurchaseExactPartialManualLoadoutAsync(

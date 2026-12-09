@@ -20,7 +20,7 @@ public sealed class VehicleWeaponFiringModeListPage : NativePageBase
                 || weapon.Economics is not { NuyenDelta: 0m, KarmaDelta: 0 }))
         {
             throw new ArgumentException(
-                "Vehicle Weapon firing-mode navigation requires exact eligible direct weapons.", nameof(editor));
+                "Vehicle Weapon firing-mode navigation requires eligible vehicle weapons.", nameof(editor));
         }
 
         string vehicleToken = editor.VehicleId.ToString("N");
@@ -30,14 +30,16 @@ public sealed class VehicleWeaponFiringModeListPage : NativePageBase
         body.Add(NativeTheme.Eyebrow("Create + Career Vehicle Weapon firing mode"));
         body.Add(NativeTheme.Title(editor.VehicleDisplayName));
         body.Add(NativeTheme.Body(
-            "Choose one direct Vehicle Weapon. Mount, underbarrel, accessory, and other descendant paths remain unavailable.",
+            "Choose a vehicle weapon to change its control mode.",
             NativeTheme.Muted));
         foreach (CharacterVehicleWeaponFiringModeState weapon in editor.Weapons)
         {
             string token = Token(weapon.Identity);
             Border row = NativeTheme.NavigationRow(
                 weapon.DisplayName,
-                $"Saved mode · {LabelFor(weapon.FiringMode)}",
+                weapon.Identity.MountId.HasValue
+                    ? $"Mounted · {LabelFor(weapon.FiringMode)}"
+                    : LabelFor(weapon.FiringMode),
                 () => Navigation.PushAsync(new VehicleWeaponFiringModePage(Coordinator, editor, weapon)),
                 automationId: $"vehicle-weapon-firing-mode-open-{token}");
             _rows.Add(row);
@@ -104,7 +106,7 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
                 && string.Equals(candidate.Revision, weapon.Revision, StringComparison.Ordinal)))
         {
             throw new ArgumentException(
-                "Vehicle Weapon firing-mode editing requires one exact eligible direct weapon.", nameof(weapon));
+                "Vehicle Weapon firing-mode editing requires an eligible vehicle weapon.", nameof(weapon));
         }
 
         string token = VehicleWeaponFiringModeListPage.Token(weapon.Identity);
@@ -114,10 +116,10 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
         body.Add(NativeTheme.Eyebrow("Create + Career Vehicle Weapon"));
         body.Add(NativeTheme.Title(weapon.DisplayName));
         body.Add(NativeTheme.Body(
-            "Change only the saved firing-mode enum. Ammo, range type, descendants, parent vehicle, Nuyen, and Karma stay unchanged.",
+            "Choose how this weapon is controlled.",
             NativeTheme.Muted));
         body.Add(NativeTheme.FieldLabel("Firing mode"));
-        _mode = new Picker
+        _mode = NativeTheme.WithColors(new Picker
         {
             Title = "Firing mode",
             ItemsSource = Options,
@@ -126,7 +128,7 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
             AutomationId = $"vehicle-weapon-firing-mode-picker-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _mode.SelectedIndexChanged += (_, _) => RefreshEnabled();
         body.Add(_mode);
         _save = NativeTheme.PrimaryButton("Save firing mode");

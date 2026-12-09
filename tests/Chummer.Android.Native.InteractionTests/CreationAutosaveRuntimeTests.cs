@@ -77,6 +77,15 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!MinimalVisible(page).OfType<Button>().Any(button =>
                     button.AutomationId == "creation-attributes-prepare-preview"), "Attributes still requires review.");
                 var slider = MinimalVisible(page).OfType<Slider>().Single(x => x.AutomationId == "creation-attributes-slider-bod");
+                var attributeControls = MinimalVisible(page).ToList();
+                var lockNotice = attributeControls.SingleOrDefault(x =>
+                    x.AutomationId == "creation-attributes-foundation-lock-notice");
+                Require(state.PendingDraft is null
+                        ? lockNotice is Label { Text.Length: > 0 }
+                          && attributeControls.IndexOf(lockNotice) < attributeControls.IndexOf(slider)
+                        : lockNotice is null,
+                    "The foundation lock must be disclosed before the first editable attribute, without treating saved drafts as new.");
+                Require(probe.ConfirmCalls == 0, "Showing the foundation warning must not save an allocation.");
                 ((ISliderController)slider).SendDragStarted();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = 2));
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = 3));
@@ -146,6 +155,20 @@ internal static partial class AfterRunAuthorityHarness
                 "Skill autosave performed a Core source/store read on the UI thread.");
             Require(!MinimalVisible(skillsPage).OfType<Button>().Any(x => x.AutomationId is
                 "creation-skills-review" or "creation-skills-review-top"), "Skills still requires review.");
+            var detailsToggle = MinimalVisible(skillsPage).OfType<Button>().Single(x =>
+                x.AutomationId == "creation-skills-details-toggle");
+            Require(!MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-binding")
+                && MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-budgets")
+                && MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-native-language")
+                && MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-save-status"),
+                "Only bookkeeping belongs in collapsed details; budgets, native language and save status must stay visible.");
+            ((IButtonController)detailsToggle).SendClicked();
+            Require(MinimalVisible(skillsPage).OfType<Label>().Any(x => x.AutomationId == "creation-skills-binding")
+                && skillsProbe.ConfirmCalls == 0,
+                "Expanding Skills details must expose its exact binding without saving.");
+            ((IButtonController)detailsToggle).SendClicked();
+            Require(!MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-binding"),
+                "Skills details did not collapse.");
             var source = CreationSkillsPhoneAuthority.AvailableActiveSkills(authority).Skip(20)
                 .First(x => x.Specializations.Count > 6);
             string token = new(source.SourceSkillId.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
@@ -162,6 +185,9 @@ internal static partial class AfterRunAuthorityHarness
             await skillsPage.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
             Require(ReferenceEquals(search, MinimalVisible(skillsPage).OfType<SearchBar>().Single()),
                 "Filtering replaced the focused search control.");
+            ((IButtonController)detailsToggle).SendClicked();
+            Require(!MinimalVisible(skillsPage).Any(x => x.AutomationId == "creation-skills-binding"),
+                "A refreshed Skills page must start collapsed and ignore its retired disclosure toggle.");
             Slider SkillSlider() => MinimalVisible(skillsPage).OfType<Slider>().Single(x =>
                 x.AutomationId == "creation-skills-slider-active-" + token);
             var skillSlider = SkillSlider();

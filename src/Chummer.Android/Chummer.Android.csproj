@@ -29,7 +29,9 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(ChummerAndroidRuntimeIdentifier)</RuntimeIdentifier>
     <_GlobalPropertiesToRemoveFromProjectReferences>$(_GlobalPropertiesToRemoveFromProjectReferences);RuntimeIdentifier;RuntimeIdentifiers;SelfContained</_GlobalPropertiesToRemoveFromProjectReferences>
     <AndroidLinkMode Condition="'$(Configuration)' == 'Release'">SdkOnly</AndroidLinkMode>
-    <AndroidEnableProfiledAot Condition="'$(Configuration)' == 'Release'">true</AndroidEnableProfiledAot>
+    <AndroidEnableProfiledAot Condition="'$(Configuration)' == 'Release'">false</AndroidEnableProfiledAot>
+    <EnableLLVM Condition="'$(Configuration)' == 'Release'">true</EnableLLVM>
+    <AndroidAotAdditionalArguments Condition="'$(Configuration)' == 'Release'">llvmopts=-simplifycfg-sink-common=false</AndroidAotAdditionalArguments>
     <AndroidKeyStore Condition="'$(AndroidSigningKeyStore)' != ''">true</AndroidKeyStore>
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(ChummerPresentationRoot)/../chummer-core-engine</ChummerCoreEngineRoot>
@@ -38,6 +40,20 @@
     <ChummerApi36ProofInstrumentation Condition="'$(ChummerApi36ProofInstrumentation)' == ''">false</ChummerApi36ProofInstrumentation>
     <DefineConstants Condition="'$(ChummerApi36ProofInstrumentation)' == 'true'">$(DefineConstants);CHUMMER_API36_PROOF_INSTRUMENTATION</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AndroidEnvironment Include="Platforms/Android/RuntimeEnvironment.txt" />
+    <!-- Public issuer pin: read directly from the signed assembly, never writable content.
+         Only an explicitly selected Internal channel trusts the provisioned issuer. -->
+    <EmbeddedResource Include="Configuration/WorkspaceOriginTrust.json"
+                      Condition="'$(ChummerDistributionChannel)' != 'internal'"
+                      LogicalName="Chummer.Android.WorkspaceOriginTrust.json" />
+    <EmbeddedResource Include="Configuration/WorkspaceOriginTrust.Internal.json"
+                      Condition="'$(ChummerDistributionChannel)' == 'internal'"
+                      LogicalName="Chummer.Android.WorkspaceOriginTrust.json" />
+    <AndroidResource Include="Resources/raw/loading_loop.mp4" LogicalName="raw/loading_loop.mp4" />
+    <AndroidResource Include="Resources/drawable/loading_poster.jpg" LogicalName="drawable/loading_poster.jpg" />
+  </ItemGroup>
 
   <Target Name="ValidateApi36ProofInstrumentationBuild"
           BeforeTargets="PrepareForBuild"
@@ -98,6 +114,9 @@
     <!-- Same artwork as the launcher; a distinct resource name is required by Resizetizer. -->
     <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#102426" BaseSize="512,512" />
     <MauiAsset Include="Resources/Raw/**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidResource Include="Resources/xml/character_pdf_paths.xml" LogicalName="xml/character_pdf_paths.xml" />
+    <AndroidResource Include="Resources/xml/character_pdf_backup_rules.xml" LogicalName="xml/character_pdf_backup_rules.xml" />
+    <AndroidResource Include="Resources/xml/character_pdf_data_extraction_rules.xml" LogicalName="xml/character_pdf_data_extraction_rules.xml" />
     <AndroidAsset Include="$(ChummerCoreEngineRoot)/Chummer/data/**"
                   LogicalName="chummer-content/data/%(RecursiveDir)%(Filename)%(Extension)" />
     <AndroidAsset Include="$(ChummerCoreEngineRoot)/Chummer/lang/**"

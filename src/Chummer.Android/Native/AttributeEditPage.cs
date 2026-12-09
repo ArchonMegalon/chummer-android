@@ -119,7 +119,7 @@ public sealed class AttributeEditPage : NativePageBase
         {
             Button burn = NativeTheme.SecondaryButton("Burn Edge");
             burn.AutomationId = "attribute-burn-edge";
-            burn.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(burn, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
             burn.Clicked += async (_, _) =>
             {
                 bool confirmed = await DisplayAlertAsync(
@@ -143,14 +143,14 @@ public sealed class AttributeEditPage : NativePageBase
         string[] values = Enumerable.Range(minimum, safeMaximum - minimum + 1)
             .Select(value => value.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        return new Picker
+        return NativeTheme.WithColors(new Picker
         {
             AutomationId = automationId,
             ItemsSource = values,
             SelectedIndex = Math.Clamp(selected - minimum, 0, values.Length - 1),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
     }
 
     private static int SelectedNumber(Picker picker, int fallback)

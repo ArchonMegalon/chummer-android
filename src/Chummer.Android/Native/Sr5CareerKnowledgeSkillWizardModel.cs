@@ -1,3 +1,4 @@
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
@@ -15,6 +16,8 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
     CharacterCareerKnowledgeSkillAdvanceQuote Quote,
     CharacterCareerKnowledgeSkillAdvancePlan Plan)
 {
+    public CharacterCareerKnowledgeSkillLearningIntent? LearningIntent { get; init; }
+
     public Sr5CareerActionPlan ActionPlan
         => Sr5CareerActionPlan.FromKnowledgeSkill(
             OwnerId,
@@ -34,7 +37,7 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
             Quote.RuleDigest,
             Confirmed: true,
             Plan.ExpenseId,
-            Plan.ExpenseDateLocal);
+            Plan.ExpenseDateLocal) { LearningIntent = LearningIntent };
 
     public bool Matches(CharacterWorkspaceId? workspaceId, long contentRevision)
         => workspaceId == WorkspaceId && contentRevision == ExpectedContentRevision;
@@ -48,6 +51,9 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
             || !Quote.CanAdvance
             || !CharacterCareerKnowledgeSkillAdvanceRules.IsCoherent(Plan)
             || Quote.Identity != Plan.Identity
+            || LearningIntent is { } learning && (!learning.MatchesQuote(Quote) || Quote.IsNativeLanguage
+                || Quote.BasePoints != 0 || Quote.KarmaPoints != 0 || Quote.TotalBaseRating != 0
+                || Plan.KarmaUndoType != "AddSkill")
             || !CharacterCareerKnowledgeSkillAdvanceRules.TryPlanAdvance(
                 Quote,
                 Quote.CharacterRevision,
@@ -96,6 +102,17 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
         DateTime expenseDateLocal,
         out Sr5CareerKnowledgeSkillDraft draft,
         out string blocker)
+        => TryCreate(editor, selected, ownerId, expenseId, expenseDateLocal, out draft, out blocker, null);
+
+    public static bool TryCreate(
+        CareerKnowledgeSkillAdvanceEditorState? editor,
+        CharacterCareerKnowledgeSkillAdvanceQuote? selected,
+        Guid ownerId,
+        Guid expenseId,
+        DateTime expenseDateLocal,
+        out Sr5CareerKnowledgeSkillDraft draft,
+        out string blocker,
+        CharacterCareerKnowledgeSkillLearningIntent? learningIntent)
     {
         draft = null!;
         blocker = string.Empty;
@@ -113,11 +130,22 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
         }
         if (selected is null)
         {
-            blocker = "Choose an exact saved knowledge skill.";
+            blocker = "Choose a Knowledge or Language skill.";
             return false;
         }
 
-        CharacterCareerKnowledgeSkillAdvanceQuote[] matches = editor.Skills
+        CharacterCareerKnowledgeSkillLearningChoice? retained = null;
+        if (learningIntent is not null)
+        {
+            if (!editor.TryResolveLearning(learningIntent, out var resolved))
+            {
+                blocker = "The retained name, category or learning source no longer resolves.";
+                return false;
+            }
+            retained = resolved;
+        }
+        CharacterCareerKnowledgeSkillAdvanceQuote[] matches = (retained is not null
+            ? new[] { retained.Quote } : editor.Skills.Concat(editor.LearningSkills.Select(choice => choice.Quote)))
             .Where(candidate => candidate.Identity == selected.Identity
                 && string.Equals(candidate.CharacterRevision, selected.CharacterRevision, StringComparison.Ordinal)
                 && string.Equals(candidate.LogicalRevision, selected.LogicalRevision, StringComparison.Ordinal)
@@ -168,7 +196,11 @@ public sealed record Sr5CareerKnowledgeSkillDraft(
             editor.WorkspaceId,
             editor.ContentRevision,
             authoritative,
-            plan);
+            plan)
+        {
+            LearningIntent = retained?.Intent
+                ?? editor.LearningSkills.SingleOrDefault(choice => choice.Quote.Identity == authoritative.Identity)?.Intent
+        };
         if (!candidate.IsExact())
         {
             blocker = "The exact SR5 CostQuote and CareerActionPlan could not be bound.";
@@ -268,7 +300,8 @@ public sealed record Sr5CareerKnowledgeSkillCheckpoint(
                 Draft.Plan.ExpenseId,
                 Draft.Plan.ExpenseDateLocal,
                 out Sr5CareerKnowledgeSkillDraft resumed,
-                out blocker)
+                out blocker,
+                Draft.LearningIntent)
             || !MatchesActionDraft(resumed))
         {
             draft = null!;
@@ -289,6 +322,7 @@ public sealed record Sr5CareerKnowledgeSkillCheckpoint(
             && Draft.OwnerId == draft.OwnerId
             && Draft.WorkspaceId == draft.WorkspaceId
             && Draft.ExpectedContentRevision == draft.ExpectedContentRevision
+            && Draft.LearningIntent == draft.LearningIntent
             && Draft.Quote.Identity == draft.Quote.Identity
             && string.Equals(Draft.Quote.CharacterRevision, draft.Quote.CharacterRevision, StringComparison.Ordinal)
             && string.Equals(Draft.Quote.LogicalRevision, draft.Quote.LogicalRevision, StringComparison.Ordinal)

@@ -1,0 +1,216 @@
+using System.Globalization;
+using Chummer.Contracts.Characters;
+
+namespace Chummer.Android.Native;
+
+public sealed class CareerMartialAcquisitionPage : NativePageBase
+{
+    private CareerSocialEntry _entry;
+    private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
+    private readonly List<Button> _actions = [];
+    private readonly ActivityIndicator _progress = new() { AutomationId = "sr5-career-martial-busy" };
+    private readonly Label _progressText = new() { AutomationId = "sr5-career-martial-progress" };
+    private CareerMartialAcquisitionScreen? _screen;
+    private CareerMartialAcquisitionReview? _review;
+    private CharacterCareerMartialAcquisitionKind? _kind;
+    private Guid? _parent;
+    private CancellationTokenSource? _lifetime;
+    private CancellationTokenSource? _operation;
+    private string? _notice;
+    private bool _busy;
+    private long _render;
+
+    internal CareerMartialAcquisitionPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
+    {
+        _entry = entry;
+        Title = Text(Sr5CareerWizardPhoneCatalog.MartialArts.Title);
+        AutomationId = "sr5-career-martial-page";
+        Content = new ScrollView { Content = _body };
+    }
+
+    private static string Text(string text) => Sr5CareerFlowStrings.Text(text);
+    private Func<bool> CurrentPage()
+    {
+        long appearance = CaptureAppearanceGeneration(), render = _render;
+        return () => IsCurrentAppearanceGeneration(appearance) && render == _render
+            && Coordinator.IsCareerMartialAcquisitionIdentityCurrent(_entry) && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+    }
+
+    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken token)
+    {
+        _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = new();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+        long appearance = CaptureAppearanceGeneration(), render = _render;
+        bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _render
+            && Coordinator.IsCareerMartialAcquisitionIdentityCurrent(_entry);
+        _screen = null;
+        try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, CurrentLoad, linked.Token); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { if (CurrentLoad()) _notice = Text("Martial arts could not be loaded. Reopen this saved runner and try again."); }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _operation?.Cancel(); _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
+        if (_review is { } review) Coordinator.CancelCareerMartialAcquisition(review);
+        _review = null; _screen = null; _notice = null;
+        base.OnDisappearing();
+    }
+
+    protected override void Refresh()
+    {
+        _render++;
+        var current = CurrentPage();
+        _body.Clear(); _actions.Clear(); _body.Add(NativeTheme.Title(Title));
+        _body.Add(_progress); _body.Add(_progressText);
+        SetBusy(_busy, _progressText.Text ?? Text("Working…"));
+        if (_notice is not null) Notice(_notice, "sr5-career-martial-notice");
+        if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || _screen is null)
+            Notice(Text("Martial arts are unavailable. Reopen this saved runner to check its state."), "sr5-career-martial-unavailable");
+        else if (_screen.Pending is not null)
+        {
+            Notice(Text("A learning result is pending. Check the saved result before making another change."), "sr5-career-martial-pending");
+            AddAction("Check martial arts training", "sr5-career-martial-recover", "Checking martial arts training…", current, async token =>
+                Complete(await Coordinator.RecoverCareerMartialAcquisitionAsync(_screen, current, token), current, token));
+        }
+        else if (_review is { } review)
+            AddReview(review, current);
+        else if (_screen.Blocker is not null)
+            Notice(Text("Martial arts could not be checked with this runner's current rules and sources. Reopen the saved runner and try again."), "sr5-career-martial-blocker");
+        else
+            AddCatalog(current);
+
+        var stop = NativeTheme.SecondaryButton(Text("Stop waiting")); stop.AutomationId = "sr5-career-martial-stop";
+        stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
+        var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
+        close.AutomationId = "sr5-career-martial-close";
+        close.Clicked += async (_, _) => { if (current()) { _operation?.Cancel(); await Navigation.PopAsync(); } };
+        _body.Add(close);
+    }
+
+    private void AddCatalog(Func<bool> current)
+    {
+        var rows = _screen!.Catalog ?? [];
+        AddChoice("Learn an art", "sr5-career-martial-art", current, () => { _kind = CharacterCareerMartialAcquisitionKind.Art; _parent = null; });
+        AddChoice("Learn a technique", "sr5-career-martial-technique", current, () => { _kind = CharacterCareerMartialAcquisitionKind.Technique; _parent = null; });
+        if (_kind is null)
+        {
+            Notice(Text("Choose an art or a technique. Review its cost before you confirm."), "sr5-career-martial-choose");
+            return;
+        }
+        var choices = rows.Where(x => x.Kind == _kind).ToArray();
+        if (_kind == CharacterCareerMartialAcquisitionKind.Technique && _parent is null)
+        {
+            Notice(Text("Choose the art for this technique."), "sr5-career-martial-choose-parent");
+            var parents = choices.Where(x => x.IsAvailable && x.ParentArtId is not null).GroupBy(x => x.ParentArtId!.Value).ToArray();
+            if (parents.Length == 0)
+                Notice(Text("No owned art has an available technique with the current rules and Karma."), "sr5-career-martial-empty");
+            foreach (var group in parents)
+            {
+                Guid parent = group.Key;
+                AddChoice(group.First().ParentName, "sr5-career-martial-parent-" + parent.ToString("N"), current, () => _parent = parent);
+            }
+            return;
+        }
+        if (_kind == CharacterCareerMartialAcquisitionKind.Technique)
+            choices = choices.Where(x => x.ParentArtId == _parent).ToArray();
+        if (choices.Length == 0)
+            Notice(Text("No entries are available for this selection."), "sr5-career-martial-empty");
+        foreach (var row in choices)
+        {
+            var selected = row;
+            string id = row.SourceId.ToString("N") + (row.ParentArtId is { } parent ? "-" + parent.ToString("N") : "");
+            Notice(row.Name + " · " + row.Book + " " + row.Page, "sr5-career-martial-entry-" + id);
+            if (!row.IsAvailable)
+            {
+                Notice(Text("Unavailable with this runner's current rules, training or Karma."), "sr5-career-martial-unavailable-" + id);
+                continue;
+            }
+            if (row.KarmaCost is { } cost)
+                Notice(string.Format(CultureInfo.CurrentCulture, Text("Cost: {0} Karma."), cost), "sr5-career-martial-price-" + id);
+            AddAction("Review " + row.Name, "sr5-career-martial-review-" + id, "Checking learning…", current, async token =>
+            {
+                var result = await Coordinator.PreviewCareerMartialAcquisitionAsync(_screen!, selected, current, token);
+                if (!current()) return;
+                _review = result?.Review;
+                if (_review is null) _notice = Text("This choice is no longer available. Check the current catalog and review again. No learning was submitted.");
+            });
+        }
+    }
+
+    private void AddReview(CareerMartialAcquisitionReview review, Func<bool> current)
+    {
+        var q = review.Preview.Quote;
+        Notice(q.Name, "sr5-career-martial-review-name");
+        if (q.Kind == CharacterCareerMartialAcquisitionKind.Technique)
+            Notice(q.ParentName, "sr5-career-martial-review-parent");
+        Notice(Text("Available for this saved runner. Confirming will learn this selection."), "sr5-career-martial-eligible");
+        Notice(string.Format(CultureInfo.CurrentCulture, Text("Karma: {0} → {1} (cost {2})."), q.KarmaBefore, q.KarmaAfter, q.KarmaCost), "sr5-career-martial-cost");
+        Notice(q.Book + " " + q.Page, "sr5-career-martial-source");
+        if (q.Effects.Count == 0)
+            Notice(Text("This selection will be added to your martial arts."), "sr5-career-martial-effect");
+        foreach (var effect in q.Effects)
+            Notice(CareerMartialAcquisitionModel.EffectText(effect), "sr5-career-martial-effect");
+        AddAction("Confirm learning", "sr5-career-martial-confirm", "Saving learning…", current, async token =>
+        {
+            _review = null;
+            Complete(await Coordinator.ConfirmCareerMartialAcquisitionAsync(review, current, token), current, token);
+        });
+        AddChoice("Cancel review", "sr5-career-martial-cancel", current, () =>
+        { Coordinator.CancelCareerMartialAcquisition(review); _review = null; });
+    }
+
+    private void Notice(string message, string id) => _body.Add(new Label { Text = message, AutomationId = id });
+    private void SetBusy(bool busy, string message)
+    {
+        _busy = busy; _progress.IsRunning = busy; _progress.IsVisible = busy;
+        _progressText.Text = message; _progressText.IsVisible = busy;
+        foreach (var button in _actions) button.IsEnabled = !busy;
+    }
+    private void AddChoice(string label, string id, Func<bool> current, Action choose)
+    {
+        var button = NativeTheme.SecondaryButton(Text(label)); button.AutomationId = id; button.IsEnabled = !_busy;
+        button.Clicked += async (_, _) => await RunAsync(() =>
+        {
+            if (current() && !_busy) { _notice = null; choose(); }
+            return Task.CompletedTask;
+        });
+        _actions.Add(button); _body.Add(button);
+    }
+    private void AddAction(string label, string id, string progress, Func<bool> current, Func<CancellationToken, Task> action)
+    {
+        var button = NativeTheme.SecondaryButton(Text(label)); button.AutomationId = id; button.IsEnabled = !_busy;
+        button.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (!current() || _busy || _lifetime is null) return;
+            // Update existing controls without replacing the render that admitted this operation.
+            SetBusy(true, Text(progress)); _notice = null;
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
+            try { await action(operation.Token); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { if (current()) _notice = Text("The result could not be checked. Reopen Martial Arts to check the saved result before trying again."); }
+            finally
+            {
+                if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                {
+                    _screen = null;
+                    try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
+                    catch (Exception error) when (error is not OutOfMemoryException) { }
+                }
+                SetBusy(false, Text(progress)); _operation = null;
+            }
+        });
+        _actions.Add(button); _body.Add(button);
+    }
+    private void Complete(CareerMartialAcquisitionResolution? result, Func<bool> current, CancellationToken token)
+    {
+        if (!current() || token.IsCancellationRequested || result is null) return;
+        _entry = result.Entry; _review = null;
+        _notice = result.Status == CareerMartialAcquisitionStatus.NotApplied
+            ? Text("The original learning was not applied. Review again before confirming.")
+            : result.Status == CareerMartialAcquisitionStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
+                ? string.Format(CultureInfo.CurrentCulture, Text("Saved {0}. Karma: {1}."), quote.Name, quote.KarmaAfter)
+            : Text("A learning result is pending. Check the saved result before making another change.");
+    }
+}

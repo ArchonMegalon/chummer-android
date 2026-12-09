@@ -28,7 +28,7 @@ public sealed class RookConversationPage : NativePageBase
             return Task.CompletedTask;
         });
 
-        VerticalStackLayout composer = new()
+        VerticalStackLayout composer = NativeTheme.WithColors(new VerticalStackLayout()
         {
             Padding = new Thickness(16, 10, 16, 18),
             Spacing = 8,
@@ -39,7 +39,7 @@ public sealed class RookConversationPage : NativePageBase
                 _question,
                 _send
             }
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         Grid layout = new()
         {
             RowDefinitions =

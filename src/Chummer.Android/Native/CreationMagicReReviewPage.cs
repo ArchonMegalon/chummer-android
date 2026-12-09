@@ -20,7 +20,7 @@ public sealed class CreationMagicReReviewPage : NativePageBase
         _state = state;
         Title = Text("Title", "Review saved Magic choices");
         AutomationId = "creation-magic-rereview-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body }, explicitPrevious: true);
     }
 
     protected override void OnAppearing() { _attached = true; base.OnAppearing(); }
@@ -58,6 +58,7 @@ public sealed class CreationMagicReReviewPage : NativePageBase
                 next.IsEnabled = _attached && !_advancing;
                 next.Clicked += async (_, _) => await RunAsync(
                     () => ContinueToNextAsync(Volatile.Read(ref _generation)));
+                SetReviewNavigationNext(next);
                 _body.Add(next);
                 if (_nextUnavailable)
                     _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Magic.Review.NextUnavailable",
@@ -179,6 +180,7 @@ public sealed class CreationMagicReReviewPage : NativePageBase
         var back = NativeTheme.SecondaryButton(Text("Back", "Back without further changes"));
         back.AutomationId = "creation-magic-rereview-back";
         back.Clicked += async (_, _) => await RunAsync(async () => { if (_attached) await Navigation.PopAsync(); });
+        SetReviewNavigationPrevious(back);
         _body.Add(back);
     }
 

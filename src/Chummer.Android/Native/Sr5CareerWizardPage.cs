@@ -1,5 +1,6 @@
 using Chummer.Presentation.Overview;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 
 namespace Chummer.Android.Native;
 
@@ -14,14 +15,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 14
     };
-    private readonly RunnerSessionSr5CareerWizardPhoneAuthority _authority;
-    private readonly Sr5CareerWizardPhoneCheckpointStore _checkpointStore;
+    // This is a runner selection, not a source/quote/eligibility snapshot.
+    private CareerSocialEntry? _navigation;
     private CancellationTokenSource? _loadLifetime;
-    private Sr5CareerWizardDesktopSession? _session;
-    private Sr5CareerWizardSnapshot? _snapshot;
-    private OwnerContextStamp? _ownerContext;
-    private string? _loadBlocker;
-    private string? _checkpointNotice;
     private string? _afterRunEntryBlocker;
     private long _loadVersion;
     private bool _loading;
@@ -30,9 +26,6 @@ public sealed class Sr5CareerWizardPage : NativePageBase
     {
         Title = WizardStrings.Get("Career.PageTitle", "SR5 Career");
         AutomationId = Sr5CareerWizardRoutes.Hub;
-        _authority = new RunnerSessionSr5CareerWizardPhoneAuthority(coordinator);
-        _checkpointStore = new Sr5CareerWizardPhoneCheckpointStore(
-            new PreferencesSr5CareerWizardPhoneCheckpointBackend());
         Content = new ScrollView { Content = _body };
     }
 
@@ -58,12 +51,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
     protected override void Refresh()
     {
-        if (_snapshot is not null && !MatchesCurrentRunner(_snapshot.Binding, Coordinator.State))
+        if (_navigation is not null && !Coordinator.IsSr5CareerWizardNavigationCurrent(_navigation))
         {
-            _snapshot = null;
-            _session = null;
-            _checkpointStore.Clear();
-            _checkpointNotice = Sr5CareerWizardCheckpointInvalidationReasons.WorkspaceRevisionChanged;
+            _navigation = null;
             ScheduleReload();
         }
 
@@ -95,12 +85,11 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             return;
         }
 
-        if (_snapshot is null || _session is null)
+        if (_navigation is not { } entry || !Coordinator.IsSr5CareerWizardNavigationCurrent(entry))
         {
-            AddStatus(
-                SafeBlockerMessage(_loadBlocker),
-                "sr5-career-wizard-unavailable",
-                NativeTheme.Danger);
+            AddStatus(WizardStrings.Get("Career.NavigationUnavailable",
+                "Open an SR5 runner and resolve any conflict to open Career."),
+                "sr5-career-wizard-unavailable", NativeTheme.Danger);
             Button retry = NativeTheme.SecondaryButton(WizardStrings.Get("Common.Retry", "Retry"));
             retry.AutomationId = "sr5-career-wizard-retry";
             retry.Clicked += async (_, _) => await ReloadAsync();
@@ -108,82 +97,41 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             return;
         }
 
-        Sr5CareerWizardDesktopSession session = _session;
-        Sr5CareerWizardDesktopState state = session.State;
-        OwnerContextStamp? ownerContext = _ownerContext;
-        Label binding = NativeTheme.Body(
-            WizardStrings.Format(
-                "Career.Binding",
-                "Workspace {0} · revision {1}/{2} · runtime {3} · source {4} · content {5}",
-                state.Snapshot.Binding.WorkspaceId,
-                state.Snapshot.Binding.WorkspaceRevision,
-                state.Snapshot.Binding.SavedRevision,
-                ShortDigest(state.Snapshot.Binding.RuntimeFingerprint),
-                ShortDigest(state.Snapshot.Binding.SourceDigest),
-                ShortDigest(state.Snapshot.Binding.ContentDigest)),
-            NativeTheme.Muted);
-        binding.AutomationId = "sr5-career-wizard-binding";
-        _body.Add(NativeTheme.TechnicalDetails(binding, "sr5-career-wizard-details",
-            () => ReferenceEquals(_snapshot, state.Snapshot)
-                && MatchesCurrentRunner(state.Snapshot.Binding, Coordinator.State)));
-
-        if (!string.IsNullOrWhiteSpace(_checkpointNotice))
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(_navigation, entry) && Coordinator.IsSr5CareerWizardNavigationCurrent(entry)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        _body.Add(NativeTheme.Body(WizardStrings.Get("Career.LazyNavigation",
+            "Choose an action. Availability, choices and costs are checked when you open it."), NativeTheme.Muted));
+        foreach (var family in Sr5CareerWizardPhoneCatalog.Families)
         {
-            AddStatus(
-                CheckpointMessage(_checkpointNotice),
-                "sr5-career-wizard-checkpoint-notice",
-                NativeTheme.Muted);
-        }
-
-        bool canOpenCommerce = Coordinator.CanEnterCareerCommerce;
-        if (!state.Snapshot.CanOpenAnyAction && !canOpenCommerce)
-        {
-            AddStatus(
-                WizardStrings.Get(
-                    "Career.NoActions",
-                    "No Career actions are currently available for this runner."),
-                "sr5-career-wizard-no-actions",
-                NativeTheme.Danger);
-            return;
-        }
-
-        _body.Add(NativeTheme.Body(
-            WizardStrings.Get(
-                "Career.ChooseFamily",
-                "What would you like to do?"),
-            NativeTheme.Muted));
-        foreach (Sr5CareerWizardFamilyState family in state.Snapshot.Families
-                     .Where(static family => family.HasAvailableAction))
-        {
-            Sr5CareerWizardPhoneFamilyDefinition definition =
-                Sr5CareerWizardPhoneCatalog.RequireFamily(family.FamilyId);
-            int available = family.Actions.Count(static action => action.CanOpen);
-            string selected = family.Actions.Any(action =>
-                string.Equals(action.ActionId, state.SelectedActionId, StringComparison.Ordinal))
-                ? WizardStrings.Get("Career.LastSelection", " · last selection")
-                : string.Empty;
-            string familyDetail = WizardStrings.Format(
-                "Career.AvailableFamily",
-                "{0} available{1} · {2}",
-                available,
-                selected,
-                WizardStrings.CareerFamilyDetail(definition.FamilyId, definition.Detail));
-            if (family.Actions.Any(action =>
-                    action.CanOpen && !CurrentPhoneWizardScope.CoversCareerAction(action.ActionId)))
-            {
-                familyDetail = CurrentPhoneWizardScope.ContainsExperimentalRoutes(familyDetail);
-            }
             _body.Add(NativeTheme.NavigationRow(
-                WizardStrings.CareerFamilyTitle(definition.FamilyId, definition.Title),
-                familyDetail,
-                () => Navigation.PushAsync(new Sr5CareerActionFamilyPage(
-                    Coordinator,
-                    session,
-                    _checkpointStore,
-                    family.FamilyId,
-                    ownerContext)),
-                automationId: definition.RouteId));
+                WizardStrings.CareerFamilyTitle(family.FamilyId, family.Title),
+                WizardStrings.CareerFamilyDetail(family.FamilyId, family.Detail),
+                () => Current() ? Navigation.PushAsync(new Sr5CareerActionFamilyPage(
+                    Coordinator, entry, family.FamilyId)) : Task.CompletedTask,
+                automationId: family.RouteId));
         }
+
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Training purchases"),
+            Sr5CareerFlowStrings.Text("Read original attribute training purchases. Checking changes nothing."),
+            () => Current() ? Navigation.PushAsync(new Sr5TrainingPurchasesPage(Coordinator)) : Task.CompletedTask,
+            automationId: "sr5-career-training-purchases"));
+
+        // Magic's own page reads pending recovery before its source catalog. Do
+        // not load a complete magic catalog just to decide whether to show a row.
+        _body.Add(NativeTheme.NavigationRow(
+            WizardStrings.Get("Career.MagicNavigation", "Magic and Resonance"),
+            WizardStrings.Get("Career.MagicNavigationDetail", "Check available powers, initiation or submersion."),
+            () => Current() ? Navigation.PushAsync(new CareerMagicPage(Coordinator)) : Task.CompletedTask,
+            automationId: "sr5-career-family-magic"));
+        bool canOpenCommerce = Coordinator.CanEnterCareerCommerce;
+        CareerSocialEntry? recoveryEntry = Coordinator.CaptureNaturalRecoveryEntry();
+        if (recoveryEntry is not null) AddNaturalRecoveryEntry(entry, recoveryEntry);
+        CareerSocialEntry? socialEntry = Coordinator.CaptureCareerSocialEntry();
+        if (socialEntry is not null) AddSocialEntries(entry, socialEntry);
 
         _body.Add(NativeTheme.Eyebrow(
             Sr5CareerFlowStrings.Text("After the run")));
@@ -195,13 +143,13 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("After the run"),
             PhoneStrings.Get("AfterRunEntryDetail", "Record local rewards or review a governed run settlement. Resolve any pending transaction first."),
-            () => RunAsync(OpenAfterRunSettlementAsync),
+            () => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run"));
         _body.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("AfterRunGovernedEntryTitle", "Recorded run result"),
             PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
-            () => RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)),
+            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run-governed"));
         if (!string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
@@ -219,7 +167,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             Sr5CareerFlowStrings.Text("Gear and implants"),
             CurrentPhoneWizardScope.MarkExperimental(
                 WizardStrings.Get("Career.CommerceDetail", "Browse implants and custom drugs, then review costs and effects.")),
-            () => Navigation.PushAsync(new Sr5CareerCommerceHubPage(Coordinator)),
+            () => Current() ? Navigation.PushAsync(new Sr5CareerCommerceHubPage(Coordinator)) : Task.CompletedTask,
             enabled: canOpenCommerce,
             automationId: Sr5CareerRunCapabilityCatalog.CyberwareCommerceRoute);
         _body.Add(commerceRoute);
@@ -241,6 +189,127 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             NativeTheme.Muted);
         boundary.AutomationId = "sr5-career-wizard-navigation-boundary";
         _body.Add(NativeTheme.Card(boundary));
+    }
+
+    private void AddNaturalRecoveryEntry(CareerSocialEntry navigation, CareerSocialEntry entry)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        long version = Volatile.Read(ref _loadVersion);
+        bool Current() => !_loading && version == Volatile.Read(ref _loadVersion)
+            && IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(_navigation, navigation)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.IsSr5CareerWizardNavigationCurrent(navigation)
+            && Coordinator.IsNaturalRecoveryEntryCurrent(entry);
+
+        _body.Add(NativeTheme.NavigationRow("Natural recovery · After Run / Downtime",
+            "Review live wounds, save condition explicitly, and plan recovery using saved campaign time.",
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)) : Task.CompletedTask) : Task.CompletedTask,
+            automationId: "sr5-career-natural-recovery"));
+    }
+
+    private void AddSocialEntries(CareerSocialEntry navigation, CareerSocialEntry entry)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        long version = Volatile.Read(ref _loadVersion);
+        bool Current() => !_loading && version == Volatile.Read(ref _loadVersion)
+            && IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(_navigation, navigation)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.IsSr5CareerWizardNavigationCurrent(navigation)
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
+
+        var martialArts = Sr5CareerWizardPhoneCatalog.MartialArts;
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text(martialArts.Title), Sr5CareerFlowStrings.Text(martialArts.Detail),
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new CareerMartialAcquisitionPage(Coordinator, entry)) : Task.CompletedTask) : Task.CompletedTask,
+            automationId: martialArts.AutomationId));
+        if (Coordinator.SupportsCareerReputationEntry)
+            _body.Add(NativeTheme.NavigationRow(
+                PhoneStrings.Get("ReputationWizardTitle", "Career · Reputation"),
+                PhoneStrings.Get("CareerReputationEntryDetail", "Review reputation changes and saved reputation history."),
+                () => Current() ? RunAsync(() => OpenReputationAsync(entry, Current)) : Task.CompletedTask,
+                automationId: "sr5-career-family-reputation"));
+        _body.Add(NativeTheme.NavigationRow(
+            PhoneStrings.Get("CareerLifestylesTitle", "Career · Lifestyles"),
+            Coordinator.CareerLifestylesEntryDetail,
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new CareerLifestylesPage(Coordinator, entry)) : Task.CompletedTask)
+                : Task.CompletedTask,
+            automationId: "sr5-career-family-lifestyles"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Spirits and sprites"),
+            Sr5CareerFlowStrings.Text("Review Fetter, Sprite Pet, or Unfetter for an owned entity."),
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new CareerSpiritFetteringPage(Coordinator, entry)) : Task.CompletedTask) : Task.CompletedTask,
+            automationId: "sr5-career-family-spirit-fettering"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Convert to Free Sprite"),
+            Sr5CareerFlowStrings.Text("Review converting this Sprite to a Free Sprite."),
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new FreeSpriteConversionPage(Coordinator, entry)) : Task.CompletedTask) : Task.CompletedTask,
+            automationId: "sr5-career-family-free-sprite-conversion"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Focus bonding"),
+            Sr5CareerFlowStrings.Text("Review bonding or unbonding an owned focus."),
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new CareerFocusBondingPage(Coordinator, entry)) : Task.CompletedTask) : Task.CompletedTask,
+            automationId: "sr5-career-family-focus-bonding"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Learn spells"),
+            Sr5CareerFlowStrings.Text("Review spell learning and recover pending results."),
+            () => Current() ? RunAsync(() => Current()
+                ? Navigation.PushAsync(new CareerSpellLearningPage(Coordinator, entry)) : Task.CompletedTask)
+                : Task.CompletedTask,
+            automationId: "sr5-career-family-spell-learning"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Learn complex forms"),
+            Sr5CareerFlowStrings.Text("Review available complex forms and their Karma cost."),
+            () => Current() ? RunAsync(async () =>
+            {
+                if (!Current()) return;
+                var destination = new CareerComplexFormLearningPage(Coordinator, entry);
+                await Navigation.PushAsync(destination);
+                await destination.CompleteInitialNavigationAsync();
+            }) : Task.CompletedTask,
+            automationId: "sr5-career-family-complex-form-learning"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Career · Installed implants"),
+            Sr5CareerFlowStrings.Text("Review selling or changing the grade of installed implants."),
+            () => Current() ? RunAsync(async () =>
+            {
+                if (!Current()) return;
+                var destination = new CareerImplantCommercePage(Coordinator, entry);
+                await Navigation.PushAsync(destination);
+                await destination.CompleteInitialNavigationAsync();
+            }) : Task.CompletedTask,
+            automationId: "sr5-career-family-implant-commerce"));
+        _body.Add(NativeTheme.NavigationRow(
+            PhoneStrings.Get("CareerContactsTitle", "Career · Contacts"),
+            Sr5CareerFlowStrings.Text("View saved contacts. Add, edit or remove supported contacts."),
+            () => Current() ? RunAsync(async () =>
+            {
+                if (!Current()) return;
+                var destination = new CareerContactsPage(Coordinator, entry);
+                await Navigation.PushAsync(destination);
+                await destination.CompleteInitialNavigationAsync();
+            })
+                : Task.CompletedTask,
+            automationId: "sr5-career-family-contacts"));
+    }
+
+    private async Task OpenReputationAsync(CareerSocialEntry entry, Func<bool> currentPage)
+    {
+        if (!currentPage() || _loadLifetime is not { IsCancellationRequested: false } lifetime) return;
+        var token = lifetime.Token;
+        var model = await Coordinator.PrepareCareerReputationEntryAsync(token);
+        token.ThrowIfCancellationRequested();
+        if (!currentPage()) return;
+        var destination = new Sr5CareerReputationWizardPage(Coordinator, model,
+            entryStillCurrent: () => Coordinator.IsCareerSocialEntryCurrent(entry));
+        destination.RequireCurrentEntry(token);
+        await Navigation.PushAsync(destination);
     }
 
     private Task OpenAfterRunSettlementAsync() => OpenAfterRunSettlementAsync(requestGovernedProposal: false);
@@ -316,82 +385,26 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
     private async Task LoadLatestAsync(CancellationToken cancellationToken)
     {
-        long version = Interlocked.Increment(ref _loadVersion);
-        _loading = true;
-        _loadBlocker = null;
+        // Existing opt-in numeric sidecar only: no identity, payload or exception fields.
+        using var attempt = RecoveryPhaseMeasurement.BeginAttempt();
+        using var timing = RecoveryPhaseMeasurement.Begin(RecoveryPhase.CareerLoad);
+        await LoadLatestMeasuredAsync(cancellationToken);
+        timing?.Returned(); // Method returned, not a ready/accepted Career result.
+    }
+
+    private Task LoadLatestMeasuredAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _loadVersion);
+        // No current-source read or typed prepare is needed to display routes.
+        // In particular this must not emit FirstProof/Quality/Admission success.
+        // Those phases belong to the selected action's fresh preparation.
+        _navigation = Coordinator.CaptureSr5CareerWizardNavigation();
+        _loading = false;
+        using var refreshTiming = RecoveryPhaseMeasurement.Begin(RecoveryPhase.CareerRefresh);
         Refresh();
-        try
-        {
-            OwnerContextStamp? owner = Coordinator.State.DisplayOwnerContext;
-            Sr5CareerWizardPhoneLoadResult loaded =
-                await _authority.LoadAsync(cancellationToken);
-            if (cancellationToken.IsCancellationRequested
-                || version != Volatile.Read(ref _loadVersion))
-            {
-                return;
-            }
-            Sr5CareerWizardSnapshot? snapshot = loaded.Snapshot;
-            if (!loaded.IsReady || snapshot is null
-                || !Coordinator.IsCareerNavigationOwnerCurrent(owner))
-            {
-                _snapshot = null;
-                _session = null;
-                _loadBlocker = loaded.Blocker;
-                return;
-            }
-
-            Sr5CareerWizardPhoneCheckpointRead checkpoint = _checkpointStore.Read();
-            if (checkpoint.Status == Sr5CareerWizardPhoneCheckpointReadStatus.Unavailable)
-            {
-                _snapshot = null;
-                _session = null;
-                _loadBlocker = "career-wizard-checkpoint-store-unavailable";
-                return;
-            }
-            _checkpointNotice = checkpoint.Status == Sr5CareerWizardPhoneCheckpointReadStatus.Invalid
-                ? Sr5CareerWizardCheckpointInvalidationReasons.InvalidCheckpoint
-                : null;
-
-            var session = new Sr5CareerWizardDesktopSession();
-            Sr5CareerWizardDesktopState state = session.Bind(
-                snapshot,
-                checkpoint.Status == Sr5CareerWizardPhoneCheckpointReadStatus.Ready
-                    ? checkpoint.Checkpoint
-                    : null);
-            if (!state.Resume.Restored && state.Resume.InvalidationReason is not null)
-            {
-                _checkpointStore.Clear();
-                _checkpointNotice = state.Resume.InvalidationReason;
-            }
-            else if (state.Resume.Restored)
-            {
-                _checkpointNotice = "career-wizard-checkpoint-restored";
-            }
-            _snapshot = snapshot;
-            _session = session;
-            _ownerContext = owner;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // Leaving the page cancels an in-flight read-only projection.
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            if (version == Volatile.Read(ref _loadVersion))
-            {
-                _snapshot = null;
-                _session = null;
-                _loadBlocker = Sr5CareerWizardPhoneBlockers.WorkspaceAuthorityUnavailable;
-            }
-        }
-        finally
-        {
-            if (version == Volatile.Read(ref _loadVersion))
-            {
-                _loading = false;
-                Refresh();
-            }
-        }
+        refreshTiming?.Returned();
+        return Task.CompletedTask;
     }
 
     private void AddStatus(string text, string automationId, Color color)
@@ -400,70 +413,14 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         label.AutomationId = automationId;
         _body.Add(NativeTheme.Card(label));
     }
-
-    private bool MatchesCurrentRunner(
-        Sr5CareerWizardBinding binding,
-        CharacterOverviewState state)
-        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-           && state.Profile?.Created == true
-           && Sr5CareerWizardCatalog.IsSr5CareerRunner(true, state.Rules?.GameEdition)
-           && state.WorkspaceId is { } workspaceId
-           && string.Equals(binding.WorkspaceId, workspaceId.Value, StringComparison.Ordinal)
-           && binding.WorkspaceRevision == state.ContentRevision
-           && binding.SavedRevision == state.SavedRevision;
-
-    private static string SafeBlockerMessage(string? blocker)
-        => blocker switch
-        {
-            Sr5CareerWizardPhoneBlockers.WorkspaceChangedDuringProjection =>
-                WizardStrings.Get(
-                    "Career.Blocker.WorkspaceChanged",
-                    "The runner changed while Career authorities were loading. Retry from the current revision."),
-            "career-wizard-checkpoint-store-unavailable" =>
-                WizardStrings.Get(
-                    "Career.Blocker.CheckpointUnavailable",
-                    "Durable navigation checkpoint storage is unavailable. No Career route can be opened safely."),
-            _ => WizardStrings.Get(
-                "Career.Blocker.AuthorityUnavailable",
-                "Exact typed SR5 Career authority is unavailable for this runner.")
-        };
-
-    private static string CheckpointMessage(string notice)
-        => notice switch
-        {
-            "career-wizard-checkpoint-restored" =>
-                WizardStrings.Get(
-                    "Career.Checkpoint.Restored",
-                    "The last action selection was restored for this exact workspace snapshot."),
-            Sr5CareerWizardCheckpointInvalidationReasons.WorkspaceChanged =>
-                WizardStrings.Get(
-                    "Career.Checkpoint.WorkspaceChanged",
-                    "The saved Career selection belonged to another workspace and was discarded."),
-            Sr5CareerWizardCheckpointInvalidationReasons.WorkspaceRevisionChanged =>
-                WizardStrings.Get(
-                    "Career.Checkpoint.RevisionChanged",
-                    "The runner revision changed, so the saved Career selection was discarded."),
-            Sr5CareerWizardCheckpointInvalidationReasons.SnapshotChanged =>
-                WizardStrings.Get(
-                    "Career.Checkpoint.SnapshotChanged",
-                    "Runtime, sources, content, or action availability changed; the saved selection was discarded."),
-            Sr5CareerWizardCheckpointInvalidationReasons.ActionUnavailable =>
-                WizardStrings.Get(
-                    "Career.Checkpoint.ActionUnavailable",
-                    "The previously selected typed action is no longer available and was discarded."),
-            _ => WizardStrings.Get(
-                "Career.Checkpoint.Invalid",
-                "An invalid Career navigation checkpoint was discarded.")
-        };
-
-    private static string ShortDigest(string value)
-        => value.Length <= 19 ? value : value[..19] + "…";
 }
 
 public sealed class Sr5CareerActionFamilyPage : NativePageBase
 {
-    private Sr5CareerWizardDesktopSession _session;
-    private readonly Sr5CareerWizardPhoneCheckpointStore _checkpointStore;
+    private Sr5CareerWizardDesktopSession _session = null!;
+    private CareerSocialEntry? _navigation;
+    private bool _preparingAction;
+    private readonly Sr5CareerWizardPhoneCheckpointStore _checkpointStore = null!;
     private readonly string _familyId;
     private readonly string _workspaceId;
     private readonly OwnerContextStamp? _ownerContext;
@@ -495,11 +452,34 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
         Content = new ScrollView { Content = _body };
     }
 
+    internal Sr5CareerActionFamilyPage(RunnerSessionCoordinator coordinator,
+        CareerSocialEntry entry, string familyId) : base(coordinator)
+    {
+        _navigation = entry;
+        _familyId = Sr5CareerWizardPhoneCatalog.RequireFamily(familyId).FamilyId;
+        _workspaceId = entry.Runner.WorkspaceId.Value;
+        _ownerContext = entry.Owner;
+        var definition = Sr5CareerWizardPhoneCatalog.RequireFamily(_familyId);
+        Title = WizardStrings.CareerFamilyTitle(definition.FamilyId, definition.Title);
+        AutomationId = definition.RouteId;
+        Content = new ScrollView { Content = _body };
+    }
+
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
         _loadLifetime?.Cancel();
         _loadLifetime?.Dispose();
         _loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_navigation is { } original)
+        {
+            // Return from a saved action may update the revision, but never
+            // adopt a different owner generation, runner or activation.
+            var current = Coordinator.CaptureSr5CareerWizardNavigation();
+            if (current is not null && current.Owner == original.Owner
+                && current.Runner.SameSelection(original.Runner)) _navigation = current;
+            Refresh();
+        }
+        else
         await LoadCurrentActionsAsync(_loadLifetime.Token);
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -511,6 +491,7 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
         _loadLifetime = null;
         Interlocked.Increment(ref _loadVersion);
         _loading = false;
+        _preparingAction = false;
         base.OnDisappearing();
     }
 
@@ -518,13 +499,14 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
         => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
            && string.Equals(Coordinator.State.WorkspaceId?.Value, _workspaceId, StringComparison.Ordinal);
 
-    private async Task LoadCurrentActionsAsync(CancellationToken cancellationToken)
+    private async Task LoadCurrentActionsAsync(CancellationToken cancellationToken, bool forceReload = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long version = Interlocked.Increment(ref _loadVersion);
-        // Returning without a saved change reuses the admitted projection. A
-        // changed revision requires a new read, never replay of a child action.
-        if (!IsOriginalRunnerCurrent() || MatchesCurrentRunner(_session.State.Snapshot.Binding))
+        // An unchanged appearance reuses the admitted projection. Explicit retry
+        // and changed revisions read authority again, never replay a child action.
+        if (!IsOriginalRunnerCurrent()
+            || (!forceReload && MatchesCurrentRunner(_session.State.Snapshot.Binding)))
         {
             _loading = false;
             return;
@@ -564,6 +546,11 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
 
     protected override void Refresh()
     {
+        if (_navigation is not null)
+        {
+            RefreshNavigation();
+            return;
+        }
         _body.Clear();
         Sr5CareerWizardPhoneFamilyDefinition definition =
             Sr5CareerWizardPhoneCatalog.RequireFamily(_familyId);
@@ -576,7 +563,7 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
 
         if (_loading)
         {
-            _body.Add(new ActivityIndicator { IsRunning = true, Color = NativeTheme.Muted });
+            _body.Add(NativeTheme.WithColors(new ActivityIndicator { IsRunning = true, Color = NativeTheme.Muted }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
             Label loading = NativeTheme.Body(WizardStrings.Get("Career.Loading", "Loading available Career actions…"));
             loading.AutomationId = "sr5-career-family-loading";
             _body.Add(loading);
@@ -612,8 +599,14 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
 
         Sr5CareerWizardFamilyState family = state.Snapshot.Families.Single(value =>
             string.Equals(value.FamilyId, _familyId, StringComparison.Ordinal));
-        foreach (Sr5CareerWizardActionState action in family.Actions
-                     .Where(static action => action.CanOpen))
+        long appearance = CaptureAppearanceGeneration();
+        bool CurrentActionPage() => !_loading
+            && IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && ReferenceEquals(_session, session)
+            && MatchesCurrentRunner(session.State.Snapshot.Binding);
+        foreach (Sr5CareerWizardActionState action in family.Actions)
         {
             Sr5CareerWizardPhoneActionDefinition route =
                 Sr5CareerWizardPhoneCatalog.RequireAction(action.ActionId);
@@ -623,14 +616,35 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
                 StringComparison.Ordinal)
                 ? WizardStrings.Get("Career.Selected", "Selected · ")
                 : string.Empty;
-            string detail = selected + WizardStrings.CareerActionDetail(route.ActionId, route.Detail);
+            string detail = action.CanOpen
+                ? selected + (route.ActionId == Sr5CareerWizardActionIds.BeforeRun
+                    ? Sr5CareerFlowStrings.Text(route.Detail)
+                    : WizardStrings.CareerActionDetail(route.ActionId, route.Detail))
+                : WizardStrings.Get(
+                    "Career.Blocker.AuthorityUnavailable",
+                    "Career actions are unavailable for this runner.");
             if (!CurrentPhoneWizardScope.CoversCareerAction(action.ActionId))
                 detail = CurrentPhoneWizardScope.MarkExperimental(detail);
             _body.Add(NativeTheme.NavigationRow(
                 WizardStrings.CareerActionTitle(route.ActionId, route.Title),
                 detail,
-                () => RunAsync(() => OpenActionAsync(session, action.ActionId)),
+                () => action.CanOpen && CurrentActionPage()
+                    ? RunAsync(() => OpenActionAsync(session, action.ActionId, CurrentActionPage))
+                    : Task.CompletedTask,
+                enabled: action.CanOpen,
                 automationId: route.AutomationId));
+        }
+
+        if (family.Actions.Any(static action => !action.CanOpen))
+        {
+            Button retry = NativeTheme.SecondaryButton(WizardStrings.Get("Common.Retry", "Retry"));
+            retry.AutomationId = "sr5-career-family-retry";
+            retry.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                if (CurrentActionPage() && _loadLifetime is { IsCancellationRequested: false } lifetime)
+                    await LoadCurrentActionsAsync(lifetime.Token, forceReload: true);
+            });
+            _body.Add(retry);
         }
 
         Label boundary = NativeTheme.Body(
@@ -644,8 +658,49 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
             () => ReferenceEquals(_session, session) && MatchesCurrentRunner(state.Snapshot.Binding)));
     }
 
-    private async Task OpenActionAsync(Sr5CareerWizardDesktopSession displayedSession, string actionId)
+    private void RefreshNavigation()
     {
+        _body.Clear();
+        var definition = Sr5CareerWizardPhoneCatalog.RequireFamily(_familyId);
+        _body.Add(NativeTheme.Title(WizardStrings.CareerFamilyTitle(definition.FamilyId, definition.Title)));
+        var entry = _navigation!;
+        if (!Coordinator.IsSr5CareerWizardNavigationCurrent(entry))
+        {
+            var stale = NativeTheme.Body(WizardStrings.Get("Career.FamilyChanged", "The runner or account changed. Open Career again."), NativeTheme.Danger);
+            stale.AutomationId = "sr5-career-family-stale";
+            _body.Add(stale);
+            return;
+        }
+        if (_preparingAction)
+        {
+            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-career-action-loading" });
+            _body.Add(NativeTheme.Body(WizardStrings.Get("Career.PreparingAction",
+                "Loading current choices and checking sources… You can go back to cancel."), NativeTheme.Muted));
+        }
+        else _body.Add(NativeTheme.Body(WizardStrings.Get("Career.LazyNavigation",
+            "Choose an action. Availability, choices and costs are checked when you open it."), NativeTheme.Muted));
+        long appearance = CaptureAppearanceGeneration();
+        long version = Volatile.Read(ref _loadVersion);
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && version == Volatile.Read(ref _loadVersion)
+            && ReferenceEquals(_navigation, entry) && Coordinator.IsSr5CareerWizardNavigationCurrent(entry)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        foreach (var route in Sr5CareerWizardPhoneCatalog.Actions.Where(action => action.FamilyId == _familyId))
+        {
+            string detail = WizardStrings.CareerActionDetail(route.ActionId, route.Detail);
+            if (!CurrentPhoneWizardScope.CoversCareerAction(route.ActionId))
+                detail = CurrentPhoneWizardScope.MarkExperimental(detail);
+            _body.Add(NativeTheme.NavigationRow(WizardStrings.CareerActionTitle(route.ActionId, route.Title),
+                detail, () => !_preparingAction && Current()
+                    ? RunAsync(() => OpenPreparedDestinationAsync(route.ActionId, entry, Current)) : Task.CompletedTask,
+                enabled: !_preparingAction, automationId: route.AutomationId));
+        }
+    }
+
+    private async Task OpenActionAsync(
+        Sr5CareerWizardDesktopSession displayedSession, string actionId, Func<bool> currentPage)
+    {
+        // A retained row cannot write a checkpoint or enter an editor after navigation.
+        if (!currentPage()) return;
         if (!ReferenceEquals(_session, displayedSession)
             || !MatchesCurrentRunner(_session.State.Snapshot.Binding)
             || !_session.TrySelectAction(actionId))
@@ -670,27 +725,74 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
             return;
         }
 
-        await OpenTypedDestinationAsync(actionId);
+        if (Coordinator.CaptureSr5CareerWizardNavigation() is { } entry)
+            await OpenPreparedDestinationAsync(actionId, entry, currentPage);
     }
 
-    private Task OpenTypedDestinationAsync(string actionId)
+    private async Task OpenPreparedDestinationAsync(string actionId, CareerSocialEntry entry, Func<bool> currentPage)
+    {
+        if (!currentPage() || _preparingAction || _loadLifetime is not { IsCancellationRequested: false } lifetime) return;
+        CancellationToken token = lifetime.Token;
+        long version = Volatile.Read(ref _loadVersion);
+        _preparingAction = true;
+        Refresh();
+        try
+        {
+            await Task.Yield(); // Paint feedback before starting authoritative work.
+            if (!currentPage() || token.IsCancellationRequested) return;
+            // These existing pages own their initial typed load and recovery.
+            // Opening them carries no prepared result and needs no chooser proof.
+            Page? selfLoading = actionId switch
+            {
+                Sr5CareerWizardActionIds.LearnSpecialization => new Sr5CareerSpecializationWizardPage(Coordinator),
+                Sr5CareerWizardActionIds.BeforeRun => new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.BeforeRun),
+                Sr5CareerWizardActionIds.Playtime => new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.Playtime),
+                Sr5CareerWizardActionIds.ManageCalendarEntry => new Sr5DowntimeCalendarWizardPage(Coordinator),
+                _ => null
+            };
+            if (selfLoading is not null)
+            {
+                await Navigation.PushAsync(selfLoading);
+                return;
+            }
+            using var attempt = RecoveryPhaseMeasurement.BeginAttempt();
+            using var authorityTiming = RecoveryPhaseMeasurement.Begin(RecoveryPhase.CareerAuthority);
+            var authority = new RunnerSessionSr5CareerWizardPhoneAuthority(Coordinator);
+            var destination = await authority.PrepareSelectedAsync(actionId, entry,
+                prepareToken => PrepareDestinationAsync(actionId, prepareToken), currentPage, token);
+            authorityTiming?.Returned(); // A returned prepare is not a successful action/commit.
+            token.ThrowIfCancellationRequested();
+            if (!currentPage()) return;
+            if (destination is not null)
+                await Navigation.PushAsync(destination());
+            else
+                await DisplayAlertAsync(WizardStrings.Get("Career.ActionUnavailable", "Action unavailable"),
+                    WizardStrings.Get("Career.ActionUnavailableDetail",
+                        "No current choices are available, or the runner or sources changed. Open the action again to check."),
+                    WizardStrings.Get("Common.OK", "OK"));
+        }
+        finally
+        {
+            if (version == Volatile.Read(ref _loadVersion))
+            {
+                _preparingAction = false;
+                Refresh();
+            }
+        }
+    }
+
+    private Task<Func<Page>?> PrepareDestinationAsync(string actionId, CancellationToken token)
         => actionId switch
         {
-            Sr5CareerWizardActionIds.AdjustKarma => OpenManualKarmaAsync(),
-            Sr5CareerWizardActionIds.AdjustNuyen => OpenManualNuyenAsync(),
-            Sr5CareerWizardActionIds.EditKarmaExpense => OpenKarmaExpensesAsync(),
-            Sr5CareerWizardActionIds.EditNuyenExpense => OpenNuyenExpensesAsync(),
-            Sr5CareerWizardActionIds.AdvanceAttribute => OpenAttributeWizardAsync(),
-            Sr5CareerWizardActionIds.AdvanceActiveSkill => OpenActiveSkillWizardAsync(),
-            Sr5CareerWizardActionIds.AdvanceKnowledgeSkill => OpenKnowledgeSkillWizardAsync(),
-            Sr5CareerWizardActionIds.AdvanceSkillGroup => OpenSkillGroupWizardAsync(),
-            Sr5CareerWizardActionIds.LearnSpecialization => OpenSpecializationWizardAsync(),
-            Sr5CareerWizardActionIds.ChangeQuality => OpenQualityWizardAsync(),
-            Sr5CareerWizardActionIds.BeforeRun => Navigation.PushAsync(
-                new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.BeforeRun)),
-            Sr5CareerWizardActionIds.Playtime => Navigation.PushAsync(
-                new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.Playtime)),
-            Sr5CareerWizardActionIds.ManageCalendarEntry => OpenCalendarAsync(),
+            Sr5CareerWizardActionIds.AdjustKarma => PrepareManualKarmaAsync(token),
+            Sr5CareerWizardActionIds.AdjustNuyen => PrepareManualNuyenAsync(token),
+            Sr5CareerWizardActionIds.EditKarmaExpense => PrepareKarmaExpensesAsync(token),
+            Sr5CareerWizardActionIds.EditNuyenExpense => PrepareNuyenExpensesAsync(token),
+            Sr5CareerWizardActionIds.AdvanceAttribute => PrepareAttributeWizardAsync(token),
+            Sr5CareerWizardActionIds.AdvanceActiveSkill => PrepareActiveSkillWizardAsync(token),
+            Sr5CareerWizardActionIds.AdvanceKnowledgeSkill => PrepareKnowledgeSkillWizardAsync(token),
+            Sr5CareerWizardActionIds.AdvanceSkillGroup => PrepareSkillGroupWizardAsync(token),
+            Sr5CareerWizardActionIds.ChangeQuality => PrepareQualityWizardAsync(token),
             _ => throw new InvalidOperationException("Unknown SR5 Career destination.")
         };
 
@@ -703,104 +805,66 @@ public sealed class Sr5CareerActionFamilyPage : NativePageBase
            && binding.WorkspaceRevision == Coordinator.State.ContentRevision
            && binding.SavedRevision == Coordinator.State.SavedRevision;
 
-    private async Task OpenActiveSkillWizardAsync()
+    private async Task<Func<Page>?> PrepareActiveSkillWizardAsync(CancellationToken token)
     {
-        Sr5CareerActiveSkillCoordinator authority = new(
-            new RunnerSessionSr5CareerActiveSkillPresenter(Coordinator),
+        Sr5CareerActiveSkillCoordinator authority = new(new RunnerSessionSr5CareerActiveSkillPresenter(Coordinator),
             new PreferencesSr5CareerCheckpointOwnerAuthority());
-        CareerActiveSkillAdvanceEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new Sr5CareerActiveSkillWizardPage(Coordinator, editor));
+        var editor = await authority.PrepareAsync(token);
+        return editor is null ? null : () => new Sr5CareerActiveSkillWizardPage(Coordinator, editor);
     }
 
-    private async Task OpenAttributeWizardAsync()
+    private async Task<Func<Page>?> PrepareAttributeWizardAsync(CancellationToken token)
     {
-        Sr5CareerAttributeCoordinator authority = new(
-            new RunnerSessionSr5CareerAttributePresenter(Coordinator),
+        Sr5CareerAttributeCoordinator authority = new(new RunnerSessionSr5CareerAttributePresenter(Coordinator),
             new PreferencesSr5CareerCheckpointOwnerAuthority());
-        CareerAttributeAdvanceEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new Sr5CareerAttributeWizardPage(Coordinator, editor));
+        var editor = await authority.PrepareAsync(token);
+        return editor is null ? null : () => new Sr5CareerAttributeWizardPage(Coordinator, editor);
     }
 
-    private async Task OpenQualityWizardAsync()
+    private async Task<Func<Page>?> PrepareQualityWizardAsync(CancellationToken token)
     {
         RunnerSessionSr5CareerQualityPresenter quality = new(Coordinator);
-        Sr5CareerQualityCoordinator authority = new(quality, quality);
-        CareerQualityEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-        {
-            await Navigation.PushAsync(new Sr5CareerQualityWizardPage(Coordinator, editor));
-            return;
-        }
-        await DisplayAlertAsync(
-            WizardStrings.Get("Career.Alert.QualityTitle", "Quality authority unavailable"),
-            WizardStrings.Get(
-                "Career.Alert.QualityMessage",
-                "Exact atomic SR5 quality authority is no longer connected. No fallback mutation is available."),
-            WizardStrings.Get("Common.OK", "OK"));
+        var editor = await new Sr5CareerQualityCoordinator(quality, quality).PrepareAsync(token);
+        return editor is null ? null : () => new Sr5CareerQualityWizardPage(Coordinator, editor);
     }
 
-    private async Task OpenKnowledgeSkillWizardAsync()
+    private async Task<Func<Page>?> PrepareKnowledgeSkillWizardAsync(CancellationToken token)
     {
-        Sr5CareerKnowledgeSkillCoordinator authority = new(
-            new RunnerSessionSr5CareerKnowledgeSkillPresenter(Coordinator),
+        Sr5CareerKnowledgeSkillCoordinator authority = new(new RunnerSessionSr5CareerKnowledgeSkillPresenter(Coordinator),
             new PreferencesSr5CareerCheckpointOwnerAuthority());
-        CareerKnowledgeSkillAdvanceEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new Sr5CareerKnowledgeSkillWizardPage(Coordinator, editor));
+        var editor = await authority.PrepareAsync(token);
+        return editor is null ? null : () => new Sr5CareerKnowledgeSkillWizardPage(Coordinator, editor);
     }
 
-    private async Task OpenSkillGroupWizardAsync()
+    private async Task<Func<Page>?> PrepareSkillGroupWizardAsync(CancellationToken token)
     {
-        Sr5CareerSkillGroupCoordinator authority = new(
-            new RunnerSessionSr5CareerSkillGroupPresenter(Coordinator),
+        Sr5CareerSkillGroupCoordinator authority = new(new RunnerSessionSr5CareerSkillGroupPresenter(Coordinator),
             new PreferencesSr5CareerCheckpointOwnerAuthority());
-        CareerSkillGroupAdvanceEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new Sr5CareerSkillGroupWizardPage(Coordinator, editor));
+        var editor = await authority.PrepareAsync(token);
+        return editor is null ? null : () => new Sr5CareerSkillGroupWizardPage(Coordinator, editor);
     }
 
-    private async Task OpenSpecializationWizardAsync()
+    private async Task<Func<Page>?> PrepareManualKarmaAsync(CancellationToken token)
     {
-        Sr5CareerSpecializationCoordinator authority = new(
-            new RunnerSessionSr5CareerSpecializationPresenter(Coordinator),
-            new PreferencesSr5CareerCheckpointOwnerAuthority());
-        CareerSkillSpecializationEditorState? editor = await authority.PrepareAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new Sr5CareerSpecializationWizardPage(Coordinator, editor));
+        var editor = await Coordinator.PrepareCareerManualKarmaEditAsync(token);
+        return editor is null ? null : () => new CareerManualKarmaPage(Coordinator, editor);
     }
 
-    private async Task OpenManualKarmaAsync()
+    private async Task<Func<Page>?> PrepareManualNuyenAsync(CancellationToken token)
     {
-        CareerManualKarmaEditorState? editor = await Coordinator.PrepareCareerManualKarmaEditAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new CareerManualKarmaPage(Coordinator, editor));
+        var editor = await Coordinator.PrepareCareerManualNuyenEditAsync(token);
+        return editor is null ? null : () => new CareerManualNuyenPage(Coordinator, editor);
     }
 
-    private async Task OpenManualNuyenAsync()
+    private async Task<Func<Page>?> PrepareKarmaExpensesAsync(CancellationToken token)
     {
-        CareerManualNuyenEditorState? editor = await Coordinator.PrepareCareerManualNuyenEditAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new CareerManualNuyenPage(Coordinator, editor));
+        var editor = await Coordinator.PrepareCareerKarmaExpenseEditAsync(token);
+        return editor is null || !IsOriginalRunnerCurrent() ? null : () => new CareerKarmaExpensePage(Coordinator, editor, _ownerContext);
     }
 
-    private async Task OpenCalendarAsync()
+    private async Task<Func<Page>?> PrepareNuyenExpensesAsync(CancellationToken token)
     {
-        await Navigation.PushAsync(new Sr5DowntimeCalendarWizardPage(Coordinator));
-    }
-
-    private async Task OpenKarmaExpensesAsync()
-    {
-        CareerKarmaExpenseEditorState? editor = await Coordinator.PrepareCareerKarmaExpenseEditAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new CareerKarmaExpensePage(Coordinator, editor));
-    }
-
-    private async Task OpenNuyenExpensesAsync()
-    {
-        CareerNuyenExpenseEditorState? editor = await Coordinator.PrepareCareerNuyenExpenseEditAsync();
-        if (editor is not null)
-            await Navigation.PushAsync(new CareerNuyenExpensePage(Coordinator, editor));
+        var editor = await Coordinator.PrepareCareerNuyenExpenseEditAsync(token);
+        return editor is null || !IsOriginalRunnerCurrent() ? null : () => new CareerNuyenExpensePage(Coordinator, editor, _ownerContext);
     }
 }

@@ -43,13 +43,13 @@ public sealed class CareerMugshotPage : NativePageBase
             "Browse the existing ordered mugshot collection, choose or clear the Main Mugshot, or delete the exact selected portrait. Adding and importing portraits remain unavailable until Android image-picker validation is complete.",
             NativeTheme.Muted));
 
-        _preview = new Image
+        _preview = NativeTheme.WithColors(new Image
         {
             AutomationId = "career-mugshot-preview",
             Aspect = Aspect.AspectFit,
             HeightRequest = 260,
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         body.Add(NativeTheme.Card(_preview, new Thickness(10)));
 
         _previous = NativeTheme.SecondaryButton("Previous");
@@ -76,11 +76,11 @@ public sealed class CareerMugshotPage : NativePageBase
         selector.Add(_next, 2, 0);
         body.Add(selector);
 
-        _isMain = new CheckBox
+        _isMain = NativeTheme.WithColors(new CheckBox
         {
             AutomationId = "career-mugshot-main",
             Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.CheckBox.ColorProperty);
         _isMain.CheckedChanged += (_, _) => RefreshEnabledState();
         SemanticProperties.SetDescription(_isMain, "Is Main Mugshot");
         Grid mainRow = new()

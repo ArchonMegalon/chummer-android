@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 
@@ -6,8 +7,10 @@ namespace Chummer.Android.Native;
 
 public sealed class CareerCreateExpenseMenuPage : NativePageBase
 {
+    private readonly OwnerContextStamp? _ownerContext;
     public CareerCreateExpenseMenuPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
+        _ownerContext = coordinator.State.DisplayOwnerContext;
         Title = "Create expense";
         AutomationId = "career-create-expense-menu-page";
         VerticalStackLayout body = new()
@@ -44,15 +47,19 @@ public sealed class CareerCreateExpenseMenuPage : NativePageBase
         body.Add(NativeTheme.NavigationRow(
             label,
             "Open the revision-bound CreateExpense editor",
-            async () =>
+            async () => await RunAsync(async () =>
             {
+                if (!Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)) return;
+                long appearance = CaptureAppearanceGeneration();
                 CareerCreateExpenseEditorState? editor =
                     await Coordinator.PrepareCareerCreateExpenseEditAsync(operation);
-                if (editor is not null)
+                if (editor is not null && IsCurrentAppearanceGeneration(appearance)
+                    && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+                    && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
                 {
                     await Navigation.PushAsync(new CareerCreateExpensePage(Coordinator, editor));
                 }
-            },
+            }),
             automationId: automationId));
     }
 }
@@ -61,7 +68,9 @@ public sealed class CareerCreateExpensePage : NativePageBase
 {
     private readonly CareerCreateExpenseEditorState _editor;
     private readonly Entry _amount;
+    private readonly Label _amountValidation;
     private readonly Entry _percent;
+    private readonly Label _percentValidation;
     private readonly Editor _reason;
     private readonly DatePicker _date;
     private readonly TimePicker _time;
@@ -69,12 +78,19 @@ public sealed class CareerCreateExpensePage : NativePageBase
     private readonly Switch _exchange;
     private readonly Switch _forceCareerVisible;
     private readonly Button _ok;
+    private readonly ActivityIndicator _progress;
+    private readonly Label _saveStatus;
+    private readonly OwnerContextStamp? _ownerContext;
+    private bool _attempted;
+    private bool _saving;
+    private bool _recorded;
 
     public CareerCreateExpensePage(
         RunnerSessionCoordinator coordinator,
         CareerCreateExpenseEditorState editor) : base(coordinator)
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
+        _ownerContext = coordinator.State.DisplayOwnerContext;
         bool nuyen = CharacterCareerCreateExpenseRules.IsNuyen(editor.Operation);
         string operationLabel = OperationLabel(editor.Operation);
         Title = operationLabel;
@@ -95,32 +111,45 @@ public sealed class CareerCreateExpensePage : NativePageBase
         body.Add(NativeTheme.Card(summary));
 
         body.Add(NativeTheme.FieldLabel(nuyen ? "Nuyen amount" : "Karma amount"));
-        _amount = new Entry
+        _amount = NativeTheme.WithColors(new Entry
         {
             Text = CharacterCareerCreateExpenseRules.MinimumAmount.ToString(CultureInfo.InvariantCulture),
             Keyboard = Keyboard.Numeric,
             AutomationId = "career-create-expense-amount",
             BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text,
-            MaxLength = CharacterCareerCreateExpenseRules.MaximumAmount.ToString(CultureInfo.InvariantCulture).Length
-        };
+            TextColor = NativeTheme.Text
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _amount.TextChanged += (_, _) => RefreshEnabledState();
+        // Preserve the full input for validation; clipping can change a transaction.
         body.Add(_amount);
+        _amountValidation = NativeTheme.Body(
+            Sr5CareerFlowStrings.Format("Enter a whole amount from {0} to {1}.",
+                CharacterCareerCreateExpenseRules.MinimumAmount, CharacterCareerCreateExpenseRules.MaximumAmount),
+            NativeTheme.Danger);
+        _amountValidation.AutomationId = "career-create-expense-amount-validation";
+        _amountValidation.IsVisible = false;
+        body.Add(_amountValidation);
 
-        _percent = new Entry
+        _percent = NativeTheme.WithColors(new Entry
         {
             Text = "100",
             Keyboard = Keyboard.Numeric,
             AutomationId = "career-create-expense-percent",
             BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text,
-            MaxLength = 7
-        };
+            TextColor = NativeTheme.Text
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _percent.TextChanged += (_, _) => RefreshEnabledState();
+        _percentValidation = NativeTheme.Body(
+            Sr5CareerFlowStrings.Format("Enter a percentage from {0} to {1} with up to {2} decimal places.",
+                CharacterCareerCreateExpenseRules.MinimumPercent, CharacterCareerCreateExpenseRules.MaximumPercent,
+                CharacterCareerCreateExpenseRules.MaximumPercentDecimalPlaces), NativeTheme.Danger);
+        _percentValidation.AutomationId = "career-create-expense-percent-validation";
+        _percentValidation.IsVisible = false;
         if (nuyen)
         {
             body.Add(NativeTheme.FieldLabel("Percent"));
             body.Add(_percent);
+            body.Add(_percentValidation);
         }
 
         body.Add(NativeTheme.FieldLabel("Description"));
@@ -134,7 +163,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
 
         DateTime opened = DateTime.Now;
         body.Add(NativeTheme.FieldLabel("Local expense date"));
-        _date = new DatePicker
+        _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-create-expense-date",
             Date = opened.Date,
@@ -142,15 +171,15 @@ public sealed class CareerCreateExpensePage : NativePageBase
             MaximumDate = CharacterCareerCreateExpenseRules.MaximumDate.Date,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
         body.Add(_date);
-        _time = new TimePicker
+        _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-create-expense-time",
             Time = opened.TimeOfDay,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
         body.Add(_time);
 
         _refund = ToggleRow(body, "Refund", "career-create-expense-refund");
@@ -186,6 +215,16 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _ok.AutomationId = "career-create-expense-ok";
         _ok.Clicked += async (_, _) => await RunAsync(ApplyAsync);
         body.Add(_ok);
+        _progress = NativeTheme.WithColors(new ActivityIndicator
+        {
+            AutomationId = "career-create-expense-save-progress",
+            IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+        _saveStatus = NativeTheme.Body("Saving entry…", NativeTheme.Muted);
+        _saveStatus.AutomationId = "career-create-expense-save-status";
+        _saveStatus.IsVisible = false;
+        body.Add(_progress);
+        body.Add(_saveStatus);
         body.Add(NativeTheme.Body(
             "Back cancels and discards this draft. An integral Nuyen exchange deliberately remains open without a save, matching canonical Chummer5.",
             NativeTheme.Muted));
@@ -208,11 +247,11 @@ public sealed class CareerCreateExpensePage : NativePageBase
 
     private static Switch ToggleRow(VerticalStackLayout body, string label, string automationId)
     {
-        Switch toggle = new()
+        Switch toggle = NativeTheme.WithColors(new Switch()
         {
             AutomationId = automationId,
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =
@@ -227,10 +266,27 @@ public sealed class CareerCreateExpensePage : NativePageBase
         return toggle;
     }
 
+    private bool MatchesRunner()
+        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
+           && Coordinator.State.ContentRevision == _editor.ContentRevision;
+
+    private bool CanReturn(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
+           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
     private void RefreshEnabledState()
     {
-        bool revisionMatches = Coordinator.State.WorkspaceId == _editor.WorkspaceId
-            && Coordinator.State.ContentRevision == _editor.ContentRevision;
+        bool revisionMatches = !_attempted && MatchesRunner();
+        _amountValidation.IsVisible = revisionMatches && !TryReadAmount(out _);
+        _progress.IsVisible = _saving;
+        _progress.IsRunning = _saving;
+        _saveStatus.IsVisible = _attempted || !MatchesRunner();
+        _saveStatus.Text = _saving ? "Saving entry…"
+            : _recorded ? "Entry saved. Return to Career to continue."
+            : "Reopen the runner and check the balance before trying again.";
+        _ok.Text = _saving ? "Saving entry…" : "OK";
         bool valid = TryReadInputs(out int amount, out decimal percent)
             && CharacterCareerCreateExpenseRules.TryEvaluateDialog(
                 _editor.Expense,
@@ -241,6 +297,8 @@ public sealed class CareerCreateExpensePage : NativePageBase
                 out _);
         _amount.IsEnabled = revisionMatches;
         _percent.IsEnabled = revisionMatches && !_exchange.IsToggled;
+        _percentValidation.IsVisible = revisionMatches && CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation)
+            && !TryReadPercent(out _);
         _reason.IsEnabled = revisionMatches;
         _date.IsEnabled = revisionMatches;
         _time.IsEnabled = revisionMatches;
@@ -250,33 +308,36 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _ok.IsEnabled = revisionMatches && valid;
     }
 
-    private bool TryReadInputs(out int amount, out decimal percent)
-    {
-        bool amountValid = int.TryParse(
+    private bool TryReadAmount(out int amount)
+        => int.TryParse(
             _amount.Text,
             NumberStyles.None,
             CultureInfo.InvariantCulture,
             out amount)
             && amount is >= CharacterCareerCreateExpenseRules.MinimumAmount
                 and <= CharacterCareerCreateExpenseRules.MaximumAmount;
+
+    private bool TryReadInputs(out int amount, out decimal percent)
+    {
+        bool amountValid = TryReadAmount(out amount);
         if (!CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation))
         {
             percent = 100m;
             return amountValid;
         }
-        bool percentValid = decimal.TryParse(
-            _percent.Text,
-            NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture,
-            out percent)
-            && percent is >= CharacterCareerCreateExpenseRules.MinimumPercent
-                and <= CharacterCareerCreateExpenseRules.MaximumPercent
-            && decimal.Round(percent, CharacterCareerCreateExpenseRules.MaximumPercentDecimalPlaces) == percent;
+        bool percentValid = TryReadPercent(out percent);
         return amountValid && percentValid;
     }
 
+    private bool TryReadPercent(out decimal percent)
+        => Sr5PlayDecimalInput.TryParse(_percent.Text, out percent, CharacterCareerCreateExpenseRules.MaximumPercentDecimalPlaces)
+            && percent is >= CharacterCareerCreateExpenseRules.MinimumPercent
+                and <= CharacterCareerCreateExpenseRules.MaximumPercent;
+
     private async Task ApplyAsync()
     {
+        if (_attempted || !MatchesRunner()) return;
+        long appearance = CaptureAppearanceGeneration();
         if (!TryReadInputs(out int amount, out decimal percent)
             || !CharacterCareerCreateExpenseRules.TryEvaluateDialog(
                 _editor.Expense,
@@ -312,12 +373,12 @@ public sealed class CareerCreateExpensePage : NativePageBase
                 $"Not enough {resource}",
                 $"The runner does not have enough {resource} for this expense.",
                 "OK");
-            await Navigation.PopAsync();
+            if (CanReturn(appearance)) await Navigation.PopAsync();
             return;
         }
 
         DateTime localDate = (_date.Date ?? DateTime.Today).Date.Add(_time.Time ?? TimeSpan.Zero);
-        await Coordinator.ApplyCareerCreateExpenseEditAsync(new CareerCreateExpenseEditRequest(
+        var request = new CareerCreateExpenseEditRequest(
             _editor.WorkspaceId,
             _editor.ContentRevision,
             _editor.Expense,
@@ -328,10 +389,26 @@ public sealed class CareerCreateExpensePage : NativePageBase
             localDate,
             _refund.IsToggled,
             _exchange.IsToggled,
-            _forceCareerVisible.IsToggled));
-        if (Coordinator.State.Error is null)
+            _forceCareerVisible.IsToggled);
+        // Freeze the admitted request before any await. An uncertain result requires
+        // reopening the runner; this retained page must never replay the mutation.
+        _attempted = true;
+        _saving = true;
+        RefreshEnabledState();
+        try
         {
-            await Navigation.PopAsync();
+            await Coordinator.ApplyCareerCreateExpenseEditAsync(request);
+            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsDirty
+                && Coordinator.State.WorkspaceId == _editor.WorkspaceId
+                && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
+            if (_recorded && CanReturn(appearance)) await Navigation.PopAsync();
+        }
+        finally
+        {
+            _saving = false;
+            RefreshEnabledState();
         }
     }
 }

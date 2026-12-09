@@ -1,0 +1,159 @@
+using System.Reflection;
+using Chummer.Android.Native;
+using Chummer.Presentation.Overview;
+using Microsoft.Maui.Controls;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    // Managed navigation with the existing isolated Core runtime. Native Android
+    // lifecycle/input acceptance remains a separate downstream check.
+    public static async Task RunBeforeRunPurchaseEntryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (var (linked, provider) in new[] { (false, false), (false, true), (true, true) })
+            {
+                using var account = linked ? new ActualAccountFixture() : null;
+                if (account is not null)
+                {
+                    await account.Account.InitializeAsync();
+                    await account.LinkAsync("before-run-purchase-A", "before-run-purchase-grant-A");
+                }
+                await using var runtime = new NativeRewardRuntime(contentRoot,
+                    linkedOwners: account?.Owner, accountService: account?.Account,
+                    careerGearPurchases: provider, beforeRunGear: linked);
+                await runtime.Coordinator.InitializeAsync();
+                if (account is not null)
+                    await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
+                // No owned/equipped inventory. The local case also omits the equipment service.
+                await runtime.LoadRunnerAsync("""
+                    <character><name>Before Run shop</name><gameedition>SR5</gameedition>
+                    <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings>
+                    <metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                    <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                    <created>True</created><karma>30</karma><nuyen>1000</nuyen>
+                    <attributes><attribute><name>EDG</name><base>4</base><karma>0</karma><totalvalue>4</totalvalue></attribute></attributes>
+                    <edgeused>1</edgeused><gears/><contacts/><expenses/><improvements/>
+                    <notes>Preserve unrelated preparation data</notes></character>
+                    """);
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var parent = new Sr5TableWizardPage(runtime.Coordinator, Sr5TableWizardLane.BeforeRun);
+                var navigation = new NavigationPage(parent);
+                NativePageBase appeared = parent;
+                Task Appear(NativePageBase page) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                async Task Click(Button button)
+                {
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                Button Find(Page page, string id) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == id);
+                object? Field(object target, string name) => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
+                void Refresh() => typeof(Sr5TableWizardPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(parent, null);
+                bool HasRoute() => IssuedElements(parent).Any(x => x.AutomationId == "sr5-before-run-purchase-gear");
+                void AssertCapability(bool available)
+                {
+                    string rows = string.Join("|", IssuedElements(parent).OfType<Label>().Select(x => x.Text));
+                    Require(rows.Contains(Sr5CareerFlowStrings.Format("{0} · {1} · {2}",
+                        Sr5CareerFlowStrings.Text("Buy gear"), Sr5CareerFlowStrings.Text(available ? "available" : "unavailable"),
+                        Sr5CareerFlowStrings.Text("Choose gear, review its cost, and confirm a purchase."))),
+                        "Before Run capability must agree with the usable purchase route.");
+                }
+                try
+                {
+                    await Appear(parent);
+                    Require(HasRoute() == provider, "Empty inventory must allow entry exactly when purchases are wired.");
+                    AssertCapability(provider);
+                    if (!provider) continue;
+                    var originalEntry = (CareerSocialEntry)Field(parent, "_beforeRunEntry")!;
+                    var originalButton = Find(parent, "sr5-before-run-purchase-gear");
+                    var session = (Sr5TableWizardSession)Field(parent, "_session")!;
+                    Require(session.TrySelect(session.State.Snapshot.Actions.First(x => x.Identity.Kind == Sr5TableWizardActionKind.SpendEdge).Identity),
+                        "SETUP: fixture needs a supported Edge review.");
+                    var transactions = (Sr5TableWizardTransactionStore)Field(parent, "_transactionStore")!;
+                    Require(transactions.TryWriteReview(session, originalEntry.Runner.OwnerId, Guid.NewGuid(), out var review),
+                        "SETUP: durable pending table review.");
+                    await Click(originalButton); // Journal changed since this button was rendered.
+                    Require(ReferenceEquals(navigation.CurrentPage, parent), "A newly pending review must block a retained purchase callback.");
+                    Refresh(); Require(!HasRoute(), "A table review must suppress Buy gear."); AssertCapability(false);
+                    Require(transactions.TryBeginApplying(review!, out _), "SETUP: pending table write.");
+                    Refresh(); Require(!HasRoute(), "An unresolved table write must suppress Buy gear."); AssertCapability(false);
+                    runtime.Settings.Set("chummer.android.sr5-before-run.review.v1", "invalid checkpoint");
+                    Refresh(); Require(!HasRoute(), "An unreadable table operation must fail closed.");
+                    runtime.Settings.Remove("chummer.android.sr5-before-run.review.v1");
+                    Refresh();
+                    await Click(Find(parent, "sr5-before-run-purchase-gear"));
+                    Require(navigation.CurrentPage is CareerGearPurchasePage, "Before Run must open the shipping Career gear shop.");
+                    var shop = (CareerGearPurchasePage)navigation.CurrentPage;
+                    Require(ReferenceEquals(Field(shop, "_entry"), originalEntry), "The shop must receive the exact displayed entry.");
+                    IssuedPageLifecycle(parent, "OnDisappearing"); appeared = shop; await Appear(shop);
+                    var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
+                    Require(screen.Entry == originalEntry && screen.CatalogResult?.Catalog is not null,
+                        "The real catalog must bind the original saved owner, runner and revision.");
+                    IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "Flashlight";
+                    await Click(Find(shop, "sr5-career-gear-find"));
+                    await Click(Find(shop, "sr5-career-gear-select-0"));
+                    await Click(Find(shop, "sr5-career-gear-preview"));
+                    var canceled = (CareerGearPurchaseReview)Field(shop, "_review")!;
+                    await Click(Find(shop, "sr5-career-gear-cancel"));
+                    Require(await runtime.Coordinator.ConfirmCareerGearPurchaseAsync(canceled, () => true, default) is null
+                        && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
+                        "Cancel must send no purchase, and its old review cannot confirm.");
+                    await Click(Find(shop, "sr5-career-gear-preview"));
+                    var purchase = (CareerGearPurchaseReview)Field(shop, "_review")!;
+                    await Click(Find(shop, "sr5-career-gear-confirm"));
+                    var completed = (CareerGearPurchaseResolution?)Field(shop, "_completedPurchase");
+                    Require(completed is { Status: CareerGearPurchaseStatus.Saved, Receipt: not null },
+                        "The existing Core purchase must save and reconcile its exact receipt.");
+                    Require(await runtime.Coordinator.ConfirmCareerGearPurchaseAsync(purchase, () => true, default) is null,
+                        "The confirmed review cannot debit twice.");
+                    await Click(Find(shop, "sr5-career-gear-back"));
+                    Require(ReferenceEquals(navigation.CurrentPage, parent), "Shop Back must return to Before Run.");
+                    IssuedPageLifecycle(shop, "OnDisappearing"); appeared = parent; await Appear(parent);
+                    var refreshed = (CareerSocialEntry)Field(parent, "_beforeRunEntry")!;
+                    Require(refreshed.Owner == originalEntry.Owner && refreshed.Runner.WorkspaceId == originalEntry.Runner.WorkspaceId
+                        && refreshed.Runner.SavedRevision == completed!.Receipt!.CommittedWorkspaceRevision
+                        && refreshed.Runner.SavedRevision > originalEntry.Runner.SavedRevision,
+                        "Return must bind Before Run to the actual postpurchase saved revision.");
+                    Require(HasRoute(), "A resolved purchase must permit a new reviewed purchase.");
+                    if (linked)
+                    {
+                        await Click(Find(parent, "sr5-before-run-owned-gear"));
+                        Require(navigation.CurrentPage is Sr5BeforeRunGearPage, "Return must expose the actual owned inventory route.");
+                        var owned = (Sr5BeforeRunGearPage)navigation.CurrentPage;
+                        IssuedPageLifecycle(parent, "OnDisappearing"); appeared = owned; await Appear(owned);
+                        var inventory = (Sr5BeforeRunGearFrame)Field(owned, "_frame")!;
+                        Require(inventory.Catalog?.Binding.SavedRevision == refreshed.Runner.SavedRevision
+                            && inventory.Catalog.Nodes.Any(node => node.DisplayPath.Contains(completed!.Receipt!.Quote.Source.Name, StringComparison.Ordinal)),
+                            "Owned gear must load the purchased item from the new saved revision, not a pre-shop catalog.");
+                        await navigation.PopAsync();
+                        IssuedPageLifecycle(owned, "OnDisappearing"); appeared = parent; await Appear(parent);
+                    }
+                    await Click(originalButton);
+                    Require(ReferenceEquals(navigation.CurrentPage, parent), "The pre-purchase callback must stay stale after return.");
+                    var stale = Find(parent, "sr5-before-run-purchase-gear");
+                    if (account is not null)
+                    {
+                        await account.Account.UnlinkAsync();
+                        await account.LinkAsync("before-run-purchase-B", "before-run-purchase-grant-B");
+                    }
+                    else
+                    {
+                        await runtime.LoadRunnerAsync();
+                        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                    }
+                    await Click(stale);
+                    Require(ReferenceEquals(navigation.CurrentPage, parent), "An owner or runner change must reject the retained route.");
+                    Refresh(); Require(!HasRoute(), "Stale runner state must not advertise Buy gear."); AssertCapability(false);
+                    Console.WriteLine($"PASS Before Run purchase: linked={linked}, empty inventory, pending/stale entry, cancel, confirm once, saved-revision return.");
+                }
+                finally
+                {
+                    IssuedPageLifecycle(appeared, "OnDisappearing");
+                    GC.KeepAlive(navigation);
+                }
+            }
+        });
+    }
+}

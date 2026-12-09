@@ -380,6 +380,7 @@ internal static partial class AfterRunAuthorityHarness
         private readonly IDispatcherProvider _prior = DispatcherProvider.Current;
         private readonly List<Exception> _errors = [];
         private TaskCompletionSource? _callback;
+        private Action? _beforeNextPostedCallback;
         private int _operations;
         public int AsyncVoidStarts { get; private set; }
         public IssuedPageUiContext()
@@ -432,12 +433,66 @@ internal static partial class AfterRunAuthorityHarness
         }
         public override void OperationStarted() { _operations++; AsyncVoidStarts++; }
         public override void OperationCompleted() { if (--_operations == 0) _callback?.TrySetResult(); }
-        public override void Post(SendOrPostCallback callback, object? state) => _queue.Add(() => callback(state));
+        public void BeforeNextPostedCallback(Action action)
+        {
+            Require(ReferenceEquals(Current, this) && _beforeNextPostedCallback is null,
+                "SETUP: continuation interleaving must be armed once on the managed UI pump.");
+            _beforeNextPostedCallback = action;
+        }
+        public override void Post(SendOrPostCallback callback, object? state) => _queue.Add(() =>
+        {
+            var before = Interlocked.Exchange(ref _beforeNextPostedCallback, null);
+            try { before?.Invoke(); }
+            finally { callback(state); }
+        });
         public IDispatcher GetForCurrentThread() => this;
         public bool IsDispatchRequired => Environment.CurrentManagedThreadId != _thread.ManagedThreadId;
         public bool Dispatch(Action action) { _queue.Add(action); return true; }
         public bool DispatchDelayed(TimeSpan delay, Action action) => throw new NotSupportedException("Unexpected delayed dispatcher action.");
-        public IDispatcherTimer CreateTimer() => throw new NotSupportedException("Unexpected dispatcher timer.");
+        public IDispatcherTimer CreateTimer() => new PumpTimer(this);
+
+        private sealed class PumpTimer(IssuedPageUiContext dispatcher) : IDispatcherTimer
+        {
+            private CancellationTokenSource? _active;
+            public TimeSpan Interval { get; set; }
+            public bool IsRepeating { get; set; }
+            public bool IsRunning => _active is not null;
+            public event EventHandler? Tick;
+
+            public void Start()
+            {
+                if (IsRunning) return;
+                if (Interval <= TimeSpan.Zero) throw new InvalidOperationException("Positive timer interval required.");
+                _active = new CancellationTokenSource();
+                _ = TickAsync(_active.Token);
+            }
+
+            private async Task TickAsync(CancellationToken token)
+            {
+                try
+                {
+                    do
+                    {
+                        await Task.Delay(Interval, token);
+                        if (token.IsCancellationRequested) return;
+                        if (dispatcher.IsDispatchRequired) throw new InvalidOperationException("Timer left UI thread.");
+                        if (!IsRepeating) Stop();
+                        Tick?.Invoke(this, EventArgs.Empty);
+                    } while (!token.IsCancellationRequested);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex) { dispatcher._errors.Add(ex); }
+            }
+
+            public void Stop()
+            {
+                var old = _active;
+                _active = null;
+                if (old is null) return;
+                old.Cancel();
+                old.Dispose();
+            }
+        }
         public void AssertHealthy() => Require(_errors.Count == 0 && _operations == 0,
             "Headless UI callback fault/unjoined operation: " + string.Join("; ", _errors.Select(error => error.Message)));
         public void Dispose()

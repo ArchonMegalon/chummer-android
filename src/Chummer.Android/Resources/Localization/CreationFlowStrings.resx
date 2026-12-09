@@ -3,8 +3,8 @@
   <data name="Completion.OptionalKarmaFunding" xml:space="preserve"><value>More attribute recommendations could not be funded within the requested limits. Existing choices and reserves are preserved. Review this proposal before choosing Apply.</value></data>
   <data name="Completion.OptionalKarmaGoals" xml:space="preserve"><value>Some optional attribute goals remain unmet. Existing choices and reserves are preserved. Review this proposal before choosing Apply.</value></data>
   <data name="Completion.OptionalKarmaRating" xml:space="preserve"><value>{0}: proposed {1}, optional goal {2}</value></data>
-  <data name="Completion.Title" xml:space="preserve"><value>Finish this character</value></data>
-  <data name="Completion.Entry" xml:space="preserve"><value>Review starter suggestions while keeping your choices. Apply only after the final check.</value></data>
+  <data name="Completion.Title" xml:space="preserve"><value>Starter suggestions</value></data>
+  <data name="Completion.Entry" xml:space="preserve"><value>Optional help with unused points and starter choices. Review before applying, or continue manually.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps.</value></data>
   <data name="Completion.Scope" xml:space="preserve"><value>Fill unused points and suggest contacts, a lifestyle, basic supplies, a weapon and armor. Some equipment and magic choices still need review. Nothing changes until Apply.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Connection {1}, Loyalty {2}</value></data>
@@ -55,11 +55,13 @@
   <data name="Completion.KarmaAfter" xml:space="preserve"><value>Career Karma</value></data>
   <data name="Completion.NuyenAfter" xml:space="preserve"><value>Career nuyen</value></data>
   <data name="Completion.Carryover" xml:space="preserve"><value>Excess creation funds are lost at the Career boundary. Starting cash is added afterward.</value></data>
-  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Apply saves these reviewed changes together and enters Career. Cancel returns to creation without changing your runner.</value></data>
+  <data name="Completion.ConfirmHelp" xml:space="preserve"><value>Discard leaves your runner unchanged. Save in Creation to keep editing, or enter Career with the cash and losses shown above.</value></data>
   <data name="Completion.Apply" xml:space="preserve"><value>Apply and enter Career</value></data>
   <data name="Completion.Saving" xml:space="preserve"><value>Saving and opening Career…</value></data>
-  <data name="Completion.Unknown" xml:space="preserve"><value>The save result needs checking. Do not submit another completion.</value></data>
-  <data name="Completion.CheckResult" xml:space="preserve"><value>Check saved result</value></data>
+  <data name="Completion.Unknown" xml:space="preserve"><value>We haven’t confirmed whether your last changes were saved. Check save status to find out.</value></data>
+  <data name="Completion.CheckResult" xml:space="preserve"><value>Check save status</value></data>
+  <data name="Completion.SaveStatus.Title" xml:space="preserve"><value>Save status</value></data>
+  <data name="Completion.SaveStatus.Help" xml:space="preserve"><value>Check whether your last changes were saved, then reopen your saved runner or draft.</value></data>
   <data name="Completion.Rejected" xml:space="preserve"><value>These changes were not applied. Return to creation and review your choices.</value></data>
   <data name="Completion.Saved" xml:space="preserve"><value>Your changes are saved. Continue to your saved Career runner.</value></data>
   <data name="Completion.Continue" xml:space="preserve"><value>Continue to saved runner</value></data>
@@ -411,6 +413,7 @@
   <data name="Finalization.ReviewResources" xml:space="preserve"><value>Open Resources and review and save your funding before choosing equipment.</value></data>
   <data name="Finalization.ReviewGear" xml:space="preserve"><value>Open Gear and review and save your equipment choices.</value></data>
   <data name="Finalization.ReviewSkillSources" xml:space="preserve"><value>Open Skills and review your choices against the current build method and enabled books.</value></data>
+  <data name="Gear.Reviewing" xml:space="preserve"><value>Reviewing equipment…</value></data>
   <data name="Gear.Saving" xml:space="preserve"><value>Saving gear…</value></data>
   <data name="Resources.Saving" xml:space="preserve"><value>Saving budget…</value></data>
   <data name="Resources.SavingDetail" xml:space="preserve"><value>Saving your resource budget. Please wait…</value></data>
@@ -422,7 +425,7 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Some choices could not be loaded. Try loading them again or reopen this runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Some steps could not be loaded. You can use the ready steps or try loading the others again.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Try loading again</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Locked because Attributes are saved. Continue with the next step.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Read-only: priorities, heritage and talent are locked by saved Attributes. Use Continue for the next step.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>Story details cannot be edited in this build.</value></data>
   <data name="Dashboard.StepBlocked" xml:space="preserve"><value>This step needs attention before you can continue. See technical details for the exact reason.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>The description for this granted quality is not available yet.</value></data>
@@ -3557,6 +3560,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Edit contact</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Review changes</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Checking contact…</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>This contact could not be reviewed. Check its details and try again. Open Technical details for the exact reason.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Contact details</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Nothing is saved until you review and confirm the change.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>I have reviewed these details and costs and want to save this change.</value></data>
@@ -3717,4 +3721,193 @@
   <data name="Completion.Karma.Memory" xml:space="preserve"><value>Supports remembering useful details.</value></data>
   <data name="Completion.Karma.Analysis" xml:space="preserve"><value>Supports analytical problem-solving.</value></data>
   <data name="Completion.Karma.FirstImpression" xml:space="preserve"><value>Fits a role that depends on meeting new people.</value></data>
+  <data name="Completion.Karma.Skills" xml:space="preserve"><value>Proposed skill Karma purchases</value></data>
+  <data name="Completion.Karma.SkillsUnavailable" xml:space="preserve"><value>Skill Karma purchase authority is unavailable. No purchase can be quoted from these inputs.</value></data>
+  <data name="Completion.Karma.SkillsLimited" xml:space="preserve"><value>Some skill purchases could not be quoted. Only reviewed purchases are shown; existing choices stay unchanged.</value></data>
+  <data name="Completion.Karma.PurchaseUnavailable" xml:space="preserve"><value>The exact skill purchase and its Karma cost could not be reviewed.</value></data>
+  <data name="Completion.Karma.ActiveSkill" xml:space="preserve"><value>Active skill · {0}</value></data>
+  <data name="Completion.Karma.KnowledgeSkill" xml:space="preserve"><value>Knowledge skill · {0}</value></data>
+  <data name="Completion.Karma.SkillRating" xml:space="preserve"><value>Karma purchase: rating {0} → {1} ({2} Karma-funded levels)</value></data>
+  <data name="Completion.Karma.SkillFunding" xml:space="preserve"><value>{0} granted levels; {1} skill points</value></data>
+  <data name="Completion.Karma.Specialization" xml:space="preserve"><value>Karma specialization: {0}</value></data>
+  <data name="Completion.Karma.SpecializationUnchanged" xml:space="preserve"><value>Specialization unchanged by this purchase: {0}</value></data>
+  <data name="Completion.Karma.SkillCost" xml:space="preserve"><value>source-quoted total: {0} Karma</value></data>
+  <data name="Completion.Discard" xml:space="preserve"><value>Discard suggestions</value></data>
+  <data name="Completion.Draft.Apply" xml:space="preserve"><value>Apply starter suggestions</value></data>
+  <data name="Completion.Draft.Help" xml:space="preserve"><value>Save these suggestions to this runner. You can keep editing in Creation.</value></data>
+  <data name="Completion.Draft.Saving" xml:space="preserve"><value>Saving and reopening Creation…</value></data>
+  <data name="Completion.Draft.Saved" xml:space="preserve"><value>Your suggestions are saved in Creation. Continue editing your saved draft; you can finish again later.</value></data>
+  <data name="Completion.Draft.Reopened" xml:space="preserve"><value>Your saved draft has reopened in Creation.</value></data>
+  <data name="Completion.Draft.ReopenRequired" xml:space="preserve"><value>The draft is saved, but reopening did not finish. Reopen the saved draft to continue.</value></data>
+  <data name="Completion.Draft.Continue" xml:space="preserve"><value>Continue editing saved draft</value></data>
+  <data name="Completion.Ai.SettledRetained" xml:space="preserve"><value>The previous AI plan is complete. Discard it explicitly before requesting a new plan. Your character will not change.</value></data>
+  <data name="Completion.Ai.DiscardSettled" xml:space="preserve"><value>Discard previous AI plan</value></data>
+  <data name="Completion.Ai.DiscardFailed" xml:space="preserve"><value>The previous AI plan could not be discarded safely. Check its status before trying again.</value></data>
+  <data name="Completion.Draft.ReopenedAiPending" xml:space="preserve"><value>Your changes are saved. The previous AI request still needs reconciliation before you can plan again.</value></data>
+  <data name="Completion.Ai.Cancel" xml:space="preserve"><value>Stop AI and check cancellation</value></data>
+  <data name="Completion.Ai.CanceledLocal" xml:space="preserve"><value>Suggestions were discarded on this device. Check the original request to confirm whether the service canceled it.</value></data>
+  <data name="Completion.Ai.CanceledRemote" xml:space="preserve"><value>The service confirmed cancellation. Suggestions were discarded; the original request remains on record.</value></data>
+  <data name="Completion.Ai.CompleteUnavailable" xml:space="preserve"><value>The rules and campaign requirements cannot yet be fully verified. Continue editing manually; no AI completion was accepted.</value></data>
+  <data name="Completion.Ai.Consent" xml:space="preserve"><value>Ask your account's AI to review this saved runner. Your account AI setting applies. Review suggestions before saving.</value></data>
+  <data name="Completion.Ai.Disabled" xml:space="preserve"><value>Account AI is off or consent is missing. Check your account AI setting before requesting suggestions.</value></data>
+  <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>The service replied, but this device cannot verify the original request's history. Continue editing manually; the request remains on record.</value></data>
+  <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>This AI connection cannot send your unsaved preferences or permissions. Keep them, finish those choices in creation, and review again.</value></data>
+  <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Link your account before asking AI to finish this runner.</value></data>
+  <data name="Completion.Ai.Missing" xml:space="preserve"><value>The service could not find the original request. Its record is kept; no replacement will be sent.</value></data>
+  <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>No saved AI request was found for this runner.</value></data>
+  <data name="Completion.Ai.Pending" xml:space="preserve"><value>The original request is still unresolved. Check its status later; no paid request will be repeated.</value></data>
+  <data name="Completion.Ai.Preview" xml:space="preserve"><value>Ask AI to finish this character</value></data>
+  <data name="Completion.Ai.RecoveryRequired" xml:space="preserve"><value>Check the original AI request or stop AI to verify cancellation. Reopening this page will not repeat the request.</value></data>
+  <data name="Completion.Ai.Retained" xml:space="preserve"><value>An earlier AI request is still on record. Check its status; no new request will be sent.</value></data>
+  <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>The current online runner could not be verified. Check your connection and refresh online runners. If its online copy is missing or older, save and synchronize this runner. Nothing has been changed.</value></data>
+  <data name="Completion.Ai.Status" xml:space="preserve"><value>Check original AI request</value></data>
+  <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>AI recovery storage is unavailable. Keep the app's data and reopen the app before trying again.</value></data>
+  <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Still loading your creation choices. You can leave this page; your saved choices are unchanged.</value></data>
+  <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Build method · {0} · read-only</value></data>
+  <data name="Loadout.CorrectionHelp" xml:space="preserve"><value>You can correct these creation purchases. Remove armor before choosing its replacement. Preview and confirm to save changes; imported equipment is protected.</value></data>
+  <data name="Loadout.CorrectionInsufficientFunds" xml:space="preserve"><value>Not enough funds. Remove a selection or choose something cheaper.</value></data>
+  <data name="Loadout.ReduceQuantity" xml:space="preserve"><value>Reduce quantity</value></data>
+  <data name="Loadout.FundsRestored" xml:space="preserve"><value>Funds restored on confirmation</value></data>
+  <data name="Loadout.AdditionalCost" xml:space="preserve"><value>Additional cost on confirmation</value></data>
+  <data name="Augmentation.Title" xml:space="preserve"><value>Augmentations</value></data>
+  <data name="Augmentation.Help" xml:space="preserve"><value>Choose a supported standalone implant. Grade, rating, cost and Essence are checked against your saved rules and shared funds before confirmation.</value></data>
+  <data name="Augmentation.Working" xml:space="preserve"><value>Checking your purchase…</value></data>
+  <data name="Augmentation.Pending" xml:space="preserve"><value>This purchase was submitted. Check its saved status before making another purchase.</value></data>
+  <data name="Augmentation.Recover" xml:space="preserve"><value>Check saved purchase</value></data>
+  <data name="Augmentation.Stale" xml:space="preserve"><value>Reopen this runner to refresh its saved choices.</value></data>
+  <data name="Augmentation.Load" xml:space="preserve"><value>Load augmentations</value></data>
+  <data name="Augmentation.Funds" xml:space="preserve"><value>Starting funds: {0}
+Other purchases: {1}
+Augmentations: {2}
+Remaining: {3}</value></data>
+  <data name="Augmentation.SavedLine" xml:space="preserve"><value>Saved: {0}
+{1} · rating {2}
+Cost: {3} · Essence: {4}</value></data>
+  <data name="Augmentation.ContextLock" xml:space="preserve"><value>Confirming locks your current build method, attributes, skills, qualities and Magic choices. Equipment, contacts and lifestyles can still use the remaining shared funds.</value></data>
+  <data name="Augmentation.ReviewChoice" xml:space="preserve"><value>{0}
+{1} · rating {2}</value></data>
+  <data name="Augmentation.ReviewMoney" xml:space="preserve"><value>Cost: {0}
+Shared funds after purchase: {1}</value></data>
+  <data name="Augmentation.ReviewEssence" xml:space="preserve"><value>Essence: {0} → {1}</value></data>
+  <data name="Augmentation.SpecialUnchanged" xml:space="preserve"><value>Magic / Resonance: no change.</value></data>
+  <data name="Augmentation.SpecialAdjustment" xml:space="preserve"><value>Creation limits for {0}: minimum adjustment {1:+0;-0;0} · maximum adjustment {2:+0;-0;0}</value></data>
+  <data name="Augmentation.Magic" xml:space="preserve"><value>Magic</value></data>
+  <data name="Augmentation.Resonance" xml:space="preserve"><value>Resonance</value></data>
+  <data name="Augmentation.Confirm" xml:space="preserve"><value>Confirm purchase</value></data>
+  <data name="Augmentation.Back" xml:space="preserve"><value>Back to choices</value></data>
+  <data name="Augmentation.Kind" xml:space="preserve"><value>Implant type</value></data>
+  <data name="Augmentation.Cyberware" xml:space="preserve"><value>Cyberware</value></data>
+  <data name="Augmentation.Bioware" xml:space="preserve"><value>Bioware</value></data>
+  <data name="Augmentation.Grade" xml:space="preserve"><value>Grade</value></data>
+  <data name="Augmentation.RatingRange" xml:space="preserve"><value>Rating {0}–{1}</value></data>
+  <data name="Augmentation.Rating" xml:space="preserve"><value>Rating</value></data>
+  <data name="Augmentation.Inputs" xml:space="preserve"><value>Available rating: {0}–{1}. One implant at the listed price; no negotiated or Essence discounts.</value></data>
+  <data name="Augmentation.Review" xml:space="preserve"><value>Review augmentation</value></data>
+  <data name="Augmentation.Search" xml:space="preserve"><value>Search augmentations</value></data>
+  <data name="Augmentation.Previous" xml:space="preserve"><value>Previous results</value></data>
+  <data name="Augmentation.More" xml:space="preserve"><value>More results</value></data>
+  <data name="Augmentation.Unknown" xml:space="preserve"><value>Purchase outcome unknown. Check its saved status; do not repeat it.</value></data>
+  <data name="Augmentation.Saved" xml:space="preserve"><value>Augmentation saved. It will be installed when you finish creation. Reopen Gear to refresh shared funds.</value></data>
+  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Choose supported cyberware or bioware and review shared funds and Essence. Save any new Gear, weapon or armor choices first.</value></data>
+  <data name="Augmentation.Open" xml:space="preserve"><value>Choose augmentations</value></data>
+  <data name="Augmentation.EntryUnsaved" xml:space="preserve"><value>Save or discard new equipment choices before opening augmentations.</value></data>
+  <data name="Augmentation.EntryUnavailable" xml:space="preserve"><value>Augmentations are unavailable in this installation.</value></data>
+  <data name="Augmentation.ContextLocked" xml:space="preserve"><value>Augmentations lock Attributes, Skills, Qualities and Magic/Resonance to protect the saved purchase. These choices are read only. You can still continue creation, buy gear, or go back.</value></data>
+  <data name="Completion.Draft.NeedsReview" xml:space="preserve"><value>These suggestions haven’t passed the save checks yet. Review them again to see what you can apply.</value></data>
+  <data name="Completion.Draft.ReviewAgain" xml:space="preserve"><value>Review suggestions again</value></data>
+  <data name="Completion.Draft.SkillPolicy" xml:space="preserve"><value>New active skill points go to full ratings first. A single rank can unlock a trained-only skill.</value></data>
+  <data name="Completion.Draft.AdjustHelp" xml:space="preserve"><value>This combination cannot be saved. Adjust the starter choices and preview them again.</value></data>
+  <data name="Completion.Draft.Adjust" xml:space="preserve"><value>Adjust starter choices</value></data>
+  <data name="Completion.Draft.SavedQualities" xml:space="preserve"><value>Saved draft qualities</value></data>
+  <data name="Completion.Draft.NoSavedQualities" xml:space="preserve"><value>No qualities selected.</value></data>
+  <data name="Completion.Draft.SavedQuality" xml:space="preserve"><value>{0} · Rating {1}</value></data>
+  <data name="Completion.Draft.SavedQualityUnavailable" xml:space="preserve"><value>A saved quality is unavailable in the current catalog.</value></data>
+  <data name="Completion.Ai.ResumeOriginal" xml:space="preserve"><value>Continue original request</value></data>
+  <data name="Completion.Ai.Interrupted" xml:space="preserve"><value>The review was interrupted. Continue the original request to recover its result; no new generation will be requested.</value></data>
+  <data name="Completion.Ai.Superseded" xml:space="preserve"><value>This result no longer matches the original character or permission. It cannot be used.</value></data>
+  <data name="Completion.Quality.Title" xml:space="preserve"><value>Review qualities</value></data>
+  <data name="Completion.Quality.Explain" xml:space="preserve"><value>Keep the suggested qualities, choose your own, or keep only your existing qualities. Review the costs before confirming. Nothing is saved yet.</value></data>
+  <data name="Completion.Quality.Pending" xml:space="preserve"><value>Your last choice is awaiting confirmation. Check its status before making another choice.</value></data>
+  <data name="Completion.Quality.Confirmed" xml:space="preserve"><value>Your quality choices are confirmed. Continue to a fresh review of the full character.</value></data>
+  <data name="Completion.Quality.Continue" xml:space="preserve"><value>Continue character review</value></data>
+  <data name="Completion.Quality.Expired" xml:space="preserve"><value>This quality review has expired. Check the original request before making another choice. Your character has not changed.</value></data>
+  <data name="Completion.Quality.Search" xml:space="preserve"><value>Find a quality</value></data>
+  <data name="Completion.Quality.Costs" xml:space="preserve"><value>Reviewed quality budgets</value></data>
+  <data name="Completion.Quality.Positive" xml:space="preserve"><value>Positive</value></data>
+  <data name="Completion.Quality.Negative" xml:space="preserve"><value>Negative</value></data>
+  <data name="Completion.Quality.AuthorityUnavailable" xml:space="preserve"><value>The current campaign authority could not be verified. Check the original request before confirming these qualities. Your character has not changed.</value></data>
+  <data name="Completion.Quality.Changed" xml:space="preserve"><value>Your choices changed. Review their costs before confirming.</value></data>
+  <data name="Completion.Quality.Skip" xml:space="preserve"><value>Keep only existing qualities</value></data>
+  <data name="Completion.Quality.Review" xml:space="preserve"><value>Review quality costs</value></data>
+  <data name="Completion.Quality.Confirm" xml:space="preserve"><value>Confirm these qualities</value></data>
+  <data name="Completion.Quality.Rating" xml:space="preserve"><value>Rating</value></data>
+  <data name="Completion.Quality.Existing" xml:space="preserve"><value>Existing quality — uncheck to remove</value></data>
+  <data name="Completion.Quality.SourceCost" xml:space="preserve"><value>Source karma</value></data>
+  <data name="Completion.Quality.Consent" xml:space="preserve"><value>I accept this disadvantage.</value></data>
+  <data name="Completion.Quality.Previous" xml:space="preserve"><value>Previous qualities</value></data>
+  <data name="Completion.Quality.More" xml:space="preserve"><value>More qualities</value></data>
+  <data name="Completion.Quality.NoMatches" xml:space="preserve"><value>No matching qualities.</value></data>
+  <data name="Completion.Quality.InvalidResponse" xml:space="preserve">
+    <value>Your quality bundle confirmation is kept. The full character proposal could not be verified and was not applied. Continue editing this runner manually in Creation.</value>
+  </data>
+  <data name="Completion.Quality.ReturnToCreation" xml:space="preserve">
+    <value>Return to manual Creation</value>
+  </data>
+  <data name="Quality.ContactSuggestion" xml:space="preserve"><value>Suggested contact: {0} · Connection {1}, Loyalty {2} · {3} contact points ({4})</value></data>
+  <data name="Quality.ContactOrdinaryPool" xml:space="preserve"><value>regular contact points</value></data>
+  <data name="Quality.ContactQualityPool" xml:space="preserve"><value>points from this quality</value></data>
+  <data name="Completion.ContactPointPrice" xml:space="preserve"><value> · {0} contact points from Friends in High Places</value></data>
+  <data name="Quality.ContactRole" xml:space="preserve"><value>Role: {0}</value></data>
+  <data name="Quality.ContactLocation" xml:space="preserve"><value>Location: {0}</value></data>
+  <data name="Quality.ContactNotes" xml:space="preserve"><value>Notes: {0}</value></data>
+  <data name="Quality.ContactCustomName" xml:space="preserve"><value>Custom name: {0}</value></data>
+  <data name="Quality.ContactMetatype" xml:space="preserve"><value>Metatype: {0}</value></data>
+  <data name="Quality.ContactGender" xml:space="preserve"><value>Gender: {0}</value></data>
+  <data name="Quality.ContactAge" xml:space="preserve"><value>Age: {0}</value></data>
+  <data name="Quality.ContactType" xml:space="preserve"><value>Contact type: {0}</value></data>
+  <data name="Quality.ContactPayment" xml:space="preserve"><value>Preferred payment: {0}</value></data>
+  <data name="Quality.ContactHobbies" xml:space="preserve"><value>Hobbies/vice: {0}</value></data>
+  <data name="Quality.ContactPersonalLife" xml:space="preserve"><value>Personal life: {0}</value></data>
+  <data name="Quality.ContactGroupName" xml:space="preserve"><value>Group name: {0}</value></data>
+  <data name="Quality.ContactGroup" xml:space="preserve"><value>Group contact</value></data>
+  <data name="Quality.ContactFree" xml:space="preserve"><value>Free contact</value></data>
+  <data name="Quality.ContactFamily" xml:space="preserve"><value>Family contact</value></data>
+  <data name="Quality.ContactBlackmail" xml:space="preserve"><value>Blackmailed contact</value></data>
+  <data name="Quality.ContactCostSummary" xml:space="preserve"><value>Added contacts: {0} quality points; {1} regular contact points. Total contact Karma after these choices: {2}.</value></data>
+  <data name="Quality.ContactReviewUnavailable" xml:space="preserve"><value>The contact details or price could not be reviewed. Check the original request before confirming.</value></data>
+  <data name="Contacts.Rebase.Unavailable" xml:space="preserve"><value>This contact change is unavailable. Check the contact details, sync this runner with the current account and campaign, then reopen Contacts. Resolve any pending draft recovery before trying again.</value></data>
+  <data name="Contacts.Rebase.WholeDraft" xml:space="preserve"><value>All other character choices remain as reviewed. This saves the complete Creation draft.</value></data>
+  <data name="Contacts.Rebase.Recovery" xml:space="preserve"><value>The save could not be verified. Open draft recovery for this runner before making another change.</value></data>
+  <data name="Contacts.Rebase.ContextChanged" xml:space="preserve"><value>Your runner or account changed. Reopen this runner and Contacts to continue.</value></data>
+  <data name="Qualities.Review.SavedViewChanged" xml:space="preserve"><value>Your qualities are saved. Go back to see the current creation steps.</value></data>
+  <data name="Qualities.Review.SavedRecovery" xml:space="preserve"><value>Your qualities are saved. Try Continue again or choose a creation step.</value></data>
+  <data name="Qualities.Review.StageSelectionUnavailable" xml:space="preserve"><value>Your qualities are saved. Use Back to return to your runner.</value></data>
+  <data name="Qualities.Review.ChooseStage" xml:space="preserve"><value>Choose creation step</value></data>
+  <data name="Qualities.Review.OpeningCreate" xml:space="preserve"><value>Opening creation steps…</value></data>
+  <data name="Gear.BudgetCheckLoading" xml:space="preserve"><value>Checking budget…</value></data>
+  <data name="Gear.BudgetCheckUnavailable" xml:space="preserve"><value>The budget check timed out. Your equipment choices are still here. Retry the check before saving.</value></data>
+  <data name="Gear.RetryBudgetCheck" xml:space="preserve"><value>Retry budget check</value></data>
+  <data name="Gear.BudgetCheckSlow" xml:space="preserve"><value>The budget check is still running. Your equipment choices are still here. Save equipment will become available automatically when the check succeeds.</value></data>
+  <data name="Gear.BudgetCheckInterrupted" xml:space="preserve"><value>The previous budget check was cancelled. Your equipment choices are still here. Retry the check before saving.</value></data>
+  <data name="Gear.BudgetCheckFailed" xml:space="preserve"><value>The budget check could not be completed. Your equipment choices are still here. Retry the check before saving.</value></data>
+  <data name="Gear.PreviewNotCurrent" xml:space="preserve">
+    <value>This equipment preview is not the active page. Return to this runner's Gear screen and review your equipment again before saving.</value>
+  </data>
+  <data name="Augmentation.EntryEmpty" xml:space="preserve"><value>An empty equipment basket is allowed. Tap {0}, then {1}. After saving, go back to {2} and tap {3}.</value></data>
+  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Finish or recover the weapon and armor review above before opening augmentations.</value></data>
+  <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.</value></data>
+  <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Select Fix it to reload your saved choices, then reopen this step.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Wait for the current operation to finish, then select Fix it to reload your choices. If the step stays locked, reopen the runner.</value></data>
+  <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Earlier choices no longer match the current rules. Review and save the earlier steps before editing this one.</value></data>
+  <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Synchronize runner and rules</value></data>
+  <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>The runner or account changed. Return to Finish and open recovery again.</value></data>
+  <data name="Completion.SourceRecovery.Explain" xml:space="preserve"><value>Save and synchronize this runner&#x27;s complete rules bundle, including enabled books, settings and amends. If the correct copy is on another device, synchronize it there, then use Online runners here to review this runner and its rules. Keep both copies when there is a conflict.</value></data>
+  <data name="Completion.SourceRecovery.FreshReview" xml:space="preserve"><value>Return to Finish after synchronization to load fresh choices. Earlier approvals and proposals are not reused. Check or cancel any unresolved original AI request before starting a new request; synchronization never starts AI.</value></data>
+  <data name="Completion.SourceRecovery.Save" xml:space="preserve"><value>Save and synchronize this runner</value></data>
+  <data name="Completion.SourceRecovery.CheckSave" xml:space="preserve"><value>Check local save</value></data>
+  <data name="Completion.SourceRecovery.CheckUpload" xml:space="preserve"><value>Check whether the last upload was saved</value></data>
+  <data name="Completion.SourceRecovery.Online" xml:space="preserve"><value>Online runners and rule recovery</value></data>
+  <data name="Completion.SourceRecovery.Return" xml:space="preserve"><value>Return to Finish for a fresh review</value></data>
+  <data name="Completion.Ai.SourceSyncRequired" xml:space="preserve"><value>Finish could not verify the same saved runner and rules on this device and chummer.run. Synchronize this runner together with its enabled rules, settings and amends, then return for a fresh review. Your character has not been changed.</value></data>
+  <data name="Completion.Ai.OpenSourceSync" xml:space="preserve"><value>Synchronize this runner and rules</value></data>
 </root>

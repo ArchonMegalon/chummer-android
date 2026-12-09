@@ -34,7 +34,7 @@ public sealed class Sr5CareerReputationView : ContentView
         body.Add(NativeTheme.Body(T("Intro"), NativeTheme.Muted));
         body.Add(NativeTheme.Body(T("Scope"), NativeTheme.Muted));
         _status = NativeTheme.Body(""); _status.AutomationId = "sr5-reputation-status"; body.Add(_status);
-        _working = new() { AutomationId = "sr5-reputation-working", Color = NativeTheme.Success }; body.Add(_working);
+        _working = NativeTheme.WithColors(new ActivityIndicator() { AutomationId = "sr5-reputation-working", Color = NativeTheme.Success }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty); body.Add(_working);
         _facts = NativeTheme.Body(""); _facts.AutomationId = "sr5-reputation-facts"; body.Add(_facts);
         _inputs = new() { AutomationId = "sr5-reputation-inputs", Spacing = 14 };
         body.Add(_inputs);

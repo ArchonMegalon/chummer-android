@@ -16,6 +16,8 @@
   <data name="RunnerNoticeRestoredOne" xml:space="preserve"><value>Restored 1 runner dossier.</value></data>
   <data name="RunnerNoticeRestoredMany" xml:space="preserve"><value>Restored {0} runner dossiers.</value></data>
   <data name="RunnerNoticeSaved" xml:space="preserve"><value>Saved.</value></data>
+  <data name="RunnerNoticeDamageUpdated" xml:space="preserve"><value>Damage track updated. This change is not saved yet. Save this runner to keep it.</value></data>
+  <data name="RunnerNoticeDamageUnverified" xml:space="preserve"><value>The damage change could not be verified for the original runner. Reopen that same runner and review the outcome before trying again.</value></data>
   <data name="RunnerNoticeSettingsSaved" xml:space="preserve"><value>Application settings saved.</value></data>
   <data name="RunnerNoticeAccountRecovery" xml:space="preserve"><value>Account recovery is still finishing.</value></data>
   <data name="RunnerNoticeVerificationUnavailable" xml:space="preserve"><value>Workspace verification unavailable. Recent-file attribution was not recorded.</value></data>
@@ -132,6 +134,7 @@
   <data name="Close" xml:space="preserve"><value>Close</value></data>
   <data name="RunnerSetup" xml:space="preserve"><value>Runner setup</value></data>
   <data name="DialogApplyingChoice" xml:space="preserve"><value>Applying your choice… This may take a moment.</value></data>
+  <data name="NewRunnerCreating" xml:space="preserve"><value>Creating your runner…</value></data>
   <data name="CharacterSettingsCustomDataScope" xml:space="preserve"><value>Custom data directories are desktop-only and hidden on Android. Their saved values remain unchanged in the settings profile.</value></data>
   <data name="CharacterSettingsRulesScope" xml:space="preserve"><value>Every setting shown here is read by a current Android phone wizard.</value></data>
   <data name="CharacterSettingsUnsupportedScope" xml:space="preserve"><value>This settings section is not available on Android. Its saved values remain in the profile.</value></data>
@@ -184,7 +187,7 @@
   <data name="AfterRunRewardReviewStale" xml:space="preserve"><value>The runner changed. Change the reward and review the current balances before saving.</value></data>
   <data name="AfterRunRewardOptions" xml:space="preserve"><value>More options</value></data>
   <data name="AfterRunRewardHideOptions" xml:space="preserve"><value>Hide options</value></data>
-  <data name="AfterRunRewardRecover" xml:space="preserve"><value>Check saved result</value></data>
+  <data name="AfterRunRewardRecover" xml:space="preserve"><value>Check if the reward was saved</value></data>
   <data name="AfterRunRewardRetry" xml:space="preserve"><value>Retry the same confirmed reward</value></data>
   <data name="AfterRunRewardDone" xml:space="preserve"><value>Done · return to Career</value></data>
   <data name="AfterRunRewardDowntime" xml:space="preserve"><value>Plan downtime</value></data>
@@ -201,16 +204,17 @@
   <data name="AfterRunRewardHistoryItem" xml:space="preserve"><value>{0} · {1} · {2} Karma / {3} Nuyen</value></data>
   <data name="AfterRunRewardHistoryPosition" xml:space="preserve"><value>Page {0} of {1}</value></data>
   <data name="AfterRunRewardPreviewSummary" xml:space="preserve"><value>Karma: {0} → {1}&#10;Nuyen: {2} → {3}&#10;{4} · {5}</value></data>
+  <data name="AfterRunRewardSavedRefreshing" xml:space="preserve"><value>Reward saved. Refreshing the runner…</value></data>
   <data name="AfterRunRewardWorking" xml:space="preserve"><value>Working… Please wait.</value></data>
   <data name="AfterRunRewardLoading" xml:space="preserve"><value>Checking saved rewards…</value></data>
   <data name="AfterRunRewardEditing" xml:space="preserve"><value>Enter the reward, then review it.</value></data>
   <data name="AfterRunRewardReviewReady" xml:space="preserve"><value>Check the exact changes below before confirming.</value></data>
   <data name="AfterRunRewardInvalid" xml:space="preserve"><value>Check the non-negative whole amounts, date and note. For 0 / 0, explicitly select no reward.</value></data>
   <data name="AfterRunRewardReviewUnavailable" xml:space="preserve"><value>A current reward preview is unavailable. Recheck the saved runner and try reviewing again.</value></data>
-  <data name="AfterRunRewardPending" xml:space="preserve"><value>An earlier reward is unfinished. Check its saved result before doing anything else.</value></data>
+  <data name="AfterRunRewardPending" xml:space="preserve"><value>Check your runner’s record to see whether the reward was saved. Checking won’t award it again.</value></data>
   <data name="AfterRunRewardUnknown" xml:space="preserve"><value>The result is uncertain. Do not enter it again as a new reward. Check the result or explicitly retry this same operation.</value></data>
   <data name="AfterRunRewardRecorded" xml:space="preserve"><value>Reward recorded and saved runner reloaded.</value></data>
-  <data name="AfterRunRewardRefreshRequired" xml:space="preserve"><value>The reward is retained, but the current result could not be loaded. Check the saved result; do not award it again.</value></data>
+  <data name="AfterRunRewardRefreshRequired" xml:space="preserve"><value>Reload the saved reward to see what your runner received.</value></data>
   <data name="AfterRunRewardRunnerChanged" xml:space="preserve"><value>The selected runner changed. Reopen After Run for the current saved runner.</value></data>
   <data name="AfterRunRewardJournalUnavailable" xml:space="preserve"><value>A pending Career operation or unreadable journal prevents a new reward. Resolve that operation first; nothing has been cleared.</value></data>
   <data name="AfterRunEntryDetail" xml:space="preserve"><value>Record local rewards or review a governed run settlement. Resolve any pending transaction first.</value></data>
@@ -227,9 +231,9 @@
   <data name="ReputationWizardPreview" xml:space="preserve"><value>Review manual changes</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Review burning Street Cred</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Confirm and save this change</value></data>
-  <data name="ReputationWizardRecover" xml:space="preserve"><value>Check saved result</value></data>
+  <data name="ReputationWizardRecover" xml:space="preserve"><value>Check saved reputation</value></data>
   <data name="ReputationWizardRetry" xml:space="preserve"><value>Retry the same confirmed change</value></data>
-  <data name="ReputationWizardCloseSuperseded" xml:space="preserve"><value>Close original request only if superseded</value></data>
+  <data name="ReputationWizardCloseSuperseded" xml:space="preserve"><value>Dismiss outdated change</value></data>
   <data name="ReputationWizardReload" xml:space="preserve"><value>Reload saved context</value></data>
   <data name="ReputationWizardDone" xml:space="preserve"><value>Done · return to Career</value></data>
   <data name="ReputationWizardHistory" xml:space="preserve"><value>Reputation history</value></data>
@@ -259,7 +263,7 @@ No change has been saved yet.</value></data>
   <data name="ReputationWizardReviewUnavailable" xml:space="preserve"><value>These choices cannot currently be confirmed. Adjust them or reload the saved context.</value></data>
   <data name="ReputationWizardUnavailable" xml:space="preserve"><value>The saved context or Career journal is unavailable. Reload or resolve the original pending operation; nothing was cleared.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>An original confirmed request needs recovery. Check its saved result first.</value></data>
-  <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>The outcome is unknown. Keep the original request and check its result before retrying. Closing is allowed only when Core proves it was not applied and its revision is obsolete.</value></data>
+  <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Check whether your reputation change was saved. Checking only reads the saved runner. You can dismiss an outdated change once the app confirms it was never applied.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Recorded; the saved runner has been reloaded.</value></data>
   <data name="ReputationWizardSuperseded" xml:space="preserve"><value>Not applied · original revision superseded.</value></data>
   <data name="ReputationWizardRefreshRequired" xml:space="preserve"><value>The original result is retained, but the current runner could not be reloaded. Check the saved result; do not create a replacement request.</value></data>
@@ -437,4 +441,1100 @@ No change has been saved yet.</value></data>
   <data name="CreationAutosaveReopen" xml:space="preserve"><value>Save could not be verified. Reopen this runner before editing again.</value></data>
   <data name="CreationAutosaveFailed" xml:space="preserve"><value>Not saved. Check your choices and try again.</value></data>
   <data name="CreationSkillsSearch" xml:space="preserve"><value>Search skills and groups</value></data>
+  <data name="CheckSavedRestore" xml:space="preserve"><value>Check previous restore</value></data>
+  <data name="CheckingSavedRestore" xml:space="preserve"><value>Checking previous restore…</value></data>
+  <data name="HomeRestoreLoading" xml:space="preserve"><value>Looking for an unfinished import or restore…</value></data>
+  <data name="HomeRestoreDetail" xml:space="preserve"><value>Check whether a previous import or restore finished. This won't import the runner again.</value></data>
+  <data name="HomeRestoreUnavailable" xml:space="preserve"><value>Could not check for unfinished imports or restores. Your saved data is unchanged.</value></data>
+  <data name="HomeRestoreReload" xml:space="preserve"><value>Reload restore status</value></data>
+  <data name="HomeRestoreNone" xml:space="preserve"><value>No previous import or restore needs checking.</value></data>
+  <data name="HomeRestoreChecked" xml:space="preserve"><value>The previous import or restore was checked. Open the local runner for its latest save. Your current view is unchanged.</value></data>
+  <data name="HomeRestoreCheckFailed" xml:space="preserve"><value>The previous import or restore could not be checked. Keep this device's saved data and try again in the original local mode or account. Do not repeat the import or restore.</value></data>
+  <data name="HomeRestoreUnknown" xml:space="preserve"><value>Check previous restore in the original local mode or account. Keep this device's saved data. The outcome is still unknown; do not repeat the import or restore.</value></data>
+  <data name="ResumeInterruptedImport" xml:space="preserve"><value>Resume interrupted import</value></data>
+  <data name="ResumingInterruptedImport" xml:space="preserve"><value>Resuming interrupted import…</value></data>
+  <data name="HomeImportRecoveryDetail" xml:space="preserve"><value>Continue the original import from this device's saved data, or check whether an earlier restore finished.</value></data>
+  <data name="HomeImportRecoveryNone" xml:space="preserve"><value>No interrupted import or restore needs recovery.</value></data>
+  <data name="HomeImportRecoveryProgress" xml:space="preserve"><value>Resuming the original interrupted import…</value></data>
+  <data name="HomeImportRecoveryRecorded" xml:space="preserve"><value>The earlier import or restore is resolved. Open your runner from Home.</value></data>
+  <data name="HomeImportRecoveryUnresolved" xml:space="preserve"><value>The earlier import or restore is still unresolved. Keep this device's saved data and retry recovery in the original local mode or account. Do not import the file again.</value></data>
+  <data name="HomeImportRecoveryFailed" xml:space="preserve"><value>Recovery could not finish. Keep this device's saved data and try recovery again in the original local mode or account.</value></data>
+  <data name="SavingRunnerSync" xml:space="preserve"><value>Saving runner…</value></data>
+  <data name="SyncSavedLocal" xml:space="preserve"><value>Saved on this device.</value></data>
+  <data name="SyncSavedOnline" xml:space="preserve"><value>Saved on this device. Online save confirmed for your account.</value></data>
+  <data name="SyncSavedConflict" xml:space="preserve"><value>Saved on this device. The online copy conflicts with this runner. Keep both copies and review the online runner.</value></data>
+  <data name="SyncSavedPending" xml:space="preserve"><value>Saved on this device. The last upload is not yet confirmed. When connected, open this runner with the original account and choose “Check whether the last upload was saved”.</value></data>
+  <data name="SyncSavedUnavailable" xml:space="preserve"><value>Saved on this device. Online saving could not be confirmed. Keep your local runner and check whether the last upload was saved when connected.</value></data>
+  <data name="CheckPendingSync" xml:space="preserve"><value>Check whether the last upload was saved</value></data>
+  <data name="CheckingPendingSync" xml:space="preserve"><value>Checking whether the last upload was saved…</value></data>
+  <data name="HomePendingSyncDetail" xml:space="preserve"><value>Was the last upload of the open runner saved to your account? When connected, check here with the original account and runner. This check will not upload it again.</value></data>
+  <data name="PendingSyncOpenRunner" xml:space="preserve"><value>Link the original account and open the runner whose sync is pending, then check again.</value></data>
+  <data name="PendingSyncVerified" xml:space="preserve"><value>The last upload was saved online. This runner is synced to your account.</value></data>
+  <data name="PendingSyncConflict" xml:space="preserve"><value>The online copy conflicts with this runner. Keep both copies and review the online runner before syncing again.</value></data>
+  <data name="PendingSyncUnavailable" xml:space="preserve"><value>Online saving is not confirmed for this runner. Keep your local data. When connected, open this runner with the original account and check again whether the last upload was saved. Newer edits may still need Save.</value></data>
+  <data name="AccountUnlinkingDevice" xml:space="preserve"><value>Unlinking this device…</value></data>
+  <data name="AccountLinking" xml:space="preserve"><value>Linking your account…</value></data>
+  <data name="AccountCheckingApproval" xml:space="preserve"><value>Checking your browser approval. Please wait.</value></data>
+  <data name="AccountLinkCheckPaused" xml:space="preserve"><value>The check stopped. Return to Chummer to continue this link.</value></data>
+  <data name="RunnerDisplayUnavailableTitle" xml:space="preserve"><value>Runner unavailable</value></data>
+  <data name="RunnerDisplayBack" xml:space="preserve"><value>Back to saved runners</value></data>
+  <data name="RunnerDisplayObservationEnded" xml:space="preserve"><value>This view has ended. Return to saved runners and select the runner again to start a new read-only check.</value></data>
+  <data name="RunnerDisplayProjectionIncomplete" xml:space="preserve"><value>This runner's details could not be displayed. Keep the saved runner. Check for an app update in Settings; if the problem continues, use Report a problem.</value></data>
+  <data name="RunnerDisplayUnavailable" xml:space="preserve"><value>This runner could not be verified for the current account and rules. Check your account in Settings. If its rules are missing, open it on the source device with its original rules and transfer it again. Keep the saved runner.</value></data>
+  <data name="CharacterPdfShareAction" xml:space="preserve">
+    <value>Share character sheet PDF</value>
+  </data>
+  <data name="CharacterPdfRetryAction" xml:space="preserve">
+    <value>Try sharing PDF again</value>
+  </data>
+  <data name="CharacterPdfCancelAction" xml:space="preserve">
+    <value>Cancel PDF preparation</value>
+  </data>
+  <data name="CharacterPdfPreparing" xml:space="preserve">
+    <value>Preparing PDF on this device…</value>
+  </data>
+  <data name="CharacterPdfChooserOpened" xml:space="preserve">
+    <value>Share chooser opened.</value>
+  </data>
+  <data name="CharacterPdfChooserFailed" xml:space="preserve">
+    <value>The share chooser could not be opened. Return to the sheet and try again.</value>
+  </data>
+  <data name="CharacterPdfCancelled" xml:space="preserve">
+    <value>PDF preparation cancelled. You can try again.</value>
+  </data>
+  <data name="CharacterPdfRetention" xml:space="preserve">
+    <value>Temporary PDF copies can be removed after 7 days. Unopened links may then stop working; share again to generate a new PDF.</value>
+  </data>
+  <data name="CharacterPdfCapacity" xml:space="preserve">
+    <value>PDF share storage is full. Temporary copies are kept for 7 days; try again after older copies expire. Expired copies are removed automatically on app startup or your next share attempt.</value>
+  </data>
+  <data name="CharacterPdfBusy" xml:space="preserve">
+    <value>Another PDF is still finishing. Please try again shortly.</value>
+  </data>
+  <data name="CharacterPdfUnavailable" xml:space="preserve">
+    <value>PDF sharing is unavailable on this device. Return to the sheet and try again.</value>
+  </data>
+  <data name="CharacterPdfPreparationFailed" xml:space="preserve">
+    <value>The current character sheet could not be prepared. Please try again.</value>
+  </data>
+  <data name="CharacterPdfStorageFull" xml:space="preserve">
+    <value>Your device storage is full. Free some space, then try sharing the PDF again.</value>
+  </data>
+  <data name="CharacterPdfDocumentLabel" xml:space="preserve">
+    <value>Character sheet PDF</value>
+  </data>
+  <data name="OpeningSavedRunner" xml:space="preserve">
+    <value>Opening saved runner…</value>
+  </data>
+  <data name="HomeImportRecorded" xml:space="preserve"><value>The original import was recorded. Open the local runner from Home for its latest save; do not import the file again.</value></data>
+  <data name="HomeImportRulesUnsupported" xml:space="preserve"><value>This app cannot use the file's retained rules or edition. Update both apps to a compatible version and export again. No default rules will be substituted.</value></data>
+  <data name="HomeImportReviewExpired" xml:space="preserve"><value>The review expired. Review the same file again before confirming.</value></data>
+  <data name="HomeImportTargetChanged" xml:space="preserve"><value>The local runner changed after this review. Keep the file and local runner. Return to Home, refresh the runner list and check the latest saved runner before reviewing the file again.</value></data>
+  <data name="HomeImportRuleHistory" xml:space="preserve"><value>This file and the local runner do not have a verified common rule history. Keep both. Review the supported rule update comparison before choosing which branch to keep.</value></data>
+  <data name="HomeImportFinalCheck" xml:space="preserve"><value>The import stopped at its final safety check. Keep the file and this device's saved data. Return to Home, check the current local mode or account and refresh the runner list before reviewing the file again.</value></data>
+  <data name="HomeImportUnconfirmed" xml:space="preserve"><value>The import could not be confirmed. Keep the file and this device's saved data. Return to Home and refresh the runner list before reviewing the file again.</value></data>
+  <data name="HomeImportIncompletePackages" xml:space="preserve"><value>The file's character or frozen rule packages are incomplete, incompatible, or unavailable. On the source device, restore the exact missing packages and settings, then export a complete portable runner again. Keep the original file; defaults are never substituted.</value></data>
+  <data name="HomeImportRecordedRecoveryPending" xml:space="preserve"><value>The import was recorded locally, but its recovery check is unfinished. Resume interrupted import from Home before importing again.</value></data>
+  <data name="HomeImportKeptRecoveryPending" xml:space="preserve"><value>The current runner was kept, but the recovery check is unfinished. Resume interrupted import from Home before importing again.</value></data>
+  <data name="HomeImportRecoveryMixed" xml:space="preserve"><value>Recovery checks are complete. Some imports were recorded; other operations kept the current runner. Open local runners from Home for their latest saves.</value></data>
+  <data name="HomeImportRecoveryKept" xml:space="preserve"><value>Recovery checks are complete. The current runner was kept; no incoming replacement was applied.</value></data>
+  <data name="HomePortableImport" xml:space="preserve">
+    <value>Import portable runner (.chummer-runner)</value>
+  </data>
+  <data name="HomePortableImportReviewing" xml:space="preserve">
+    <value>Choose a portable runner file…</value>
+  </data>
+  <data name="HomePortableImportValidating" xml:space="preserve">
+    <value>Checking the character and its frozen rules…</value>
+  </data>
+  <data name="HomePortableImportWait" xml:space="preserve">
+    <value>Do not import the file again while this finishes.</value>
+  </data>
+  <data name="PortableRunnerTitle" xml:space="preserve">
+    <value>Portable runner</value>
+  </data>
+  <data name="PortableRunnerReviewTitle" xml:space="preserve">
+    <value>Review portable runner</value>
+  </data>
+  <data name="PortableRunnerPreviousSources" xml:space="preserve">
+    <value>Previous sources</value>
+  </data>
+  <data name="PortableRunnerNextSources" xml:space="preserve">
+    <value>Next sources</value>
+  </data>
+  <data name="PortableRunnerCharacterUnavailable" xml:space="preserve">
+    <value>Character preview unavailable. Import cannot be confirmed.</value>
+  </data>
+  <data name="PortableRunnerCharacter" xml:space="preserve">
+    <value>{0} · {1}
+{2} · {3}
+{4} · Karma {5} · Nuyen {6}</value>
+  </data>
+  <data name="PortableRunnerCareer" xml:space="preserve">
+    <value>Career</value>
+  </data>
+  <data name="PortableRunnerIdentity" xml:space="preserve">
+    <value>Edition: {0}
+Content revision {1}; saved revision {2}.
+{3}</value>
+  </data>
+  <data name="PortableRunnerLocalOwner" xml:space="preserve">
+    <value>Owner: device-local. This remains a local runner; no account is required.</value>
+  </data>
+  <data name="PortableRunnerAccountOwner" xml:space="preserve">
+    <value>Owner: your current account. Account ownership is retained.</value>
+  </data>
+  <data name="PortableRunnerAlreadyCurrent" xml:space="preserve">
+    <value>This exact runner and environment are already stored. Confirmation opens the current saved copy.</value>
+  </data>
+  <data name="PortableRunnerExistingTarget" xml:space="preserve">
+    <value>Existing local runner: content revision {0}; saved revision {1}. </value>
+  </data>
+  <data name="PortableRunnerReplaceTarget" xml:space="preserve">
+    <value>Confirmation replaces it with this reviewed continuation.</value>
+  </data>
+  <data name="PortableRunnerCompareTarget" xml:space="preserve">
+    <value>Continue to compare the changes and review preservation of the current branch before adopting the incoming rules.</value>
+  </data>
+  <data name="PortableRunnerNewTarget" xml:space="preserve">
+    <value>Confirmation adds this runner with its original character and settings, exact source order and frozen packages. No default environment will be substituted.</value>
+  </data>
+  <data name="PortableRunnerInventoryUnavailable" xml:space="preserve">
+    <value>Frozen source inventory unavailable.</value>
+  </data>
+  <data name="PortableRunnerEnvironment" xml:space="preserve">
+    <value>Profile: {0}
+Compatibility: {1}
+Source order: {2}
+Packages: {3}; source assets: {4}.</value>
+  </data>
+  <data name="PortableRunnerPackage" xml:space="preserve">
+    <value>Package {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerRequiredSource" xml:space="preserve">
+    <value>Required source {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerCustomSource" xml:space="preserve">
+    <value>Custom source order {0}: {1} · {2}</value>
+  </data>
+  <data name="PortableRunnerImportOpen" xml:space="preserve">
+    <value>Import and open</value>
+  </data>
+  <data name="PortableRunnerCompareChanges" xml:space="preserve">
+    <value>Compare changes</value>
+  </data>
+  <data name="PortableRunnerKeepCancel" xml:space="preserve">
+    <value>Keep current / cancel</value>
+  </data>
+  <data name="PortableRunnerNoSources" xml:space="preserve">
+    <value>No source inventory supplied.</value>
+  </data>
+  <data name="PortableRunnerSourcePosition" xml:space="preserve">
+    <value>Sources {0}–{1} of {2}</value>
+  </data>
+  <data name="PortableRunnerCloseFailed" xml:space="preserve">
+    <value>The review could not close. No decision was applied. Close it again to continue.</value>
+  </data>
+  <data name="PortableRunnerCloseReview" xml:space="preserve">
+    <value>Close review</value>
+  </data>
+  <data name="PortableRunnerReviewRetired" xml:space="preserve">
+    <value>This review is no longer current. Close it and review the file again.</value>
+  </data>
+  <data name="PortableImportPreparing" xml:space="preserve">
+    <value>Preparing portable runner import…</value>
+  </data>
+  <data name="PortableImportWaiting" xml:space="preserve">
+    <value>Waiting to import the runner…</value>
+  </data>
+  <data name="PortableImportCheckingEarlier" xml:space="preserve">
+    <value>Checking for an earlier import…</value>
+  </data>
+  <data name="PortableImportResolvingEarlier" xml:space="preserve">
+    <value>Resolving the earlier import…</value>
+  </data>
+  <data name="PortableImportOpening" xml:space="preserve">
+    <value>Runner saved on this device. Opening it with its frozen rules…</value>
+  </data>
+  <data name="PortableImportUpdatingList" xml:space="preserve">
+    <value>Updating the runner list…</value>
+  </data>
+  <data name="PortableImportPreparingSave" xml:space="preserve">
+    <value>Preparing to save the runner…</value>
+  </data>
+  <data name="PortableImportCheckingSaving" xml:space="preserve">
+    <value>Checking frozen rules and saving the runner locally…</value>
+  </data>
+  <data name="PortableImportFinishing" xml:space="preserve">
+    <value>Finishing the local import…</value>
+  </data>
+  <data name="PortableImportOpened" xml:space="preserve">
+    <value>Portable runner opened with the reviewed frozen rules.</value>
+  </data>
+  <data name="PortableImportStored" xml:space="preserve">
+    <value>The runner is stored locally. Open it from Home to continue with its latest save; do not repeat the import.</value>
+  </data>
+  <data name="PortableImportStoreNotReady" xml:space="preserve">
+    <value>The local runner store is not ready. Reopen Home and try again.</value>
+  </data>
+  <data name="PortableImportResolveCurrent" xml:space="preserve">
+    <value>Save or resolve the current runner before reviewing another file.</value>
+  </data>
+  <data name="PortableImportWrongOwner" xml:space="preserve">
+    <value>This file belongs to a different owner. Open account-bound files with their original account. Open device-local files in local mode, then use Runners on this device for an explicit account adoption. The file will not be reassigned.</value>
+  </data>
+  <data name="PortableImportInvalid" xml:space="preserve">
+    <value>The portable runner cannot be admitted. Its character, edition, settings or frozen packages are invalid, incomplete or unsupported. Keep the original file, update both apps if needed, and export a complete bundle from the source device. No default rules were selected.</value>
+  </data>
+  <data name="HomeImportRuleInterpretationChanged" xml:space="preserve">
+    <value>This device could not reproduce the rules saved in the export. Keep the file and your local runner. Update Chummer on both devices. On the device that exported the runner, open the original, check its enabled rule packages and export a new copy.</value>
+  </data>
+  <data name="HomeImportRulesUnverified" xml:space="preserve">
+    <value>The app can read this runner but cannot verify which rules apply to this character. Keep the file. Open the original character on the device that exported it, check the enabled rule packages there, then export the portable runner again.</value>
+  </data>
+  <data name="OpenChum5File" xml:space="preserve">
+    <value>Open character XML (.chum5)</value>
+  </data>
+  <data name="HomePortableExport" xml:space="preserve">
+    <value>Export portable runner + frozen rules</value>
+  </data>
+  <data name="HomePortableExportPreparing" xml:space="preserve">
+    <value>Preparing export…</value>
+  </data>
+  <data name="HomePortableExportWaitingForRunner" xml:space="preserve">
+    <value>Waiting for the current runner operation to finish…</value>
+  </data>
+  <data name="HomePortableExportPreparingRules" xml:space="preserve">
+    <value>Checking the saved runner and collecting frozen rules… Large rule sets can take several minutes. You can cancel preparation.</value>
+  </data>
+  <data name="HomePortableExportPreparingFile" xml:space="preserve">
+    <value>Preparing the runner file… Android Files will open when it is ready.</value>
+  </data>
+  <data name="HomePortableExportPreparingDetail" xml:space="preserve">
+    <value>Preparing export… Choose a location in Android Files when it opens.</value>
+  </data>
+  <data name="HomePortableExportDestination" xml:space="preserve">
+    <value>Saving through Android Files…</value>
+  </data>
+  <data name="HomePortableExportStopping" xml:space="preserve">
+    <value>Canceling export preparation…</value>
+  </data>
+  <data name="HomePortableExportStopped" xml:space="preserve">
+    <value>Export preparation canceled.</value>
+  </data>
+  <data name="HomePortableExportCanceled" xml:space="preserve">
+    <value>Portable export canceled or the runner changed. Check the selected file before trying again.</value>
+  </data>
+  <data name="HomePortableExportFailed" xml:space="preserve">
+    <value>Could not complete portable export. Check the selected file, then try exporting again. If the runner changed, reopen it first.</value>
+  </data>
+  <data name="HomePortableExportBusy" xml:space="preserve">
+    <value>Another action is in progress. Finish it before exporting a portable runner.</value>
+  </data>
+  <data name="HomePortableExportOpenRunner" xml:space="preserve">
+    <value>Open a saved runner to export its frozen rules.</value>
+  </data>
+  <data name="HomePortableExportSaveRunner" xml:space="preserve">
+    <value>Save or resolve the current runner before exporting its frozen rules. Open the current runner to continue.</value>
+  </data>
+  <data name="HomePortableExportRetry" xml:space="preserve">
+    <value>Try portable export again</value>
+  </data>
+  <data name="HomeRefreshLocalRunners" xml:space="preserve">
+    <value>Refresh local runners</value>
+  </data>
+  <data name="HomeRefreshUnsavedRunner" xml:space="preserve">
+    <value>Save your changes to this runner, then refresh the runner list.</value>
+  </data>
+  <data name="HomeRefreshRunnerConflict" xml:space="preserve">
+    <value>Resolve this runner’s sync conflict, then refresh the runner list.</value>
+  </data>
+  <data name="HomeRefreshCanceled" xml:space="preserve">
+    <value>Refresh canceled. You can refresh the runner list again.</value>
+  </data>
+  <data name="HomeRefreshFailed" xml:space="preserve">
+    <value>The runner list could not be refreshed. Tap Refresh local runners to try again.</value>
+  </data>
+  <data name="HomeRefreshLocalRunnersProgress" xml:space="preserve">
+    <value>Refreshing local runners…</value>
+  </data>
+  <data name="HomeRefreshLocalRunnersExportWait" xml:space="preserve">
+    <value>Refreshing local runners… Export will be available when the refresh finishes.</value>
+  </data>
+  <data name="RuleReviewContextChanged" xml:space="preserve">
+    <value>This review is out of date. Close it and open the rule comparison again.</value>
+  </data>
+  <data name="HomeImportRetirementBusy" xml:space="preserve">
+    <value>Another local action is still running. Wait for it to finish, then check saved imports. Do not import the file again.</value>
+  </data>
+  <data name="HomeImportRetirementOwner" xml:space="preserve">
+    <value>The original local mode or account is no longer available. Return to it and check saved imports. Do not import the file again.</value>
+  </data>
+  <data name="HomeImportRetirementIdentity" xml:space="preserve">
+    <value>The saved recovery record does not match this import. Keep this device's saved data and the original file. Do not import it again.</value>
+  </data>
+  <data name="HomeImportRetirementStorage" xml:space="preserve">
+    <value>This device could not finish saving the recovery record. Keep its saved data and check saved imports again. Do not import the file again.</value>
+  </data>
+  <data name="HomeImportRetirementFailed" xml:space="preserve">
+    <value>The local recovery check could not finish. Keep this device's saved data and check saved imports again. Do not import the file again.</value>
+  </data>
+  <data name="SavedImportCheck" xml:space="preserve"><value>Check if this runner was saved</value></data>
+  <data name="SavedImportChecking" xml:space="preserve"><value>Checking whether this runner was saved on this device…</value></data>
+  <data name="SavedImportSelection" xml:space="preserve"><value>{0} · Local save unconfirmed</value></data>
+  <data name="SavedImportReference" xml:space="preserve"><value>Import reference: {0}</value></data>
+  <data name="SavedImportLegacy" xml:space="preserve"><value>An earlier import has no exact saved review binding. Keep this device’s data and the original file for support. Do not import it again.</value></data>
+  <data name="SavedImportVerified" xml:space="preserve"><value>This original import is verified. Use Refresh local runners on Home if the runner is missing, then open it to continue with its latest saves. Your current runner and draft are unchanged.</value></data>
+  <data name="SavedImportRetirementPending" xml:space="preserve"><value>The original saved import was verified, but local recovery could not finish. Keep this device’s data and check this same import again in the original local mode or account. Do not import the file again.</value></data>
+  <data name="SavedImportUnavailable" xml:space="preserve"><value>This exact saved import cannot be verified. Keep this device’s data and return to the original local mode or account to check again. If it still cannot be verified, retain the original file for support. Do not import it again.</value></data>
+  <data name="HomeOnlineRunnerRange" xml:space="preserve"><value>Runners {0}–{1} of {2}</value></data>
+  <data name="HomePreviousRunners" xml:space="preserve"><value>Previous runners</value></data>
+  <data name="HomeNextRunners" xml:space="preserve"><value>Next runners</value></data>
+  <data name="HomeOnlineReviewing" xml:space="preserve"><value>Reviewing runner and rules…</value></data>
+  <data name="HomeOnlineDownloading" xml:space="preserve"><value>Downloading rules: {0:N0} / {1:N0} bytes
+{2:N0} / {3:N0} chunks</value></data>
+  <data name="HomeOnlineVerifying" xml:space="preserve"><value>Verifying runner and frozen rules…</value></data>
+  <data name="HomeOnlineUpdating" xml:space="preserve"><value>Preserving local branch and updating…</value></data>
+  <data name="HomeOnlineOpening" xml:space="preserve"><value>Opening runner…</value></data>
+  <data name="AfterRunChooseRecordedReward" xml:space="preserve"><value>Choose the recorded reward for this run.</value></data>
+  <data name="AfterRunRecordFirstReward" xml:space="preserve"><value>Record a reward or choose no award for this run, then return here.</value></data>
+  <data name="AfterRunLastSavedSettlement" xml:space="preserve"><value>Last settlement saved. Karma after settlement: {0}. Heat: {1}. Record a reward only when starting another run.</value></data>
+  <data name="CareerLifestylesLoadFailed" xml:space="preserve"><value>The saved lifestyles could not be loaded.</value></data>
+  <data name="CareerLifestylesReload" xml:space="preserve"><value>Reload lifestyles</value></data>
+  <data name="CareerLifestylesReloading" xml:space="preserve"><value>Loading saved lifestyles…</value></data>
+  <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Link the original account before checking whether the last upload was saved.</value></data>
+  <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>An earlier upload was interrupted. Open the original runner with the original account and choose “Check whether the last upload was saved”. Keep newer edits on this device; do not create another online copy.</value></data>
+  <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>The last upload could not be checked. Keep this device's saved data and check again with the original account.</value></data>
+  <data name="RoamingSyncPreparing" xml:space="preserve"><value>Preparing the saved runner and rules for sync (1 of 4).</value></data>
+  <data name="RoamingSyncNoOriginalUpload" xml:space="preserve"><value>No earlier upload could be verified for this runner. Open the runner whose upload was interrupted and check again with the original account.</value></data>
+  <data name="RoamingSyncRestorePending" xml:space="preserve"><value>Check the saved restore with the original account before syncing. Keep the runner on this device; do not repeat the restore.</value></data>
+  <data name="RoamingSyncSavedRunnerUnavailable" xml:space="preserve"><value>The complete saved runner and its rules are unavailable. Reopen the runner on this device before syncing.</value></data>
+  <data name="RoamingSyncSavedRunnerChanged" xml:space="preserve"><value>The saved runner changed. Open the current runner and check whether the last upload was saved.</value></data>
+  <data name="RoamingSyncCheckingDevice" xml:space="preserve"><value>Checking the saved runner on this device (2 of 4).</value></data>
+  <data name="RoamingSyncStorageUnverified" xml:space="preserve"><value>The saved runner on this device could not be verified. Keep it and reopen it before syncing.</value></data>
+  <data name="RoamingSyncCheckingBranch" xml:space="preserve"><value>Checking the runner's saved version (3 of 4).</value></data>
+  <data name="RoamingSyncBranchConflict" xml:space="preserve"><value>The saved runner no longer matches its original version. Review the online copy; your data on this device is retained.</value></data>
+  <data name="RoamingSyncCheckingOnline" xml:space="preserve"><value>Checking whether the last upload was saved to your account (4 of 4). Your local runner stays on this device.</value></data>
+  <data name="RoamingSyncOriginalBranchUnverified" xml:space="preserve"><value>The earlier upload could not be matched to this runner's saved version. Keep both copies and review the original runner.</value></data>
+  <data name="RoamingSyncNotSent" xml:space="preserve"><value>The upload has not been confirmed online. Keep your saved data on this device. When connected, choose Sync saved runner to continue syncing.</value></data>
+  <data name="RoamingSyncEarlierUploadRefused" xml:space="preserve"><value>The earlier upload was not saved online. Your edits on this device are kept; review the online copy before syncing again.</value></data>
+  <data name="RoamingSyncEarlierUploadUnresolved" xml:space="preserve"><value>It is not yet confirmed whether the earlier upload was saved online. Keep your local runner and check again with the original account; do not upload it again or create another copy.</value></data>
+  <data name="RoamingSyncProofConflict" xml:space="preserve"><value>The saved upload confirmations disagree. Keep the runner and its recovery data on this device.</value></data>
+  <data name="RoamingSyncChangedDuringCheck" xml:space="preserve"><value>The earlier upload was checked, but this runner changed during the check. Keep your edits and check again whether the last upload was saved.</value></data>
+  <data name="RoamingSyncCurrentOnlineUnavailable" xml:space="preserve"><value>The earlier upload was saved online, but the current online copy could not be checked. Your local edits are kept; check again when connected.</value></data>
+  <data name="RoamingSyncDuplicateOnline" xml:space="preserve"><value>More than one online copy has this runner's identity. Review the copies in your account before syncing.</value></data>
+  <data name="RoamingSyncOnlineIdentityMissing" xml:space="preserve"><value>The online copy could not be fully identified for sync. Refresh and review it before syncing.</value></data>
+  <data name="RoamingSyncOnlineChanged" xml:space="preserve"><value>The online runner changed or was deleted and replaced. Keep your local runner and review the online copy before syncing.</value></data>
+  <data name="RoamingSyncNewerEditsLocal" xml:space="preserve"><value>The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.</value></data>
+  <data name="RoamingSyncOriginalUnverified" xml:space="preserve"><value>It is not yet confirmed whether the last upload was saved online. Keep the local runner and check again with the original account.</value></data>
+  <data name="RoamingSyncLocalChanged" xml:space="preserve"><value>The runner on this device changed during sync. Keep the local copy and check again whether the last upload was saved.</value></data>
+  <data name="RoamingSyncNoConfirmedBase" xml:space="preserve"><value>The online and local runners differ, and their shared saved version could not be verified. Review the online runner before syncing.</value></data>
+  <data name="RoamingSyncMissingOnline" xml:space="preserve"><value>This runner was previously saved online, but that copy is missing. Review its account history before syncing; it will not be recreated automatically.</value></data>
+  <data name="RoamingSyncUploadInterrupted" xml:space="preserve"><value>The upload was interrupted before its result could be confirmed. Open this runner with the original account and choose “Check whether the last upload was saved”. This check will not upload it again.</value></data>
+  <data name="RoamingSyncChangedBeforeUpload" xml:space="preserve"><value>The online runner changed before the upload. Your edits are saved on this device; review the online copy before syncing again.</value></data>
+  <data name="RoamingSyncUploadUnconfirmed" xml:space="preserve"><value>It is not confirmed whether the last upload was saved online. Keep the local runner and check again with the original account.</value></data>
+  <data name="RoamingSyncCheckUnavailable" xml:space="preserve"><value>It could not be confirmed whether the last upload was saved online. Keep this device's saved data. When connected, open the original runner with the original account and check again. Do not repeat the restore or create another upload.</value></data>
+  <data name="HomePortableSavedOpening" xml:space="preserve">
+    <value>Saved on this device. Opening with its frozen rules is still in progress.</value>
+  </data>
+  <data name="HomePortableOpenSaved" xml:space="preserve">
+    <value>Open saved runner</value>
+  </data>
+  <data name="Sr5SustainedTitle" xml:space="preserve"><value>Before run · sustained spells</value></data>
+  <data name="Sr5SustainedLoadCancelled" xml:space="preserve"><value>Loading cancelled. Reload before reviewing a spell.</value></data>
+  <data name="Sr5SustainedHeading" xml:space="preserve"><value>Record a spell you are already sustaining</value></data>
+  <data name="Sr5SustainedIntro" xml:space="preserve"><value>Choose a learned spell and enter its existing Force and net hits. Review the details, then confirm to save. Editing and reviewing do not save.</value></data>
+  <data name="Sr5SustainedBoundary" xml:space="preserve"><value>This records a sustained spell; it does not cast it, resolve Drain or apply its benefits.</value></data>
+  <data name="Sr5SustainedStatus" xml:space="preserve"><value>Spell status</value></data>
+  <data name="Sr5SustainedStale" xml:space="preserve"><value>The runner or account changed. Return to Before run and reopen sustained spells.</value></data>
+  <data name="Sr5SustainedWorkingHeading" xml:space="preserve"><value>Checking spell details</value></data>
+  <data name="Sr5SustainedWorking" xml:space="preserve"><value>Checking or saving the spell. Please wait.</value></data>
+  <data name="Sr5SustainedWaitBoundary" xml:space="preserve"><value>If saving has begun, check the original result before trying again. Cancelling the wait never repeats the action.</value></data>
+  <data name="Sr5SustainedCancelWait" xml:space="preserve"><value>Cancel waiting</value></data>
+  <data name="Sr5SustainedCancelWaitHint" xml:space="preserve"><value>Stop waiting. If saving has begun, its original result still needs checking.</value></data>
+  <data name="Sr5SustainedOriginalHeading" xml:space="preserve"><value>Check the original spell action</value></data>
+  <data name="Sr5SustainedOriginalSpell" xml:space="preserve"><value>Original spell: {0}
+Force: {1:N0} · Net hits: {2:N0}</value></data>
+  <data name="Sr5SustainedOriginalQuickening" xml:space="preserve"><value>Original Quickening: {0:N0} Karma. Reviewed balance: {1:N0} → {2:N0}. Check its result before spending Karma again.</value></data>
+  <data name="Sr5SustainedOriginalHelp" xml:space="preserve"><value>Check whether the original action was saved. This only reads its result and never repeats it. You may close this page and return later.</value></data>
+  <data name="Sr5SustainedCheckOriginal" xml:space="preserve"><value>Check original result</value></data>
+  <data name="Sr5SustainedAbandonHelp" xml:space="preserve"><value>Abandon the original action only if you no longer want it. A saved result is kept; an unsaved action is permanently prevented from applying. Cancelling the wait alone does not abandon it.</value></data>
+  <data name="Sr5SustainedAbandon" xml:space="preserve"><value>Abandon original action</value></data>
+  <data name="Sr5SustainedUnavailableHeading" xml:space="preserve"><value>Spell registration unavailable</value></data>
+  <data name="Sr5SustainedRecoveryHeading" xml:space="preserve"><value>Review {0:N0} rule changes</value></data>
+  <data name="Sr5SustainedRecoveryIntro" xml:space="preserve"><value>Review all supported differences from installed rules together. Approve the installed definitions and generated gear values only if these are the rules you intend to use. This creates one separate local character file; it does not change campaign rules or your original file. Cancel if any change needs a different choice.</value></data>
+  <data name="Sr5SustainedRecoveryItem" xml:space="preserve"><value>{0}: {1} · {2} {3}</value></data>
+  <data name="Sr5SustainedRecoveryBefore" xml:space="preserve"><value>Before: saved values and effects</value></data>
+  <data name="Sr5SustainedRecoveryAfter" xml:space="preserve"><value>After: selected installed values and effects</value></data>
+  <data name="Sr5SustainedPendingChoice" xml:space="preserve"><value>Needs a separate choice review: {0} · {1} {2}</value></data>
+  <data name="Sr5SustainedPendingHelp" xml:space="preserve"><value>The selection rules differ. This copy keeps the existing selection and effects; approving here does not resolve that choice.</value></data>
+  <data name="Sr5SustainedRetainedEffects" xml:space="preserve"><value>Retained effects</value></data>
+  <data name="Sr5SustainedUnappliedRules" xml:space="preserve"><value>Installed selection rules — not applied</value></data>
+  <data name="Sr5SustainedDrugItem" xml:space="preserve"><value>{0} · {1} {2}</value></data>
+  <data name="Sr5SustainedNoDrugEffects" xml:space="preserve"><value>For this copy, no drug effects or after-effects apply</value></data>
+  <data name="Sr5SustainedNoDrugEffectsHelp" xml:space="preserve"><value>Selected: no active, pending, crash or other drug after-effects. This is recorded in the new copy's character notes. No dose is used and quantities stay the same. Keep the original if effects apply or timing is uncertain.</value></data>
+  <data name="Sr5SustainedKeepDrugOriginal" xml:space="preserve"><value>Effects apply or timing is uncertain — keep original</value></data>
+  <data name="Sr5SustainedDrugUnresolved" xml:space="preserve"><value>Drug effects and timing need supported rules and saved state before this play choice is available. No copy was exported; the original is unchanged.</value></data>
+  <data name="Sr5SustainedRecoveryScope" xml:space="preserve"><value>Only the listed changes apply, including capacity and linked effects where explicitly listed. Item identities, selections, Karma and unrelated data are preserved. Changes are checked again when you confirm. Other rules may still need review after opening the copy.</value></data>
+  <data name="Sr5SustainedApproveCopy" xml:space="preserve"><value>Approve listed changes in one new local file</value></data>
+  <data name="Sr5SustainedKeepRules" xml:space="preserve"><value>Keep original rules</value></data>
+  <data name="Sr5SustainedReviewImported" xml:space="preserve"><value>Review imported items against installed rules</value></data>
+  <data name="Sr5SustainedRecoveryUnavailable" xml:space="preserve"><value>No unambiguous local recovery is available. Keep the original source files and resolve the remaining rules with their author.</value></data>
+  <data name="Sr5SustainedReload" xml:space="preserve"><value>Reload saved spell state</value></data>
+  <data name="Sr5SustainedQuickeningReview" xml:space="preserve"><value>Review Quickening · spends Karma</value></data>
+  <data name="Sr5SustainedSustainingReview" xml:space="preserve"><value>Review sustained spell · no Karma cost</value></data>
+  <data name="Sr5SustainedQuickeningPreview" xml:space="preserve"><value>Quicken {0} for {1:N0} Karma. Karma: {2:N0} → {3:N0}. The spell no longer needs sustaining. Ending it does not refund Karma. SR5 p. 326.</value></data>
+  <data name="Sr5SustainedSustainingPreview" xml:space="preserve"><value>Preview only: check that this matches a spell you are already sustaining. Recording it costs no Karma. Confirm below to save.</value></data>
+  <data name="Sr5SustainedBefore" xml:space="preserve"><value>Before saving</value></data>
+  <data name="Sr5SustainedAfter" xml:space="preserve"><value>After saving · preview</value></data>
+  <data name="Sr5SustainedAddedSpell" xml:space="preserve"><value>{0} · Force {1:N0} · Net hits {2:N0} · Self-sustained · Entry {3:N0}</value></data>
+  <data name="Sr5SustainedQuickeningSaveHelp" xml:space="preserve"><value>Confirm to spend the reviewed Karma and save Quickening. Cancel review to spend nothing and return to editing.</value></data>
+  <data name="Sr5SustainedSustainingSaveHelp" xml:space="preserve"><value>Confirm to save this sustained spell. Cancel review to return to editing without saving.</value></data>
+  <data name="Sr5SustainedSaveQuickening" xml:space="preserve"><value>Spend Karma, quicken and save</value></data>
+  <data name="Sr5SustainedSaveSustaining" xml:space="preserve"><value>Confirm sustained spell and save</value></data>
+  <data name="Sr5SustainedCancelReview" xml:space="preserve"><value>Cancel review · back to editing</value></data>
+  <data name="Sr5SustainedCurrentState" xml:space="preserve"><value>Saved sustained spells</value></data>
+  <data name="Sr5SustainedQuickeningHeading" xml:space="preserve"><value>Quicken a saved sustained spell</value></data>
+  <data name="Sr5SustainedQuickeningIntro" xml:space="preserve"><value>Quickening is learned in Career through initiation. Applying it spends Karma separately: invest at least 1 Karma and no more than that spell's Force. The saved Force and net hits stay the same. Review the price before saving. SR5 p. 326.</value></data>
+  <data name="Sr5SustainedNoQuickeningSpell" xml:space="preserve"><value>No eligible self-sustained spell is saved. Record a spell you are already sustaining below.</value></data>
+  <data name="Sr5SustainedQuickeningKarma" xml:space="preserve"><value>Karma to invest in Quickening</value></data>
+  <data name="Sr5SustainedReviewQuickeningSpell" xml:space="preserve"><value>Review Quickening: {0} · Entry {1:N0} · Force {2:N0}</value></data>
+  <data name="Sr5SustainedKarmaRange" xml:space="preserve"><value>Enter a whole number from 1 to {0:N0} Karma for this spell.</value></data>
+  <data name="Sr5SustainedQuickeningRefused" xml:space="preserve"><value>This Quickening purchase could not be approved. Check the Karma amount, reload the saved runner and review again.</value></data>
+  <data name="Sr5SustainedNoLearnedSpell" xml:space="preserve"><value>No supported learned sustained spell is available for this runner. You cannot record one here.</value></data>
+  <data name="Sr5SustainedEditHeading" xml:space="preserve"><value>Edit sustained spell details · not saved yet</value></data>
+  <data name="Sr5SustainedLearnedSpell" xml:space="preserve"><value>Learned sustained spell</value></data>
+  <data name="Sr5SustainedSpellHint" xml:space="preserve"><value>Choose a learned spell you are already sustaining. Selecting it does not cast or save it.</value></data>
+  <data name="Sr5SustainedForce" xml:space="preserve"><value>Force</value></data>
+  <data name="Sr5SustainedNetHits" xml:space="preserve"><value>Net hits</value></data>
+  <data name="Sr5SustainedReview" xml:space="preserve"><value>Review sustained spell · no save yet</value></data>
+  <data name="Sr5SustainedInputRequired" xml:space="preserve"><value>Choose a learned spell and enter whole numbers for Force and net hits within the shown ranges.</value></data>
+  <data name="Sr5SustainedRange" xml:space="preserve"><value>Allowed range: {0:N0}–{1:N0}</value></data>
+  <data name="Sr5SustainedNumberHint" xml:space="preserve"><value>{0}. Enter a whole number from {1:N0} to {2:N0}.</value></data>
+  <data name="Sr5SustainedPenalty" xml:space="preserve"><value>Sustaining dice pool modifier: {0:N0}</value></data>
+  <data name="Sr5SustainedEmptyState" xml:space="preserve"><value>No sustained objects are saved.</value></data>
+  <data name="Sr5SustainedQuickenedState" xml:space="preserve"><value>Quickened · {0:N0} Karma invested · SR5 p. 326</value></data>
+  <data name="Sr5SustainedAddPrefix" xml:space="preserve"><value>Add: </value></data>
+  <data name="Sr5SustainedReadFailed" xml:space="preserve"><value>Saved spell details could not be loaded. Reopen or reload before reviewing or saving.</value></data>
+  <data name="Sr5SustainedWaitCancelled" xml:space="preserve"><value>Waiting cancelled. Check any retained original action before starting another.</value></data>
+  <data name="Sr5SustainedActionFailed" xml:space="preserve"><value>The spell could not be reviewed, saved or checked. Reload and check any original action before reviewing again.</value></data>
+  <data name="Sr5SustainedState" xml:space="preserve"><value>{0} · Entry {1:N0}
+Force {2:N0} · Net hits {3:N0} · Self-sustained: {4}</value></data>
+  <data name="Sr5SustainedYes" xml:space="preserve"><value>Yes</value></data>
+  <data name="Sr5SustainedNo" xml:space="preserve"><value>No</value></data>
+  <data name="Sr5SustainedPreviewRefused" xml:space="preserve"><value>This spell could not be reviewed. Check the recorded values, reload the saved runner and try reviewing again.</value></data>
+  <data name="Sr5SustainedLoadUnavailable" xml:space="preserve"><value>This runner's saved spells could not be loaded. Reload before reviewing or saving.</value></data>
+  <data name="Sr5SustainedRunnerChanged" xml:space="preserve"><value>The runner changed. Reopen this page and review before confirming.</value></data>
+  <data name="Sr5SustainedRulesChanged" xml:space="preserve"><value>The saved runner or rules changed. Reopen this page and review again before saving.</value></data>
+  <data name="Sr5SustainedCustodyFailed" xml:space="preserve"><value>The save could not be safely tracked. Reopen and check the original result before trying again.</value></data>
+  <data name="Sr5SustainedOriginalRetained" xml:space="preserve"><value>The original action is still pending. Open the original runner and account and check its result; do not repeat it.</value></data>
+  <data name="Sr5SustainedOutcomeUnknown" xml:space="preserve"><value>The original result is not available yet. Keep the pending action and check again; do not repeat it.</value></data>
+  <data name="Sr5SustainedOriginalCancelled" xml:space="preserve"><value>The original action was cancelled and was not applied. You can leave or review another spell.</value></data>
+  <data name="Sr5SustainedSavedReopen" xml:space="preserve"><value>Saved. Reopen the original runner to see the saved result; do not apply it again.</value></data>
+  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Spell saved and reloaded.</value></data>
+  <data name="Sr5SustainedJournalUnreadable" xml:space="preserve"><value>The record of pending spell actions cannot be read. Keep the saved files for recovery; do not start another save.</value></data>
+  <data name="Sr5SustainedOtherOperation" xml:space="preserve"><value>Another Career action is still pending. Resolve its original result before saving this spell.</value></data>
+  <data name="Sr5SustainedJournalChanged" xml:space="preserve"><value>The pending action record changed. Reopen the original runner and check its result before continuing.</value></data>
+  <data name="Sr5SustainedResolveEarlier" xml:space="preserve"><value>Check the earlier spell action and resolve its result before starting another.</value></data>
+  <data name="Sr5SustainedJournalFull" xml:space="preserve"><value>The pending-action record is full. This action was not sent. Resolve earlier actions before trying again.</value></data>
+  <data name="Sr5SustainedMayBeWritten" xml:space="preserve"><value>The original action may already be recorded. Reopen and check its result; do not submit it again.</value></data>
+  <data name="Sr5SustainedNoReceipt" xml:space="preserve"><value>The original action has no final result yet. Check again or explicitly abandon that original action. Checking never repeats it.</value></data>
+  <data name="Sr5SustainedFeedbackFallback" xml:space="preserve"><value>Result details: {0}
+If a save result is unclear, reload and check the original action before trying again. Keep the original file when reviewing imported rules.</value></data>
+  <data name="Sr5SustainedImportedBoundary" xml:space="preserve"><value>Imported rules need review before this spell can be recorded. Keep the original file. Review the differences below; this does not change the original. Rule details: {0}</value></data>
+  <data name="HomePortableFileExported" xml:space="preserve"><value>Runner file exported with the character, settings and frozen rules. Keep the file private.</value></data>
+  <data name="HomePortableFileNotExported" xml:space="preserve"><value>Export canceled. No file was created.</value></data>
+  <data name="HomeSavedRunnerOpenFailed" xml:space="preserve">
+    <value>Could not open this saved runner. Refresh local runners, then tap the runner again.</value>
+  </data>
+  <data name="HomeSavedRunnerBusy" xml:space="preserve">
+    <value>Another action is running. Wait for it to finish, then tap the runner again.</value>
+  </data>
+  <data name="HomeSavedRunnerChanged" xml:space="preserve">
+    <value>The saved runners changed. Refresh local runners, then tap the runner again.</value>
+  </data>
+  <data name="ArmorEquipmentTitle" xml:space="preserve"><value>Armor equipment</value></data>
+  <data name="ArmorEquipmentSelected" xml:space="preserve"><value>Selected armor</value></data>
+  <data name="ArmorEquipmentArmor" xml:space="preserve"><value>Armor</value></data>
+  <data name="ArmorEquipmentEquipped" xml:space="preserve"><value>Equipped</value></data>
+  <data name="ArmorEquipmentSave" xml:space="preserve"><value>Save equipped state</value></data>
+  <data name="ArmorEquipmentEquipAll" xml:space="preserve"><value>Equip all armor</value></data>
+  <data name="ArmorEquipmentUnequipAll" xml:space="preserve"><value>Unequip all armor</value></data>
+  <data name="ArmorEquipmentConfirm" xml:space="preserve"><value>Confirm and save equipment</value></data>
+  <data name="ArmorEquipmentCancel" xml:space="preserve"><value>Cancel review</value></data>
+  <data name="ArmorEquipmentCheck" xml:space="preserve"><value>Check previous save</value></data>
+  <data name="ArmorEquipmentFailure" xml:space="preserve"><value>Equipment could not be updated. Reopen armor equipment and try again.</value></data>
+  <data name="ArmorEquipmentCanceled" xml:space="preserve"><value>Review canceled. Equipment is unchanged. You can edit again.</value></data>
+  <data name="ArmorEquipmentPreparing" xml:space="preserve"><value>Preparing equipment review…</value></data>
+  <data name="ArmorEquipmentApplying" xml:space="preserve"><value>Saving confirmed equipment change…</value></data>
+  <data name="ArmorEquipmentChecking" xml:space="preserve"><value>Checking previous equipment save…</value></data>
+  <data name="ArmorEquipmentChanged" xml:space="preserve"><value>The runner or account changed. Reopen armor equipment. Check any previous save before trying again.</value></data>
+  <data name="ArmorEquipmentPreparingHint" xml:space="preserve"><value>This may take a moment. Cancel and retry if needed. Nothing has been saved.</value></data>
+  <data name="ArmorEquipmentApplyingHint" xml:space="preserve"><value>Please wait. If the result is unclear, check the previous save before making another change.</value></data>
+  <data name="ArmorEquipmentCheckingHint" xml:space="preserve"><value>Looking up the original change without saving again. If this fails, retry Check previous save.</value></data>
+  <data name="ArmorEquipmentUncertain" xml:space="preserve"><value>The save result is unclear. Check previous save before making another change.</value></data>
+  <data name="ArmorEquipmentInstructions" xml:space="preserve"><value>Choose your equipment, then review and confirm the change.</value></data>
+  <data name="ArmorEquipmentNoChange" xml:space="preserve"><value>Equipment is unchanged. Choose a different equipped state to review.</value></data>
+  <data name="ArmorEquipmentPreviousPending" xml:space="preserve"><value>A previous equipment save needs checking. Check its result before making another change.</value></data>
+  <data name="ArmorEquipmentPrepareFailed" xml:space="preserve"><value>The review could not be prepared. Nothing was saved. Retry, or reopen armor equipment if this continues.</value></data>
+  <data name="ArmorEquipmentReviewBlocked" xml:space="preserve"><value>This change is unavailable. Reopen armor equipment to review the current state.</value></data>
+  <data name="ArmorEquipmentReviewReady" xml:space="preserve"><value>Review ready. Confirm to save all listed changes together, or cancel to keep editing. Mods and attached gear keep their equipped state.</value></data>
+  <data name="ArmorEquipmentUnequipped" xml:space="preserve"><value>Unequipped</value></data>
+  <data name="ArmorEquipmentSaved" xml:space="preserve"><value>The confirmed equipment change was saved. Reopen the runner to see the current equipped state.</value></data>
+  <data name="ArmorEquipmentNotSaved" xml:space="preserve"><value>The change was not saved. Reopen armor equipment to review the current state.</value></data>
+  <data name="ArmorEquipmentCheckFailed" xml:space="preserve"><value>The previous save could not be checked. Retry Check previous save; do not save the change again.</value></data>
+  <data name="ArmorEquipmentNoPrevious" xml:space="preserve"><value>No pending equipment save was found. Reopen armor equipment to see the current state.</value></data>
+  <data name="ArmorEquipmentFullState" xml:space="preserve"><value>Saved armor: {0} of {1} equipped. Mods and attached gear keep their equipped state.</value></data>
+  <data name="ArmorEquipmentBeforeAfter" xml:space="preserve"><value>Before: {0} → After: {1}</value></data>
+  <data name="PlayPanel.incapacitated, stabilization unknown" xml:space="preserve"><value>incapacitated, stabilization unknown</value></data>
+  <data name="PlayPanel.Condition and table recovery" xml:space="preserve"><value>Condition and table recovery</value></data>
+  <data name="PlayPanel.The retained condition is dead. Treatment cannot reverse this state." xml:space="preserve"><value>The retained condition is dead. Treatment cannot reverse this state.</value></data>
+  <data name="PlayPanel.Receipt kind" xml:space="preserve"><value>Receipt kind</value></data>
+  <data name="PlayPanel.Actual stabilization fact" xml:space="preserve"><value>Actual stabilization fact</value></data>
+  <data name="PlayPanel.Stabilization treatment" xml:space="preserve"><value>Stabilization treatment</value></data>
+  <data name="PlayPanel.Healing result" xml:space="preserve"><value>Healing result</value></data>
+  <data name="PlayPanel.Unattended interval" xml:space="preserve"><value>Unattended interval</value></data>
+  <data name="PlayPanel.Actual stabilization after this receipt" xml:space="preserve"><value>Actual stabilization after this receipt</value></data>
+  <data name="PlayPanel.Stable" xml:space="preserve"><value>Stable</value></data>
+  <data name="PlayPanel.Not stable" xml:space="preserve"><value>Not stable</value></data>
+  <data name="PlayPanel.Physical boxes after treatment (within monitor)" xml:space="preserve"><value>Physical boxes after treatment (within monitor)</value></data>
+  <data name="PlayPanel.Stun boxes after treatment" xml:space="preserve"><value>Stun boxes after treatment</value></data>
+  <data name="PlayPanel.Overflow damage boxes after treatment" xml:space="preserve"><value>Overflow damage boxes after treatment</value></data>
+  <data name="PlayPanel.Retained excess Stun after treatment (0 or 1)" xml:space="preserve"><value>Retained excess Stun after treatment (0 or 1)</value></data>
+  <data name="PlayPanel.Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve"><value>Elapsed unattended minutes (0 for stabilization or healing)</value></data>
+  <data name="PlayPanel.Unique table action reference" xml:space="preserve"><value>Unique table action reference</value></data>
+  <data name="PlayPanel.Adjudicator" xml:space="preserve"><value>Adjudicator</value></data>
+  <data name="PlayPanel.Actual result evidence" xml:space="preserve"><value>Actual result evidence</value></data>
+  <data name="PlayPanel.Review condition receipt" xml:space="preserve"><value>Review condition receipt</value></data>
+  <data name="PlayPanel.Choose the receipt kind and actual stabilization explicitly." xml:space="preserve"><value>Choose the receipt kind and actual stabilization explicitly.</value></data>
+  <data name="PlayPanel.Enter each actual numeric treatment result." xml:space="preserve"><value>Enter each actual numeric treatment result.</value></data>
+  <data name="PlayPanel.Apply owned condition receipt once" xml:space="preserve"><value>Apply owned condition receipt once</value></data>
+  <data name="PlayPanel.Physical {0}/{1}; Stun {2}/{3}; overflow {4}/{5}; retained excess Stun {6}/1; {7}" xml:space="preserve"><value>Physical {0}/{1}; Stun {2}/{3}; overflow {4}/{5}; retained excess Stun {6}/1; {7}</value></data>
+  <data name="PlayPanel.; stabilization: {0}" xml:space="preserve"><value>; stabilization: {0}</value></data>
+  <data name="PlayPanel.Mechanical sustaining" xml:space="preserve"><value>Mechanical sustaining</value></data>
+  <data name="PlayPanel.This run has no captured sustaining authority. Existing histories keep their original capabilities. Unsupported spells and required effects still need Core rules support; annotations do not apply them." xml:space="preserve"><value>This run has no captured sustaining authority. Existing histories keep their original capabilities. Unsupported spells and required effects still need Core rules support; annotations do not apply them.</value></data>
+  <data name="PlayPanel.Sustaining penalty: {0} · penalized objects: {1}" xml:space="preserve"><value>Sustaining penalty: {0} · penalized objects: {1}</value></data>
+  <data name="PlayPanel.Start sustaining " xml:space="preserve"><value>Start sustaining </value></data>
+  <data name="PlayPanel.End sustaining " xml:space="preserve"><value>End sustaining </value></data>
+  <data name="PlayPanel.{0} · Force {1} · Net Hits {2} · " xml:space="preserve"><value>{0} · Force {1} · Net Hits {2} · </value></data>
+  <data name="PlayPanel.saved occurrence {0}" xml:space="preserve"><value>saved occurrence {0}</value></data>
+  <data name="PlayPanel.local instance " xml:space="preserve"><value>local instance </value></data>
+  <data name="PlayPanel.Sustaining penalty: {0} → {1}" xml:space="preserve"><value>Sustaining penalty: {0} → {1}</value></data>
+  <data name="PlayPanel.{0}: {1} → {2}" xml:space="preserve"><value>{0}: {1} → {2}</value></data>
+  <data name="PlayPanel.Initiative and recovery values stay unchanged. No casting, drain or spell benefit is resolved." xml:space="preserve"><value>Initiative and recovery values stay unchanged. No casting, drain or spell benefit is resolved.</value></data>
+  <data name="PlayPanel.Cancel sustaining review" xml:space="preserve"><value>Cancel sustaining review</value></data>
+  <data name="PlayPanel.Confirm sustaining change" xml:space="preserve"><value>Confirm sustaining change</value></data>
+  <data name="PlayPanel.Already resolved learned spell" xml:space="preserve"><value>Already resolved learned spell</value></data>
+  <data name="PlayPanel.Force of resolved spell" xml:space="preserve"><value>Force of resolved spell</value></data>
+  <data name="PlayPanel.Net Hits of resolved spell" xml:space="preserve"><value>Net Hits of resolved spell</value></data>
+  <data name="PlayPanel.Choose a learned spell and enter its resolved Force and Net Hits." xml:space="preserve"><value>Choose a learned spell and enter its resolved Force and Net Hits.</value></data>
+  <data name="PlayPanel.Registration bounds: Force {0}–{1}; Net Hits {2}–{3}." xml:space="preserve"><value>Registration bounds: Force {0}–{1}; Net Hits {2}–{3}.</value></data>
+  <data name="PlayPanel.Review start sustaining" xml:space="preserve"><value>Review start sustaining</value></data>
+  <data name="PlayPanel.No supported learned sustained spell can be started. Missing spell rules remain unavailable." xml:space="preserve"><value>No supported learned sustained spell can be started. Missing spell rules remain unavailable.</value></data>
+  <data name="PlayPanel.{0} · {1} · Force {2} · Net Hits {3} · {4}" xml:space="preserve"><value>{0} · {1} · Force {2} · Net Hits {3} · {4}</value></data>
+  <data name="PlayPanel.Started sustaining: " xml:space="preserve"><value>Started sustaining: </value></data>
+  <data name="PlayPanel.Ended sustaining: " xml:space="preserve"><value>Ended sustaining: </value></data>
+  <data name="PlayPanel.original instance" xml:space="preserve"><value>original instance</value></data>
+  <data name="PlayPanel.Review end sustaining: {0} · {1}" xml:space="preserve"><value>Review end sustaining: {0} · {1}</value></data>
+  <data name="PlayPanel.Cast a spell and resist drain" xml:space="preserve"><value>Cast a spell and resist drain</value></data>
+  <data name="PlayPanel.{0}: ordinary threading and own Fading" xml:space="preserve"><value>{0}: ordinary threading and own Fading</value></data>
+  <data name="PlayPanel.Add source-reviewed casting and drain for: " xml:space="preserve"><value>Add source-reviewed casting and drain for: </value></data>
+  <data name="PlayPanel.{0} · {1} {2} · pool {3} before current penalties · drain {4}" xml:space="preserve"><value>{0} · {1} {2} · pool {3} before current penalties · drain {4}</value></data>
+  <data name="PlayPanel.Add sustaining penalty tracking: {0} saved baseline instances; choices: " xml:space="preserve"><value>Add sustaining penalty tracking: {0} saved baseline instances; choices: </value></data>
+  <data name="PlayPanel.This older history has new source capabilities available for explicit review." xml:space="preserve"><value>This older history has new source capabilities available for explicit review.</value></data>
+  <data name="PlayPanel.Review threading capabilities" xml:space="preserve"><value>Review threading capabilities</value></data>
+  <data name="PlayPanel.Review Play capabilities" xml:space="preserve"><value>Review Play capabilities</value></data>
+  <data name="PlayPanel.Enable reviewed Play capabilities?" xml:space="preserve"><value>Enable reviewed Play capabilities?</value></data>
+  <data name="PlayPanel.Enable reviewed indirect and elemental casts for: " xml:space="preserve"><value>Enable reviewed indirect and elemental casts for: </value></data>
+  <data name="PlayPanel.. Existing direct results stay unchanged. " xml:space="preserve"><value>. Existing direct results stay unchanged. </value></data>
+  <data name="PlayPanel.Review indirect casting capability" xml:space="preserve"><value>Review indirect casting capability</value></data>
+  <data name="PlayPanel.Enable indirect casting?" xml:space="preserve"><value>Enable indirect casting?</value></data>
+  <data name="PlayPanel.No casting authority has been adopted for this history. Review any offered source capabilities above. Unsupported casting rules remain unavailable." xml:space="preserve"><value>No casting authority has been adopted for this history. Review any offered source capabilities above. Unsupported casting rules remain unavailable.</value></data>
+  <data name="PlayPanel.{0} · Force {1} · Magic {2}" xml:space="preserve"><value>{0} · Force {1} · Magic {2}</value></data>
+  <data name="PlayPanel.Casting pool {0} · limit {1} · drain {2} · drain resistance {3}" xml:space="preserve"><value>Casting pool {0} · limit {1} · drain {2} · drain resistance {3}</value></data>
+  <data name="PlayPanel.Living target resists with {0}. Enter the declared target pool and raw roll hits. Casting hits are capped by Core; do not enter net hits." xml:space="preserve"><value>Living target resists with {0}. Enter the declared target pool and raw roll hits. Casting hits are capped by Core; do not enter net hits.</value></data>
+  <data name="PlayPanel.Indirect Combat · {0}. Core calculates damage, AP, resistance and drain from your declared inputs. Target condition tracks are not changed." xml:space="preserve"><value>Indirect Combat · {0}. Core calculates damage, AP, resistance and drain from your declared inputs. Target condition tracks are not changed.</value></data>
+  <data name="PlayPanel.Cancel casting review" xml:space="preserve"><value>Cancel casting review</value></data>
+  <data name="PlayPanel.Player-entered results. Target damage is not applied. Confirm records this cast and the displayed caster drain once." xml:space="preserve"><value>Player-entered results. Target damage is not applied. Confirm records this cast and the displayed caster drain once.</value></data>
+  <data name="PlayPanel.Confirm cast and drain" xml:space="preserve"><value>Confirm cast and drain</value></data>
+  <data name="PlayPanel.Declared target resistance pool" xml:space="preserve"><value>Declared target resistance pool</value></data>
+  <data name="PlayPanel.Raw casting hits" xml:space="preserve"><value>Raw casting hits</value></data>
+  <data name="PlayPanel.Target resistance hits" xml:space="preserve"><value>Target resistance hits</value></data>
+  <data name="PlayPanel.Drain resistance hits" xml:space="preserve"><value>Drain resistance hits</value></data>
+  <data name="PlayPanel.I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, counterspelling or situational modifiers, and no roll glitched." xml:space="preserve"><value>I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, counterspelling or situational modifiers, and no roll glitched.</value></data>
+  <data name="PlayPanel.Review cast results and drain" xml:space="preserve"><value>Review cast results and drain</value></data>
+  <data name="PlayPanel.No learned spell is supported by this casting route. Required unsupported spells remain open." xml:space="preserve"><value>No learned spell is supported by this casting route. Required unsupported spells remain open.</value></data>
+  <data name="PlayPanel.Learned Combat spell" xml:space="preserve"><value>Learned Combat spell</value></data>
+  <data name="PlayPanel.{0} · {1}{2} · {3} {4}" xml:space="preserve"><value>{0} · {1}{2} · {3} {4}</value></data>
+  <data name="PlayPanel.Force" xml:space="preserve"><value>Force</value></data>
+  <data name="PlayPanel.Preview casting pools and drain" xml:space="preserve"><value>Preview casting pools and drain</value></data>
+  <data name="PlayPanel.{0} · Force {1} · raw hits {2}/{3} → limited {4} · " xml:space="preserve"><value>{0} · Force {1} · raw hits {2}/{3} → limited {4} · </value></data>
+  <data name="PlayPanel.target hits {0}/{1} → {2} net hits ({3}, target not changed) · " xml:space="preserve"><value>target hits {0}/{1} → {2} net hits ({3}, target not changed) · </value></data>
+  <data name="PlayPanel.drain {0}, resisted {1}/{2} → {3} {4} boxes · " xml:space="preserve"><value>drain {0}, resisted {1}/{2} → {3} {4} boxes · </value></data>
+  <data name="PlayPanel.condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve"><value>condition {0} → {1}. Player-entered rolls; no glitches declared.</value></data>
+  <data name="PlayPanel.Original casting result unavailable" xml:space="preserve"><value>Original casting result unavailable</value></data>
+  <data name="PlayPanel.Intended detonation point and direction of launch" xml:space="preserve"><value>Intended detonation point and direction of launch</value></data>
+  <data name="PlayPanel.Intended living target" xml:space="preserve"><value>Intended living target</value></data>
+  <data name="PlayPanel.Area threshold is 3 limited hits. Below it, enter two distance dice and two direction dice (faces 1–6, SR5 p.182). Otherwise leave all four empty. Core shows radius, scatter and damage in review. Declare targets after resolving the final area at the table." xml:space="preserve"><value>Area threshold is 3 limited hits. Below it, enter two distance dice and two direction dice (faces 1–6, SR5 p.182). Otherwise leave all four empty. Core shows radius, scatter and damage in review. Declare targets after resolving the final area at the table.</value></data>
+  <data name="PlayPanel.Scatter distance die 1" xml:space="preserve"><value>Scatter distance die 1</value></data>
+  <data name="PlayPanel.Scatter distance die 2" xml:space="preserve"><value>Scatter distance die 2</value></data>
+  <data name="PlayPanel.Scatter direction die 1" xml:space="preserve"><value>Scatter direction die 1</value></data>
+  <data name="PlayPanel.Scatter direction die 2" xml:space="preserve"><value>Scatter direction die 2</value></data>
+  <data name="PlayPanel.Targets: enter current ordinary attributes, ordinary Armor and raw resistance hits supplied by the table. Core applies AP. For a missed single target enter 0 soak hits. Area targets have no opposed defense test. These declarations do not authenticate or update another character." xml:space="preserve"><value>Targets: enter current ordinary attributes, ordinary Armor and raw resistance hits supplied by the table. Core applies AP. For a missed single target enter 0 soak hits. Area targets have no opposed defense test. These declarations do not authenticate or update another character.</value></data>
+  <data name="PlayPanel.Target label" xml:space="preserve"><value>Target label</value></data>
+  <data name="PlayPanel.Target Reaction" xml:space="preserve"><value>Target Reaction</value></data>
+  <data name="PlayPanel.Target Intuition" xml:space="preserve"><value>Target Intuition</value></data>
+  <data name="PlayPanel.Target defense hits" xml:space="preserve"><value>Target defense hits</value></data>
+  <data name="PlayPanel.Target Body" xml:space="preserve"><value>Target Body</value></data>
+  <data name="PlayPanel.Target Armor before AP" xml:space="preserve"><value>Target Armor before AP</value></data>
+  <data name="PlayPanel.Target soak hits" xml:space="preserve"><value>Target soak hits</value></data>
+  <data name="PlayPanel.Remove this target" xml:space="preserve"><value>Remove this target</value></data>
+  <data name="PlayPanel.Add affected target (up to 12)" xml:space="preserve"><value>Add affected target (up to 12)</value></data>
+  <data name="PlayPanel.An empty final area may have zero targets. Include every affected ordinary living target; scenes with more than 12 targets, objects, special defenses or the caster in the final area remain unsupported." xml:space="preserve"><value>An empty final area may have zero targets. Include every affected ordinary living target; scenes with more than 12 targets, objects, special defenses or the caster in the final area remain unsupported.</value></data>
+  <data name="PlayPanel.The table confirms clear physical line of fire, the final area and ALL affected targets. The caster is outside the affected area. All targets are ordinary living targets with no cover, barriers, counterspelling, hardened armor, movement defense or other modifiers. Only the explicitly entered elemental armor protection is included. No target condition track is updated." xml:space="preserve"><value>The table confirms clear physical line of fire, the final area and ALL affected targets. The caster is outside the affected area. All targets are ordinary living targets with no cover, barriers, counterspelling, hardened armor, movement defense or other modifiers. Only the explicitly entered elemental armor protection is included. No target condition track is updated.</value></data>
+  <data name="PlayPanel.Casting, defense, soak and drain used the displayed ordinary pools without glitches, Edge, reagents, reckless/multiple casting, assistance or situational modifiers. Cold equipment-test glitches are entered separately." xml:space="preserve"><value>Casting, defense, soak and drain used the displayed ordinary pools without glitches, Edge, reagents, reckless/multiple casting, assistance or situational modifiers. Cold equipment-test glitches are entered separately.</value></data>
+  <data name="PlayPanel.I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, assistance, situational modifiers or glitches." xml:space="preserve"><value>I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, assistance, situational modifiers or glitches.</value></data>
+  <data name="PlayPanel.{0}: enter actual target and equipment declarations. Core calculates the results; none are applied to that actor." xml:space="preserve"><value>{0}: enter actual target and equipment declarations. Core calculates the results; none are applied to that actor.</value></data>
+  <data name="PlayPanel.Target Fire Resistance rating (0 if none)" xml:space="preserve"><value>Target Fire Resistance rating (0 if none)</value></data>
+  <data name="PlayPanel.Target Insulation rating (0 if none)" xml:space="preserve"><value>Target Insulation rating (0 if none)</value></data>
+  <data name="PlayPanel.Target Nonconductivity rating (0 if none)" xml:space="preserve"><value>Target Nonconductivity rating (0 if none)</value></data>
+  <data name="PlayPanel.Electricity penalty turns already remaining (0 if none)" xml:space="preserve"><value>Electricity penalty turns already remaining (0 if none)</value></data>
+  <data name="PlayPanel.Target current initiative score (including zero/negative)" xml:space="preserve"><value>Target current initiative score (including zero/negative)</value></data>
+  <data name="PlayPanel.Declare every directly hit item's Armor test, including worn Armor. Select its actual ordinary/glitch/critical-glitch result. Core reports brittleness or destruction even if the wearer soaked the spell. Other unusual protection or hazardous breakage still needs the GM's item context." xml:space="preserve"><value>Declare every directly hit item's Armor test, including worn Armor. Select its actual ordinary/glitch/critical-glitch result. Core reports brittleness or destruction even if the wearer soaked the spell. Other unusual protection or hazardous breakage still needs the GM's item context.</value></data>
+  <data name="PlayPanel.Cold-hit item label" xml:space="preserve"><value>Cold-hit item label</value></data>
+  <data name="PlayPanel.Item Armor for cold test" xml:space="preserve"><value>Item Armor for cold test</value></data>
+  <data name="PlayPanel.Cold Armor test hits" xml:space="preserve"><value>Cold Armor test hits</value></data>
+  <data name="PlayPanel.Cold Armor test outcome" xml:space="preserve"><value>Cold Armor test outcome</value></data>
+  <data name="PlayPanel.Ordinary" xml:space="preserve"><value>Ordinary</value></data>
+  <data name="PlayPanel.Glitch" xml:space="preserve"><value>Glitch</value></data>
+  <data name="PlayPanel.Critical glitch" xml:space="preserve"><value>Critical glitch</value></data>
+  <data name="PlayPanel.Remove cold-hit item" xml:space="preserve"><value>Remove cold-hit item</value></data>
+  <data name="PlayPanel.Add cold-hit item" xml:space="preserve"><value>Add cold-hit item</value></data>
+  <data name="PlayPanel.Declare the worn-first Armor item hit by acid. Remove the item only for an unarmored target; accessory corrosion needs the GM's choice. Chemical Protection is not a Core acid soak bonus." xml:space="preserve"><value>Declare the worn-first Armor item hit by acid. Remove the item only for an unarmored target; accessory corrosion needs the GM's choice. Chemical Protection is not a Core acid soak bonus.</value></data>
+  <data name="PlayPanel.GM acid smoke decision" xml:space="preserve"><value>GM acid smoke decision</value></data>
+  <data name="PlayPanel.No Light Smoke" xml:space="preserve"><value>No Light Smoke</value></data>
+  <data name="PlayPanel.Light Smoke" xml:space="preserve"><value>Light Smoke</value></data>
+  <data name="PlayPanel.List the worn armor or exposed clothing/body and every separately tested ignition subject declared by the GM. Each item uses its own Armor and Fire Resistance; exclude accessories from the worn item's Armor. Enter raw ignition hits, and existing fire DV (0 if not burning). No roll is needed for an already-burning item or a missed target: enter 0 hits." xml:space="preserve"><value>List the worn armor or exposed clothing/body and every separately tested ignition subject declared by the GM. Each item uses its own Armor and Fire Resistance; exclude accessories from the worn item's Armor. Enter raw ignition hits, and existing fire DV (0 if not burning). No roll is needed for an already-burning item or a missed target: enter 0 hits.</value></data>
+  <data name="PlayPanel.Item label" xml:space="preserve"><value>Item label</value></data>
+  <data name="PlayPanel.This item's Armor (before AP)" xml:space="preserve"><value>This item's Armor (before AP)</value></data>
+  <data name="PlayPanel.This item's Fire Resistance (0 if none)" xml:space="preserve"><value>This item's Fire Resistance (0 if none)</value></data>
+  <data name="PlayPanel.Ignition resistance hits" xml:space="preserve"><value>Ignition resistance hits</value></data>
+  <data name="PlayPanel.Existing fire DV (0 if not burning)" xml:space="preserve"><value>Existing fire DV (0 if not burning)</value></data>
+  <data name="PlayPanel.Remove item" xml:space="preserve"><value>Remove item</value></data>
+  <data name="PlayPanel.Add affected item" xml:space="preserve"><value>Add affected item</value></data>
+  <data name="PlayPanel.The table supplied the target's electricity state and confirms ordinary conductivity and no separate electronic, drone or vehicle target. Any separately hit equipment needs its own target inputs; this living-target review grants no equipment immunity." xml:space="preserve"><value>The table supplied the target's electricity state and confirms ordinary conductivity and no separate electronic, drone or vehicle target. Any separately hit equipment needs its own target inputs; this living-target review grants no equipment immunity.</value></data>
+  <data name="PlayPanel.The table confirms the complete affected-item list and ratings, and the declared smoke decision where applicable. Future spread, extinguishing and turn damage still require table follow-up." xml:space="preserve"><value>The table confirms the complete affected-item list and ratings, and the declared smoke decision where applicable. Future spread, extinguishing and turn damage still require table follow-up.</value></data>
+  <data name="PlayPanel.{0} · {1} · Force {2} · raw hits {3}/{4} → limited {5} · aim: {6} · DV {7} · AP {8}" xml:space="preserve"><value>{0} · {1} · Force {2} · raw hits {3}/{4} → limited {5} · aim: {6} · DV {7} · AP {8}</value></data>
+  <data name="PlayPanel. · radius {0} m · scatter {1} m · direction total {2} (SR5 p.182, relative to declared launch direction)" xml:space="preserve"><value> · radius {0} m · scatter {1} m · direction total {2} (SR5 p.182, relative to declared launch direction)</value></data>
+  <data name="PlayPanel.&#10;Ice Sheet remains in the final area: radius {0} m; crossing threshold {1}. Movement and melting are not applied." xml:space="preserve"><value>
+Ice Sheet remains in the final area: radius {0} m; crossing threshold {1}. Movement and melting are not applied.</value></data>
+  <data name="PlayPanel.&#10;Required table input ({0}): {1}" xml:space="preserve"><value>
+Required table input ({0}): {1}</value></data>
+  <data name="PlayPanel.&#10;Declared {0}: {1}, defense {2}/{3}, net {4}, DV {5}, adjusted Armor {6}, soak {7}/{8} → {9}{10} boxes (target not changed)." xml:space="preserve"><value>
+Declared {0}: {1}, defense {2}/{3}, net {4}, DV {5}, adjusted Armor {6}, soak {7}/{8} → {9}{10} boxes (target not changed).</value></data>
+  <data name="PlayPanel.&#10;{0} protection {1}; acid smoke decision: {2}." xml:space="preserve"><value>
+{0} protection {1}; acid smoke decision: {2}.</value></data>
+  <data name="PlayPanel.&#10;Item {0}: {1}; Armor {2} → {3}" xml:space="preserve"><value>
+Item {0}: {1}; Armor {2} → {3}</value></data>
+  <data name="PlayPanel.; {0} {1}/{2}, threshold {3}" xml:space="preserve"><value>; {0} {1}/{2}, threshold {3}</value></data>
+  <data name="PlayPanel.; fire DV {0}, next-turn DV {1} if not reduced" xml:space="preserve"><value>; fire DV {0}, next-turn DV {1} if not reduced</value></data>
+  <data name="PlayPanel. (item not changed)." xml:space="preserve"><value> (item not changed).</value></data>
+  <data name="PlayPanel.&#10;Electricity: action/defense penalty {0}, remaining turns {1}, initiative loss now {2}, at next turn {3} (target not changed)." xml:space="preserve"><value>
+Electricity: action/defense penalty {0}, remaining turns {1}, initiative loss now {2}, at next turn {3} (target not changed).</value></data>
+  <data name="PlayPanel.&#10;Caster drain {0}, resisted {1}/{2} → {3} {4} boxes · condition {5} → {6}. Player-entered casting/defense/soak/drain rolls; elemental item outcomes are shown separately. Target monitors and equipment are not changed. Resolve the displayed elemental follow-up at the table; knockdown and overflow remain separate." xml:space="preserve"><value>
+Caster drain {0}, resisted {1}/{2} → {3} {4} boxes · condition {5} → {6}. Player-entered casting/defense/soak/drain rolls; elemental item outcomes are shown separately. Target monitors and equipment are not changed. Resolve the displayed elemental follow-up at the table; knockdown and overflow remain separate.</value></data>
+  <data name="PlayPanel.Open RCC setup or recover original outcome" xml:space="preserve"><value>Open RCC setup or recover original outcome</value></data>
+  <data name="PlayPanel.Back to local Play" xml:space="preserve"><value>Back to local Play</value></data>
+  <data name="PlayPanel.Autonomous drone attack" xml:space="preserve"><value>Autonomous drone attack</value></data>
+  <data name="PlayPanel.Read drone attack equipment" xml:space="preserve"><value>Read drone attack equipment</value></data>
+  <data name="PlayPanel.Resolve the previous equipment change in Before Run, then reload." xml:space="preserve"><value>Resolve the previous equipment change in Before Run, then reload.</value></data>
+  <data name="PlayPanel.No owned drone is available." xml:space="preserve"><value>No owned drone is available.</value></data>
+  <data name="PlayPanel.This drone has no installed ranged weapon." xml:space="preserve"><value>This drone has no installed ranged weapon.</value></data>
+  <data name="PlayPanel.Installed weapon" xml:space="preserve"><value>Installed weapon</value></data>
+  <data name="PlayPanel.Autosoft source" xml:space="preserve"><value>Autosoft source</value></data>
+  <data name="PlayPanel.Drone-local Targeting" xml:space="preserve"><value>Drone-local Targeting</value></data>
+  <data name="PlayPanel.No owned RCC is available in saved gear." xml:space="preserve"><value>No owned RCC is available in saved gear.</value></data>
+  <data name="PlayPanel.{0} · Source {1:D}&#10;Device Rating {2} · Data Processing {3} · Program slots {4}" xml:space="preserve"><value>{0} · Source {1:D}
+Device Rating {2} · Data Processing {3} · Program slots {4}</value></data>
+  <data name="PlayPanel.No Targeting copy is saved directly under this RCC. Review the RCC loadout in Before Run." xml:space="preserve"><value>No Targeting copy is saved directly under this RCC. Review the RCC loadout in Before Run.</value></data>
+  <data name="PlayPanel.Assign an owned matching Targeting copy in Before Run." xml:space="preserve"><value>Assign an owned matching Targeting copy in Before Run.</value></data>
+  <data name="PlayPanel.Assigned Targeting copy" xml:space="preserve"><value>Assigned Targeting copy</value></data>
+  <data name="PlayPanel.{0} · Rating {1} · {2:D}" xml:space="preserve"><value>{0} · Rating {1} · {2:D}</value></data>
+  <data name="PlayPanel.Source Pilot: {0} · Targeting: {1} · Accuracy limit: {2}" xml:space="preserve"><value>Source Pilot: {0} · Targeting: {1} · Accuracy limit: {2}</value></data>
+  <data name="PlayPanel.Target range" xml:space="preserve"><value>Target range</value></data>
+  <data name="PlayPanel.Choose range" xml:space="preserve"><value>Choose range</value></data>
+  <data name="PlayPanel.{0}: {1}{2}–{3} m · {4:+0;-0;0} dice" xml:space="preserve"><value>{0}: {1}{2}–{3} m · {4:+0;-0;0} dice</value></data>
+  <data name="PlayPanel.Standard autonomous SS/SA attack test: local Targeting only, no RCC sharing, sensor targeting, smartgun bonus or recoil. Apply situational modifiers at the table; this test does not spend ammunition or resolve a target's defense." xml:space="preserve"><value>Standard autonomous SS/SA attack test: local Targeting only, no RCC sharing, sensor targeting, smartgun bonus or recoil. Apply situational modifiers at the table; this test does not spend ammunition or resolve a target's defense.</value></data>
+  <data name="PlayPanel.Running programs for this test" xml:space="preserve"><value>Running programs for this test</value></data>
+  <data name="PlayPanel.Choose running programs" xml:space="preserve"><value>Choose running programs</value></data>
+  <data name="PlayPanel.Run this Targeting copy locally; all other programs stopped; no RCC sharing" xml:space="preserve"><value>Run this Targeting copy locally; all other programs stopped; no RCC sharing</value></data>
+  <data name="PlayPanel.Preview autonomous attack test" xml:space="preserve"><value>Preview autonomous attack test</value></data>
+  <data name="PlayPanel.{0} · {1}&#10;{2} · Rating {3}&#10;" xml:space="preserve"><value>{0} · {1}
+{2} · Rating {3}
+</value></data>
+  <data name="PlayPanel.Drone source: {0:D}&#10;Weapon source: {1:D}&#10;Targeting source: {2:D}" xml:space="preserve"><value>Drone source: {0:D}
+Weapon source: {1:D}
+Targeting source: {2:D}</value></data>
+  <data name="PlayPanel.The saved Targeting copy matches this installed weapon. Running programs are chosen explicitly for this test." xml:space="preserve"><value>The saved Targeting copy matches this installed weapon. Running programs are chosen explicitly for this test.</value></data>
+  <data name="PlayPanel.This loadout cannot be used for an autonomous attack." xml:space="preserve"><value>This loadout cannot be used for an autonomous attack.</value></data>
+  <data name="PlayPanel.{0} Pilot + {1} Targeting + range = {2} dice [Accuracy {3}]. No target number is assumed." xml:space="preserve"><value>{0} Pilot + {1} Targeting + range = {2} dice [Accuracy {3}]. No target number is assumed.</value></data>
+  <data name="PlayPanel.Attack unavailable." xml:space="preserve"><value>Attack unavailable.</value></data>
+  <data name="PlayPanel.Roll once and record attack test" xml:space="preserve"><value>Roll once and record attack test</value></data>
+  <data name="PlayPanel.The attack inputs changed. Preview the current drone again." xml:space="preserve"><value>The attack inputs changed. Preview the current drone again.</value></data>
+  <data name="PlayPanel.Attack tests do not spend ammunition. Reload current local play, then use the separate reviewed fire action or read drone equipment again to review its ammunition." xml:space="preserve"><value>Attack tests do not spend ammunition. Reload current local play, then use the separate reviewed fire action or read drone equipment again to review its ammunition.</value></data>
+  <data name="PlayPanel.Elemental follow-ups" xml:space="preserve"><value>Elemental follow-ups</value></data>
+  <data name="PlayPanel.No retained elemental follow-up is available." xml:space="preserve"><value>No retained elemental follow-up is available.</value></data>
+  <data name="PlayPanel.Local table calculations and decisions. Only the separate Apply owned crash damage action changes this runner’s local monitor; external actors and vehicles are never modified. Core previews vehicle tests and living, barrier or vehicle fire resistance. For burning objects, record the table’s material damage resolution before advancing the turn. Special protections, nonstandard wounds, Edge and glitched rolls need separate adjudication." xml:space="preserve"><value>Local table calculations and decisions. Only the separate Apply owned crash damage action changes this runner’s local monitor; external actors and vehicles are never modified. Core previews vehicle tests and living, barrier or vehicle fire resistance. For burning objects, record the table’s material damage resolution before advancing the turn. Special protections, nonstandard wounds, Edge and glitched rolls need separate adjudication.</value></data>
+  <data name="PlayPanel.Conscious" xml:space="preserve"><value>Conscious</value></data>
+  <data name="PlayPanel.Unconscious" xml:space="preserve"><value>Unconscious</value></data>
+  <data name="PlayPanel.Dead" xml:space="preserve"><value>Dead</value></data>
+  <data name="PlayPanel.not recorded" xml:space="preserve"><value>not recorded</value></data>
+  <data name="PlayPanel.unstable" xml:space="preserve"><value>unstable</value></data>
+  <data name="PlayPanel.active" xml:space="preserve"><value>active</value></data>
+  <data name="PlayPanel.ended" xml:space="preserve"><value>ended</value></data>
+  <data name="PlayPanel.not applicable" xml:space="preserve"><value>not applicable</value></data>
+  <data name="PlayPanel.direct" xml:space="preserve"><value>direct</value></data>
+  <data name="PlayPanel.indirect-single" xml:space="preserve"><value>indirect-single</value></data>
+  <data name="PlayPanel.indirect-area" xml:space="preserve"><value>indirect-area</value></data>
+  <data name="PlayPanel.physical" xml:space="preserve"><value>physical</value></data>
+  <data name="PlayPanel.stun" xml:space="preserve"><value>stun</value></data>
+  <data name="PlayPanel.fire" xml:space="preserve"><value>fire</value></data>
+  <data name="PlayPanel.cold" xml:space="preserve"><value>cold</value></data>
+  <data name="PlayPanel.electricity" xml:space="preserve"><value>electricity</value></data>
+  <data name="PlayPanel.acid" xml:space="preserve"><value>acid</value></data>
+  <data name="PlayPanel.short" xml:space="preserve"><value>short</value></data>
+  <data name="PlayPanel.medium" xml:space="preserve"><value>medium</value></data>
+  <data name="PlayPanel.long" xml:space="preserve"><value>long</value></data>
+  <data name="PlayPanel.extreme" xml:space="preserve"><value>extreme</value></data>
+  <data name="PlayPanel.cold Armor test" xml:space="preserve"><value>cold Armor test</value></data>
+  <data name="PlayPanel.ignition" xml:space="preserve"><value>ignition</value></data>
+  <data name="PlayPanel.Record an actual table result. This form does not roll medical tests or change the canonical character. Imported overflow does not establish stabilization. Record that fact first, with its adjudicator and evidence." xml:space="preserve"><value>Record an actual table result. This form does not roll medical tests or change the canonical character. Imported overflow does not establish stabilization. Record that fact first, with its adjudicator and evidence.</value></data>
+  <data name="PlayPanel.Sustaining penalty only for an already resolved spell. Force and Net Hits are registration inputs, not proof of a legal cast. This operation does not resolve casting, drain, spell benefits or other mechanical effects. Canonical character and PDF are unchanged." xml:space="preserve"><value>Sustaining penalty only for an already resolved spell. Force and Net Hits are registration inputs, not proof of a legal cast. This operation does not resolve casting, drain, spell benefits or other mechanical effects. Canonical character and PDF are unchanged.</value></data>
+  <data name="PlayPanel.Ordinary instantaneous Direct Combat (one living target) or adopted SR5 Core-book non-elemental or source-bound acid/fire/electricity Indirect Combat and the specifically reviewed SG cold spells (single target or area). Physical clear line of fire/sight, player-declared ordinary living targets only. Player-entered rolls only. No Edge, reagents, reckless/multiple casting, counterspelling, situational modifiers or glitches. Records caster in-track drain only. Indirect target resistance results are declared calculations, not authenticated NPC updates. Elemental reviews include target-specific protection and declared equipment/effect follow-up. Target monitors and equipment are never written; ongoing turn/movement actions, other supplemental spells, knockdown and overflow remain open. Canonical character and PDF are unchanged." xml:space="preserve"><value>Ordinary instantaneous Direct Combat (one living target) or adopted SR5 Core-book non-elemental or source-bound acid/fire/electricity Indirect Combat and the specifically reviewed SG cold spells (single target or area). Physical clear line of fire/sight, player-declared ordinary living targets only. Player-entered rolls only. No Edge, reagents, reckless/multiple casting, counterspelling, situational modifiers or glitches. Records caster in-track drain only. Indirect target resistance results are declared calculations, not authenticated NPC updates. Elemental reviews include target-specific protection and declared equipment/effect follow-up. Target monitors and equipment are never written; ongoing turn/movement actions, other supplemental spells, knockdown and overflow remain open. Canonical character and PDF are unchanged.</value></data>
+  <data name="PlayPanel.area-hit" xml:space="preserve"><value>area-hit</value></data>
+  <data name="PlayPanel.grazing-no-damage" xml:space="preserve"><value>grazing-no-damage</value></data>
+  <data name="PlayPanel.miss" xml:space="preserve"><value>miss</value></data>
+  <data name="PlayPanel.hit" xml:space="preserve"><value>hit</value></data>
+  <data name="PlayPanel.not-contacted" xml:space="preserve"><value>not-contacted</value></data>
+  <data name="PlayPanel.ignited" xml:space="preserve"><value>ignited</value></data>
+  <data name="PlayPanel.not-ignited" xml:space="preserve"><value>not-ignited</value></data>
+  <data name="PlayPanel.already-burning-no-reset" xml:space="preserve"><value>already-burning-no-reset</value></data>
+  <data name="PlayPanel.dangerously-destroyed" xml:space="preserve"><value>dangerously-destroyed</value></data>
+  <data name="PlayPanel.irreparably-destroyed" xml:space="preserve"><value>irreparably-destroyed</value></data>
+  <data name="PlayPanel.brittle-repairable" xml:space="preserve"><value>brittle-repairable</value></data>
+  <data name="PlayPanel.intact" xml:space="preserve"><value>intact</value></data>
+  <data name="PlayPanel.corroded" xml:space="preserve"><value>corroded</value></data>
+  <data name="PlayPanel.light-smoke" xml:space="preserve"><value>light-smoke</value></data>
+  <data name="PlayPanel.Burning remains a table effect: at the end of this Combat Turn resolve the displayed fire DV; the next-turn DV assumes no extinguishing. To fight it, supply the acting character's Agility, Intuition and extinguishing hits at the table. Resolve resistance, nearby spread and subsequent turns separately; nothing is automatically ticked or reset." xml:space="preserve"><value>Burning remains a table effect: at the end of this Combat Turn resolve the displayed fire DV; the next-turn DV assumes no extinguishing. To fight it, supply the acting character's Agility, Intuition and extinguishing hits at the table. Resolve resistance, nearby spread and subsequent turns separately; nothing is automatically ticked or reset.</value></data>
+  <data name="PlayPanel.Ignition subjects must include the worn armor or exposed clothing/body. Test accessories separately only when the GM calls for it; do not add accessory Armor to the worn item's ignition pool. Environmental spread still needs the GM's affected-item declarations." xml:space="preserve"><value>Ignition subjects must include the worn armor or exposed clothing/body. Test accessories separately only when the GM calls for it; do not add accessory Armor to the worn item's ignition pool. Environmental spread still needs the GM's affected-item declarations.</value></data>
+  <data name="PlayPanel.This instantaneous spell's acid dissipates; no recurring acid damage or repeated corrosion is scheduled. The declared worn-first armor loss persists at the table, including when damage was soaked. Chemical Protection is not an acid resistance bonus in the SR5 Core armor-modification entry." xml:space="preserve"><value>This instantaneous spell's acid dissipates; no recurring acid damage or repeated corrosion is scheduled. The declared worn-first armor loss persists at the table, including when damage was soaked. Chemical Protection is not an acid resistance bonus in the SR5 Core armor-modification entry.</value></data>
+  <data name="PlayPanel.The GM declared Light Smoke. Resolve visibility for subsequent actions with the affected actors' vision and scene inputs; this cast does not alter later pools." xml:space="preserve"><value>The GM declared Light Smoke. Resolve visibility for subsequent actions with the affected actors' vision and scene inputs; this cast does not alter later pools.</value></data>
+  <data name="PlayPanel.Cold item tests use each declared item's Armor, without spell AP or Body. Insulation protects the wearer's damage resistance. The table must apply broken/destroyed equipment and any dangerous critical-glitch consequence; supply the affected item's identity and the GM's consequence before using it again. Other frozen liquids/lubricants and nonstandard protections require their own item context." xml:space="preserve"><value>Cold item tests use each declared item's Armor, without spell AP or Body. Insulation protects the wearer's damage resistance. The table must apply broken/destroyed equipment and any dangerous critical-glitch consequence; supply the affected item's identity and the GM's consequence before using it again. Other frozen liquids/lubricants and nonstandard protections require their own item context.</value></data>
+  <data name="PlayPanel.Use the displayed electricity penalty on actions and defense, never damage resistance. Existing electricity penalties do not stack; a damaging hit extends their duration. The table must apply any displayed initiative loss now or at the next turn and handle action loss. No target initiative or timer is written." xml:space="preserve"><value>Use the displayed electricity penalty on actions and defense, never damage resistance. Existing electricity penalties do not stack; a damaging hit extends their duration. The table must apply any displayed initiative loss now or at the next turn and handle action loss. No target initiative or timer is written.</value></data>
+  <data name="PlayPanel.This is a living-target result. Directly hit electronics/drones require their own physical damage and Matrix-damage review; vehicles and unusual conductivity require separate target context. Do not infer equipment immunity from the living target's soak." xml:space="preserve"><value>This is a living-target result. Directly hit electronics/drones require their own physical damage and Matrix-damage review; vehicles and unusual conductivity require separate target context. Do not infer equipment immunity from the living target's soak.</value></data>
+  <data name="PlayPanel.Enable the reviewed source capabilities for future actions in this local history. Keep the immutable original origin, damage, sustaining instances, initiative, notes and every old result. This adoption casts no spell and changes no canonical character or source files." xml:space="preserve"><value>Enable the reviewed source capabilities for future actions in this local history. Keep the immutable original origin, damage, sustaining instances, initiative, notes and every old result. This adoption casts no spell and changes no canonical character or source files.</value></data>
+  <data name="PlayPanel.Dying" xml:space="preserve"><value>Dying</value></data>
+  <data name="SavedImportProofMissing" xml:space="preserve">
+    <value>No matching save receipt was found for this import on this device. This does not prove that the runner was not saved. Keep this device’s data and the original file, and check this same import again later. Do not import the file again.</value>
+  </data>
+  <data name="HomePortableExportRecovery" xml:space="preserve"><value>Use Finish runner transfer on the runner list to finish the pending transfer before exporting. Keep this device's saved data.</value></data>
+  <data name="HomePortableExportOwner" xml:space="preserve"><value>Return to this runner's original local mode or account, then open its saved runner. Export cannot use another owner's data.</value></data>
+  <data name="HomePortableExportSelection" xml:space="preserve"><value>The saved runner selection is not ready. Check the current runner and its local mode or account before opening the saved runner again. Keep any unsaved changes.</value></data>
+  <data name="HomePortableExportConflict" xml:space="preserve"><value>Open the current runner and resolve its sync conflict before exporting. Keep both versions until you have reviewed them.</value></data>
+  <data name="HomePortableExportUnsaved" xml:space="preserve"><value>Open the current runner and save your changes before exporting its frozen rules.</value></data>
+  <data name="HomePortableExportStateUnavailable" xml:space="preserve"><value>The current runner or local store has an unresolved error. Check the current runner and Settings, and finish recovery before exporting. Keep any unsaved changes.</value></data>
+  <data name="HomePortableExportRulesUnavailable" xml:space="preserve"><value>Frozen-rule export is unavailable in this app session. Keep the saved runner and its rule packages. Reopen the app after saving your changes, then try again.</value></data>
+  <data name="PortableImportLinkOriginalAccount" xml:space="preserve"><value>This file is linked to an account. Link this installation to the file's original account, then choose the file again. Nothing has been imported or saved.</value></data>
+  <data name="PortableImportLinkInstallation" xml:space="preserve"><value>Link this installation</value></data>
+  <data name="SavedImportRecheckAfterReload" xml:space="preserve"><value>Your runner was reloaded, so the earlier saved-import check is no longer current. Check this same import again. Do not import the file again.</value></data>
+  <data name="SavedImportResumeOriginal" xml:space="preserve"><value>Resume only this original import</value></data>
+  <data name="SavedImportResumeEligible" xml:space="preserve"><value>You can try resuming only this original import below. Other pending imports will not be resumed.</value></data>
+  <data name="SavedImportResuming" xml:space="preserve"><value>Resuming only this original import…</value></data>
+  <data name="SavedImportResumeProgress" xml:space="preserve"><value>Continuing only this original import using this device’s saved data…
+This may take a while. Do not import the file again.</value></data>
+  <data name="SavedImportStageAbsent" xml:space="preserve"><value>No exact staged record remains for this import on this device. It cannot be resumed from the archived data. This does not prove that it was never saved.</value></data>
+  <data name="SavedImportCurrentRunnerUnproven" xml:space="preserve"><value>A local runner exists, but it does not prove this original import. Recovery will not replace that runner or its later edits.</value></data>
+  <data name="SavedImportStageIdentityMismatch" xml:space="preserve"><value>The archived record does not match this original import's identity, revisions, or original review. Recovery cannot use it to replace your runner.</value></data>
+  <data name="SavedImportStageConflict" xml:space="preserve"><value>The archived import cannot be safely matched to an unchanged destination. Keep the existing runner and the original import record.</value></data>
+  <data name="SavedImportStageRulesUnavailable" xml:space="preserve"><value>The original import's retained rules or exact archived data cannot be validated. Recovery cannot substitute today's rules or create a save receipt.</value></data>
+  <data name="SavedImportPreserveAndContinue" xml:space="preserve"><value>Use Refresh local runners on Home and continue with any existing runner's latest save. Keep this device's data, this unresolved import record, and the original file for support; do not import it again. To start separately, save any current work, then choose New runner on Home. This does not resolve or replace the original import.</value></data>
+  <data name="SavedImportStageRetained" xml:space="preserve"><value>Archived data for this original import remains, but there is still no matching save proof. Any continuation must validate the original review and current owner. An earlier continuation is never repeated automatically.</value></data>
+  <data name="SavedGearSyncHint" xml:space="preserve">
+    <value>Saved on this device. When connected, open Runners and choose Sync saved runner to send these changes to Windows through your linked account. Any earlier unconfirmed upload is checked first. Do not repeat the gear change.</value>
+  </data>
+  <data name="SyncSavedNeedsSave" xml:space="preserve">
+    <value>Saved on this device. Online saving is not confirmed. When connected, open this runner with the original account and choose Sync saved runner in Runners. Do not repeat the change.</value>
+  </data>
+  <data name="SavedAfterRunSyncHint" xml:space="preserve">
+    <value>Saved on this device. When connected, open Runners and choose Sync saved runner to send this After Run result to Windows through your linked account. Any earlier unconfirmed upload is checked first. Do not record the reward or settle the run again.</value>
+  </data>
+  <data name="AfterRunViewSavedReceipt" xml:space="preserve"><value>View last saved settlement</value></data>
+  <data name="AfterRunSavedReceiptChanged" xml:space="preserve"><value>The saved runner changed. Reopen After Run to view its saved receipt.</value></data>
+  <data name="AfterRunSavedReceiptReadOnly" xml:space="preserve"><value>This is the saved settlement receipt. Viewing it does not apply rewards or contacts again.</value></data>
+  <data name="AfterRunSavedReceiptRevision" xml:space="preserve"><value>Recorded revision: {0}. Current saved runner revision: {1}.</value></data>
+  <data name="AfterRunSavedReceiptReward" xml:space="preserve"><value>Recorded reward: {0} Karma / {1} ¥.</value></data>
+  <data name="AfterRunSavedReceiptContact" xml:space="preserve"><value>{0} · {1} · {2} · Connection {3} / Loyalty {4} · {5} Karma</value></data>
+  <data name="SavedImportReadOnlyVerified" xml:space="preserve">
+    <value>Saved copy verified. Acknowledge this verified import below to clear it from the pending list. This check changed no saved data or import records. Your runner keeps its latest saves.</value>
+  </data>
+  <data name="SavedImportReadOnlyMatched" xml:space="preserve">
+    <value>Original import record matched. A saved copy is not verified.</value>
+  </data>
+  <data name="SavedImportReadOnlyUnverified" xml:space="preserve">
+    <value>The original import record could not be matched or read. The saved result is unknown; unreadable data does not mean that a runner is absent.</value>
+  </data>
+  <data name="SavedImportReadOnlyRetained" xml:space="preserve">
+    <value>The original attempt is retained, but a safe continuation is not available. Keep this device's data and the original file for support; do not import it again.</value>
+  </data>
+  <data name="SavedImportAcknowledge" xml:space="preserve"><value>Acknowledge verified import</value></data>
+  <data name="SavedImportAcknowledging" xml:space="preserve"><value>Acknowledging this verified import…</value></data>
+  <data name="SavedImportAcknowledged" xml:space="preserve"><value>Verified import acknowledged and removed from the pending list. Your runner and its latest saves are unchanged.</value></data>
+  <data name="SavedImportAcknowledgeFailed" xml:space="preserve"><value>Acknowledgement could not finish. Keep this device's data. Check this same import again before acknowledging it; do not import the file again.</value></data>
+  <data name="SavedRunnerOpenRules" xml:space="preserve"><value>Checking this runner's frozen rules…</value></data>
+  <data name="SavedRunnerOpenHistory" xml:space="preserve"><value>Checking saved character history…</value></data>
+  <data name="SavedRunnerOpenVerification" xml:space="preserve"><value>Verifying the saved runner is still current…</value></data>
+  <data name="SavedRunnerOpenControls" xml:space="preserve"><value>Preparing runner controls…</value></data>
+  <data name="SavedRunnerOpenPlay" xml:space="preserve"><value>Restoring play settings…</value></data>
+  <data name="SavedRunnerOpenNavigation" xml:space="preserve"><value>Opening the runner sheet…</value></data>
+  <data name="SavedRunnerOpenReading" xml:space="preserve"><value>Reading the saved runner…</value></data>
+  <data name="SavedRunnerOpenWaiting" xml:space="preserve"><value>Waiting to open the saved runner…</value></data>
+  <data name="SavedRunnerOpenElapsed" xml:space="preserve"><value>{0} ({1} s elapsed)</value></data>
+  <data name="SavedRunnerOpenLastStep" xml:space="preserve"><value>Last opening step: {0}</value></data>
+  <data name="SavedRunnerOpenSlow" xml:space="preserve"><value>Still working. Keep the app open and wait for this check to finish; do not tap the runner again.</value></data>
+  <data name="HomePortableImportDecoding" xml:space="preserve"><value>Decoding the runner file…</value></data>
+  <data name="HomePortableImportResolvingOriginal" xml:space="preserve"><value>Resolving the existing original import… Keep this device’s data; do not import the file again.</value></data>
+  <data name="RoamingSyncUploadingRules" xml:space="preserve"><value>Uploading original rules · {0:N0} of {1:N0} parts saved. You can leave this screen.</value></data>
+  <data name="RoamingSyncPublishingRunner" xml:space="preserve"><value>Publishing runner to your account. Your local runner is saved. You can leave this screen.</value></data>
+  <data name="AccountUnlinkContextChanged" xml:space="preserve"><value>The account link changed. Review the current account and try again.</value></data>
+  <data name="HomePortableFilesChecked" xml:space="preserve"><value>I’ve checked Files</value></data>
+  <data name="HomePortableOtherOwner" xml:space="preserve"><value>Switch back to the local profile or account you used for this export to check the file.</value></data>
+  <data name="HomePortableCheckInterruptedFile" xml:space="preserve"><value>Your runner is saved on this device. Open Files and check whether the export is complete. Close the file picker, then confirm below.</value></data>
+  <data name="HomePortablePreparationInterrupted" xml:space="preserve"><value>The export stopped before Files opened. Your runner is saved on this device. Confirm below to export again.</value></data>
+  <data name="HomePortableStorageBusy" xml:space="preserve"><value>Export storage is busy or unavailable. Your runner is saved on this device. Try again when the current operation finishes.</value></data>
+  <data name="HomePortableStorageUnavailable" xml:space="preserve"><value>The app can’t access its export storage. Your runner is saved on this device.</value></data>
+  <data name="HomePortableInterruptedAcknowledged" xml:space="preserve"><value>File check confirmed. Your runner is saved on this device.</value></data>
+  <data name="HomePortableFileCanceledChecked" xml:space="preserve"><value>Export canceled. Check Files for an empty or incomplete file before trying again.</value></data>
+  <data name="HomeRuleRecoveryPending" xml:space="preserve">
+    <value>Return to the original account, open {2} and choose {0} to check the earlier import or update. Its outcome is not known. Keep this device’s saved data; do not repeat the import or import a replacement.</value>
+  </data>
+  <data name="HomeRuleRecoveryEdition" xml:space="preserve">
+    <value>Keep the current runner. Use an app version that supports this runner’s edition, then select the runner for a new review. This app cannot verify its rules; changing the runner’s edition does not repair missing rules.</value>
+  </data>
+  <data name="HomeRuleRecoveryProfile" xml:space="preserve">
+    <value>Keep the current runner. Update the app to a version that supports its retained rules compatibility profile, then select the runner for a new review. This app cannot interpret that profile.</value>
+  </data>
+  <data name="HomeRuleRecoveryMatchingRules" xml:space="preserve">
+    <value>Keep the current runner. On the source device, export or sync the complete matching runner and rules bundle. With the original account, choose {1} in online runners here, then select the runner for a new review. The incoming character and retained rules could not be verified together; do not replace required rules with defaults.</value>
+  </data>
+  <data name="HomeRuleRecoveryCurrentRules" xml:space="preserve">
+    <value>Keep the current runner. Before updating, open it on the source device with its original settings and required custom files in their selected order, then export or sync the complete bundle. With the original account, choose {1} in online runners here and select the runner for a new review. This review cannot substitute default rules.</value>
+  </data>
+  <data name="HomeRuleRecoveryAccount" xml:space="preserve">
+    <value>Keep the current runner. Return to the account that owns it. If an import or update was already attempted, first open {2} and choose {0} with that original account. Once resolved, choose {1} in online runners and select the runner for a new review. Do not resume the earlier operation under another account.</value>
+  </data>
+  <data name="HomeRuleRecoveryPreWriteRejected" xml:space="preserve">
+    <value>No runner was imported by this attempt. The incoming authorization or saved state changed before import. Keep the current runner. With the original account, choose {1} in online runners, then select the runner to open a new review with fresh authorization.</value>
+  </data>
+  <data name="HomeRuleRecoveryReviewChanged" xml:space="preserve">
+    <value>Keep the current runner. The saved runner, incoming rules or review changed before the decision. With the original account, choose {1} in online runners and select the runner to inspect a new review before choosing an update.</value>
+  </data>
+  <data name="HomeRuleRecoveryUnverified" xml:space="preserve">
+    <value>Keep the current runner and this device’s saved data. The complete character and rules could not be verified for this review. If an import or update was already attempted, return to its original account, open {2} and choose {0} first. Once resolved, check the complete bundle on the source device, choose {1} in online runners under the same account and select the runner for a new review.</value>
+  </data>
+  <data name="CreationAutosaveOpenRunnerList" xml:space="preserve"><value>Open runner list</value></data>
+  <data name="CreationAutosaveOpeningRunnerList" xml:space="preserve"><value>Opening runner list…</value></data>
+  <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>The runner list could not be opened. Try Open runner list again.</value></data>
+  <data name="SyncSavedRunner" xml:space="preserve">
+    <value>Sync saved runner</value>
+  </data>
+  <data name="HomeSyncSavedRunnerDetail" xml:space="preserve">
+    <value>Send this runner’s saved edits and original rules to your account. Large runners can take longer. If a transfer was interrupted, this continues or checks that original transfer.</value>
+  </data>
+  <data name="SyncSavedRunnerProgress" xml:space="preserve">
+    <value>Syncing the saved runner and its original rules… Keep this copy until online saving is confirmed.</value>
+  </data>
+  <data name="SyncSavedRunnerUnconfirmed" xml:space="preserve">
+    <value>Sync is not confirmed. Keep the saved runner. Reconnect with the original account and use Sync saved runner to continue; an uncertain upload will be checked before anything is sent.</value>
+  </data>
+  <data name="RoamingSyncCompleteRunnerUnsupported" xml:space="preserve">
+    <value>The complete saved runner and original rules could not be prepared within the supported sync limits. Keep this copy and review its contents and rule sources in Windows before retrying.</value>
+  </data>
+  <data name="StartupPreparing" xml:space="preserve"><value>Preparing Chummer…</value></data>
+  <data name="StartupFailed" xml:space="preserve"><value>Chummer could not start. Close and reopen the app. If this continues, contact support.</value></data>
+  <data name="AfterRunRewardPreparationUnavailable" xml:space="preserve"><value>Run preparation could not be loaded. Reload it to enter a new reward.</value></data>
+  <data name="AfterRunRewardReloadPreparation" xml:space="preserve"><value>Reload run preparation</value></data>
+  <data name="PlayPanel.Autonomous attack preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}]." xml:space="preserve">
+    <value>Autonomous attack preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}].</value>
+  </data>
+  <data name="PlayPanel.RCC Targeting preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}]." xml:space="preserve">
+    <value>RCC Targeting preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}].</value>
+  </data>
+  <data name="PlayPanel.Attack readiness: {0}" xml:space="preserve">
+    <value>Attack readiness: {0}</value>
+  </data>
+  <data name="PlayPanel.Ready for an attack test." xml:space="preserve">
+    <value>Ready for an attack test.</value>
+  </data>
+  <data name="PlayPanel.The mounted weapon has an empty magazine." xml:space="preserve">
+    <value>The mounted weapon has an empty magazine.</value>
+  </data>
+  <data name="PlayPanel.This preview requires a separately supported autonomous SS/SA firing mode before rolling." xml:space="preserve">
+    <value>This preview requires a separately supported autonomous SS/SA firing mode before rolling.</value>
+  </data>
+  <data name="PlayPanel.Maneuvering" xml:space="preserve"><value>Maneuvering</value></data>
+  <data name="PlayPanel.Drone action" xml:space="preserve"><value>Drone action</value></data>
+  <data name="PlayPanel.Ordinary autonomous Maneuvering: Pilot + model-matched Maneuvering [Handling], against the GM threshold plus terrain. Outside initiative only." xml:space="preserve"><value>Ordinary autonomous Maneuvering: Pilot + model-matched Maneuvering [Handling], against the GM threshold plus terrain. Outside initiative only.</value></data>
+  <data name="PlayPanel.Shared RCC Maneuvering is unavailable. A saved RCC copy is not a locally installed active program." xml:space="preserve"><value>Shared RCC Maneuvering is unavailable. A saved RCC copy is not a locally installed active program.</value></data>
+  <data name="PlayPanel.No Maneuvering copy is assigned to this drone. Review its loadout in Before Run." xml:space="preserve"><value>No Maneuvering copy is assigned to this drone. Review its loadout in Before Run.</value></data>
+  <data name="PlayPanel.Locally installed Maneuvering" xml:space="preserve"><value>Locally installed Maneuvering</value></data>
+  <data name="PlayPanel.{0} · Rating {1}" xml:space="preserve"><value>{0} · Rating {1}</value></data>
+  <data name="PlayPanel.{0} · Rating {1} · Copy {2}" xml:space="preserve"><value>{0} · Rating {1} · Copy {2}</value></data>
+  <data name="PlayPanel.GM base threshold" xml:space="preserve"><value>GM base threshold</value></data>
+  <data name="PlayPanel.Choose threshold" xml:space="preserve"><value>Choose threshold</value></data>
+  <data name="PlayPanel.Terrain" xml:space="preserve"><value>Terrain</value></data>
+  <data name="PlayPanel.Choose terrain" xml:space="preserve"><value>Choose terrain</value></data>
+  <data name="PlayPanel.Open (+0)" xml:space="preserve"><value>Open (+0)</value></data>
+  <data name="PlayPanel.Light (+1)" xml:space="preserve"><value>Light (+1)</value></data>
+  <data name="PlayPanel.Restricted (+2)" xml:space="preserve"><value>Restricted (+2)</value></data>
+  <data name="PlayPanel.Tight (+4)" xml:space="preserve"><value>Tight (+4)</value></data>
+  <data name="PlayPanel.Run this local Maneuvering alone; stop all others; no RCC sharing" xml:space="preserve"><value>Run this local Maneuvering alone; stop all others; no RCC sharing</value></data>
+  <data name="PlayPanel.Scene and control" xml:space="preserve"><value>Scene and control</value></data>
+  <data name="PlayPanel.Confirm scene" xml:space="preserve"><value>Confirm scene</value></data>
+  <data name="PlayPanel.Outside initiative; aware autonomous Pilot; understood command; clear conditions; no control override" xml:space="preserve"><value>Outside initiative; aware autonomous Pilot; understood command; clear conditions; no control override</value></data>
+  <data name="PlayPanel.Review Maneuvering test" xml:space="preserve"><value>Review Maneuvering test</value></data>
+  <data name="PlayPanel.Maneuvering unavailable." xml:space="preserve"><value>Maneuvering unavailable.</value></data>
+  <data name="PlayPanel.Pilot {0} + Maneuvering {1} = {2} dice [Handling {3}] · Threshold {4}" xml:space="preserve"><value>Pilot {0} + Maneuvering {1} = {2} dice [Handling {3}] · Threshold {4}</value></data>
+  <data name="PlayPanel.Cancel Maneuvering review" xml:space="preserve"><value>Cancel Maneuvering review</value></data>
+  <data name="PlayPanel.Roll once and record Maneuvering" xml:space="preserve"><value>Roll once and record Maneuvering</value></data>
+  <data name="PlayPanel.Source basis unavailable." xml:space="preserve"><value>Source basis unavailable.</value></data>
+  <data name="PlayPanel.An SR5 runner is required." xml:space="preserve"><value>An SR5 runner is required.</value></data>
+  <data name="PlayPanel.This quotation supports autonomous control only." xml:space="preserve"><value>This quotation supports autonomous control only.</value></data>
+  <data name="PlayPanel.Speed tests and chase actions require a separate rule scope." xml:space="preserve"><value>Speed tests and chase actions require a separate rule scope.</value></data>
+  <data name="PlayPanel.Surprise, overridden control, novel commands and environmental penalties require separate resolution." xml:space="preserve"><value>Surprise, overridden control, novel commands and environmental penalties require separate resolution.</value></data>
+  <data name="PlayPanel.Choose terrain and the GM's positive base threshold; everyday driving does not require this test." xml:space="preserve"><value>Choose terrain and the GM's positive base threshold; everyday driving does not require this test.</value></data>
+  <data name="PlayPanel.Current owned-source evidence is unavailable." xml:space="preserve"><value>Current owned-source evidence is unavailable.</value></data>
+  <data name="PlayPanel.The retained drone/autosoft sources are unavailable." xml:space="preserve"><value>The retained drone/autosoft sources are unavailable.</value></data>
+  <data name="PlayPanel.The selected settings authority is unavailable." xml:space="preserve"><value>The selected settings authority is unavailable.</value></data>
+  <data name="PlayPanel.The selected SR5 book/settings do not admit this maneuver policy." xml:space="preserve"><value>The selected SR5 book/settings do not admit this maneuver policy.</value></data>
+  <data name="PlayPanel.Choose one saved owned drone." xml:space="preserve"><value>Choose one saved owned drone.</value></data>
+  <data name="PlayPanel.Drone source unavailable." xml:space="preserve"><value>Drone source unavailable.</value></data>
+  <data name="PlayPanel.Choose one source-backed owned RCC." xml:space="preserve"><value>Choose one source-backed owned RCC.</value></data>
+  <data name="PlayPanel.Choose a saved Maneuvering autosoft for this exact drone model." xml:space="preserve"><value>Choose a saved Maneuvering autosoft for this exact drone model.</value></data>
+  <data name="PlayPanel.Owned-source fingerprints are unavailable." xml:space="preserve"><value>Owned-source fingerprints are unavailable.</value></data>
+  <data name="PlayPanel.The selected amended chassis source is unavailable." xml:space="preserve"><value>The selected amended chassis source is unavailable.</value></data>
+  <data name="PlayPanel.The chassis source binding is incomplete." xml:space="preserve"><value>The chassis source binding is incomplete.</value></data>
+  <data name="PlayPanel.The source row is not a vehicle chassis." xml:space="preserve"><value>The source row is not a vehicle chassis.</value></data>
+  <data name="PlayPanel.Character edition is inconsistent." xml:space="preserve"><value>Character edition is inconsistent.</value></data>
+  <data name="PlayPanel.The owned drone is no longer present." xml:space="preserve"><value>The owned drone is no longer present.</value></data>
+  <data name="PlayPanel.Road-dependent Handling needs an explicit source-backed road regime." xml:space="preserve"><value>Road-dependent Handling needs an explicit source-backed road regime.</value></data>
+  <data name="PlayPanel.Saved chassis ratings do not match the current amended source." xml:space="preserve"><value>Saved chassis ratings do not match the current amended source.</value></data>
+  <data name="PlayPanel.This quotation requires a drone chassis." xml:space="preserve"><value>This quotation requires a drone chassis.</value></data>
+  <data name="PlayPanel.Only reconciled stock drone modifications are supported." xml:space="preserve"><value>Only reconciled stock drone modifications are supported.</value></data>
+  <data name="PlayPanel.Additional chassis effects require a separate maneuver policy." xml:space="preserve"><value>Additional chassis effects require a separate maneuver policy.</value></data>
+  <data name="PlayPanel.Program overrides and damaged drones are outside this undamaged quotation." xml:space="preserve"><value>Program overrides and damaged drones are outside this undamaged quotation.</value></data>
+  <data name="PlayPanel.The source inputs changed during quotation." xml:space="preserve"><value>The source inputs changed during quotation.</value></data>
+  <data name="PlayPanel.Unknown terrain." xml:space="preserve"><value>Unknown terrain.</value></data>
+  <data name="PlayPanel.Unsupported source shape." xml:space="preserve"><value>Unsupported source shape.</value></data>
+  <data name="PlayPanel.Unsupported chassis scalar." xml:space="preserve"><value>Unsupported chassis scalar.</value></data>
+  <data name="PlayPanel.Reload the saved drone equipment." xml:space="preserve"><value>Reload the saved drone equipment.</value></data>
+  <data name="PlayPanel.The original owner is unavailable. Reopen Play." xml:space="preserve"><value>The original owner is unavailable. Reopen Play.</value></data>
+  <data name="PlayPanel.Reload current Play before reviewing Maneuvering." xml:space="preserve"><value>Reload current Play before reviewing Maneuvering.</value></data>
+  <data name="PlayPanel.The saved runner changed. Reload Play." xml:space="preserve"><value>The saved runner changed. Reload Play.</value></data>
+  <data name="PlayPanel.Current equipment and retained rule evidence disagree. Reload the drone loadout." xml:space="preserve"><value>Current equipment and retained rule evidence disagree. Reload the drone loadout.</value></data>
+  <data name="PlayPanel.Combat turns require a supported drone action budget. Use this regular test outside initiative." xml:space="preserve"><value>Combat turns require a supported drone action budget. Use this regular test outside initiative.</value></data>
+  <data name="PlayPanel.Resolve active or annotated effects before this clear-conditions Maneuvering test." xml:space="preserve"><value>Resolve active or annotated effects before this clear-conditions Maneuvering test.</value></data>
+  <data name="PlayPanel.RCC setup does not yet authorize shared Maneuvering. Install and run a matching local copy." xml:space="preserve"><value>RCC setup does not yet authorize shared Maneuvering. Install and run a matching local copy.</value></data>
+  <data name="PlayPanel.Explicitly run this installed Maneuvering copy alone, with all other local programs stopped and no RCC sharing." xml:space="preserve"><value>Explicitly run this installed Maneuvering copy alone, with all other local programs stopped and no RCC sharing.</value></data>
+  <data name="PlayPanel.This drone has a committed RCC connection. Reconcile that setup before using local Maneuvering." xml:space="preserve"><value>This drone has a committed RCC connection. Reconcile that setup before using local Maneuvering.</value></data>
+  <data name="PlayPanel.This installed local Maneuvering copy is not saved as equipped. Prepare an equipped copy before rolling." xml:space="preserve"><value>This installed local Maneuvering copy is not saved as equipped. Prepare an equipped copy before rolling.</value></data>
+  <data name="PlayPanel.The local autosoft rating exceeds this drone's Pilot." xml:space="preserve"><value>The local autosoft rating exceeds this drone's Pilot.</value></data>
+  <data name="PlayPanel.Reload the saved runner and current Play." xml:space="preserve"><value>Reload the saved runner and current Play.</value></data>
+  <data name="PlayPanel.Equipment or rules changed. Reload the drone loadout." xml:space="preserve"><value>Equipment or rules changed. Reload the drone loadout.</value></data>
+  <data name="PlayPanel.The runner changed during review." xml:space="preserve"><value>The runner changed during review.</value></data>
+  <data name="PlayPanel.Review Maneuvering first." xml:space="preserve"><value>Review Maneuvering first.</value></data>
+  <data name="PlayPanel.The Maneuvering inputs changed. Review them again." xml:space="preserve"><value>The Maneuvering inputs changed. Review them again.</value></data>
+  <data name="PlayPanel.Drone-local Maneuvering" xml:space="preserve">
+    <value>Drone-local Maneuvering</value>
+  </data>
+  <data name="PlayPanel.Saved RCC sharing" xml:space="preserve">
+    <value>Saved RCC sharing</value>
+  </data>
+  <data name="PlayPanel.Saved RCC" xml:space="preserve">
+    <value>Saved RCC</value>
+  </data>
+  <data name="PlayPanel.Maneuvering running on saved RCC" xml:space="preserve">
+    <value>Maneuvering running on saved RCC</value>
+  </data>
+  <data name="PlayPanel.Drone: {0} · {1:D}&#10;Drone source: {2:D}" xml:space="preserve">
+    <value>Drone: {0} · {1:D}
+Drone source: {2:D}</value>
+  </data>
+  <data name="PlayPanel.RCC: {0} · {1:D}&#10;RCC source: {2:D}" xml:space="preserve">
+    <value>RCC: {0} · {1:D}
+RCC source: {2:D}</value>
+  </data>
+  <data name="PlayPanel.Program: {0} · {1} · Rating {2} · {3:D}&#10;Program source: {4:D}" xml:space="preserve">
+    <value>Program: {0} · {1} · Rating {2} · {3:D}
+Program source: {4:D}</value>
+  </data>
+  <data name="PlayPanel.Autosoft source: {0}" xml:space="preserve">
+    <value>Autosoft source: {0}</value>
+  </data>
+  <data name="PlayPanel.No current saved RCC setup is available for this drone. Prepare its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>No current saved RCC setup is available for this drone. Prepare its device setup in Before Run, then reload Play and drone equipment.</value>
+  </data>
+  <data name="PlayPanel.No Maneuvering copy is running in this saved RCC setup. Review its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>No Maneuvering copy is running in this saved RCC setup. Review its device setup in Before Run, then reload Play and drone equipment.</value>
+  </data>
+  <data name="PlayPanel.Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped" xml:space="preserve">
+    <value>Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped</value>
+  </data>
+  <data name="PlayPanel.Confirm use of the saved RCC sharing roster with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Confirm use of the saved RCC sharing roster with all local drone programs stopped. Installed gear stays equipped.</value>
+  </data>
+  <data name="PlayPanel.Confirm one Maneuvering test using only this saved RCC sharing roster, with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Confirm one Maneuvering test using only this saved RCC sharing roster, with all local drone programs stopped. Installed gear stays equipped.</value>
+  </data>
+  <data name="PlayPanel.Confirm one Maneuvering test using this local copy alone, with all other programs stopped and no RCC sharing." xml:space="preserve">
+    <value>Confirm one Maneuvering test using this local copy alone, with all other programs stopped and no RCC sharing.</value>
+  </data>
+  <data name="PlayPanel.Saved RCC setup: Sharing {0} · Noise reduction {1} · Local programs running {2}&#10;Setup {3}" xml:space="preserve">
+    <value>Saved RCC setup: Sharing {0} · Noise reduction {1} · Local programs running {2}
+Setup {3}</value>
+  </data>
+  <data name="PlayPanel.GM base threshold {0} · Terrain {1}" xml:space="preserve">
+    <value>GM base threshold {0} · Terrain {1}</value>
+  </data>
+  <data name="PlayPanel.Open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="PlayPanel.Light" xml:space="preserve">
+    <value>Light</value>
+  </data>
+  <data name="PlayPanel.Restricted" xml:space="preserve">
+    <value>Restricted</value>
+  </data>
+  <data name="PlayPanel.Tight" xml:space="preserve">
+    <value>Tight</value>
+  </data>
+  <data name="PlayPanel.Equip the saved RCC Maneuvering copy before reviewing this test." xml:space="preserve">
+    <value>Equip the saved RCC Maneuvering copy before reviewing this test.</value>
+  </data>
+  <data name="PlayPanel.Choose the saved RCC as the only program source; local and shared programs cannot run together." xml:space="preserve">
+    <value>Choose the saved RCC as the only program source; local and shared programs cannot run together.</value>
+  </data>
+  <data name="PlayPanel.Confirm this RCC configuration in Before Run first." xml:space="preserve">
+    <value>Confirm this RCC configuration in Before Run first.</value>
+  </data>
+  <data name="PlayPanel.This drone and Maneuvering copy are not active together in the saved RCC sharing setup." xml:space="preserve">
+    <value>This drone and Maneuvering copy are not active together in the saved RCC sharing setup.</value>
+  </data>
+  <data name="PlayPanel.The saved RCC configuration or its source evidence changed. Review the current setup in Before Run." xml:space="preserve">
+    <value>The saved RCC configuration or its source evidence changed. Review the current setup in Before Run.</value>
+  </data>
+  <data name="PlayPanel.The saved RCC setup still runs local drone programs. Stop them in Before Run and save the device setup before reviewing shared Maneuvering. Equipped copies stay installed." xml:space="preserve">
+    <value>The saved RCC setup still runs local drone programs. Stop them in Before Run and save the device setup before reviewing shared Maneuvering. Equipped copies stay installed.</value>
+  </data>
+  <data name="AfterRunSavedReceiptEmpty" xml:space="preserve"><value>This runner has no saved settlement yet.</value></data>
+  <data name="AfterRunSavedReceiptReadFailed" xml:space="preserve"><value>The saved settlement could not be read. Reopen After Run to check again.</value></data>
 </root>

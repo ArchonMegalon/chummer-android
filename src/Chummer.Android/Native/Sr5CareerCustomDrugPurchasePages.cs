@@ -1,0 +1,295 @@
+using System.Globalization;
+using Chummer.Contracts.Characters;
+
+namespace Chummer.Android.Native;
+
+public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
+{
+    private CareerSocialEntry _entry;
+    private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
+    private CareerCustomDrugPurchaseScreen? _screen;
+    private CareerCustomDrugPurchaseReview? _review;
+    private CancellationTokenSource? _lifetime;
+    private long _renderGeneration;
+    private bool _busy;
+    private string? _notice;
+    private string _search = "";
+    private int _visibleRows = 40;
+    private readonly long _initialNavigationAppearance;
+    private long _readAppearance;
+    private Task? _appearanceRead;
+
+    internal Sr5CareerCustomDrugPurchasePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
+    {
+        _entry = entry;
+        _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
+        Title = Text("Career · Buy more doses");
+        AutomationId = "sr5-career-custom-drug-purchase-page";
+        Content = new ScrollView { Content = _body };
+    }
+
+    private static string Text(string text) => Sr5CareerFlowStrings.Text(text);
+    private static string Number(decimal number) => number.ToString(CultureInfo.CurrentCulture);
+
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        _lifetime?.Cancel();
+        _lifetime?.Dispose();
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _screen?.Invalidate();
+        _screen = null;
+        if (_review is { } review) Coordinator.CancelCareerCustomDrugPurchase(review);
+        _review = null;
+        _notice = null;
+        // Keep the owner/activation identity; a later genuine appearance may refresh its saved revision.
+        if (Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(_entry)
+            && Coordinator.CaptureCareerSocialEntry() is { } fresh) _entry = fresh;
+        _readAppearance = CaptureAppearanceGeneration();
+        _appearanceRead = null;
+        return EnsureAppearanceReadAsync(_readAppearance);
+    }
+
+    // MAUI may call OnAppearing before PushAsync installs the new stack top.
+    // The root route awaits this admission after PushAsync; no timer or relaxed guard.
+    internal async Task CompleteInitialNavigationAsync()
+    {
+        long appearance = _initialNavigationAppearance;
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        await EnsureAppearanceReadAsync(appearance);
+        if (IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+            && Coordinator.IsCareerSocialEntryCurrent(_entry))
+            await RefreshAfterBackgroundReadAsync(appearance);
+    }
+
+    private bool IsTopPage() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private Task EnsureAppearanceReadAsync(long appearance)
+    {
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance)
+            || !IsTopPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)
+            || _lifetime is not { IsCancellationRequested: false } lifetime) return Task.CompletedTask;
+        bool Current() => !lifetime.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance)
+            && IsTopPage() && Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(_entry);
+        return _appearanceRead ??= LoadAsync(Current, lifetime.Token);
+    }
+
+    private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
+    {
+        if (_review is { } old) Coordinator.CancelCareerCustomDrugPurchase(old);
+        _review = null;
+        _screen?.Invalidate();
+        _screen = null;
+        try
+        {
+            var screen = await Coordinator.LoadCareerCustomDrugPurchaseAsync(_entry, currentPage, token);
+            if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (currentPage()) _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _lifetime?.Cancel();
+        _lifetime?.Dispose();
+        _lifetime = null;
+        if (_review is { } review) Coordinator.CancelCareerCustomDrugPurchase(review);
+        _review = null;
+        _screen?.Invalidate();
+        _screen = null;
+        _body.Clear();
+        ++_renderGeneration;
+        base.OnDisappearing();
+    }
+
+    protected override bool TryDeferCoordinatorRefresh() => _busy;
+
+    protected override void Refresh()
+    {
+        long render = ++_renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        var entry = _entry;
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
+            && Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(entry)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        _body.Clear();
+        _body.Add(NativeTheme.Title(Title));
+        if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
+        {
+            if (_review is { } stale) Coordinator.CancelCareerCustomDrugPurchase(stale);
+            _review = null;
+            _screen?.Invalidate();
+            _screen = null;
+            _notice = null;
+        }
+        if (_notice is not null) Notice(_notice, "sr5-career-custom-drug-purchase-notice");
+        if (_screen?.Pending is not null)
+        {
+            Notice(Text("A purchase is pending. Check its result before starting another purchase."), "sr5-career-custom-drug-purchase-pending");
+            var pendingScreen = _screen;
+            Action("Check purchase result", "sr5-career-custom-drug-purchase-recover", Current,
+                async token => await CompleteAsync(await Coordinator.RecoverCareerCustomDrugPurchaseAsync(pendingScreen, Current, token), Current, token));
+        }
+        else if (_review is { } review && !review.Canceled && review.SelectionVersion == review.Screen.SelectionVersion)
+            RenderReview(review, Current);
+        else if (_screen is not { } screen)
+            Notice(Text("Dose purchases are unavailable for this runner. Return to Career and reopen purchases after saving."), "sr5-career-custom-drug-purchase-unavailable");
+        else if (screen.CatalogResult is not { Outcome: CharacterCareerCustomDrugPurchaseOutcome.Available, Blockers.Count: 0, Catalog: { } catalog })
+        {
+            var blockers = screen.CatalogResult?.Blockers;
+            if (blockers is { Count: > 0 })
+                foreach (string blocker in blockers.Distinct()) Notice(CareerCustomDrugPurchaseCopy.Blocker(blocker), "sr5-career-custom-drug-purchase-catalog-blocked");
+            else Notice(Text("The saved recipes could not be loaded for this runner."), "sr5-career-custom-drug-purchase-catalog-blocked");
+        }
+        else if (screen.Input is { } input) RenderOptions(screen, input, Current);
+        else RenderCatalog(screen, catalog, Current);
+
+        Action("Reload catalog", "sr5-career-custom-drug-purchase-reload", Current, token => LoadAsync(Current, token));
+        var back = NativeTheme.SecondaryButton(Text("Back"));
+        back.AutomationId = "sr5-career-custom-drug-purchase-back";
+        back.Clicked += async (_, _) => { if (Current() && !_busy) await Navigation.PopAsync(); };
+        _body.Add(back);
+    }
+
+    private void RenderCatalog(CareerCustomDrugPurchaseScreen screen, CharacterCareerCustomDrugPurchaseCatalog catalog, Func<bool> currentPage)
+    {
+        Notice(Text("Choose a saved recipe, enter additional doses, then review the cost before confirming."), "sr5-career-custom-drug-purchase-catalog-help");
+        var search = new Entry { Text = _search, Placeholder = Text("Find saved recipe"), AutomationId = "sr5-career-custom-drug-purchase-search" };
+        _body.Add(search);
+        Action("Find saved recipe", "sr5-career-custom-drug-purchase-find", currentPage, _ =>
+        { _search = search.Text?.Trim() ?? ""; _visibleRows = 40; return Task.CompletedTask; });
+        var rows = catalog.Rows.Where(row => row.Name.Contains(_search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        if (rows.Length == 0) Notice(Text("No saved recipes match this search."), "sr5-career-custom-drug-purchase-empty");
+        foreach (var row in rows.Take(_visibleRows))
+        {
+            _body.Add(NativeTheme.FieldLabel(row.Name));
+            Notice(Sr5CareerFlowStrings.Format("Grade: {0}; saved doses: {1}", row.GradeName, Number(row.CurrentQuantity)), "sr5-career-custom-drug-purchase-row");
+            if (CareerCustomDrugPurchaseScreen.CanSelect(row))
+                Action("Choose recipe", "sr5-career-custom-drug-purchase-select-" + row.TargetDrugId.ToString("N"), currentPage, _ =>
+                {
+                    if (Coordinator.SelectCareerCustomDrugPurchase(screen, row)) _notice = null;
+                    return Task.CompletedTask;
+                });
+            else
+                foreach (string blocker in row.Blockers.DefaultIfEmpty("custom_drug_recipe_shape_unsupported").Distinct())
+                    Notice(CareerCustomDrugPurchaseCopy.Blocker(blocker), "sr5-career-custom-drug-purchase-item-blocked");
+        }
+        if (rows.Length > _visibleRows)
+            Action("Show more recipes", "sr5-career-custom-drug-purchase-more", currentPage, _ => { _visibleRows += 40; return Task.CompletedTask; });
+    }
+
+    private void RenderOptions(CareerCustomDrugPurchaseScreen screen, CareerCustomDrugPurchaseInput input, Func<bool> currentPage)
+    {
+        _body.Add(NativeTheme.FieldLabel(input.Row.Name));
+        var descriptor = input.Row.Quantity!;
+        _body.Add(NativeTheme.FieldLabel(Text("Additional quantity (doses)")));
+        var quantity = new Entry { Text = input.Quantity, Keyboard = Keyboard.Numeric, AutomationId = "sr5-career-custom-drug-purchase-quantity" };
+        _body.Add(quantity);
+        Notice(Sr5CareerFlowStrings.Format("Additional doses: {0} to {1}; increment {2}; decimal places {3}; default {4}.",
+            Number(descriptor.Minimum), Number(descriptor.Maximum), Number(descriptor.Increment), descriptor.DecimalPlaces,
+            Number(descriptor.DefaultValue)), "sr5-career-custom-drug-purchase-quantity-limits");
+        Notice(Sr5CareerFlowStrings.Format("Maximum saved doses after purchase: {0}", Number(descriptor.MaximumResultingQuantity)), "sr5-career-custom-drug-purchase-stack-limit");
+        quantity.TextChanged += (_, _) =>
+        {
+            if (!currentPage() || _busy) return;
+            if (_review is { } old) Coordinator.CancelCareerCustomDrugPurchase(old);
+            _review = null;
+            Coordinator.ConfigureCareerCustomDrugPurchase(screen, quantity.Text ?? "");
+        };
+        Action("Review purchase", "sr5-career-custom-drug-purchase-preview", currentPage, async token =>
+        {
+            var result = await Coordinator.PreviewCareerCustomDrugPurchaseAsync(screen, currentPage, token);
+            if (!currentPage()) return;
+            _review = result.Review;
+            _notice = result.Review is null ? CareerCustomDrugPurchaseCopy.Blocker(result.Blocker) : null;
+        });
+        Action("Choose another recipe", "sr5-career-custom-drug-purchase-change-item", currentPage, _ =>
+        { screen.Change(null); _notice = null; return Task.CompletedTask; });
+    }
+
+    private void RenderReview(CareerCustomDrugPurchaseReview review, Func<bool> currentPage)
+    {
+        var quote = review.Preview.Quote;
+        var request = review.Preview.Command.Request;
+        _body.Add(NativeTheme.FieldLabel(quote.Price.Name));
+        Notice(Sr5CareerFlowStrings.Format("Doses before purchase: {0}", Number(quote.QuantityBefore)), "sr5-career-custom-drug-purchase-doses-before");
+        Notice(Sr5CareerFlowStrings.Format("Additional doses: {0}", Number(request.AdditionalQuantity)), "sr5-career-custom-drug-purchase-doses-additional");
+        Notice(Sr5CareerFlowStrings.Format("Doses after purchase: {0}", Number(quote.QuantityAfter)), "sr5-career-custom-drug-purchase-doses-after");
+        Notice(Sr5CareerFlowStrings.Format("Price per dose: {0} Nuyen", Number(quote.Price.UnitCost)), "sr5-career-custom-drug-purchase-unit-price");
+        Notice(Sr5CareerFlowStrings.Format("Purchase cost: {0} Nuyen", Number(quote.Price.ChargedCost)), "sr5-career-custom-drug-purchase-cost");
+        Notice(Sr5CareerFlowStrings.Format("Nuyen before purchase: {0}", Number(quote.NuyenBefore)), "sr5-career-custom-drug-purchase-balance-before");
+        Notice(Sr5CareerFlowStrings.Format("Nuyen after purchase: {0}", Number(quote.NuyenAfter)), "sr5-career-custom-drug-purchase-balance-after");
+        Notice(Sr5CareerFlowStrings.Format("Expense amount: {0} Nuyen", Number(quote.Price.NuyenDelta)), "sr5-career-custom-drug-purchase-expense");
+        Notice(Sr5CareerFlowStrings.Format("Expense date: {0}", request.ExpenseDateLocal.ToString("g", CultureInfo.CurrentCulture)), "sr5-career-custom-drug-purchase-date");
+        Action("Confirm purchase", "sr5-career-custom-drug-purchase-confirm", currentPage,
+            async token => await CompleteAsync(await Coordinator.ConfirmCareerCustomDrugPurchaseAsync(review, currentPage, token), currentPage, token));
+        Action("Cancel", "sr5-career-custom-drug-purchase-cancel", currentPage, _ =>
+        {
+            Coordinator.CancelCareerCustomDrugPurchase(review);
+            _review = null;
+            _notice = Text("Purchase canceled. No purchase was sent.");
+            return Task.CompletedTask;
+        });
+    }
+
+    private async Task CompleteAsync(CareerCustomDrugPurchaseResolution? result, Func<bool> currentPage, CancellationToken token)
+    {
+        if (!currentPage()) return;
+        if (result is null)
+        {
+            _notice = Text("The selection changed. Review a fresh quote before confirming.");
+            await LoadAsync(currentPage, token);
+            return;
+        }
+        _entry = result.Entry;
+        _notice = Text(result.Status switch
+        {
+            CareerCustomDrugPurchaseStatus.Saved => "Dose purchase saved.",
+            CareerCustomDrugPurchaseStatus.NotApplied => "No purchase was saved.",
+            _ => "The purchase result is not yet known. Check its result before starting another purchase."
+        });
+        await LoadAsync(currentPage, token);
+    }
+
+    private void Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action)
+    {
+        var button = NativeTheme.SecondaryButton(Text(text));
+        button.AutomationId = id;
+        button.Clicked += async (_, _) =>
+        {
+            if (!currentPage() || _busy || _lifetime is null) return;
+            var token = _lifetime.Token;
+            _busy = true;
+            _body.IsEnabled = false;
+            _body.Add(new ActivityIndicator { IsRunning = true, HeightRequest = 24, AutomationId = "sr5-career-custom-drug-purchase-progress" });
+            try
+            {
+                await RunAsync(async () =>
+                {
+                    if (!currentPage()) return;
+                    try { await action(token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        if (!currentPage()) return;
+                        _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+                        await LoadAsync(currentPage, token);
+                    }
+                });
+            }
+            finally { _busy = false; _body.IsEnabled = true; }
+        };
+        _body.Add(button);
+    }
+
+    private void Notice(string text, string id)
+    {
+        var label = NativeTheme.Body(text, NativeTheme.Muted);
+        label.AutomationId = id;
+        _body.Add(label);
+    }
+}

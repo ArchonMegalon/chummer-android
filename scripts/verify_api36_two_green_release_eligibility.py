@@ -50,6 +50,7 @@ OWNER_PACKAGES = {
     "Chummer.Campaign.Contracts": "hub",
     "Chummer.Play.Contracts": "hub",
     "Chummer.Run.Contracts": "hub",
+    "Chummer.Run.Completion": "hub",
     "Chummer.Hub.Registry.Contracts": "registry",
     "Chummer.Ui.Kit": "ui-kit",
 }
@@ -844,7 +845,7 @@ def _sealed_hub_package_sources(
         raise ValueError("sealed Hub package producer authority differs")
     result: dict[str, str] = {}
     for feed, expected_ids in (
-        (canonical, {"Chummer.Play.Contracts", "Chummer.Run.Contracts"}),
+        (canonical, {"Chummer.Play.Contracts", "Chummer.Run.Contracts", "Chummer.Run.Completion"}),
         (ui_owner, {"Chummer.Campaign.Contracts"}),
     ):
         rows = feed.get("packages")

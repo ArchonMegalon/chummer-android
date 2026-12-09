@@ -28,7 +28,9 @@ internal static class DocumentIntentBroker
         ArgumentNullException.ThrowIfNull(intent);
         if (cancellationToken.IsCancellationRequested)
         {
-            return Task.FromResult<global::Android.Net.Uri?>(null);
+            return PortableRunnerDocumentRequestCodes.Contains(requestCode)
+                ? Task.FromCanceled<global::Android.Net.Uri?>(cancellationToken)
+                : Task.FromResult<global::Android.Net.Uri?>(null);
         }
         TaskCompletionSource<global::Android.Net.Uri?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         PendingRequest pending = new(activity, requestCode, completion);
@@ -63,6 +65,7 @@ internal static class DocumentIntentBroker
     public static void Complete(
         Activity activity,
         int requestCode,
+        Result resultCode,
         global::Android.Net.Uri? uri)
     {
         ArgumentNullException.ThrowIfNull(activity);
@@ -72,7 +75,19 @@ internal static class DocumentIntentBroker
             && pending.RequestCode == requestCode
             && TryTake(pending))
         {
-            pending.Completion.TrySetResult(uri);
+            if (resultCode == Result.Canceled)
+            {
+                pending.Completion.TrySetResult(null);
+            }
+            else if (resultCode == Result.Ok && uri is not null)
+            {
+                pending.Completion.TrySetResult(uri);
+            }
+            else
+            {
+                pending.Completion.TrySetException(new IOException(
+                    "Android could not return the selected document. Please open the file picker and choose the document again."));
+            }
         }
     }
 
@@ -84,7 +99,7 @@ internal static class DocumentIntentBroker
             && ReferenceEquals(pending.Owner, activity)
             && TryTake(pending))
         {
-            pending.Completion.TrySetResult(null);
+            CancelCompletion(pending);
         }
     }
 
@@ -100,7 +115,14 @@ internal static class DocumentIntentBroker
         // Once Android owns the intent, keep this exact request as a tombstone until its
         // callback or Activity teardown arrives. Reusing a fixed request code sooner could
         // let the retired callback complete a successor from the same Activity.
-        pending.Completion.TrySetResult(null);
+        CancelCompletion(pending);
+    }
+
+    private static void CancelCompletion(PendingRequest pending)
+    {
+        if (PortableRunnerDocumentRequestCodes.Contains(pending.RequestCode))
+            pending.Completion.TrySetCanceled();
+        else pending.Completion.TrySetResult(null);
     }
 
     private static bool TryTake(PendingRequest pending)

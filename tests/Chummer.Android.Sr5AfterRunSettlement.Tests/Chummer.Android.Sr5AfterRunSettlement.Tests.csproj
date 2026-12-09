@@ -7,17 +7,32 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ChummerCoreRoot Condition="'$(ChummerCoreRoot)' == ''">../../../chummer-core-engine</ChummerCoreRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DurabilityModel)' == 'true'">
+    <DefineConstants>$(DefineConstants);ANDROID;DURABILITY_MODEL</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Include="DurabilityModel.cs" Condition="'$(DurabilityModel)' == 'true'" />
+    <Compile Include="DurabilityRegression.cs" Condition="'$(DurabilityModel)' == 'true'" />
     <Compile Include="Program.cs" />
     <Compile Include="AfterRunAuthorityHarness.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
-    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterAfterRunSettlementRules.cs" Link="Core/CharacterAfterRunSettlementRules.cs" />
-    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterAfterRunSettlementServiceContracts.cs" Link="Core/CharacterAfterRunSettlementServiceContracts.cs" />
-    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterAfterRunSettlementProposalProjectionSource.cs" Link="Core/ICharacterAfterRunSettlementProposalProjectionSource.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunWizardModel.cs" Link="Native/Sr5AfterRunWizardModel.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunSettlementCoordinator.cs" Link="Native/Sr5AfterRunSettlementCoordinator.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunSettlementCheckpointStore.cs" Link="Native/Sr5AfterRunSettlementCheckpointStore.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerMutationOwnerStore.cs" Link="Native/Sr5CareerMutationOwnerStore.cs" />
-    <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunManualProposalSource.cs" Link="Native/Sr5AfterRunManualProposalSource.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunManualProposalSource.cs" Link="Native/Sr5AfterRunManualProposalSource.cs" Condition="'$(DurabilityModel)' != 'true'" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunGuidedIntake.cs" Link="Native/Sr5AfterRunGuidedIntake.cs" Condition="'$(DurabilityModel)' != 'true'" />
+  </ItemGroup>
+  <!-- Keep owner stamps, saved rewards and their integrity checks in the same
+       production Core assembly graph. Do not duplicate those contracts in stubs.
+       An existing offline build can be selected without restoring private feeds. -->
+  <ItemGroup Condition="'$(ChummerCoreReferenceDirectory)' == ''">
+    <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Application/Chummer.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ChummerCoreReferenceDirectory)' != ''">
+    <Reference Include="Chummer.Application" HintPath="$(ChummerCoreReferenceDirectory)/Chummer.Application.dll" />
+    <Reference Include="Chummer.Engine.Contracts" HintPath="$(ChummerCoreReferenceDirectory)/Chummer.Engine.Contracts.dll" />
+    <Reference Include="Chummer.Hub.Registry.Contracts" HintPath="$(ChummerCoreReferenceDirectory)/Chummer.Hub.Registry.Contracts.dll" />
+    <Reference Include="Chummer.Run.Contracts" HintPath="$(ChummerCoreReferenceDirectory)/Chummer.Run.Contracts.dll" />
   </ItemGroup>
 </Project>

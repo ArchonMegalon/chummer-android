@@ -1,7 +1,9 @@
 using Chummer.Android.Native;
 using Chummer.Android.Proof;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 
 var backend = new MemoryBackend();
@@ -557,7 +559,7 @@ static void AssertCapabilityBoundaries()
         Sr5CareerRunCapabilityCatalog.BeforeRun.Single(capability =>
             capability.Id == "before-run-edge").Status
         == Sr5CareerRunCapabilityStatus.Available,
-        "Before Run must expose only the existing typed Edge preparation lane");
+        "Before Run keeps the existing typed Edge preparation lane");
     foreach (string blocked in new[]
              {
                  "before-run-loadout",
@@ -572,6 +574,16 @@ static void AssertCapabilityBoundaries()
             == Sr5CareerRunCapabilityStatus.Unavailable,
             $"{blocked} must stay fail-closed without typed authority");
     }
+
+    var purchaseOnly = Sr5CareerRunCapabilityCatalog.BeforeRunWithGear(false,
+        preparationPurchasesAdmitted: true);
+    Assert(purchaseOnly.Single(capability => capability.Id == "before-run-preparation") is
+        { Status: Sr5CareerRunCapabilityStatus.Available, LabelKey: "Buy gear",
+          AuthorityKey: "Choose gear, review its cost, and confirm a purchase." },
+        "An admitted shop must describe the real purchase route even without owned gear");
+    foreach (string independent in new[] { "before-run-owned-gear", "before-run-contacts", "before-run-commitments" })
+        Assert(purchaseOnly.Single(capability => capability.Id == independent).Status == Sr5CareerRunCapabilityStatus.Unavailable,
+            "Shop admission must not grant unrelated equipment, contact-selection or run-commitment capability");
 
     foreach (string readOnly in new[] { "after-run-karma", "after-run-nuyen" })
     {
@@ -596,10 +608,16 @@ static void AssertCapabilityBoundaries()
             == Sr5CareerRunCapabilityStatus.Available,
             $"{available} must map to the typed atomic settlement");
     }
+    Assert(Sr5CareerRunCapabilityCatalog.AfterRun.Single(capability => capability.Id == "after-run-injuries").Status
+        == Sr5CareerRunCapabilityStatus.ReadOnly,
+        "After Run may review injuries saved in Play");
+    var ammunition = Sr5CareerRunCapabilityCatalog.AfterRun.Single(capability => capability.Id == "after-run-ammo");
+    Assert(ammunition.Status == Sr5CareerRunCapabilityStatus.Available
+        && ammunition.LabelKey == "Recorded Play ammunition",
+        "After Run must offer the recorded expenditure review");
+
     foreach (string blocked in new[]
              {
-                 "after-run-injuries",
-                 "after-run-ammo",
                  "after-run-loot",
                  "after-run-expenses",
                  "after-run-log"
@@ -650,10 +668,44 @@ namespace Chummer.Android.Native
         public long ContentRevision { get; set; } = 1;
         public long SavedRevision { get; set; } = 1;
         public bool IsDirty { get; set; }
+        public OwnerContextStamp? DisplayOwnerContext { get; set; }
+        public bool IsBusy { get; set; }
+        public string? Error { get; set; }
+        public WorkspaceConflictState? ConflictState { get; set; }
+
+        public WorkspaceSessionState Session => new(
+            WorkspaceId,
+            WorkspaceId is { } workspace
+                ? [new OpenWorkspaceState(workspace, "Table authority", string.Empty,
+                    DateTimeOffset.UnixEpoch, "SR5", ContentRevision, SavedRevision, ConflictState)]
+                : [],
+            []) { OwnerContext = DisplayOwnerContext };
+
+        // Keep dirty/revision flags independently controllable for hostile-state tests,
+        // and capture the real typed state used by the linked recovery coordinator.
+        public static implicit operator CharacterOverviewState(RunnerStateStub state)
+            => CharacterOverviewState.Empty with
+            {
+                WorkspaceId = state.WorkspaceId,
+                Session = state.Session,
+                DisplayOwnerContext = state.DisplayOwnerContext,
+                IsBusy = state.IsBusy,
+                Error = state.Error
+            };
     }
 
-    public sealed class RunnerSessionCoordinator
+    public sealed partial class RunnerSessionCoordinator
     {
+        private readonly IChummerClient? _client;
+        // This read-only fixture never supplies mutation/recovery authority.
+        private readonly ICharacterOverviewPresenter? _presenter = null;
+        private readonly bool _disposed = false;
+
+        public RunnerSessionCoordinator(IChummerClient? client = null)
+        {
+            _client = client;
+        }
+
         public RunnerStateStub State { get; } = new();
         public CareerEdgeUseEditorState? EdgeState { get; set; }
         public CareerWeaponFireCatalogEditorState? WeaponState { get; set; }

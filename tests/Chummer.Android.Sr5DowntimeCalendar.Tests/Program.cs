@@ -3,13 +3,16 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly CharacterWorkspaceId WorkspaceId = new("calendar-phone-tests");
     private static readonly Guid WeekId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
+#if DURABILITY_MODEL
+        if (args.Length != 0) { await CheckDurabilityAsync(args); return 0; }
+#endif
         await ReviewApplyReceiptIsExactAsync();
         RestartDropsConfirmationAndStaleCasFails();
         UnexpectedPostconditionFailsClosed();
@@ -162,12 +165,15 @@ internal static class Program
         var store = Sr5DowntimeCalendarJournalStore.CreateIsolated(backend);
         Require(store.TryWriteReview(session, Guid.NewGuid(), out var first, out blocker), blocker);
         Require(session.TryPreviewEdit(WeekId, "replacement preview", "Chocolate", out blocker), blocker);
+        Require(!store.TryWriteReview(session, Guid.NewGuid(), out _, out blocker),
+            "a retained review was replaced without explicit discard");
+        Require(store.TryDiscardUnappliedReview(first, out blocker), blocker);
         Require(store.TryWriteReview(session, Guid.NewGuid(), out var current, out blocker), blocker);
         string payload = backend.Payload;
         Require(!store.TryDiscardUnappliedReview(first, out blocker), "stale review cleared its replacement");
         Require(!store.TryDiscardUnappliedReview(current with { Version = current.Version + 1 }, out blocker),
             "forged review was discarded");
-        Require(backend.Payload == payload && backend.RemoveCalls == 0,
+        Require(backend.Payload == payload && backend.RemoveCalls == 1,
             "rejected discard touched the current journal");
 
         CareerCalendarEditorState changed = Editor(42, "old notes");
@@ -175,7 +181,7 @@ internal static class Program
         Require(!restarted.Bind(Binding(changed, 42, 'c', 'd'), changed, current.Review).Resume.Restored,
             "stale runner revision unexpectedly restored review");
         Require(store.TryDiscardUnappliedReview(current, out blocker), blocker);
-        Require(backend.Payload.Length == 0 && backend.RemoveCalls == 1, "review discard was not durable");
+        Require(backend.Payload.Length == 0 && backend.RemoveCalls == 2, "review discard was not durable");
         Require(!store.TryBeginApplying(current, out _, out blocker), "discarded review entered Applying");
         Require(restarted.TryPreviewEdit(WeekId, "fresh preview", "Chocolate", out blocker), blocker);
         Require(store.TryWriteReview(restarted, Guid.NewGuid(), out var fresh, out blocker), blocker);

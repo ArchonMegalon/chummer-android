@@ -34,7 +34,7 @@ internal sealed class CreationSkillsPhoneDraft
         var result = _session!.Preview(skills, groups);
         blockers = result.Blockers;
         if (!CanStagePrepared(result) || result.Value is not { } preview) return false;
-        Adopt(preview);
+        Adopt(state, preview, skills, groups);
         if (blockers.SequenceEqual(new[] { CharacterCreationSkillsBlockers.DraftDuplicate })) blockers = [];
         return true;
     }
@@ -44,7 +44,7 @@ internal sealed class CreationSkillsPhoneDraft
     public bool CanSelectPrepared(CharacterCreationSkillsState state,
         IReadOnlyList<CharacterCreationSkillAllocation> skills,
         IReadOnlyList<CharacterCreationSkillGroupAllocation> groups)
-        => HasPreparedState(state) && CanStagePrepared(_session!.Preview(skills, groups));
+        => HasPreparedState(state) && _session!.CanStage(skills, groups);
 
     public Func<bool> PrepareSelection(CharacterCreationSkillsState state,
         IReadOnlyList<CharacterCreationSkillAllocation> skills,
@@ -53,7 +53,7 @@ internal sealed class CreationSkillsPhoneDraft
         var session = HasPreparedState(state) ? _session : null;
         var copiedSkills = skills.ToArray();
         var copiedGroups = groups.ToArray();
-        return () => session is not null && CanStagePrepared(session.Preview(copiedSkills, copiedGroups));
+        return () => session is not null && session.CanStage(copiedSkills, copiedGroups);
     }
 
     private static bool CanStagePrepared(CharacterCreationFoundationResult<CharacterCreationSkillsPreview> result)
@@ -97,6 +97,10 @@ internal sealed class CreationSkillsPhoneDraft
             _groups[item.GroupId] = new(item.GroupId, item.Rating);
             _groupMinimums[item.GroupId] = item.GrantedRating;
         }
+        // Core's composite choices preserve point funding separately from paid
+        // ranks/specializations and group contributions in the display rows.
+        if (state.CompositeInputs is { } composite)
+            SetPointSelections(composite.Allocations, composite.GroupAllocations);
         _session = CharacterCreationSkillsService.CreateDraftSession(state);
         _preparedState = state;
     }
@@ -110,6 +114,9 @@ internal sealed class CreationSkillsPhoneDraft
     public IReadOnlyList<CharacterCreationSkillGroupAllocation> Groups => _groups.Values
         .OrderBy(item => item.GroupId, StringComparer.Ordinal).ToArray();
     public CharacterCreationSkillsPreview? Preview => _preview;
+
+    public CharacterCreationSkillAllocation? PointSelection(CharacterCreationSkillCatalogEntry skill) =>
+        _skills.GetValueOrDefault((skill.Kind, skill.SourceSkillId));
 
     public int MinimumRating(CharacterCreationSkillCatalogEntry source) =>
         _skillMinimums.GetValueOrDefault((source.Kind, source.SourceSkillId));
@@ -181,12 +188,22 @@ internal sealed class CreationSkillsPhoneDraft
         if (!Matches(state, overview)
             || !CreationSkillsPhoneAuthority.CanStagePreview(state, overview, result, skills, groups)
             || result.Value is not { } preview) return false;
-        Adopt(preview);
+        Adopt(state, preview, skills, groups);
         return true;
     }
 
-    private void Adopt(CharacterCreationSkillsPreview preview)
+    private void Adopt(CharacterCreationSkillsState state, CharacterCreationSkillsPreview preview,
+        IReadOnlyList<CharacterCreationSkillAllocation> skills,
+        IReadOnlyList<CharacterCreationSkillGroupAllocation> groups)
     {
+        if (state.CompositeInputs is not null)
+        {
+            // These exact inputs just passed Core's composite evaluator. Keep
+            // the effective projection for display, not for the next command.
+            SetPointSelections(skills, groups);
+            _preview = preview;
+            return;
+        }
         _skills.Clear(); _groups.Clear();
         foreach (CharacterCreationSkillProjection item in preview.Skills)
             _skills[(item.Kind, item.SourceSkillId)] = new(
@@ -198,5 +215,13 @@ internal sealed class CreationSkillsPhoneDraft
         foreach (CharacterCreationSkillGroupProjection item in preview.SkillGroups)
             _groups[item.GroupId] = new(item.GroupId, item.Rating);
         _preview = preview;
+    }
+
+    private void SetPointSelections(IReadOnlyList<CharacterCreationSkillAllocation> skills,
+        IReadOnlyList<CharacterCreationSkillGroupAllocation> groups)
+    {
+        _skills.Clear(); _groups.Clear();
+        foreach (var item in skills) _skills[(item.Kind, item.SourceSkillId)] = item;
+        foreach (var item in groups) _groups[item.GroupId] = item;
     }
 }

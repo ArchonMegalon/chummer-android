@@ -1,0 +1,61 @@
+using Chummer.Android.Platform;
+using Chummer.Application.Owners;
+using Chummer.Run.Contracts.Community;
+
+namespace Chummer.Android.Native;
+
+// The account preference is separate from per-question disclosure/AI consent.
+// No constructor/read/recovery writes, no default-enabling client assumption.
+internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferenceTransport transport,
+    OwnerContextStamp owner, Func<bool> current)
+{
+    private AccountAiPreferenceDto? _preference;
+    private bool _busy;
+    internal AccountAiPreferenceDto? Preference => IsCurrent ? _preference : null;
+    internal bool IsCurrent
+    {
+        get
+        {
+            if (owner.IsValid && current()) return true;
+            _preference = null;
+            return false;
+        }
+    }
+
+    internal async Task<AndroidAccountAiPreferenceResult> ReadAsync()
+    {
+        if (_busy || !IsCurrent) return new("stale");
+        _busy = true; _preference = null;
+        try { return await ReloadAsync(); }
+        finally { _busy = false; }
+    }
+
+    internal async Task<AndroidAccountAiPreferenceResult> SetAsync(bool enabled)
+    {
+        if (_busy || !IsCurrent || _preference is not { } before) return new("stale");
+        _busy = true; _preference = null;
+        try
+        {
+            var result = await transport.UpdateAiPreferenceAsync(owner,
+                new(enabled, before.Revision, before.RevisionId), () => IsCurrent);
+            if (!IsCurrent) return new("stale");
+            if (result.Status is "conflict" or "outcome-unknown")
+            {
+                // Observe the winner/possible commit. Never replay the toggle.
+                var reloaded = await ReloadAsync();
+                return reloaded.Status == "ready" ? reloaded with { Status = result.Status } : reloaded;
+            }
+            _preference = result.Status == "ready" ? result.Preference : null;
+            return result;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task<AndroidAccountAiPreferenceResult> ReloadAsync()
+    {
+        var result = await transport.ReadAiPreferenceAsync(owner, () => IsCurrent);
+        if (!IsCurrent) return new("stale");
+        _preference = result.Status == "ready" ? result.Preference : null;
+        return result;
+    }
+}

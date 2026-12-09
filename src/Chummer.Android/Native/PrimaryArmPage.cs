@@ -31,7 +31,7 @@ public sealed class PrimaryArmPage : NativePageBase
         body.Add(NativeTheme.FieldLabel("Primary arm"));
 
         string[] values = editor.Ambidextrous ? ["Ambidextrous"] : ["Left", "Right"];
-        _primaryArm = new Picker
+        _primaryArm = NativeTheme.WithColors(new Picker
         {
             AutomationId = "primary-arm-choice",
             Title = "Primary arm",
@@ -42,7 +42,7 @@ public sealed class PrimaryArmPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             IsEnabled = !editor.Ambidextrous
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(_primaryArm);
 
         _save = NativeTheme.PrimaryButton("Save primary arm");

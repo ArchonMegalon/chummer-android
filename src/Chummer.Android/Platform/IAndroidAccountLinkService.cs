@@ -140,6 +140,17 @@ public interface IAndroidAccountLocalIdentityInitializer
     Task InitializeLocalIdentityAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>Opaque, process-local approval for one credential or pending-link generation.</summary>
+public sealed class AndroidAccountUnlinkRequest
+{
+    internal AndroidAccountUnlinkRequest(AndroidAccountOwnerState owner,
+        AndroidAccountLinkSnapshot? pendingSnapshot = null)
+        => (Owner, PendingSnapshot) = (owner, pendingSnapshot);
+    internal AndroidAccountOwnerState Owner { get; }
+    internal AndroidAccountLinkSnapshot? PendingSnapshot { get; }
+    public override string ToString() => "AndroidAccountUnlinkRequest [REDACTED]";
+}
+
 public interface IAndroidAccountLinkService
 {
     event EventHandler? Changed;
@@ -153,6 +164,14 @@ public interface IAndroidAccountLinkService
     Task ResumePendingLinkAsync(Uri? callbackUri = null, CancellationToken cancellationToken = default);
 
     Task UnlinkAsync(CancellationToken cancellationToken = default);
+
+    AndroidAccountUnlinkRequest? CaptureUnlinkRequest() => null;
+
+    // False means expired approval; true means the attempt belongs to this binding.
+    // Snapshot still describes the actual outcome (including offline retention).
+    // Implementations without a credential authority cannot authorize a delayed prompt.
+    Task<bool> UnlinkAsync(AndroidAccountUnlinkRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     Task OpenAccountAsync(CancellationToken cancellationToken = default);
 

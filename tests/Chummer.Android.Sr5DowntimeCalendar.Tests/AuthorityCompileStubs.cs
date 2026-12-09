@@ -18,12 +18,26 @@ namespace Microsoft.Maui.Storage
 
     public static class Preferences
     {
+#if DURABILITY_MODEL
+        public static IPreferences Default { get; } = new global::Android.Content.PreferenceMemoryModel.MauiAdapter();
+#else
         public static IPreferences Default { get; } = new MemoryPreferences();
+#endif
     }
 }
 
 namespace Chummer.Android.Native
 {
+    // This small calendar suite exercises legacy journals, not Core receipt lookup.
+    // Fail explicitly if a future case reaches the omitted coordinator binding.
+    internal static class Sr5WizardReceiptRecovery
+    {
+        internal static bool Matches(Chummer.Contracts.Workspaces.WorkspaceWizardReceipt? receipt,
+            Chummer.Contracts.Workspaces.WorkspaceWizardRequest? request, string? ownerId,
+            Chummer.Contracts.Workspaces.CharacterWorkspaceId workspaceId, long currentRevision)
+            => throw new NotSupportedException("Core receipt recovery requires the coordinator integration suite.");
+    }
+
     public interface ISr5CareerCheckpointBackend
     {
         string Read();

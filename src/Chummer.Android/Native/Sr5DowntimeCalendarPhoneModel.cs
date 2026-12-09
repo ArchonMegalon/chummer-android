@@ -1,9 +1,9 @@
+using Chummer.Contracts.Workspaces;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Chummer.Presentation.Overview;
-using Microsoft.Maui.Storage;
 
 namespace Chummer.Android.Native;
 
@@ -209,6 +209,12 @@ public sealed record Sr5DowntimeCalendarJournal(
     Sr5DowntimeCalendarPersistenceReceipt? Receipt,
     string JournalDigest)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceWizardRequest? CoreRequest { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CoreOwnerId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceWizardReceipt? CommittedReceipt { get; init; }
     public const int CurrentSchemaVersion = 1;
 
     public bool IsExact()
@@ -219,6 +225,8 @@ public sealed record Sr5DowntimeCalendarJournal(
             || OwnerId == Guid.Empty
             || ActionId == Guid.Empty
             || Review is null
+            || CoreRequest is not null && (!Chummer.Application.Workspaces.WorkspaceWizardTransaction.Valid(CoreRequest)
+                || CoreRequest.WorkspaceId.Value != Review.WorkspaceId || CoreRequest.ExpectedContentRevision != Review.WorkspaceRevision)
             || Review.Preview is null
             || ActionId != Review.Preview.WeekId
             || !Sr5DowntimeCalendarPhoneProjection.IsDigest(ExpectedPostconditionDigest)
@@ -236,7 +244,10 @@ public sealed record Sr5DowntimeCalendarJournal(
             return false;
         }
         return (Phase == Sr5DowntimeCalendarJournalPhase.Applied
-                ? Receipt is not null
+                ? CommittedReceipt is { } committed
+                    ? Receipt is null && Sr5WizardReceiptRecovery.Matches(committed, CoreRequest,
+                        CoreOwnerId, new(Review.WorkspaceId), committed.CommittedRevision)
+                    : Receipt is not null
                     && Receipt.IsExact()
                     && Receipt.ActionId == ActionId
                     && Receipt.Operation == Review.Preview.Operation
@@ -251,7 +262,7 @@ public sealed record Sr5DowntimeCalendarJournal(
                         Receipt.ExpectedPostconditionDigest,
                         ExpectedPostconditionDigest,
                         StringComparison.Ordinal)
-                : Receipt is null)
+                : Receipt is null && CommittedReceipt is null)
             && (Phase == Sr5DowntimeCalendarJournalPhase.Review || Version >= 2)
             && string.Equals(JournalDigest, ComputeDigest(this), StringComparison.Ordinal);
     }
@@ -311,6 +322,12 @@ public sealed record Sr5DowntimeCalendarJournal(
         Sr5DowntimeCalendarPhoneProjection.Append(
             material,
             journal.Receipt?.ReceiptDigest ?? string.Empty);
+        if (journal.CoreRequest is not null)
+            Sr5DowntimeCalendarPhoneProjection.Append(material, Chummer.Application.Workspaces.WorkspaceWizardTransaction.RequestDigest(journal.CoreRequest));
+        if (journal.CoreOwnerId is not null)
+            Sr5DowntimeCalendarPhoneProjection.Append(material, journal.CoreOwnerId);
+        if (journal.CommittedReceipt is not null)
+            Sr5DowntimeCalendarPhoneProjection.Append(material, journal.CommittedReceipt.ReceiptDigest);
         return Sr5DowntimeCalendarPhoneProjection.Hash(material.ToString());
     }
 }
@@ -319,9 +336,9 @@ internal sealed class PreferencesSr5DowntimeCalendarJournalBackend : ISr5CareerC
 {
     private const string StorageKey = "sr5.career.downtime-calendar.journal.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    public string Read() => Sr5DurablePreferences.Get(StorageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(StorageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(StorageKey);
 }
 
 /// <summary>
@@ -352,6 +369,14 @@ internal sealed class Sr5DowntimeCalendarJournalStore
         ISr5CareerCheckpointBackend backend)
         => new(backend, Sr5CareerMutationOwnerStore.CreateIsolated());
 
+    // Inspection for a failed initial-load retry: no ownership reconciliation,
+    // journal transition, receipt recovery or mutation dispatch.
+    internal bool TryReadRetained(out Sr5DowntimeCalendarJournal? journal, out string blocker)
+    {
+        lock (Gate)
+            return TryReadLocked(out journal, out blocker);
+    }
+
     public bool TryRead(out Sr5DowntimeCalendarJournal? journal, out string blocker)
     {
         bool found;
@@ -366,7 +391,7 @@ internal sealed class Sr5DowntimeCalendarJournalStore
         Sr5DowntimeCalendarDesktopSession session,
         Guid ownerId,
         out Sr5DowntimeCalendarJournal review,
-        out string blocker)
+        out string blocker, string? coreOwnerId = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         review = null!;
@@ -381,7 +406,6 @@ internal sealed class Sr5DowntimeCalendarJournalStore
             session.State.Editor);
         lock (Gate)
         {
-            long version = 1;
             if (TryReadLocked(out Sr5DowntimeCalendarJournal? current, out string readBlocker))
             {
                 if (current!.Phase == Sr5DowntimeCalendarJournalPhase.Applying)
@@ -394,7 +418,11 @@ internal sealed class Sr5DowntimeCalendarJournalStore
                     blocker = "Clear the verified Applied Calendar receipt before starting another review.";
                     return false;
                 }
-                version = checked(current.Version + 1);
+                // A page may have loaded before another page checkpointed its review.
+                // Replacement requires an explicit discard of that exact saved review;
+                // even the same owner must not silently replace the retained plan.
+                blocker = "A Calendar preview is already saved. Reopen Downtime to review it or explicitly discard it.";
+                return false;
             }
             else if (!string.IsNullOrWhiteSpace(readBlocker))
             {
@@ -402,10 +430,11 @@ internal sealed class Sr5DowntimeCalendarJournalStore
                 return false;
             }
             review = Sr5DowntimeCalendarJournal.CreateReview(
-                version,
+                1,
                 ownerId,
                 checkpoint,
                 expected);
+            review = Sr5DowntimeCalendarJournal.Sign(review with { CoreOwnerId = coreOwnerId });
             return TryWriteLocked(review, out blocker);
         }
     }
@@ -413,7 +442,7 @@ internal sealed class Sr5DowntimeCalendarJournalStore
     public bool TryBeginApplying(
         Sr5DowntimeCalendarJournal expected,
         out Sr5DowntimeCalendarJournal applying,
-        out string blocker)
+        out string blocker, WorkspaceWizardRequest? coreRequest = null, string? coreOwnerId = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         if (!expected.IsExact()
@@ -427,6 +456,8 @@ internal sealed class Sr5DowntimeCalendarJournalStore
         {
             Version = checked(expected.Version + 1),
             Phase = Sr5DowntimeCalendarJournalPhase.Applying,
+            CoreRequest = coreRequest ?? expected.CoreRequest,
+            CoreOwnerId = coreOwnerId ?? expected.CoreOwnerId,
             Receipt = null
         });
         applying = applyingCandidate;
@@ -486,6 +517,29 @@ internal sealed class Sr5DowntimeCalendarJournalStore
             Version = checked(applying.Version + 1),
             Phase = Sr5DowntimeCalendarJournalPhase.Applied,
             Receipt = receipt
+        });
+        return CompleteOwner(applying, applied, out blocker);
+    }
+
+    public bool TryRecoverCommitted(Sr5DowntimeCalendarJournal applying,
+        Sr5CareerWizardBinding currentBinding, CareerCalendarEditorState currentEditor,
+        WorkspaceWizardResult result, string? ownerId,
+        out Sr5DowntimeCalendarJournal applied, out string blocker)
+    {
+        applied = null!;
+        blocker = "The original Calendar commit could not be verified.";
+        try { _ = new Sr5DowntimeCalendarDesktopSession().Bind(currentBinding, currentEditor); }
+        catch (InvalidOperationException) { return false; }
+        if (!applying.IsExact() || applying.Phase != Sr5DowntimeCalendarJournalPhase.Applying
+            || !result.Applied || applying.CoreOwnerId != ownerId
+            || !Sr5WizardReceiptRecovery.Matches(result.Receipt, applying.CoreRequest,
+                applying.CoreOwnerId, new(currentBinding.WorkspaceId), currentBinding.WorkspaceRevision)) return false;
+        applied = Sr5DowntimeCalendarJournal.Sign(applying with
+        {
+            Version = checked(applying.Version + 1),
+            Phase = Sr5DowntimeCalendarJournalPhase.Applied,
+            Receipt = null,
+            CommittedReceipt = result.Receipt
         });
         return CompleteOwner(applying, applied, out blocker);
     }

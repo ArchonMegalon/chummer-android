@@ -184,10 +184,10 @@
       },
       "Chummer.Application": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "mznqq/A/oLy4uFcLwZRB/YV76AFJNBFzOzMams3KD6EntcMt0LUYeExN3oTdoCDocJ0TZy5vbJwfT0sMaB85QA==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "AEARN39JRdUpEzY/wcg096swvISSlq1wtUdNSvAPFcwaPnR3oE2qQT7uYm6Ijbjx7hLjYSGSWAqlPFHjCebJJA==",
         "dependencies": {
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Hub.Registry.Contracts": "0.0.0-packageplane.20260721.1",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1"
         }
@@ -195,32 +195,32 @@
       "Chummer.Campaign.Contracts": {
         "type": "Transitive",
         "resolved": "0.1.0-preview",
-        "contentHash": "GxWejPAKEbV+nmozg4DTMG8nMYmoJUdrLMgL+KQgN0YxkSfF1y5JwwGr+Dy9b7xA0U8z9hy256v9PcVv4L5DZg==",
+        "contentHash": "zFXKKuxWxvjqv0lelvjy7P3wQ5YKk793fvUIkkA66OF9CHoLgdO9NgAsABdrUoXNbhWsprzhBaqFi6Iw0lHNpQ==",
         "dependencies": {
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244"
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7"
         }
       },
       "Chummer.Engine.Contracts": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "fasWoCoCKJqnI7wj4QSAJh1g67WVTBAA0iE7Vjh+tRUG3vRXo7LSeg/tjMBh5lXc0AHogejudcY+BnaH4UDbTQ=="
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "CKBwymXcszEBYsBED931jeGsQtUhqtBPuZGkg94nJ9YIrLAnPTFEOM8VW90M5iYlPTZ6KT1+8PI1W0/Lv6TVmw=="
       },
       "Chummer.Hub.Registry.Contracts": {
         "type": "Transitive",
-        "resolved": "0.1.1-packageplane.20260927.1",
-        "contentHash": "iJAN7pcnsubw2z7ZOe0eFLv4tJHaJzDp5hrVI5z0HUN6ZzYwo25/76NtiYykvg/4cCRvbXtQkp81MIRrZ88RTg=="
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3",
+        "contentHash": "X+5PD59muX15ZZ4N5/YbDEzPmJgZtOXASQ/+GZ8hmzqpryD7BQEBQz4u2Bk1hC3z2SoOhE9n5FHEBGL7V9MkuQ=="
       },
       "Chummer.Infrastructure": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "yjOGX9MLqQE8l1dCJc4qHe726zRSMMnKc1e5E3m8mkHXQKGaHBd/V4B9rOkiZrw3BMQPU1bUJfGIdjmsSz26Pw==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "KJb56pfxroPh7iNDWlc/bdn0LtQEAyUrn3UUc6IHUwNKZqii3M6HwsU7AlLa15uMf7EAclYpxJ1wHJFKHgklvw==",
         "dependencies": {
-          "Chummer.Application": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Hub.Registry.Contracts": "0.0.0-packageplane.20260721.1",
-          "Chummer.Rulesets.Hosting": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Rulesets.Sr5": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Rulesets.Sr6": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Rulesets.Hosting": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Rulesets.Sr5": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Rulesets.Sr6": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1",
           "Microsoft.Extensions.DependencyInjection": "10.0.0",
           "SharpCompress": "0.50.1"
@@ -228,62 +228,71 @@
       },
       "Chummer.Play.Contracts": {
         "type": "Transitive",
-        "resolved": "0.1.1-packageplane.20260927.1",
-        "contentHash": "zF8L/8OuEu1fGXoGfydeq0IUlu1Nc1jMrETvknZY/Afrb0QpZw1JPnkTP9YbRi76c2y05rARRnw79Aj4v41ORQ=="
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3",
+        "contentHash": "q+aw6vFiTaWRqydDCkiVwOaKe/es/F9yjh1y2JzM4AGBhU+tIxhWRTJS+L/ivEKzZwe8zXKGlqracRlPnkt2hA=="
       },
       "Chummer.Rulesets.Hosting": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "M6JCjUxnTac2WkjhIBWQSa1qAwqjyzPWX3W/eoIsyQ3bnq/6K/lDiVoRE7ons/ErH54BWjRcadDxDdPPSfCqBQ==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "Y+Mv+84Y5j5vUmmnx/5cQstlHW3TKHDxuCBjsmGa4mAJPybPwhPQ2TDeKrx7Y6dtV7WxcYLtDMUg0YWax6+MFw==",
         "dependencies": {
-          "Chummer.Application": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1",
           "Microsoft.Extensions.DependencyInjection": "10.0.0"
         }
       },
       "Chummer.Rulesets.Sr4": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "B7DeTrdG9buAXAAIbxsDNG/sNzVsWywxsdHwg5T4w0myRtbsRbWV0pCa1+/vmhv7xgAunHthkirWtwrsZQj3Ng==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "V1fTkgQTL/+NtbVggyuUZ0rqDAGftwxdF+QCDdgTT1V6oaXq9gpBlJGoZVV8rMdUSRUyy7xB+3NBHMYOutrMwQ==",
         "dependencies": {
-          "Chummer.Application": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Infrastructure": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Infrastructure": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1",
           "Microsoft.Extensions.DependencyInjection": "10.0.0"
         }
       },
       "Chummer.Rulesets.Sr5": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "rwdmgH1ewBFqkYJpDRMcZ9YhTixqOWO93s6sTF5UWy5/+5kqh4DglscqruhRuuFVGVUJP5uWDadjAPRWIjKmtw==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "wLq1pwQ1gkmCkJ/hiPfbl1g1VKDXULQeC6aZJgo7YFACm+R8fNo+UZTDgxct7h7DfF1TotIUQeSqL5GAQL4bnA==",
         "dependencies": {
-          "Chummer.Application": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1",
           "Microsoft.Extensions.DependencyInjection": "10.0.0"
         }
       },
       "Chummer.Rulesets.Sr6": {
         "type": "Transitive",
-        "resolved": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-        "contentHash": "wcOa719YRi/dceSzLX+tXsRq6JG5o41miQPovvoOsTUmH8TvxCMw6OwqlVly2FrPtat7EFEEn2/15NRM29wG8g==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+        "contentHash": "4sfjwiwar0sF3I4RIL2YgERo5SwMK0yAVXczxeYm61UrOqL61q5J7Q0hWeoe5ifCX/7EBPWO3PnrTn6wlG8PPA==",
         "dependencies": {
-          "Chummer.Application": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244",
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
           "Chummer.Run.Contracts": "0.0.0-packageplane.20260721.1",
           "Microsoft.Extensions.DependencyInjection": "10.0.0"
         }
       },
+      "Chummer.Run.Completion": {
+        "type": "Transitive",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3",
+        "contentHash": "mdpEK0dterh6x/o1Cxv/OnTauOrStu5qJx+agIou51hBZUcfg3maAHdo0Sw85l/HVryny3eSp/ea0H7/fAJWeQ==",
+        "dependencies": {
+          "Chummer.Application": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Run.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3"
+        }
+      },
       "Chummer.Run.Contracts": {
         "type": "Transitive",
-        "resolved": "0.1.1-packageplane.20260927.1",
-        "contentHash": "1HmRgYj5RfKdf0MsuR4yB+xhEUG5Oy9gVY5M8uJ00EJuzsim87NbR14AmGhLNoleg3TA8SKfSfhshhDdV3lYpQ==",
+        "resolved": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3",
+        "contentHash": "QzotGBaE1boQtNgwRuJX6Ygwjd07l3OB8fliscyR/1PW/dNaMEvGU5we1FahGGFflGIrUmqdE2SMC9M3Jgi0bA==",
         "dependencies": {
-          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.sh5160e78a60bce",
-          "Chummer.Hub.Registry.Contracts": "0.1.1-packageplane.20260927.1",
-          "Chummer.Play.Contracts": "0.1.1-packageplane.20260927.1"
+          "Chummer.Engine.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7",
+          "Chummer.Hub.Registry.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3",
+          "Chummer.Play.Contracts": "0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3"
         }
       },
       "Chummer.Ui.Kit": {
@@ -1504,17 +1513,17 @@
       "chummer.desktop.runtime": {
         "type": "Project",
         "dependencies": {
-          "Chummer.Application": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
+          "Chummer.Application": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
           "Chummer.Campaign.Contracts": "[0.1.0-preview, )",
-          "Chummer.Engine.Contracts": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Hub.Registry.Contracts": "[0.1.1-packageplane.20260927.1, )",
-          "Chummer.Infrastructure": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
+          "Chummer.Engine.Contracts": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Hub.Registry.Contracts": "[0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3, )",
+          "Chummer.Infrastructure": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
           "Chummer.Presentation": "[1.0.0, )",
-          "Chummer.Rulesets.Hosting": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr4": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr5": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr6": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Chummer.Rulesets.Hosting": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr4": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr5": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr6": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Run.Contracts": "[0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.0, )",
           "System.Security.Cryptography.ProtectedData": "[10.0.0, )"
         }
@@ -1522,15 +1531,16 @@
       "chummer.presentation": {
         "type": "Project",
         "dependencies": {
-          "Chummer.Application": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
+          "Chummer.Application": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
           "Chummer.Campaign.Contracts": "[0.1.0-preview, )",
-          "Chummer.Engine.Contracts": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Infrastructure": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Hosting": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr4": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr5": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Rulesets.Sr6": "[0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244, )",
-          "Chummer.Run.Contracts": "[0.1.1-packageplane.20260927.1, )",
+          "Chummer.Engine.Contracts": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Infrastructure": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Hosting": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr4": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr5": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Rulesets.Sr6": "[0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7, )",
+          "Chummer.Run.Completion": "[0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3, )",
+          "Chummer.Run.Contracts": "[0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3, )",
           "Chummer.Ui.Kit": "[0.1.0-preview, )"
         }
       }

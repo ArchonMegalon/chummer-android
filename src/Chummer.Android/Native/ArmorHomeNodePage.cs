@@ -44,12 +44,12 @@ public sealed class ArmorHomeNodePage : NativePageBase
             "A runner can have one Home Node. Enabling this armor clears the saved Home Node flag from every other device.",
             NativeTheme.Muted));
 
-        _homeNode = new Switch
+        _homeNode = NativeTheme.WithColors(new Switch
         {
             IsToggled = homeNode,
             AutomationId = $"armor-home-node-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

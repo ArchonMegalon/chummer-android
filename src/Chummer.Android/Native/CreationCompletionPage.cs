@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
@@ -6,24 +7,38 @@ using Chummer.Presentation.Overview;
 namespace Chummer.Android.Native;
 
 /// <summary>Read-only completion advice followed by one explicit, Core-reviewed atomic Apply.</summary>
-public sealed class CreationCompletionPage : NativePageBase
+public sealed partial class CreationCompletionPage : NativePageBase
 {
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18), Spacing = 12 };
     private readonly VerticalStackLayout _footer = new() { Padding = new Thickness(20, 10, 20, 16), Spacing = 8 };
     private CharacterOverviewState? _display;
+    private CharacterOverviewState? _accountLinkDisplay, _accountLinkRefreshAttempt;
+    private bool _linkingAccount;
+    private Task? _accountLinkRefreshTask;
     private CharacterCreationCompletionReviewInputs? _inputs;
+    // Display-only authority for an already saved composite; never proposal input.
+    private CharacterCreationCompletionReviewInputs? _savedDraftInputs;
     private CharacterCreationPrerequisiteState? _missingPrerequisite;
     private CharacterCreationStartingNuyenSource[] _cashSources = [];
     private CompletionArchetypeSuggestion? _archetype;
     private CompletionAssistantProposal? _proposal;
     private CharacterCreationCompletionApplyReview? _review;
+    private CharacterCreationCompletionDraftReview? _draftReview;
+    private CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt>? _draftCompletion;
+    private bool _draftMode, _openingDraft, _draftOpenFailed;
+    private CancellationTokenSource? _draftOpenLifetime;
+    private ActivityIndicator? _draftOpenSpinner;
+    private Label? _draftOpenStatus;
     private CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>? _completion;
-    private CancellationTokenSource? _reads;
+    private CancellationTokenSource? _reads, _aiReads;
+    private bool _aiRunning, _aiRecoveryAvailable, _aiRecovering, _discarding;
+    private bool _confirmedQualityRecoveryAvailable;
     private string _archetypeId = string.Empty, _roll = string.Empty;
     private string? _cashDigest, _nativeLanguageId, _idempotencyKey;
     private CharacterCreationMagicResonanceOptionIdentity? _preferredTradition, _preferredStream;
     private IReadOnlyList<string> _blockers = [];
-    private bool _busy, _visible, _applyStarted, _outcomeLookupAllowed, _leaving;
+    private bool _checkingSaveStatus;
+    private bool _busy, _visible, _applyStarted, _outcomeLookupAllowed, _leaving, _confirming;
     private long _render, _inputVersion;
     private ReadAnalysis? _analysis;
     private Grid? _analysisView;
@@ -31,10 +46,12 @@ public sealed class CreationCompletionPage : NativePageBase
     private ProgressBar? _analysisBar;
     private Label? _analysisStatus, _analysisCount;
 
-    private sealed class ReadAnalysis(CompletionAnalysisProgress initial)
+    private sealed class ReadAnalysis(CompletionReadProgress progress)
     {
-        public CompletionAnalysisProgress Status { get; set; } = initial;
+        public CompletionReadProgress Progress { get; } = progress;
+        public CompletionAnalysisProgress? Status => Progress.Deterministic;
         public Action<CompletionAnalysisProgress> Report { get; set; } = null!;
+        public Action<CompletionRoundProgress> ReportRound { get; set; } = null!;
     }
 
     // Local harness observation only: no character/source text, exception messages,
@@ -73,7 +90,11 @@ public sealed class CreationCompletionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        RetireAiRead(requestRemoteCancel: false);
+        if (!_applyStarted && _proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _visible = false;
+        _draftOpenLifetime?.Cancel();
+        StopDraftOpeningFeedback();
         EndReadAnalysis(_analysis);
         _render++;
         _inputVersion++;
@@ -85,24 +106,68 @@ public sealed class CreationCompletionPage : NativePageBase
         base.OnDisappearing();
     }
 
+    protected override bool OnBackButtonPressed()
+    {
+        if (_vehiclePreferenceReview is { } review)
+        {
+            CancelVehiclePreference(review);
+            return true;
+        }
+        return _applyStarted || _leaving || base.OnBackButtonPressed();
+    }
+
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
         // A dispatched review is never regenerated, including after navigation.
         if (_applyStarted) return;
+        if (Coordinator.TryGetPendingCreationCompletion(out var draft, out var career, out var pendingKey))
+        {
+            _display = Coordinator.State;
+            _draftReview = draft; _review = career; _idempotencyKey = pendingKey;
+            _draftMode = draft is not null;
+            _applyStarted = true;
+            _outcomeLookupAllowed = true;
+            if (_draftMode) _draftCompletion = Coordinator.RetainedDraftCompletion(draft!) ?? new("outcome-unknown", null, []);
+            else _completion = Coordinator.RetainedCareerCompletion(career!) ?? new("outcome-unknown", null, []);
+            return;
+        }
+        if (Coordinator.HasColdCompletionCustody())
+        {
+            _display = Coordinator.State;
+            return;
+        }
         long appearance = CaptureAppearanceGeneration();
         var original = Coordinator.State;
         var display = original;
+        bool keepSourceChoices = IsSourceRecoveryRunner(display);
+        bool keepLinkChoices = IsAccountLinkRunner(display) || keepSourceChoices;
         var observations = new List<LoadObservation>();
         LoadObservations = observations;
         string stage = "completion-inputs";
         CharacterCreationCompletionReviewInputs? observedInputs = null;
         _display = original;
+        if (!keepLinkChoices || !keepSourceChoices && !ReferenceEquals(_primarySkillDisplay, original)) ResetPrimarySkillPreference();
         _inputs = null;
+        _savedDraftInputs = null;
         _missingPrerequisite = null;
+        if (_proposal is { } previous) Coordinator.DiscardCreationCompletion(previous);
         _proposal = null;
         _review = null;
+        _draftReview = null;
         _cashSources = [];
         _blockers = [];
+        _aiRecoveryAvailable = false;
+        _confirmedQualityRecoveryAvailable = false;
+        bool recoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(cancellationToken);
+        bool confirmedQualityAvailable = recoveryAvailable
+            && await Coordinator.HasConfirmedCreationCompletionQualityAsync(cancellationToken);
+        if (!IsCurrentPage(appearance) || cancellationToken.IsCancellationRequested
+            || !ReferenceEquals(_display, original)) return;
+        if (Coordinator.IsCreationFinalizationDisplayCurrent(original))
+        {
+            _aiRecoveryAvailable = recoveryAvailable;
+            _confirmedQualityRecoveryAvailable = confirmedQualityAvailable;
+        }
         _busy = true;
         if (!Supports(original)) { _busy = false; return; }
         long inputGeneration = _inputVersion;
@@ -112,7 +177,7 @@ public sealed class CreationCompletionPage : NativePageBase
         try
         {
             Observe();
-            var loaded = await Coordinator.LoadCreationCompletionInputsAsync(cancellationToken);
+            var loaded = await Coordinator.LoadCreationCompletionDisplayInputsAsync(cancellationToken);
             observedInputs = loaded.Value;
             Observe(loaded.Outcome, loaded.Blockers);
             var replacement = Coordinator.State;
@@ -125,12 +190,22 @@ public sealed class CreationCompletionPage : NativePageBase
                 observedInputs = null;
                 stage = "completion-inputs-retry";
                 Observe();
-                loaded = await Coordinator.LoadCreationCompletionInputsAsync(cancellationToken);
+                loaded = await Coordinator.LoadCreationCompletionDisplayInputsAsync(cancellationToken);
                 observedInputs = loaded.Value;
                 Observe(loaded.Outcome, loaded.Blockers);
             }
             if (!CurrentLoad()) return;
             _blockers = loaded.Blockers;
+            if (loaded is { Outcome: CharacterCreationFoundationOutcomes.Success,
+                Value: { CompositeBaseline: not null } savedInputs })
+            {
+                // Already accepted choices are display-only. The reader selected
+                // and validated this composite in the same owner-bound operation;
+                // it is never handed to manual suggestions or a new AI request.
+                if (Coordinator.IsCreationCompletionInputsCurrent(savedInputs))
+                    _savedDraftInputs = savedInputs;
+                return;
+            }
             if (loaded is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } inputs })
             {
                 // A downstream input (for example Skills) can be absent because
@@ -155,27 +230,52 @@ public sealed class CreationCompletionPage : NativePageBase
                 inputs, cancellationToken: cancellationToken), cancellationToken);
             Observe(suggestion.Outcome, suggestion.Blockers);
             if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
+            _inputs = inputs;
+            if (keepSourceChoices)
+            {
+                // Preferences are not approvals. Rebind only a still available preference
+                // after the normal owner-bound read; never reuse a proposal or quote.
+                if (RolePrimarySkillOptions(inputs, _archetypeId).Any(row => row.SourceSkillId == _primarySkillSourceId))
+                    _primarySkillDisplay = display;
+                else ResetPrimarySkillPreference();
+            }
+            _archetype = suggestion.Value;
+            if (!keepLinkChoices)
+                _archetypeId = suggestion.Value?.ArchetypeId ?? CompletionAssistantRules.GeneralSurvivor;
+            _blockers = suggestion.Blockers;
             stage = "finalization-cash";
             analysis.Report(new(CompletionAnalysisStage.StartingCash, 2, 3));
-            Observe();
-            var cash = await Task.Run(() => Coordinator.LoadCreationFinalizationInBackground(
-                display, cancellationToken), cancellationToken);
-            Observe(cash.Outcome, cash.Blockers);
-            if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
-            _inputs = inputs;
-            _archetype = suggestion.Value;
-            _archetypeId = suggestion.Value?.ArchetypeId ?? CompletionAssistantRules.GeneralSurvivor;
-            _blockers = suggestion.Blockers;
-            // CanReview describes the ORIGINAL build, not our proposed one.
-            // Only use its exact source terms here, never its admission flag.
-            if (cash.Value is { } authority)
-                _cashSources = authority.StartingCashSources?.ToArray()
-                    ?? (authority.StartingCashSource is { } source ? [source] : []);
-            _cashDigest = _cashSources.FirstOrDefault()?.AuthorityDigest;
-            _roll = string.Empty;
-            _nativeLanguageId = null;
-            _preferredTradition = null;
-            _preferredStream = null;
+            // Cash is only Career setup; its failure must not suppress editable drafts.
+            try
+            {
+                Observe();
+                var cash = await Task.Run(() => Coordinator.LoadCreationFinalizationInBackground(
+                    display, cancellationToken), cancellationToken);
+                Observe(cash.Outcome, cash.Blockers);
+                if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
+                if (cash.Value is { } authority)
+                    _cashSources = authority.StartingCashSources?.ToArray()
+                        ?? (authority.StartingCashSource is { } source ? [source] : []);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Observe(error: error);
+                if (!CurrentLoad()) return;
+                _cashSources = [];
+            }
+            if (!keepLinkChoices || !_cashSources.Any(source => source.AuthorityDigest == _cashDigest))
+            {
+                _cashDigest = _cashSources.FirstOrDefault()?.AuthorityDigest;
+                _roll = string.Empty;
+            }
+            if (!keepLinkChoices)
+            {
+                _nativeLanguageId = null;
+                _preferredTradition = null;
+                _preferredStream = null;
+            }
+            if (keepLinkChoices && Coordinator.Account.IsLinked) _accountLinkDisplay = null;
             _inputVersion++;
             stage = "choices-ready";
             Observe();
@@ -231,13 +331,22 @@ public sealed class CreationCompletionPage : NativePageBase
 
     protected override void Refresh()
     {
-        long render = ++_render, appearance = CaptureAppearanceGeneration();
+        long appearance = CaptureAppearanceGeneration();
+        TryRefreshAccountLink(appearance);
+        long render = ++_render;
+        if (_vehiclePreferenceReview is { } pendingVehicle && !VehiclePreferenceCurrent(pendingVehicle))
+            _vehiclePreferenceReview = null;
         DetachReadProgress();
         _body.Clear();
         _footer.Clear();
         _body.IsEnabled = !_busy;
         _footer.IsEnabled = true;
         _body.Add(NativeTheme.Title(Title));
+        if (_draftCompletion is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } draftReceipt })
+        {
+            RenderSavedDraft(draftReceipt, appearance, render);
+            return;
+        }
         if (_completion is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } receipt })
         {
             RenderSaved(receipt, appearance, render);
@@ -245,22 +354,70 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         if (_applyStarted)
         {
-            if (!_busy && _completion is { Value: null } rejected && rejected.Outcome != "outcome-unknown")
+            var operationOutcome = _draftMode ? _draftCompletion?.Outcome : _completion?.Outcome;
+            var operationBlockers = _draftMode ? _draftCompletion?.Blockers : _completion?.Blockers;
+            if (!_busy && operationOutcome is not null && operationOutcome != "outcome-unknown")
             {
                 _body.Add(NativeTheme.Body(Copy("Rejected", "These changes were not applied. Return to creation and review your choices."), NativeTheme.Danger));
-                AddBlockers(rejected.Blockers);
+                AddBlockers(operationBlockers ?? []);
                 AddCancel(appearance, render, afterRejection: true);
                 return;
             }
-            _body.Add(NativeTheme.Body(_busy ? Copy("Saving", "Saving and opening Career…")
-                : Copy("Unknown", "The save result needs checking. Do not submit another completion."), NativeTheme.Muted));
-            if (!_busy && _outcomeLookupAllowed && _completion?.Outcome == "outcome-unknown")
-                AddAction(_footer, Copy("CheckResult", "Check saved result"), "creation-completion-check-result",
-                    () => ApplyAsync(recoveryOnly: true), appearance, render);
+            _body.Add(NativeTheme.Body(_busy
+                ? _checkingSaveStatus
+                    ? WizardStrings.Get("Creation.Completion.Checking", "Checking your last save…")
+                    : _draftMode ? Copy("Draft.Saving", "Saving and reopening Creation…") : Copy("Saving", "Saving and opening Career…")
+                : Copy("Unknown", "We haven’t confirmed whether your last changes were saved. Check save status to find out."), NativeTheme.Muted));
+            if (!_busy && _outcomeLookupAllowed && operationOutcome == "outcome-unknown")
+                AddAction(_footer, Copy("CheckResult", "Check save status"), "creation-completion-check-result",
+                    () => _draftMode ? ApplyDraftAsync(recoveryOnly: true) : ApplyAsync(recoveryOnly: true), appearance, render);
+            return;
+        }
+        if (Coordinator.HasColdCompletionCustody())
+        {
+            _body.Add(NativeTheme.Body(Copy("Unknown", "We haven’t confirmed whether your last changes were saved. Check save status to find out.")));
+            AddAction(_footer, Copy("CheckResult", "Check save status"), "creation-completion-cold-open",
+                () => Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator)), appearance, render);
             return;
         }
         if (_busy && _analysis is not null) AddReadProgress();
         AddCancel(appearance, render);
+        RenderSourceRecovery(appearance, render);
+        if (_accountLinkDisplay is not null) AddAccountLink(appearance, render);
+        if (_aiRunning && !_aiRecovering)
+        {
+            // Cancellation must bypass RunAsync's single-action gate while the
+            // long-running AI action owns it, just like the existing Discard.
+            Button stop = NativeTheme.SecondaryButton(Copy("Ai.Cancel", "Stop AI and check cancellation"));
+            stop.AutomationId = "creation-completion-ai-cancel";
+            stop.Clicked += async (_, _) =>
+            {
+                if (IsCurrentPage(appearance) && render == _render && !_aiRecovering)
+                    await RecoverAiAsync(cancel: true);
+            };
+            _footer.Add(stop);
+        }
+        if (!_busy && !_aiRecovering && _proposal is null && !HasInvalidConfirmedQualityResponse()
+            && Coordinator.CanResumeCreationCompletionAi())
+            AddAction(_footer, Copy("Ai.ResumeOriginal", "Continue original request"), "creation-completion-ai-resume",
+                () => RecoverAiAsync(cancel: false, resumeInterrupted: true), appearance, render);
+        if (_proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
+            && RenderQualityChoices(appearance, render)) return;
+        if (_aiRecoveryAvailable && !_busy && _proposal is null)
+        {
+            bool settled = Coordinator.CanDiscardRecoveredCreationCompletionAi();
+            _body.Add(NativeTheme.Body(settled
+                ? Copy("Ai.SettledRetained", "The earlier request has finished. Its suggestions cannot be restored here. Discard them explicitly before planning again.")
+                : Copy("Ai.Retained", "An earlier AI request is retained. Check its status; a new request will not be sent."), NativeTheme.Muted));
+            if (settled)
+                AddAction(_footer, Copy("Ai.DiscardSettled", "Discard old suggestions and plan again"),
+                    "creation-completion-ai-discard-settled", DiscardRecoveredAiAsync, appearance, render);
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
+                () => RecoverAiAsync(cancel: false), appearance, render);
+            if (!settled)
+                AddAction(_footer, Copy("Ai.Cancel", "Stop AI and check cancellation"), "creation-completion-ai-cancel",
+                    () => RecoverAiAsync(cancel: true), appearance, render);
+        }
         if (_display is null || !Supports(_display))
         {
             _body.Add(NativeTheme.Body(Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps.")));
@@ -268,6 +425,9 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         if (_inputs is null)
         {
+            if (!_busy && _savedDraftInputs is { } savedInputs
+                && Coordinator.IsCreationCompletionInputsCurrent(savedInputs))
+                RenderSavedDraftQualities(savedInputs);
             if (_busy) _body.Add(NativeTheme.Body(CreationKarmaCopy.Loading, NativeTheme.Muted));
             else if (_missingPrerequisite is { } prerequisite)
                 _body.Add(NativeTheme.Body(Coordinator.IsCreationPrerequisiteStateCurrent(prerequisite)
@@ -278,9 +438,16 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         if (!InputsCurrent())
         {
+            RetireAiRead(requestRemoteCancel: false);
             _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Danger));
             return;
         }
+        if (_vehiclePreferenceReview is { } vehicleReview)
+        {
+            RenderVehiclePreference(vehicleReview, render);
+            return;
+        }
+        if (_proposal is null) RenderSavedDraftQualities(_inputs);
         _body.Add(NativeTheme.Body(Copy("Scope", "Fill unused points and suggest contacts, a lifestyle, basic supplies, a weapon and armor. Some equipment and magic choices still need review. Nothing changes until Apply."), NativeTheme.Muted));
         if (_inputs.Magic.SelectedTalent.Kind == CharacterCreationMagicResonanceKinds.MysticAdept)
         {
@@ -299,13 +466,39 @@ public sealed class CreationCompletionPage : NativePageBase
         {
             AddAction(_footer, Copy("Preview", "Preview suggestions"), "creation-completion-preview",
                 BuildAsync, appearance, render, !_busy && CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is not null);
+            if (CanStartHostedRequest())
+                AddAction(_footer, Copy("Ai.Request", "Finish with account AI"), "creation-completion-ai-request",
+                    BuildAiAsync, appearance, render);
         }
         else
         {
             RenderProposal();
+            AddDraftAction(appearance, render);
             RenderCashAndReview(appearance, render);
         }
         AddBlockers(_blockers);
+    }
+
+    // Completion inputs retain the original stage receipts for rule/history checks.
+    // The admitted composite baseline is the saved Finish choice, including later edits.
+    private void RenderSavedDraftQualities(CharacterCreationCompletionReviewInputs inputs)
+    {
+        if (inputs.CompositeBaseline is not { } saved) return;
+        var section = new VerticalStackLayout { Spacing = 6, AutomationId = "creation-completion-saved-qualities" };
+        section.Add(NativeTheme.Eyebrow(Copy("Draft.SavedQualities", "Saved draft qualities")));
+        if (saved.Selections.QualityOptionIds.Count == 0)
+            section.Add(NativeTheme.Body(Copy("Draft.NoSavedQualities", "No chosen qualities.")));
+        foreach (string id in saved.Selections.QualityOptionIds)
+        {
+            var matches = inputs.Lifestyles.Qualities.Authority.Options.Where(option => option.OptionId == id).Take(2).ToArray();
+            string text = matches.Length == 1
+                ? string.Format(CultureInfo.CurrentCulture, Copy("Draft.SavedQuality", "{0} · Rating {1}"), matches[0].Name, matches[0].Rating)
+                : Copy("Draft.SavedQualityUnavailable", "A saved quality is unavailable in the current catalog.");
+            var label = NativeTheme.Body(text);
+            label.AutomationId = "creation-completion-saved-quality:" + id;
+            section.Add(label);
+        }
+        _body.Add(section);
     }
 
     private void AddReadProgress()
@@ -318,22 +511,22 @@ public sealed class CreationCompletionPage : NativePageBase
             ColumnSpacing = 10, RowSpacing = 6
         };
         _analysisView = progress;
-        _analysisSpinner = new ActivityIndicator
+        _analysisSpinner = NativeTheme.WithColors(new ActivityIndicator
         {
             AutomationId = "creation-completion-read-progress", IsRunning = true,
             Color = NativeTheme.Text, WidthRequest = 24, HeightRequest = 24,
             VerticalOptions = LayoutOptions.Center
-        };
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
         progress.Add(_analysisSpinner);
         _analysisStatus = NativeTheme.Body(string.Empty);
         _analysisStatus.AutomationId = "creation-completion-read-status";
         _analysisStatus.VerticalOptions = LayoutOptions.Center;
         progress.Add(_analysisStatus, 1);
-        _analysisBar = new ProgressBar
+        _analysisBar = NativeTheme.WithColors(new ProgressBar
         {
             AutomationId = "creation-completion-stage-progress", ProgressColor = NativeTheme.Text,
             BackgroundColor = NativeTheme.Surface, HeightRequest = 6
-        };
+        }, global::Microsoft.Maui.Controls.ProgressBar.ProgressColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         progress.Add(_analysisBar, 0, 1);
         Grid.SetColumnSpan(_analysisBar, 2);
         _analysisCount = NativeTheme.Body(string.Empty, NativeTheme.Muted);
@@ -346,12 +539,26 @@ public sealed class CreationCompletionPage : NativePageBase
 
     private ReadAnalysis BeginReadAnalysis(CompletionAnalysisProgress initial, Func<bool> current,
         CancellationToken cancellationToken)
+        => BeginProgress(new CompletionReadProgress(initial), current, cancellationToken);
+
+    // Integration entry point for actual OODA/admitted transport events. Keep the
+    // existing owner/input-generation predicate and token for the entire operation.
+    private ReadAnalysis BeginRoundAnalysis(CompletionRoundProgress initial, Func<bool> current,
+        CancellationToken cancellationToken)
+        => BeginProgress(new CompletionReadProgress(initial), current, cancellationToken);
+
+    private ReadAnalysis BeginProgress(CompletionReadProgress progress, Func<bool> current,
+        CancellationToken cancellationToken)
     {
         EndReadAnalysis(_analysis);
-        var analysis = new ReadAnalysis(initial);
+        var analysis = new ReadAnalysis(progress);
         _analysis = analysis;
         var dispatcher = Dispatcher;
-        analysis.Report = status =>
+        analysis.Report = status => Dispatch(() => analysis.Progress.TryReport(status));
+        analysis.ReportRound = status => Dispatch(() => analysis.Progress.TryReport(status));
+        return analysis;
+
+        void Dispatch(Func<bool> accept)
         {
             // Never capture UI authority on the worker thread. Recheck all of it
             // at dispatch time, including operation identity and the live owner.
@@ -359,16 +566,10 @@ public sealed class CreationCompletionPage : NativePageBase
             {
                 if (!ReferenceEquals(_analysis, analysis) || !_busy || !_visible || _leaving || _applyStarted
                     || cancellationToken.IsCancellationRequested || ReadToken.IsCancellationRequested || !current()
-                    || status.TotalStages != analysis.Status.TotalStages
-                    || status.CompletedStages < analysis.Status.CompletedStages
-                    || status.CompletedStages == analysis.Status.CompletedStages && (int)status.Stage < (int)analysis.Status.Stage
-                    || status.CompletedStages < 0 || status.CompletedStages > status.TotalStages
-                    || !Enum.IsDefined(status.Stage)) return;
-                analysis.Status = status;
+                    || !accept()) return;
                 UpdateReadProgress(); // no Refresh: keep controls and cancel handlers attached
             });
-        };
-        return analysis;
+        }
     }
 
     private void EndReadAnalysis(ReadAnalysis? analysis)
@@ -390,13 +591,14 @@ public sealed class CreationCompletionPage : NativePageBase
 
     private void UpdateReadProgress()
     {
-        if (_analysis is not { Status: var status } || _analysisBar is null) return;
-        _analysisBar.Progress = (double)status.CompletedStages / status.TotalStages;
-        _analysisStatus!.Text = AnalysisStageText(status.Stage);
-        _analysisCount!.Text = string.Format(CultureInfo.CurrentUICulture,
-            CreationAllocationStrings.Get("Completion.Progress.Count",
-                "Analysis stages completed: {0} of {1}. Stage count, not a time estimate."),
-            status.CompletedStages, status.TotalStages);
+        if (_analysis is not { Progress: var progress } || _analysisBar is null) return;
+        _analysisBar.IsVisible = progress.Fraction.HasValue;
+        _analysisBar.Progress = progress.Fraction ?? 0;
+        _analysisSpinner!.IsRunning = _analysisSpinner.IsVisible = progress.IsAnalyzing;
+        _analysisStatus!.Text = progress.RoundProgress is { } round
+            ? CompletionReadProgress.PhaseText(round.Phase)
+            : progress.Deterministic is { } status ? AnalysisStageText(status.Stage) : string.Empty;
+        _analysisCount!.Text = progress.CountText;
     }
 
     internal static string AnalysisStageText(CompletionAnalysisStage stage)
@@ -427,12 +629,12 @@ public sealed class CreationCompletionPage : NativePageBase
         string[] archetypes = new[] { _archetypeId, _archetype?.ArchetypeId ?? _archetypeId, CompletionAssistantRules.GeneralSurvivor,
             CompletionAssistantRules.StreetSamurai, CompletionAssistantRules.Face, CompletionAssistantRules.Mage,
             CompletionAssistantRules.Decker, CompletionAssistantRules.Rigger }.Distinct(StringComparer.Ordinal).ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = Copy("Archetype", "Archetype"), AutomationId = "creation-completion-archetype",
             ItemsSource = archetypes.Select(ArchetypeLabel).ToArray(), SelectedIndex = Array.IndexOf(archetypes, _archetypeId),
             TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         picker.SelectedIndexChanged += (_, _) =>
         {
             if (!Current(appearance, render) || _busy || !ReferenceEquals(picker.Parent, _body) || picker.SelectedIndex < 0
@@ -445,13 +647,14 @@ public sealed class CreationCompletionPage : NativePageBase
         _body.Add(NativeTheme.Body(_archetype?.Confidence == CompletionArchetypeConfidence.NoEvidence
             ? Copy("Neutral", "No clear role yet: a general starter is selected. You can change it.")
             : Copy("Prefill", "Suggested from your current choices. You can change the archetype."), NativeTheme.Muted));
+        RenderPrimarySkillPreference(appearance, render);
         if (CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null)
             _body.Add(NativeTheme.Body(Copy("NoPack", "This archetype has no starter suggestions yet. Keep your talent and continue manually, or choose another suggestion style."), NativeTheme.Danger));
         _body.Add(NativeTheme.Body(Copy("KeepChoices", "Your existing choices stay unchanged. Suggestions only fill choices you have not made yet."), NativeTheme.Muted));
         if (!_inputs!.Skills.Allocations.Any(row => row.IsNativeLanguage))
         {
             var languages = _inputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage).ToArray();
-            var language = new Picker
+            var language = NativeTheme.WithColors(new Picker
             {
                 Title = CreationAllocationStrings.Get("Skills.ChooseNativeLanguage", "Choose native language"),
                 AutomationId = "creation-completion-native-language", TextColor = NativeTheme.Text,
@@ -459,7 +662,7 @@ public sealed class CreationCompletionPage : NativePageBase
                 ItemsSource = languages.Select(row => SkillCatalogStrings.SkillName(row.Kind, row.SourceSkillId, row.Name)).ToArray(),
                 SelectedIndex = Array.FindIndex(languages, row => row.SourceSkillId ==
                     (_nativeLanguageId ?? _proposal?.Request.Skills.NativeLanguageSourceId))
-            };
+            }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             language.SelectedIndexChanged += (_, _) =>
             {
                 if (!Current(appearance, render) || _busy || language.SelectedIndex < 0) return;
@@ -498,14 +701,14 @@ public sealed class CreationCompletionPage : NativePageBase
             preferred = choices[0].Identity;
             select(preferred);
         }
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = title, AutomationId = automationId,
             ItemsSource = choices.Select(option => MagicCatalogStrings.OptionName(
                 option.Identity.Kind, option.Identity.SourceId, option.Name)).ToArray(),
             SelectedIndex = Array.FindIndex(choices, option => option.Identity == preferred),
             TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         picker.SelectedIndexChanged += (_, _) =>
         {
             if (!Current(appearance, render) || _busy || picker.SelectedIndex < 0
@@ -521,37 +724,175 @@ public sealed class CreationCompletionPage : NativePageBase
 
     private void InvalidateProposal()
     {
+        if (_applyStarted) return;
+        RetireAiRead(requestRemoteCancel: false);
+        if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _inputVersion++;
         _proposal = null;
         _review = null;
+        _draftReview = null;
         _roll = string.Empty;
         _blockers = [];
         Refresh();
     }
 
-    private async Task BuildAsync()
+    private Task BuildAsync() => BuildAsync(useAi: false);
+
+    private async Task BuildAiAsync()
     {
-        if (_busy || !InputsCurrent() || _inputs is not { } inputs
-            || _display?.DisplayOwnerContext is not { } owner
-            || CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null) return;
-        long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
-        var permissions = new CompletionAdditivePermissions([], []);
-        var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, _archetypeId, permissions, new())
+        if (!CanStartHostedRequest() || _vehiclePreferenceReview is not null || _aiRecoveryAvailable || _aiRunning
+            || _aiRecovering || _applyStarted || !CurrentInput(CaptureAppearanceGeneration(), _inputVersion)) return;
+        if (!Coordinator.Account.IsLinked)
         {
-            NativeLanguageSourceId = _nativeLanguageId,
-            PreferredTradition = inputs.Magic.Selections.Tradition is null ? _preferredTradition : null,
-            PreferredStream = inputs.Magic.Selections.Stream is null ? _preferredStream : null,
-            StartingLifestyleId = SelectedLifestyleId(inputs),
-            // Finish may propose spending the remaining creation budget; Core
-            // independently enforces actual affordability and all reserves.
-            // This is a proposal ceiling, not money or permission to save.
-            MaximumAdditionalPurchaseSpend = decimal.MaxValue
-        };
+            _blockers = ["completion.android.link-required"];
+            Refresh();
+            return;
+        }
+        long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
         _busy = true;
-        CancellationToken readToken = ReadToken;
-        var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.PreparingChoices, 0,
+        var loading = BeginReadAnalysis(new(CompletionAnalysisStage.LoadingChoices, 0, 1),
+            () => CurrentInput(appearance, version), ReadToken);
+        Refresh();
+        try
+        {
+            var loaded = await Coordinator.LoadCreationCompletionPolicyInputsAsync(ReadToken);
+            if (!CurrentInput(appearance, version)) return;
+            if (loaded.Value is not { } inputs)
+            {
+                _blockers = loaded.Blockers;
+                return;
+            }
+            _inputs = inputs;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (CurrentInput(appearance, version)) _blockers = ["completion-ui-load-failed"];
+            return;
+        }
+        finally
+        {
+            EndReadAnalysis(loading);
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+        if (!CurrentInput(appearance, version)) return;
+        if (_archetypeId == CompletionAssistantRules.Rigger)
+        {
+            if (_display is not { } display || _inputs is not { } inputs) return;
+            var review = new VehiclePreferenceReview(display, inputs, appearance, version, _archetypeId);
+            if (!VehiclePreferenceCurrent(review)) return;
+            _vehiclePreferenceReview = review;
+            Refresh();
+            return;
+        }
+        await BuildAsync(useAi: true);
+    }
+
+    private void RetireAiRead(bool requestRemoteCancel)
+    {
+        _vehiclePreferenceReview = null;
+        Coordinator.RetireCreationCompletionAdvice();
+        _aiReads?.Cancel();
+        // Historical custody alone is not a request to cancel a settled job.
+        if (requestRemoteCancel && _aiRunning)
+            _ = Coordinator.RecoverCreationCompletionAiAsync(cancel: true);
+    }
+
+    private async Task DiscardRecoveredAiAsync()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentPage(appearance) || _applyStarted || _aiRecovering || _busy
+            || !Coordinator.CanDiscardRecoveredCreationCompletionAi()) return;
+        _aiRecovering = true;
+        _busy = true;
+        ++_inputVersion;
+        RetireAiRead(requestRemoteCancel: false);
+        Refresh();
+        try
+        {
+            bool Current() => IsCurrentPage(appearance) && !_applyStarted;
+            bool retired = await Coordinator.DiscardRecoveredCreationCompletionAiAsync(Current, ReadToken);
+            if (!Current()) return;
+            _blockers = retired ? [] : ["completion.android.original-recovery-required"];
+            if (retired) { _confirmedQualityRecoveryAvailable = false; _qualityDraft = null; }
+            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _aiRecovering = false;
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+    }
+
+    private async Task RecoverAiAsync(bool cancel, bool resumeInterrupted = false)
+    {
+        if (!IsCurrentPage(CaptureAppearanceGeneration()) || _applyStarted || _aiRecovering) return;
+        _aiRecovering = true;
+        long appearance = CaptureAppearanceGeneration();
+        ++_inputVersion;
+        RetireAiRead(requestRemoteCancel: false);
+        if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
+        _proposal = null; _review = null; _draftReview = null;
+        _busy = true;
+        var analysis = BeginRoundAnalysis(new(CompletionRoundPhase.Reconciling, 0, 0),
+            () => IsCurrentPage(appearance), ReadToken);
+        Refresh();
+        try
+        {
+            var result = await Coordinator.RecoverCreationCompletionAiAsync(cancel, ReadToken, resumeInterrupted);
+            if (!IsCurrentPage(appearance)) return;
+            _blockers = result.Blockers;
+            if (result.Value is { } recoveredProposal)
+                await AdoptQualityProposalAsync(recoveredProposal, () => IsCurrentPage(appearance), ReadToken);
+            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            EndReadAnalysis(analysis);
+            _aiRecovering = false;
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+    }
+
+    private async Task BuildAsync(bool useAi, VehiclePreferenceReview? vehicleReview = null,
+        CharacterCreationVehicleRequirements? vehicleRequirements = null)
+    {
+        if (_busy || _confirming || useAi && !CanStartHostedRequest() || !InputsCurrent() || _inputs is not { } inputs
+            || _display?.DisplayOwnerContext is not { } owner
+            || !useAi && CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null) return;
+        if (useAi && !PrimarySkillPreferenceCurrent(inputs))
+        {
+            _blockers = ["completion.ooda.stale"];
+            Refresh();
+            return;
+        }
+        // Only the current, explicitly accepted review (including Skip/null) can
+        // authorize a new Rigger request. Consume it before any asynchronous work.
+        if (useAi && _archetypeId == CompletionAssistantRules.Rigger)
+        {
+            if (vehicleReview is null || !ReferenceEquals(_vehiclePreferenceReview, vehicleReview)
+                || !VehiclePreferenceCurrent(vehicleReview) || vehicleRequirements is not null && !vehicleRequirements.IsValid()) return;
+        }
+        else if (vehicleReview is not null || vehicleRequirements is not null) return;
+        _vehiclePreferenceReview = null;
+        long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
+        var intent = CreateBuildIntent(useAi, inputs, owner, vehicleRequirements);
+        if (useAi && !await ConfirmHostedRequestAsync(inputs, intent, appearance, version)) return;
+        _busy = true;
+        _aiRunning = useAi;
+        if (useAi) _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
+        CancellationToken readToken = useAi ? _aiReads!.Token : ReadToken;
+        // Worker guard reads only a token and an atomic generation. UI dispatch
+        // separately checks appearance/controls before publishing any result.
+        bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
+        var analysis = useAi
+            ? BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0),
+                () => CurrentInput(appearance, version), readToken)
+            : BeginReadAnalysis(new(CompletionAnalysisStage.PreparingChoices, 0,
                 CompletionAnalysisProgress.MissingOnlyStageCount + 1),
-            () => CurrentInput(appearance, version), readToken);
+                () => CurrentInput(appearance, version), readToken);
         Refresh();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var observations = new List<PreviewObservation>();
@@ -559,9 +900,14 @@ public sealed class CreationCompletionPage : NativePageBase
         try
         {
             Observe("proposal-start");
-            var result = await Coordinator.BuildCreationCompletionProposalAsync(inputs, intent, readToken,
-                status => analysis.Report(status with { TotalStages = status.TotalStages + 1 }));
+            var result = useAi
+                ? await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,
+                    WorkerPageCurrent, analysis.ReportRound, readToken)
+                : await Coordinator.BuildCreationCompletionProposalAsync(inputs, intent, readToken,
+                    status => analysis.Report(status with { TotalStages = status.TotalStages + 1 }));
             Observe("proposal-returned", result.Outcome);
+            if (!CurrentInput(appearance, version)) return;
+            if (useAi) _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(readToken);
             if (!CurrentInput(appearance, version)) return;
             _proposal = result.Value;
             _blockers = RequiredProposalBlockers(_proposal, result.Blockers);
@@ -573,6 +919,14 @@ public sealed class CreationCompletionPage : NativePageBase
             _cashDigest = null;
             if (_proposal is { } proposal)
             {
+                // Draft review is independent of cash, carryover and Career readiness.
+                Observe("draft-review-start");
+                var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, readToken);
+                Observe("draft-review-returned", draft.Outcome);
+                if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
+                _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewedDraft, Blockers.Count: 0 }
+                    && Coordinator.IsCreationCompletionDraftReviewCurrent(reviewedDraft) ? reviewedDraft : null;
+                if (_draftReview is null) _blockers = [.. _blockers, .. draft.Blockers];
                 // A suggested home is not saved yet. Read its genuine source
                 // terms through the admitted proposal, never use the original
                 // Street fallback or construct an authority from display values.
@@ -608,8 +962,15 @@ public sealed class CreationCompletionPage : NativePageBase
             EndReadAnalysis(analysis);
             if (IsCurrentAppearanceGeneration(appearance))
             {
-                _busy = false;
+                if (!_aiRecovering) _busy = false;
                 if (CurrentInput(appearance, version)) Refresh();
+            }
+            if (useAi)
+            {
+                _aiRunning = false;
+                _aiReads?.Dispose();
+                _aiReads = null;
+                if (IsCurrentAppearanceGeneration(appearance)) Refresh();
             }
             Observe("callback-finished");
         }
@@ -620,6 +981,8 @@ public sealed class CreationCompletionPage : NativePageBase
     private void RenderProposal()
     {
         _body.Add(NativeTheme.Eyebrow(Copy("Proposal", "Proposed ratings")));
+        if (_proposal!.Request.Skills.ConcentrateActiveSkills)
+            _body.Add(NativeTheme.Body(Copy("Draft.SkillPolicy", "New active skill points go to full ratings first. A single rank can unlock a trained-only skill."), NativeTheme.Muted));
         foreach (var suggestion in _proposal!.Suggestions)
         {
             string label = SuggestionLabel(suggestion.Choice);
@@ -644,6 +1007,7 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         RenderMagicProposal();
         RenderKarmaQualityProposal();
+        RenderKarmaSkillProposal();
         RenderResourceProposal();
         RenderLoadoutProposal();
         RenderOptionalAttributeKarmaGoals();
@@ -666,21 +1030,166 @@ public sealed class CreationCompletionPage : NativePageBase
 
     private void RenderKarmaQualityProposal()
     {
-        if (_inputs is not { } inputs || _proposal?.Evaluation.Value is not { } plan) return;
+        if (_inputs is not { } inputs || _proposal is not { } proposal) return;
+        var qualities = proposal.Evaluation.Value?.Review.UpstreamBudget?.Qualities.Qualities;
         VerticalStackLayout changes = new() { AutomationId = "creation-completion-quality-changes", Spacing = 6 };
-        foreach (string id in plan.Selections.QualityOptionIds.Except(inputs.Lifestyles.Qualities.SelectedOptionIds))
+        var retained = inputs.Lifestyles.Qualities.SelectedOptionIds.ToHashSet(StringComparer.Ordinal);
+        if (qualities is null)
         {
-            var option = inputs.Lifestyles.Qualities.Authority.Options.SingleOrDefault(row => row.OptionId == id);
-            if (option is null) continue;
-            Label name = NativeTheme.Body(SafeReviewName(QualityCatalogStrings.Name(option.SourceId, option.Name)));
-            name.AutomationId = "creation-completion-proposed-quality";
-            changes.Add(name);
-            var reason = _proposal.Coverage.FirstOrDefault(row => row.Category == "karma-quality-" + option.SourceId);
-            if (reason is not null) changes.Add(NativeTheme.Body(KarmaExplanation(reason.ExplanationKey), NativeTheme.Muted));
+            // Missing combined review does not erase captured selections. Catalog
+            // prices are base costs only; they cannot establish the net budget.
+            var authority = inputs.Lifestyles.Qualities.Authority;
+            var requested = proposal.Evaluation.Value?.Selections.QualityOptionIds ?? proposal.Request.QualityOptionIds;
+            foreach (bool kept in new[] { true, false })
+            {
+                var ids = (kept ? inputs.Lifestyles.Qualities.SelectedOptionIds : requested.Where(id => !retained.Contains(id)))
+                    .Distinct(StringComparer.Ordinal).ToArray();
+                var grants = kept && authority.IsAuthoritative ? authority.GrantedQualities : [];
+                if (ids.Length == 0 && grants.Count == 0) continue;
+                changes.Add(NativeTheme.Eyebrow(kept
+                    ? Copy("Karma.KeptQualities", "Kept qualities")
+                    : Copy("Karma.Qualities", "Proposed positive qualities")));
+                foreach (string id in ids)
+                {
+                    var matches = authority.Options.Where(row => row.OptionId == id).Take(2).ToArray();
+                    var option = authority.IsAuthoritative && matches.Length == 1 && matches[0].SourceAnchorIds.Count > 0
+                        ? matches[0] : null;
+                    AddQuality(option?.SourceId, option?.Name ?? Copy("UnknownQuality", "Unavailable quality"),
+                        option is null ? null : option.CountsAgainstKarma ? option.KarmaCost : 0, kept);
+                }
+                foreach (var grant in grants)
+                    AddQuality(grant.SourceId, grant.Name, grant.CountsAgainstKarma ? grant.KarmaCost : 0, kept: true);
+            }
+            if (changes.Children.Count == 0) return;
+            Label unavailable = NativeTheme.Body(Copy("Karma.QualityTotalUnavailable",
+                "Total quality Karma cost is unavailable until the selections can be reviewed."), NativeTheme.Muted);
+            unavailable.AutomationId = "creation-completion-quality-total-unavailable";
+            changes.Add(unavailable);
+            _body.Add(changes);
+            return;
+        }
+        foreach (bool kept in new[] { true, false })
+        {
+            var rows = qualities.Selections.Where(row => retained.Contains(row.OptionId) == kept).ToArray();
+            if (rows.Length == 0 && (!kept || qualities.GrantedQualities.Count == 0)) continue;
+            changes.Add(NativeTheme.Eyebrow(kept
+                ? Copy("Karma.KeptQualities", "Kept qualities")
+                : Copy("Karma.Qualities", "Proposed positive qualities")));
+            foreach (var option in rows)
+            {
+                AddQuality(option.SourceId, option.Name, option.CountsAgainstKarma ? option.KarmaCost : 0, kept);
+                if (kept) continue;
+                var reason = _proposal.Coverage.FirstOrDefault(row => row.Category == "karma-quality-" + option.SourceId);
+                if (reason is not null) changes.Add(NativeTheme.Body(KarmaExplanation(reason.ExplanationKey), NativeTheme.Muted));
+            }
+            if (kept)
+                foreach (var grant in qualities.GrantedQualities)
+                    AddQuality(grant.SourceId, grant.Name, grant.CountsAgainstKarma ? grant.KarmaCost : 0, kept: true);
         }
         if (changes.Children.Count == 0) return;
-        _body.Add(NativeTheme.Eyebrow(Copy("Karma.Qualities", "Proposed positive qualities")));
+        // Base source costs above stay distinct from the exact policy-priced
+        // total, which includes the active quality limits and rebates.
+        int totalCost = inputs.Lifestyles.Qualities.Binding.CreationKarmaTotal
+            - qualities.ProposedAttributeKarmaUsed - qualities.KarmaRemaining;
+        changes.Add(NativeTheme.Metric(Copy("Review.QualityKarma", "Quality Karma after limits and rebates"), Number(totalCost)));
         _body.Add(changes);
+
+        void AddQuality(Guid? sourceId, string fallbackName, int? cost, bool kept)
+        {
+            Label name = NativeTheme.Body(SafeReviewName(sourceId is { } knownSource
+                ? QualityCatalogStrings.Name(knownSource, fallbackName) : fallbackName));
+            name.AutomationId = kept ? "creation-completion-kept-quality" : "creation-completion-proposed-quality";
+            changes.Add(name);
+            Label karma = NativeTheme.Body(cost is { } knownCost
+                ? string.Format(CultureInfo.CurrentCulture, Copy("Karma.QualityBaseCost", "Base Karma cost: {0}"), Number(knownCost))
+                : Copy("Karma.QualityCostUnavailable", "Karma cost unavailable"), NativeTheme.Muted);
+            karma.AutomationId = "creation-completion-quality-karma-cost";
+            changes.Add(karma);
+        }
+    }
+
+    private void RenderKarmaSkillProposal()
+    {
+        if (_inputs is not { } inputs) return;
+        var plan = _proposal?.Evaluation.Value;
+        IReadOnlyList<FinalReviewRow> rows = plan is null ? [] : SkillKarmaPurchaseRows(inputs, plan);
+        bool unavailable = inputs.Skills.KarmaPurchasePolicy is null || plan?.Review.Skills is null;
+        bool limited = _proposal?.Coverage.Any(row => row.Category == "karma-skills" && row.CoreBlockers.Count > 0) == true;
+        if (rows.Count == 0 && !unavailable && !limited) return;
+        _body.Add(NativeTheme.Eyebrow(Copy("Karma.Skills", "Proposed skill Karma purchases")));
+        VerticalStackLayout changes = new() { AutomationId = "creation-completion-skill-karma-changes", Spacing = 6 };
+        foreach (var row in rows)
+        {
+            Label detail = NativeTheme.Body(row.Label + ": " + row.Value);
+            detail.AutomationId = "creation-completion-proposed-skill-karma";
+            changes.Add(detail);
+        }
+        if (unavailable || limited)
+            changes.Add(NativeTheme.Body(unavailable
+                ? Copy("Karma.SkillsUnavailable", "Skill Karma purchase authority is unavailable. No purchase can be quoted from these inputs.")
+                : Copy("Karma.SkillsLimited", "Some skill purchases could not be quoted. Only reviewed purchases are shown; existing choices stay unchanged."), NativeTheme.Muted));
+        _body.Add(changes);
+    }
+
+    // Display only: consume the combined Core review, never price a purchase or
+    // infer a specialization from the first catalog option. Null is unavailable.
+    internal static IReadOnlyList<FinalReviewRow> SkillKarmaPurchaseRows(
+        CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionPlan plan)
+        => (plan.Selections.SkillKarmaPurchases ?? []).Select(purchase =>
+        {
+            var skill = ReviewedSkillKarmaPurchase(inputs, plan, purchase);
+            return new FinalReviewRow(Copy("Review.Skills", "Skills and languages"),
+                skill is null ? Copy("UnknownSkill", "Unavailable skill") : SkillKarmaName(skill),
+                skill is null ? Copy("Karma.PurchaseUnavailable", "The exact skill purchase and its Karma cost could not be reviewed.")
+                    : SkillKarmaDetails(skill) + " · " + CreationFlowStrings.Format("Completion.Karma.SkillCost",
+                        "source-quoted total: {0} Karma", Number(skill.KarmaCost)));
+        }).ToArray();
+
+    private static CharacterCreationSkillProjection? ReviewedSkillKarmaPurchase(
+        CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionPlan plan,
+        CharacterCreationSkillKarmaPurchase purchase)
+    {
+        var sources = inputs.Skills.Authority.ActiveSkills.Concat(inputs.Skills.Authority.KnowledgeSkills)
+            .Where(row => row.Kind == purchase.Kind && row.SourceSkillId == purchase.SourceSkillId).Take(2).ToArray();
+        var source = sources.Length == 1 ? sources[0] : null;
+        var skills = plan.Review.Skills?.Skills
+            .Where(row => row.Kind == purchase.Kind && row.SourceSkillId == purchase.SourceSkillId).Take(2).ToArray();
+        var skill = skills is { Length: 1 } ? skills[0] : null;
+        return inputs.Skills.KarmaPurchasePolicy is not null && source is not null
+            && source.SourceNodeDigest == purchase.SourceNodeDigest
+            && skill is { IsNativeLanguage: false, IsEnabled: true, Blockers.Count: 0, SourceAnchorIds.Count: > 0,
+                Rating: not null, EffectiveRating: not null, KarmaCost: >= 0, KarmaLevels: >= 0 }
+            && skill.Rating == purchase.Rating && skill.KarmaLevels <= skill.Rating
+            && (skill.KarmaLevels > 0 || skill.KarmaSpecialization)
+            && skill.KarmaSpecialization == (purchase.SpecializationOptionId is not null)
+            && (purchase.SpecializationOptionId is null
+                || skill.SpecializationOptionId == purchase.SpecializationOptionId
+                    && !string.IsNullOrWhiteSpace(skill.SpecializationName)
+                    && source.Specializations.Any(row => row.OptionId == purchase.SpecializationOptionId))
+            ? skill : null;
+    }
+
+    private static string SkillKarmaName(CharacterCreationSkillProjection skill)
+        => CreationFlowStrings.Format(skill.Kind == CharacterCreationSkillKinds.Active
+                ? "Completion.Karma.ActiveSkill" : "Completion.Karma.KnowledgeSkill",
+            skill.Kind == CharacterCreationSkillKinds.Active ? "Active skill · {0}" : "Knowledge skill · {0}",
+            SafeReviewName(SkillCatalogStrings.SkillName(skill.Kind, skill.SourceSkillId, skill.Name)));
+
+    private static string SkillKarmaDetails(CharacterCreationSkillProjection skill)
+    {
+        // Rating already includes both grants and KarmaLevels. This subtraction
+        // exposes Core's quoted interval; it does not calculate a rules price.
+        string value = CreationFlowStrings.Format("Completion.Karma.SkillRating",
+            "Karma purchase: rating {0} → {1} ({2} Karma-funded levels)",
+            Number(skill.Rating - skill.KarmaLevels), Number(skill.Rating), Number(skill.KarmaLevels));
+        value += " · " + CreationFlowStrings.Format("Completion.Karma.SkillFunding",
+            "{0} granted levels; {1} skill points", Number(skill.GrantedRating), Number(skill.PointCost));
+        if (skill.SpecializationName is { } specialization)
+            value += " · " + CreationFlowStrings.Format(skill.KarmaSpecialization
+                    ? "Completion.Karma.Specialization" : "Completion.Karma.SpecializationUnchanged",
+                skill.KarmaSpecialization ? "Karma specialization: {0}" : "Specialization unchanged by this purchase: {0}",
+                SafeReviewName(SkillCatalogStrings.SpecializationName(skill.Kind, skill.SourceSkillId, skill.Name, specialization)));
+        return value;
     }
 
     internal static string KarmaExplanation(string key)
@@ -764,7 +1273,8 @@ public sealed class CreationCompletionPage : NativePageBase
                      !inputs.Contacts.Contacts.Any(original => original.ContactId == row.ContactId)))
         {
             Label value = NativeTheme.Body(CreationFlowStrings.Format("Completion.ContactAddition",
-                "{0} · Connection {1}, Loyalty {2}", contact.Identity.Name, contact.Connection, contact.Loyalty));
+                "{0} · Connection {1}, Loyalty {2}", contact.Identity.Name, contact.Connection, contact.Loyalty)
+                + ContactPointPrice(plan, contact.ContactId));
             value.AutomationId = "creation-completion-proposed-contact";
             _body.Add(value);
         }
@@ -810,14 +1320,14 @@ public sealed class CreationCompletionPage : NativePageBase
         _body.Add(NativeTheme.Body(CreationKarmaCopy.StartingCash(source.Name, source.Dice, source.Multiplier)));
         if (_cashSources.Length > 1)
         {
-            Picker lifestyle = new()
+            Picker lifestyle = NativeTheme.WithColors(new Picker()
             {
                 Title = CreationAllocationStrings.Get("Finalization.StartingLifestyle", "Lifestyle for starting cash"),
                 AutomationId = "creation-completion-cash-source", TextColor = NativeTheme.Text,
                 BackgroundColor = NativeTheme.Surface,
                 ItemsSource = _cashSources.Select(row => CreationKarmaCopy.StartingCash(row.Name, row.Dice, row.Multiplier)).ToArray(),
                 SelectedIndex = Array.FindIndex(_cashSources, row => row.AuthorityDigest == _cashDigest)
-            };
+            }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             lifestyle.SelectedIndexChanged += (_, _) =>
             {
                 if (!Current(appearance, render) || _busy || lifestyle.SelectedIndex < 0) return;
@@ -828,11 +1338,11 @@ public sealed class CreationCompletionPage : NativePageBase
             _body.Add(lifestyle);
         }
         _body.Add(NativeTheme.Body(CreationKarmaCopy.DiceTotalHelp, NativeTheme.Muted));
-        Entry dice = new()
+        Entry dice = NativeTheme.WithColors(new Entry()
         {
             Text = _roll, Keyboard = Keyboard.Numeric, TextColor = NativeTheme.Text,
             BackgroundColor = NativeTheme.Surface, AutomationId = "creation-completion-cash-roll"
-        };
+        }, global::Microsoft.Maui.Controls.Entry.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         Button review = AddAction(_footer, Copy("Review", "Review and check completion"), "creation-completion-review",
             ReviewAsync, appearance, render, CanReview());
         dice.TextChanged += (_, _) =>
@@ -916,8 +1426,8 @@ public sealed class CreationCompletionPage : NativePageBase
             toggle.MinimumHeightRequest = 50;
             toggle.LineBreakMode = LineBreakMode.WordWrap;
             toggle.BackgroundColor = Colors.Transparent;
-            toggle.TextColor = NativeTheme.Ink;
-            toggle.BorderColor = NativeTheme.Line;
+            NativeTheme.BindColor(toggle, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Ink);
+            NativeTheme.BindColor(toggle, global::Microsoft.Maui.Controls.Button.BorderColorProperty, NativeTheme.Line);
             toggle.BorderWidth = 1;
             _body.Add(toggle);
             _body.Add(details);
@@ -935,7 +1445,7 @@ public sealed class CreationCompletionPage : NativePageBase
         if (losses.Count > 0)
         {
             Label warning = NativeTheme.Eyebrow(Copy("Loss.Title", "Unused resources that will be lost"));
-            warning.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(warning, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             _body.Add(warning);
             foreach (var loss in losses)
             {
@@ -947,15 +1457,225 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         if (losses.Count == 0)
             _body.Add(NativeTheme.Body(Copy("NoLoss", "No unused points or excess funds will be lost."), NativeTheme.Muted));
-        _body.Add(NativeTheme.Body(Copy("ConfirmHelp", "Apply saves these reviewed changes together and enters Career. Cancel returns to creation without changing your runner."), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(Copy("ConfirmHelp", "Discard leaves your runner unchanged. Save in Creation to keep editing, or enter Career with the cash and losses shown above."), NativeTheme.Muted));
+        AddDraftAction(appearance, render);
         AddAction(_footer, Copy("Apply", "Apply and enter Career"), "creation-completion-apply",
             () => ApplyAsync(recoveryOnly: false), appearance, render,
             !_busy && Coordinator.IsCreationCompletionReviewCurrent(_review));
     }
 
+
+    private void AddDraftAction(long appearance, long render)
+    {
+        if (_proposal is not { } proposal) return;
+        if (_draftReview is { } draft && Coordinator.IsCreationCompletionDraftReviewCurrent(draft))
+        {
+            _body.Add(NativeTheme.Body(Copy("Draft.Help",
+                "Save these suggestions to this runner. You can keep editing in Creation."), NativeTheme.Muted));
+            AddAction(_footer, Copy("Draft.Apply", "Apply starter suggestions"), "creation-completion-apply-draft",
+                () => ApplyDraftAsync(recoveryOnly: false), appearance, render, !_busy && !_confirming, first: true);
+            return;
+        }
+
+        if (!proposal.CanReview && proposal.RemoteAdvice is null && proposal.RemoteQualityAdvice is null && proposal.Ooda is null)
+        {
+            _body.Add(NativeTheme.Body(Copy("Draft.AdjustHelp",
+                "This combination cannot be saved. Adjust the starter choices and preview them again."), NativeTheme.Muted));
+            AddAction(_footer, Copy("Draft.Adjust", "Adjust starter choices"), "creation-completion-adjust-draft",
+                () => { InvalidateProposal(); return Task.CompletedTask; }, appearance, render, !_busy && !_confirming, first: true);
+            return;
+        }
+        _body.Add(NativeTheme.Body(Copy("Draft.NeedsReview",
+            "These suggestions haven’t passed the save checks yet. Review them again to see what you can apply."), NativeTheme.Muted));
+        AddAction(_footer, Copy("Draft.ReviewAgain", "Review suggestions again"), "creation-completion-review-draft",
+            () => RefreshDraftReviewAsync(proposal, appearance), appearance, render, !_busy && !_confirming, first: true);
+    }
+
+    private async Task RefreshDraftReviewAsync(CompletionAssistantProposal proposal, long appearance)
+    {
+        long version = _inputVersion;
+        bool Current() => CurrentInput(appearance, version) && ReferenceEquals(_proposal, proposal);
+        if (_busy || _applyStarted || !Current()) return;
+        _busy = true;
+        var token = ReadToken;
+        var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, 1), Current, token);
+        Refresh();
+        try
+        {
+            var result = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, token);
+            if (!Current()) return;
+            _draftReview = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } draft, Blockers.Count: 0 }
+                && Coordinator.IsCreationCompletionDraftReviewCurrent(draft) ? draft : null;
+            _blockers = _draftReview is null ? result.Blockers : RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (Current()) _blockers = ["completion-ui-load-failed"];
+        }
+        finally
+        {
+            EndReadAnalysis(analysis);
+            if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
+        }
+    }
+
+    private async Task ApplyDraftAsync(bool recoveryOnly)
+    {
+        if (_busy || _confirming || _draftReview is not { } review
+            || recoveryOnly != _applyStarted || _applyStarted && !_draftMode
+            || !IsCurrentPage(CaptureAppearanceGeneration()) || _leaving
+            || recoveryOnly && !_outcomeLookupAllowed
+            || !recoveryOnly && !Coordinator.IsCreationCompletionDraftReviewCurrent(review)) return;
+        long appearance = CaptureAppearanceGeneration();
+        Page[] stack = Navigation.NavigationStack.ToArray();
+        if (!recoveryOnly)
+            _idempotencyKey = $"creation-completion-draft:{review.Binding.WorkspaceId.Value}:{review.Binding.ContentRevision}:{review.DraftReviewDigest}";
+        if (_idempotencyKey is not { } key) return;
+        _draftMode = true;
+        _applyStarted = true;
+        _busy = true;
+        _checkingSaveStatus = recoveryOnly;
+        Refresh();
+        try
+        {
+            _draftCompletion = await Coordinator.ApplyCreationCompletionDraftAsync(review, key, true,
+                isCurrentPage: () => IsCurrentPage(appearance) && !_leaving && _draftMode
+                    && Navigation.NavigationStack.SequenceEqual(stack));
+            _outcomeLookupAllowed = _draftCompletion.Outcome == "outcome-unknown";
+            if (!IsCurrentPage(appearance) || !Navigation.NavigationStack.SequenceEqual(stack)) return;
+            if (_draftCompletion is { Outcome: CharacterCreationFoundationOutcomes.Conflict, Value: null }
+                && _draftCompletion.Blockers.SequenceEqual(new[] { "creation-completion-review-refresh-required" }))
+            {
+                // The coordinator guarantees this outcome precedes command
+                // retention/dispatch. Keep the paid proposal, show review again,
+                // and require a new explicit Apply of that reviewed result.
+                _applyStarted = false;
+                _draftMode = false;
+                _idempotencyKey = null;
+                _draftReview = null;
+                _draftCompletion = null;
+                _blockers = [CharacterCreationCompletionReviewSchemas.SnapshotConflict];
+                return;
+            }
+            if (_draftCompletion is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null })
+                await OpenSavedDraftAsync(appearance, stack, retryReopen: false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (_draftCompletion?.Value is null)
+            {
+                _outcomeLookupAllowed = false;
+                _draftCompletion = new("outcome-unknown", null, ["creation-completion-apply-outcome-unknown"]);
+            }
+        }
+        finally
+        {
+            _checkingSaveStatus = false;
+            _busy = false;
+            if (IsCurrentPage(appearance)) Refresh();
+        }
+    }
+
+    private void StopDraftOpeningFeedback()
+    {
+        if (_draftOpenSpinner is not null) _draftOpenSpinner.IsRunning = _draftOpenSpinner.IsVisible = false;
+        if (_draftOpenStatus is not null) _draftOpenStatus.IsVisible = false;
+        _draftOpenSpinner = null;
+        _draftOpenStatus = null;
+    }
+
+    private void RenderSavedDraft(CharacterCreationCompletionDraftReceipt receipt, long appearance, long render)
+    {
+        if (!Coordinator.CanDisplayCreationCompletionDraftReceipt(receipt))
+        {
+            _draftOpenLifetime?.Cancel();
+            StopDraftOpeningFeedback();
+            _body.Add(NativeTheme.Body(Copy("ReceiptAccount", "Return to the original account to view this confirmation."), NativeTheme.Danger));
+            return;
+        }
+        _body.Add(NativeTheme.Body(Copy("Draft.Saved",
+            "Your suggestions are saved in Creation. Continue editing your saved draft; you can finish again later.")));
+        if (_draftOpenFailed || _draftCompletion!.Blockers.Count > 0)
+            _body.Add(NativeTheme.Body(Copy("Draft.ReopenRequired",
+                "The draft is saved, but reopening did not finish. Reopen the saved draft to continue."), NativeTheme.Muted));
+        StopDraftOpeningFeedback();
+        if (_openingDraft && _draftOpenLifetime?.IsCancellationRequested == false)
+        {
+            string status = WizardStrings.Get("Creation.Completion.Draft.Opening", "Opening your saved draft…");
+            _draftOpenSpinner = NativeTheme.LoadingIndicator("creation-completion-draft-opening", status);
+            _footer.Add(_draftOpenSpinner);
+            _draftOpenStatus = NativeTheme.Body(status, NativeTheme.Muted);
+            _draftOpenStatus.AutomationId = "creation-completion-draft-opening-status";
+            SemanticProperties.SetDescription(_draftOpenStatus, status);
+            _footer.Add(_draftOpenStatus);
+        }
+        AddAction(_footer, Copy("Draft.Continue", "Continue editing saved draft"), "creation-completion-continue-draft",
+            () => OpenSavedDraftAsync(appearance, Navigation.NavigationStack.ToArray(), retryReopen: true), appearance, render,
+            !_busy && !_openingDraft);
+    }
+
+    private async Task OpenSavedDraftAsync(long appearance, IReadOnlyList<Page> stack, bool retryReopen)
+    {
+        bool Current() => IsCurrentPage(appearance) && !_leaving && Navigation.NavigationStack.SequenceEqual(stack);
+        if (_openingDraft || !Current() || _draftCompletion?.Value is not { } receipt || _draftReview is not { } review
+            || !Coordinator.CanDisplayCreationCompletionDraftReceipt(receipt)) return;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
+        _draftOpenLifetime = lifetime;
+        void RetireForAccountChange(object? sender, EventArgs args) => Dispatcher.Dispatch(() =>
+        {
+            if (!ReferenceEquals(_draftOpenLifetime, lifetime)
+                || Coordinator.CanDisplayCreationCompletionDraftReceipt(receipt)) return;
+            lifetime.Cancel();
+            StopDraftOpeningFeedback();
+        });
+        Coordinator.Changed += RetireForAccountChange;
+        _openingDraft = true;
+        _draftOpenFailed = false;
+        try
+        {
+            Refresh();
+            // Yield a frame before reopening can enter synchronous projection work.
+            await Task.Delay(50, lifetime.Token);
+            if (!Current() || !Coordinator.CanDisplayCreationCompletionDraftReceipt(receipt)) return;
+            if (retryReopen && !Coordinator.IsCreationCompletionDraftReceiptCurrent(receipt) && _idempotencyKey is { } key)
+            {
+                // A consumed review can only recover/reopen its original receipt.
+                var result = await Coordinator.ApplyCreationCompletionDraftAsync(review, key, true);
+                if (Current() && !lifetime.IsCancellationRequested && result.Value?.ReceiptDigest == receipt.ReceiptDigest)
+                    _draftCompletion = result;
+            }
+            if (!Current() || lifetime.IsCancellationRequested) return;
+            if (!Coordinator.IsCreationCompletionDraftReceiptCurrent(receipt))
+            {
+                _draftOpenFailed = true;
+                return;
+            }
+            await Navigation.PopToRootAsync(animated: false);
+            Coordinator.CompleteCreationCompletionNavigation(review);
+        }
+        catch (OperationCanceledException)
+        {
+            if (Current() && Coordinator.CanDisplayCreationCompletionDraftReceipt(receipt)) _draftOpenFailed = true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Keep the confirmed receipt; another Continue only reopens/navigates.
+            if (Current()) _draftOpenFailed = true;
+        }
+        finally
+        {
+            Coordinator.Changed -= RetireForAccountChange;
+            StopDraftOpeningFeedback();
+            _draftOpenLifetime = null;
+            _openingDraft = false;
+            if (IsCurrentPage(CaptureAppearanceGeneration())) Refresh();
+        }
+    }
+
     private async Task ApplyAsync(bool recoveryOnly)
     {
-        if (_busy || _review is not { } review || _idempotencyKey is not { } key
+        if (_busy || _confirming || _draftMode || _review is not { } review || _idempotencyKey is not { } key
             || recoveryOnly != _applyStarted || !IsCurrentPage(CaptureAppearanceGeneration())
             || recoveryOnly && !_outcomeLookupAllowed
             || !recoveryOnly && !Coordinator.IsCreationCompletionReviewCurrent(review)) return;
@@ -969,11 +1689,14 @@ public sealed class CreationCompletionPage : NativePageBase
                 // The acknowledgement applies only to this exact admitted
                 // projection. It is neither a reusable setting nor save authority.
                 string projectionDigest = review.Projection.ProjectionDigest;
-                bool accepted = await DisplayAlertAsync(Copy("Loss.Title", "Unused resources that will be lost"),
+                _confirming = true;
+                bool accepted;
+                try { accepted = await DisplayAlertAsync(Copy("Loss.Title", "Unused resources that will be lost"),
                     string.Join(Environment.NewLine, losses.Select(loss => loss.Label + ": " + Number(loss.Amount)))
                         + Environment.NewLine + Environment.NewLine
                         + Copy("Loss.Help", "These resources will not carry into Career. Keep editing to use them, or explicitly continue."),
-                    Copy("Loss.Continue", "Continue with these losses"), Copy("Loss.Back", "Keep editing"));
+                    Copy("Loss.Continue", "Continue with these losses"), Copy("Loss.Back", "Keep editing")); }
+                finally { _confirming = false; }
                 if (!accepted || _busy || _applyStarted || _leaving || ReadToken.IsCancellationRequested
                     || !ReferenceEquals(_review, review)
                     || _idempotencyKey != key || review.Projection.ProjectionDigest != projectionDigest
@@ -983,12 +1706,15 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         _applyStarted = true;
         _busy = true;
+        _checkingSaveStatus = recoveryOnly;
         Refresh();
         try
         {
             // Once dispatched, observe the result even if the page disappears.
             // The coordinator consumes this exact review and owns receipt-only recovery.
-            _completion = await Coordinator.ApplyCreationCompletionAsync(review, key, explicitlyConfirmed: true);
+            _completion = await Coordinator.ApplyCreationCompletionAsync(review, key, explicitlyConfirmed: true,
+                isCurrentPage: () => IsCurrentPage(appearance) && !_leaving && !_draftMode
+                    && Navigation.NavigationStack.SequenceEqual(stack));
             _outcomeLookupAllowed = _completion.Outcome == "outcome-unknown";
             if (!IsCurrentPage(appearance) || !Navigation.NavigationStack.SequenceEqual(stack)) return;
             if (_completion is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null })
@@ -1007,6 +1733,7 @@ public sealed class CreationCompletionPage : NativePageBase
         }
         finally
         {
+            _checkingSaveStatus = false;
             _busy = false;
             if (IsCurrentPage(CaptureAppearanceGeneration())) Refresh();
         }
@@ -1048,23 +1775,76 @@ public sealed class CreationCompletionPage : NativePageBase
         if (!Current() || _completion?.Value is not { } receipt || !Coordinator.CanDisplayCreationFinalizationReceipt(receipt)) return;
         if (_completion.Blockers.Count == 0 && Coordinator.IsCreationFinalizationReceiptCurrent(receipt))
         {
-            try { await Navigation.PopToRootAsync(animated: false); return; }
+            try
+            {
+                await Navigation.PopToRootAsync(animated: false);
+                if (_review is { } review) Coordinator.CompleteCreationCompletionNavigation(review);
+                return;
+            }
             catch (Exception error) when (error is not OutOfMemoryException) { }
         }
         if (Current() && Coordinator.CanDisplayCreationFinalizationReceipt(receipt))
-            await Navigation.PushAsync(new CreationFinalizationReceiptPage(Coordinator, receipt, _completion.Blockers));
+        {
+            Action? completionNavigationSucceeded = _review is { } review
+                ? () => Coordinator.CompleteCreationCompletionNavigation(review) : null;
+            await Navigation.PushAsync(new CreationFinalizationReceiptPage(
+                Coordinator, receipt, _completion.Blockers, completionNavigationSucceeded));
+        }
     }
 
     private void AddCancel(long appearance, long render, bool afterRejection = false)
     {
-        Button cancel = NativeTheme.SecondaryButton(Copy("Cancel", "Cancel / fine-tune in creation"));
+        Button cancel = !afterRejection && HasInvalidConfirmedQualityResponse()
+            ? NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"))
+            : NativeTheme.SecondaryButton(afterRejection
+                ? Copy("Loss.Back", "Keep editing") : Copy("Discard", "Discard suggestions"));
         cancel.AutomationId = "creation-completion-cancel";
         cancel.Clicked += async (_, _) =>
         {
-            if (!IsCurrentPage(appearance) || render != _render || _leaving
+            if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding
                 || _applyStarted && !afterRejection) return;
+            if (_display is not { } original || !Coordinator.CanReturnFromCreationCompletion(original)) return;
+            if (!_applyStarted && _proposal is { } proposal)
+            {
+                _discarding = true;
+                cancel.IsEnabled = false;
+                try
+                {
+                    bool Current() => IsCurrentPage(appearance) && render == _render && !_applyStarted
+                        && Coordinator.CanReturnFromCreationCompletion(original);
+                    if (!await Coordinator.DiscardCreationCompletionExplicitAsync(proposal, Current, ReadToken))
+                    {
+                        if (Current())
+                            _body.Add(NativeTheme.Body(Copy("Ai.DiscardFailed",
+                                "The earlier request could not be safely closed. Check its status; no new request was sent."), NativeTheme.Danger));
+                        return;
+                    }
+                    if (!Current()) return;
+                    bool recoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+                    if (!Current()) return;
+                    _aiRecoveryAvailable = recoveryAvailable;
+                }
+                catch (OperationCanceledException) { return; }
+                finally
+                {
+                    _discarding = false;
+                    if (IsCurrentPage(appearance) && Coordinator.CanReturnFromCreationCompletion(original))
+                        cancel.IsEnabled = true;
+                }
+            }
+            if (!Coordinator.CanReturnFromCreationCompletion(original)) return;
+            if (afterRejection)
+            {
+                if (_draftReview is { } draft) Coordinator.CompleteCreationCompletionNavigation(draft);
+                if (_review is { } career) Coordinator.CompleteCreationCompletionNavigation(career);
+            }
+            _proposal = null;
+            _review = null;
+            _draftReview = null;
+            _inputVersion++;
             _leaving = true;
             cancel.IsEnabled = false;
+            RetireAiRead(requestRemoteCancel: false);
             _reads?.Cancel();
             EndReadAnalysis(_analysis);
             try { await Navigation.PopAsync(); }
@@ -1083,7 +1863,7 @@ public sealed class CreationCompletionPage : NativePageBase
     }
 
     private Button AddAction(VerticalStackLayout parent, string title, string id, Func<Task> action,
-        long appearance, long render, bool enabled = true)
+        long appearance, long render, bool enabled = true, bool first = false)
     {
         Button button = NativeTheme.PrimaryButton(title);
         button.AutomationId = id;
@@ -1095,8 +1875,100 @@ public sealed class CreationCompletionPage : NativePageBase
             if (IsCurrentPage(appearance) && render == _render && ReferenceEquals(button.Parent, parent) && button.IsEnabled)
                 await RunAsync(action);
         };
-        parent.Add(button);
+        if (first) parent.Insert(0, button);
+        else parent.Add(button);
         return button;
+    }
+
+    private void AddAccountLink(long appearance, long render)
+    {
+        const string id = "creation-completion-account-link";
+        if (_body.Children.OfType<Button>().Any(button => button.AutomationId == id)) return;
+        AndroidAccountLinkSnapshot account = Coordinator.Account;
+        if (account.IsLinked) return;
+        var display = _display;
+        if (account.IsLoading || account.IsPending || _accountLinkDisplay is not null)
+        {
+            var status = NativeTheme.Body(account.Label, NativeTheme.Muted);
+            status.AutomationId = "creation-completion-account-status";
+            _body.Add(status);
+            if (account.IsLoading)
+                _body.Add(NativeTheme.WithColors(new ActivityIndicator
+                {
+                    AutomationId = "creation-completion-account-progress",
+                    IsRunning = true,
+                    Color = NativeTheme.Ink
+                }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
+            if (!string.IsNullOrWhiteSpace(account.Detail))
+                _body.Add(NativeTheme.Body(account.Detail, NativeTheme.Muted));
+        }
+        AddAction(_body, PhoneStrings.Get("LinkAccount", "Link account"), id, async () =>
+        {
+            // Recheck the live account and owner after the gesture enters RunAsync.
+            if (!CanLink()) return;
+            _accountLinkDisplay = display;
+            _accountLinkRefreshAttempt = null;
+            _linkingAccount = _busy = true;
+            try
+            {
+                Task linking = Coordinator.BeginAccountLinkAsync(ReadToken);
+                Refresh();
+                await linking;
+            }
+            finally
+            {
+                _linkingAccount = false;
+                if (IsCurrentAppearanceGeneration(appearance)) _busy = false;
+            }
+        }, appearance, render, enabled: CanLink());
+
+        bool CanLink() => !_busy && !_linkingAccount && !_leaving && !_confirming && !_applyStarted
+            && !_aiRunning && !_aiRecovering && !_discarding && !_aiRecoveryAvailable
+            && !ReadToken.IsCancellationRequested && IsCurrentPage(appearance)
+            && !account.IsLoading && !account.IsPending && !account.IsLinked
+            && ReferenceEquals(Coordinator.Account, account) && ReferenceEquals(_display, display)
+            && display is not null && !Coordinator.State.IsBusy && Coordinator.State.ConflictState is null
+            && Coordinator.IsCreationFinalizationDisplayCurrent(display) && InputsCurrent()
+            && !Coordinator.HasColdCompletionCustody();
+    }
+
+    private bool IsAccountLinkRunner(CharacterOverviewState display) => _accountLinkDisplay is { } original
+        && original.WorkspaceId is not null && display.WorkspaceId == original.WorkspaceId
+        && display.Session.ActiveWorkspaceId == original.Session.ActiveWorkspaceId
+        && display.ContentRevision == original.ContentRevision && display.SavedRevision == original.SavedRevision
+        && display.CreationWizard?.BuildMethod == original.CreationWizard?.BuildMethod && Supports(display);
+
+    private void TryRefreshAccountLink(long appearance)
+    {
+        if (_accountLinkDisplay is null || _busy || _linkingAccount || _applyStarted || _leaving
+            || !IsCurrentPage(appearance) || ReadToken.IsCancellationRequested || !Coordinator.Account.IsLinked) return;
+        var display = Coordinator.State;
+        if (!IsAccountLinkRunner(display) || display.IsBusy || display.ConflictState is not null
+            || _accountLinkRefreshAttempt is not null
+            || !Coordinator.IsCreationFinalizationDisplayCurrent(display)) return;
+        // Account Changed and browser return both use the existing read/admission lifecycle.
+        // No proposal, provider retry or completion dispatch belongs to account linking.
+        _accountLinkRefreshAttempt = display;
+        _busy = true;
+        _accountLinkRefreshTask = RefreshAccountLinkAsync(appearance, ReadToken);
+    }
+
+    private async Task RefreshAccountLinkAsync(long appearance, CancellationToken cancellationToken)
+    {
+        try { await PrepareForAppearanceRefreshAsync(cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (IsCurrentPage(appearance)) _blockers = ["completion-ui-load-failed"];
+        }
+        finally
+        {
+            if (IsCurrentPage(appearance))
+            {
+                _busy = false;
+                Refresh();
+            }
+        }
     }
 
     // Display classification only. A rejected candidate can leave a legal partial
@@ -1178,12 +2050,36 @@ public sealed class CreationCompletionPage : NativePageBase
 
     private void AddBlockers(IEnumerable<string> blockers)
     {
-        foreach (string message in blockers.Select(code => code switch
+        string[] codes = blockers.ToArray();
+        bool sourceRecoveryShown = _body.Children.OfType<Label>().Any(label => label.AutomationId == "completion-source-mismatch");
+        foreach (string message in codes.Where(code => !sourceRecoveryShown
+            || code is not ("completion.android.source-sync-required" or "completion.android.selection-unavailable")).Select(code => code switch
         {
+            "completion.round.time-budget-unsupported" => Copy("Ai.TimeBudgetUnsupported", "This server cannot accept the requested Finish Character time budget. No new AI round was started. Update the server before starting a new Finish request."),
+            "completion.round.complete-capability-unavailable" => Copy("Ai.CompleteUnavailable", "Core cannot yet verify all source, settings, active-effect and campaign requirements for Finish Character. Continue editing manually; no AI completion was accepted."),
+            "completion.ai-disabled" => Copy("Ai.Disabled", "Account AI is off or consent was not given. Review your account AI setting before requesting suggestions."),
+            "completion.android.link-required" => Copy("Ai.LinkRequired", "Link your account before asking AI to finish this runner."),
+            "completion.android.selection-unavailable" => Copy("Ai.SelectionUnavailable", "The current online runner could not be verified. Check your connection and refresh online runners. If its online copy is missing or older, save and synchronize this runner. Nothing has been changed."),
+            "completion.android.source-sync-required" => Copy("Ai.SourceSyncRequired", "Finish could not verify the same saved runner and rules on this device and chummer.run. Synchronize this runner together with its enabled rules, settings and amends, then return for a fresh review. Your character has not been changed."),
+            "completion.android.intent-binding-unavailable" => Copy("Ai.IntentUnavailable", "These unsaved preferences or permissions cannot be sent by this AI connection. Keep them, finish the choices in creation, and review again."),
+            "completion.android.storage-unavailable" => Copy("Ai.StorageUnavailable", "AI request recovery storage is unavailable. Keep app data and reopen the app before trying again."),
+            "completion.android.canceled-local" => Copy("Ai.CanceledLocal", "Suggestions were retired on this device. Check the original request to confirm whether the service canceled it."),
+            "completion.android.canceled-remote" => Copy("Ai.CanceledRemote", "The service confirmed cancellation. Suggestions are retired; the original request remains retained."),
+            "completion.android.pending-original" => Copy("Ai.Pending", "The original request is still unresolved. Check its status later; no paid round will be repeated."),
+            "completion.android.missing-original" => Copy("Ai.Missing", "The service could not find the original request. Its identity is retained; a replacement will not be sent."),
+            "completion.android.no-operation" => Copy("Ai.NoOperation", "No retained AI request was found for this runner."),
+            "completion.android.history-unavailable" => Copy("Ai.HistoryUnavailable", "The service replied, but this device cannot verify the original round history. Continue editing manually; the original request stays retained."),
+            "completion.android.hosted-interrupted" => Copy("Ai.Interrupted", "The review was interrupted. Continue the original request to recover its result; no new generation will be requested."),
+            "completion.android.hosted-superseded" => Copy("Ai.Superseded", "This result no longer matches the original character or permission. It cannot be used."),
+            "completion.android.original-recovery-required" => Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it."),
+            CompletionQualityFinalReview.AuthorityExpired => Copy("Ai.QualityAuthorityExpired", "The character review took too long to verify account access. Your confirmed choices are saved. Continue character review to check them again."),
+            "completion.ooda.stale" => Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."),
             CharacterCreationFinalizationBlockers.StartingCashChoiceInvalid => CreationAllocationStrings.Get("Finalization.InvalidDiceTotal", "That total does not match these dice. Check your roll and try again."),
             _ => CreationFlowStrings.FinalizationBlocker(code) is var known && known != code ? known
                 : Copy("Blocked", "Some choices could not be verified. Return to creation, review the required steps, then try a fresh proposal.")
         }).Distinct(StringComparer.Ordinal)) _body.Add(NativeTheme.Body(message, NativeTheme.Danger));
+        if (codes.Contains("completion.android.link-required", StringComparer.Ordinal))
+            AddAccountLink(CaptureAppearanceGeneration(), _render);
     }
 
     private string SuggestionLabel(CompletionChoiceIdentity choice) => choice.Domain switch
@@ -1261,6 +2157,7 @@ public sealed class CreationCompletionPage : NativePageBase
             string? before = delta.BeforeValue, after = delta.AfterValue;
             bool retained = false, setup = false;
             bool names = false;
+            string? skillKarmaDetails = null;
             switch (delta.Kind)
             {
                 case CharacterCreationFinalizationDeltaKinds.Build:
@@ -1308,6 +2205,22 @@ public sealed class CreationCompletionPage : NativePageBase
                     if (skill is not null)
                     {
                         label = SkillCatalogStrings.SkillName(skill.Kind, skill.SourceSkillId, skill.Name);
+                        var purchase = plan.Selections.SkillKarmaPurchases?.FirstOrDefault(row =>
+                            row.Kind == skill.Kind && row.SourceSkillId == skill.SourceSkillId);
+                        if (purchase is not null)
+                        {
+                            if (ReviewedSkillKarmaPurchase(inputs, plan, purchase) is null
+                                || delta.TargetId != skill.SourceSkillId || delta.KarmaCost != skill.KarmaCost
+                                || delta.AfterValue != skill.EffectiveRating?.ToString(CultureInfo.InvariantCulture))
+                            {
+                                before = null;
+                                after = Copy("Karma.PurchaseUnavailable", "The exact skill purchase and its Karma cost could not be reviewed.");
+                                names = true;
+                                break;
+                            }
+                            label = SkillKarmaName(skill);
+                            skillKarmaDetails = SkillKarmaDetails(skill);
+                        }
                         var original = inputs.Skills.SavedSkillsState?.Skills.FirstOrDefault(row => row.Kind == skill.Kind && row.SourceSkillId == skill.SourceSkillId);
                         var allocation = inputs.Skills.Allocations.FirstOrDefault(row => row.Kind == skill.Kind && row.SourceSkillId == skill.SourceSkillId);
                         before = original is not null ? SkillValue(original.IsNativeLanguage, original.EffectiveRating)
@@ -1320,7 +2233,7 @@ public sealed class CreationCompletionPage : NativePageBase
                                 ?.Specializations.FirstOrDefault(row => row.OptionId == allocation?.SpecializationOptionId)?.Name;
                         if (oldSpecialization is not null) before += " (" + SafeReviewName(SkillCatalogStrings.SpecializationName(skill.Kind, skill.SourceSkillId, skill.Name, oldSpecialization)) + ")";
                         if (skill.SpecializationName is { } specialization) after += " (" + SafeReviewName(SkillCatalogStrings.SpecializationName(skill.Kind, skill.SourceSkillId, skill.Name, specialization)) + ")";
-                        retained = before == after;
+                        retained = purchase is null && before == after;
                         names = true;
                     }
                     break;
@@ -1367,7 +2280,7 @@ public sealed class CreationCompletionPage : NativePageBase
                     var oldContact = inputs.Contacts.Contacts.FirstOrDefault(row => row.ContactId.ToString("D") == delta.TargetId);
                     label = Copy("Review.Contact", "Contact");
                     before = oldContact is null ? null : ContactValue(oldContact);
-                    after = contact is null ? delta.AfterValue : ContactValue(contact);
+                    after = contact is null ? delta.AfterValue : ContactValue(contact) + ContactPointPrice(plan, contact.ContactId);
                     retained = oldContact is not null && oldContact == contact;
                     names = true;
                     break;
@@ -1485,11 +2398,20 @@ public sealed class CreationCompletionPage : NativePageBase
             string value = retained ? CreationFlowStrings.Format("Completion.Review.Retained", "{0} · retained", ReviewValue(after, names))
                 : before is null ? ReviewValue(after, names)
                 : CreationFlowStrings.Format("Completion.Review.BeforeAfter", "before {0} → after {1}", ReviewValue(before, names), ReviewValue(after, names));
-            if (delta.KarmaCost != 0 || delta.NuyenCost != 0)
+            if (skillKarmaDetails is not null) value += " · " + skillKarmaDetails;
+            if (delta.KarmaCost != 0 || delta.NuyenCost != 0 || skillKarmaDetails is not null)
                 value += " · " + CreationFlowStrings.Format("Completion.Review.Cost", "reviewed total: {0} Karma, {1} ¥", Number(delta.KarmaCost), Number(delta.NuyenCost));
             rows.Add(new(area, SafeReviewName(label), value, retained, setup));
         }
         return rows;
+    }
+
+    private static string ContactPointPrice(CharacterCreationCompletionPlan plan, Guid id)
+    {
+        var priced = plan.Review.Contacts?.Contacts.SingleOrDefault(row => row.ContactId == id);
+        if (priced is not { CountsAgainstHighPlacesBudget: true }) return string.Empty;
+        return CreationFlowStrings.Format("Completion.ContactPointPrice", " · {0} Friends in High Places contact points",
+            priced.ContactPointCost);
     }
 
     private static string? SkillValue(bool native, int? rating) => native ? CreationKarmaCopy.NativeLanguage : rating?.ToString(CultureInfo.InvariantCulture);

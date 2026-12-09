@@ -34,9 +34,9 @@ internal sealed class CreationIntegerSlider : Slider
         Func<int, Func<bool>>? prepareSelection = null)
     {
         AutomationId = automationId;
-        MinimumTrackColor = NativeTheme.Success;
-        MaximumTrackColor = NativeTheme.Muted;
-        ThumbColor = NativeTheme.Text;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.Slider.MinimumTrackColorProperty, NativeTheme.Success);
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.Slider.MaximumTrackColorProperty, NativeTheme.Muted);
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.Slider.ThumbColorProperty, NativeTheme.Text);
         HeightRequest = 48;
         HorizontalOptions = LayoutOptions.Fill;
         _current = current;
@@ -191,7 +191,7 @@ internal sealed class CreationIntegerSlider : Slider
         foreach (var (rating, tick) in _ticks)
         {
             bool known = _available.TryGetValue(rating, out bool available);
-            tick.TextColor = known && available ? NativeTheme.Text : Color.FromArgb("#919896");
+            NativeTheme.BindColor(tick, global::Microsoft.Maui.Controls.Label.TextColorProperty, known && available ? NativeTheme.Text : Color.FromArgb("#919896"));
             tick.FontAttributes = rating == _current() ? FontAttributes.Bold : FontAttributes.None;
             tick.TextDecorations = known && !available ? TextDecorations.Strikethrough : TextDecorations.None;
             SemanticProperties.SetDescription(tick, tick.Text + (!known || available ? string.Empty : ". " +

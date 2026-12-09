@@ -4,37 +4,37 @@
   "authorityState": "current_graph_verified",
   "publicationAuthorized": false,
   "presentationSource": {
-    "commit": "2258f103226d51ecb7f4d8f2bb71e4bbda70c5e3",
-    "tree": "8644e26cc51f3233be4d0143ed094f0fc41ddff3",
+    "commit": "8da98190b6e7b3797fccba55b4c6054d64ede12d",
+    "tree": "fbe2cf80c60ca4df9f94d5dc2a55615ef5f3397d",
     "repository": "https://github.com/ArchonMegalon/chummer6-ui.git"
   },
   "packagePlaneLock": {
     "path": "config/package-plane.lock.json",
     "contractName": "chummer6-ui.fresh-package-plane-lock",
     "contractVersion": 11,
-    "sha256": "6d54d8b1c84759b81837ff15085e87908c4f14aca7ff73c2653923fc65673694",
-    "sizeBytes": 73117,
-    "gitBlob": "3c5be717053deb1277ed05a27a50094a94d2dbe8"
+    "sha256": "47a246fbd7630874ae11e793078a14d41f6a99cb73477a60db55f56f45eead9e",
+    "sizeBytes": 78327,
+    "gitBlob": "466d087cc4deb09ef4a0a64ece9d827c65aa9a87"
   },
   "verificationReceipt": {
     "contractName": "chummer6-ui.fresh-package-plane-verification",
     "contractVersion": 11,
-    "sha256": "bdb0b1d5374af4db9b643174d546d8f00f4610ca31ab035325a7fe4754e58b49",
-    "sizeBytes": 88169,
+    "sha256": "5441cc7e20d06cbed7d06a8aca0f4e4d40810c61d0f8efe9c8310936b23729f8",
+    "sizeBytes": 96334,
     "status": "passed"
   },
   "artifactCache": {
     "contractName": "chummer6-ui.owner-package-artifact-cache/v1",
-    "cacheKey": "7a68f1da816fd61ee00554f3e904cc72163f820a15774d4fca7825f65c3be671",
+    "cacheKey": "14d448d617c794d47760eebb06660b076432602ad7b934cd3995f0d603ec2d6b",
     "manifestFileName": "owner-package-cache.json",
-    "manifestSha256": "1065404019855bfce391acfd7189dec0b9a025d9875a47f8f7c036feed69134c",
-    "manifestSizeBytes": 13790,
-    "packageCount": 18
+    "manifestSha256": "3b237296e780a045f096cafb2a1d82173416c79f4f504cc6cc2b0d8545fcc683",
+    "manifestSizeBytes": 14524,
+    "packageCount": 19
   },
   "sourceGraph": {
-    "corePackageRecipeCommit": "976619868661166a151cefc986951f169e139044",
-    "coreRuntimeSourceCommit": "d007b96b62244eb3a96dfbe6b9c16cbb0bbb12c7",
-    "hubProducerCommit": "c77395de9f733427ef952c851f4a95b063cb5573",
+    "corePackageRecipeCommit": "70345d64b53b3c1c7a628115f50438bc2f9dad71",
+    "coreRuntimeSourceCommit": "24fc361ab79c736d748ab9ea54983e04bfb2e3e8",
+    "hubProducerCommit": "e1dd7ef00ca7560da1951caf17d86cbd08b7e6c4",
     "registryCommit": "af9a7e19c3bf331e96411dfb8f9e7820a98cab29",
     "uiKitCommit": "d51ecd99cf72098d4adc8db0192bff7bf9fd8e61"
   },
@@ -55,10 +55,10 @@
     },
     "releaseWorkflow": {
       "path": ".github/workflows/preview9-arm64-aab.yml",
-      "sha256": "5192fc78e484a13ecd1b29e3c230770da5afd896830501f9e2d1332306b5d582",
-      "dotnetVersion": "10.0.111"
+      "sha256": "1182d68234e010001ba496c1abc846c431af7ba081632965a8bcb768808583cb",
+      "dotnetVersion": "10.0.112"
     },
-    "selectedAndroidConsumerSdkVersion": "10.0.111"
+    "selectedAndroidConsumerSdkVersion": "10.0.112"
   },
   "headlessRuntimeBinding": {
     "project": "Chummer.Desktop.Runtime/Chummer.Desktop.Runtime.csproj",
@@ -72,14 +72,14 @@
     {
       "project": "src/Chummer.Android/Chummer.Android.csproj",
       "path": "src/Chummer.Android/packages.lock.json",
-      "sha256": "9df26be462de7f3df3c7fd48d6db101ddd2617934ec5b209a23ea5838e1907fe",
-      "sizeBytes": 71019
+      "sha256": "f3d3ad1d94ddaba970d29ae5f2af6678843096cc10ed5eb46b7dc72a925a2ea2",
+      "sizeBytes": 71837
     },
     {
       "project": "tests/Chummer.Android.Native.CompileCheck/Chummer.Android.Native.CompileCheck.csproj",
       "path": "tests/Chummer.Android.Native.CompileCheck/packages.lock.json",
-      "sha256": "c72da31b5c7af104bbe7b7dcc15f3b63713db0e24f24ef0097c7abdf3c9eaa41",
-      "sizeBytes": 16822
+      "sha256": "f5fa1ae928243402a55e284060c4410c49c9ce6fa5739c9f942778a481fddf4b",
+      "sizeBytes": 17640
     }
   ],
   "doesNotAssert": [

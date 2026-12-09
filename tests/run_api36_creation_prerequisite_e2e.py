@@ -6778,6 +6778,41 @@ def open_prerequisite(
     )
 
 
+def require_human_heritage_family(
+    device: shared.Device,
+    *,
+    deadline: float,
+) -> shared.UiNode:
+    """Require the canonical navigation row, never a translated family label."""
+    resource_id = "creation-prerequisite-heritage-option-metatype-human"
+    node = device.wait_exact_resource_id_bidirectional(
+        resource_id,
+        timeout=90,
+        backward_scrolls=0,
+        forward_scrolls=40,
+        scroll_distance_ratio=0.22,
+        evidence_prefix="creation-prerequisite-human-family",
+        surface_name="Canonical Human heritage family",
+        deadline=deadline,
+    )
+    _require_canonical_chummer_resource_id(
+        device, node, resource_id,
+        evidence_prefix="creation-prerequisite-human-family",
+        surface_name="Canonical Human heritage family",
+        deadline=deadline,
+    )
+    return node
+
+
+def open_human_heritage_family(device: shared.Device, *, deadline: float) -> None:
+    node = require_human_heritage_family(device, deadline=deadline)
+    device.shell(
+        "input", "tap", *(str(value) for value in node.center),
+        timeout=shared._remaining_operation_timeout(deadline=deadline, maximum=15),
+        deadline=deadline,
+    )
+
+
 def tap_enabled_authority_option(
     device: shared.Device,
     prefix: str,
@@ -6786,7 +6821,9 @@ def tap_enabled_authority_option(
     max_scrolls: int = 40,
     scan_observer: Callable[[dict[str, object]], None] | None = None,
     navigation_out: dict[str, object] | None = None,
+    deadline: float | None = None,
 ) -> str:
+    deadline_kwargs = {} if deadline is None else {"deadline": deadline}
     candidate_ids: set[str] = set()
     candidate_viewports: dict[str, set[int]] = {}
     duplicate_resource_id = False
@@ -6797,6 +6834,7 @@ def tap_enabled_authority_option(
         max_scrolls=max_scrolls,
         distance_ratio=0.68,
         observer=scan_observer,
+        deadline=deadline,
     )
     scan = scan_forward_with_receipt(
         device,
@@ -6804,13 +6842,14 @@ def tap_enabled_authority_option(
         max_scrolls=max_scrolls,
         distance_ratio=0.68,
         observer=scan_observer,
+        deadline=deadline,
     )
     for viewport_index, nodes in enumerate(scan.screens):
         screen_ids = exact_enabled_authority_option_ids(
             nodes,
             prefix,
             required_label,
-            device.node_has_tappable_bounds,
+            lambda node: device.node_has_tappable_bounds(node, **deadline_kwargs),
         )
         if len(screen_ids) != len(set(screen_ids)):
             duplicate_resource_id = True
@@ -6820,10 +6859,8 @@ def tap_enabled_authority_option(
                 min(viewport_index, scan.swipes)
             )
     if duplicate_resource_id or len(candidate_ids) != 1:
-        device.capture(
-            "invalid-authority-option-cardinality-"
-            + re.sub(r"[^a-z0-9]+", "-", required_label.casefold()).strip("-")
-        )
+        evidence = "invalid-authority-option-cardinality-" + scan_token
+        device.capture(evidence, **deadline_kwargs)
         raise RuntimeError(
             "Expected exactly one enabled authoritative option for "
             f"prefix={prefix!r}, label={required_label!r}; "
@@ -6831,11 +6868,28 @@ def tap_enabled_authority_option(
         )
     resource_id = next(iter(candidate_ids))
     target_viewport = max(candidate_viewports[resource_id])
-    move_between_measured_viewports(device, scan.swipes, target_viewport)
-    nodes = device.hierarchy()
+    if deadline is None:
+        move_between_measured_viewports(device, scan.swipes, target_viewport)
+        nodes = device.hierarchy()
+    else:
+        node, _ = rewind_to_exact_resource_id(
+            device,
+            resource_id,
+            max_swipes=measured_reverse_reacquisition_bound(
+                scan.swipes, target_viewport, maximum_viewport=max_scrolls,
+            ),
+            distance_ratio=0.68,
+            evidence_prefix="creation-prerequisite-authority-option",
+            surface_name="Enabled authority option",
+            require_tappable=True,
+            deadline=deadline,
+        )
+        nodes = [node]
     exact = [node for node in nodes if _exact_resource_id(node) == resource_id]
     if len(exact) != 1:
-        device.capture("creation-prerequisite-authority-option-cardinality-invalid")
+        device.capture(
+            "creation-prerequisite-authority-option-cardinality-invalid", **deadline_kwargs,
+        )
         raise RuntimeError(
             f"Enabled authority option {required_label!r} changed cardinality to "
             f"{len(exact)} in its measured viewport"
@@ -6844,13 +6898,30 @@ def tap_enabled_authority_option(
     if (
         node.attributes.get("enabled") != "true"
         or node.attributes.get("clickable") != "true"
-        or not device.node_has_tappable_bounds(node)
+        or not device.node_has_tappable_bounds(
+            node, **deadline_kwargs,
+        )
     ):
-        device.capture("creation-prerequisite-authority-option-not-tappable")
+        device.capture(
+            "creation-prerequisite-authority-option-not-tappable", **deadline_kwargs,
+        )
         raise RuntimeError(
             f"Enabled authority option {required_label!r} was not tappable in its fresh snapshot"
         )
-    device.shell("input", "tap", *(str(value) for value in node.center))
+    if deadline is None:
+        device.shell("input", "tap", *(str(value) for value in node.center))
+    else:
+        _require_canonical_chummer_resource_id(
+            device, node, resource_id,
+            evidence_prefix="creation-prerequisite-authority-option",
+            surface_name="Enabled authority option",
+            deadline=deadline,
+        )
+        device.shell(
+            "input", "tap", *(str(value) for value in node.center),
+            timeout=shared._remaining_operation_timeout(deadline=deadline, maximum=15),
+            deadline=deadline,
+        )
     if navigation_out is not None:
         navigation_out.clear()
         navigation_out.update(
@@ -6886,6 +6957,8 @@ def exact_enabled_authority_option_ids(
         )
         if (
             resource_id.startswith(prefix)
+            # Heritage parents only navigate; they are never Core leaf IDs.
+            and not resource_id.startswith("creation-prerequisite-heritage-option-metatype-")
             and exact_label
             and node.attributes.get("enabled") == "true"
             and node.attributes.get("clickable") == "true"
@@ -10039,6 +10112,8 @@ def exact_current_authority_option_ids(
     prefix: str,
     is_tappable: Callable[[shared.UiNode], bool],
 ) -> list[str]:
+    # This is an English UI readback; the exact resource/SelectionId still
+    # identifies the choice. Display copy never supplies a Core selection ID.
     candidates: list[str] = []
     for node in nodes:
         resource_id = node.attributes.get("resource-id", "").rsplit("/", 1)[-1]
@@ -10048,7 +10123,7 @@ def exact_current_authority_option_ids(
         )
         if (
             resource_id.startswith(prefix)
-            and any("current typed draft selection" in value for value in accessible_values)
+            and any("current selection" in value for value in accessible_values)
             and node.attributes.get("enabled") == "true"
             and node.attributes.get("clickable") == "true"
             and is_tappable(node)
@@ -10189,6 +10264,8 @@ def require_exact_restored_authority_option(
         surface_name=f"Restored {category} detail route",
         deadline=deadline,
     )
+    if category == "heritage":
+        open_human_heritage_family(device, deadline=deadline)
     prefix = f"creation-prerequisite-{category}-option-"
     candidate_ids: set[str] = set()
     candidate_viewports: dict[str, set[int]] = {}
@@ -10271,6 +10348,10 @@ def require_exact_restored_authority_option(
             deadline=deadline,
         )
     else:
+        if category == "heritage":
+            # A leaf-list Back returns to families, not the prerequisite root.
+            device.back(deadline=deadline)
+            require_human_heritage_family(device, deadline=deadline)
         # Returning exposes the parent's old enabled rows before its awaited
         # appearance revalidation refreshes their generation-bound callbacks.
         # That source-proven race fits run 34623722416's retained parent route;
@@ -11912,6 +11993,7 @@ def execute(args: argparse.Namespace, progress: ProgressRecorder) -> int:
     progress.advance("typed-authority-options")
     typed_selections: dict[str, str] = {}
     typed_selection_ids: dict[str, str] = {}
+    typed_authority_deadline = progress.active_phase_deadline("typed-authority-options")
     shared.reset_scroll_to_top(device, swipes=22)
     device.tap(
         "creation-prerequisite-heritage-selection",
@@ -11919,14 +12001,24 @@ def execute(args: argparse.Namespace, progress: ProgressRecorder) -> int:
         max_scrolls=12,
     )
     device.wait("creation-prerequisite-heritage-page", timeout=45)
+    open_human_heritage_family(device, deadline=typed_authority_deadline)
     typed_selections["heritage"] = tap_enabled_authority_option(
         device,
         "creation-prerequisite-heritage-option-",
         "Human",
         max_scrolls=40,
         scan_observer=progress.record_scan,
+        deadline=typed_authority_deadline,
     )
-    device.wait("creation-prerequisite-page", timeout=45)
+    # Selecting a Core leaf pops only its list; explicitly leave the family page.
+    require_human_heritage_family(device, deadline=typed_authority_deadline)
+    device.back(deadline=typed_authority_deadline)
+    device.wait_for_single_exact_resource_id(
+        "creation-prerequisite-page", timeout=45,
+        evidence_prefix="creation-prerequisite-heritage-return",
+        surface_name="Prerequisite route after Human heritage selection",
+        deadline=typed_authority_deadline,
+    )
     device.wait_for_single_exact_resource_id(
         "creation-prerequisite-heritage-selection",
         timeout=60,
@@ -11944,9 +12036,6 @@ def execute(args: argparse.Namespace, progress: ProgressRecorder) -> int:
     if not typed_selection_ids["heritage"]:
         raise RuntimeError("Typed heritage SelectionId was not exposed by Core authority")
 
-    typed_authority_deadline = progress.active_phase_deadline(
-        "typed-authority-options"
-    )
     device.tap_exact_resource_id_bidirectional(
         "creation-prerequisite-talent-selection",
         timeout=90,

@@ -1,3 +1,4 @@
+using Chummer.Application.Characters;
 using System.Globalization;
 using Chummer.Contracts.Characters;
 
@@ -337,15 +338,48 @@ internal sealed partial class CreationKarmaPage : NativePageBase
 
     private void AddMetatypes()
     {
-        foreach (var option in _session.Authority!.Options)
+        var options = _session.Authority!.Options;
+        // Never derive parentage from localized labels or offer unprojected variants.
+        var families = options.GroupBy(
+            option => option.MetatypeIdentity?.ParentMetatypeOptionId ?? option.OptionId,
+            StringComparer.Ordinal).ToArray();
+        if (_sourceId is null)
+        {
+            foreach (var family in families)
+            {
+                string label = family.FirstOrDefault(option => option.OptionId == family.Key)?.Label
+                    ?? family.First().ParentMetatypeLabel ?? family.First().Label;
+                var selected = family.FirstOrDefault(option => option.OptionId == _session.Selection?.MetatypeOptionId);
+                if (selected is not null)
+                    _body.Add(NativeTheme.Body(selected.Label + " · " + CreationKarmaCopy.Selected, NativeTheme.Muted));
+                AddButton(label, "karma-metatype-parent-" + family.Key,
+                    () => Open(CreationKarmaStep.Metatype, family.Key));
+            }
+            return;
+        }
+
+        var leaves = families.FirstOrDefault(family => family.Key == _sourceId);
+        if (leaves is null) return;
+        Title = leaves.FirstOrDefault(option => option.OptionId == leaves.Key)?.Label
+            ?? leaves.First().ParentMetatypeLabel ?? leaves.First().Label;
+        foreach (var option in leaves)
         {
             _body.Add(NativeTheme.Body(CreationKarmaCopy.Cost(option.Label, option.KarmaCost)));
             AddMetatypeDetails(option);
+            if (option.OptionId == _session.Selection?.MetatypeOptionId)
+                _body.Add(NativeTheme.Body(CreationKarmaCopy.Selected, NativeTheme.Muted));
             AddButton(option.Label, "karma-metatype-" + option.OptionId, async () =>
             {
                 Change((_session.Selection ?? new(option.OptionId)) with { MetatypeOptionId = option.OptionId });
+                // Remove only this session's family list so the original leaf
+                // action still returns directly to the Karma overview.
+                if (Navigation.NavigationStack.Reverse().Skip(1).FirstOrDefault() is CreationKarmaPage parent
+                    && ReferenceEquals(parent._session, _session) && parent._step == CreationKarmaStep.Metatype
+                    && parent._sourceId is null)
+                    Navigation.RemovePage(parent);
                 await Navigation.PopAsync();
-            }, option.IsEnabled && option.Blockers.Count == 0,
+            }, option.IsEnabled && option.Blockers.Count == 0
+               && options.Count(candidate => candidate.OptionId == option.OptionId) == 1,
                 option.Blockers.Count > 0
                     ? string.Join(" · ", option.Blockers.Select(CreationKarmaCopy.Blocker))
                     : CreationKarmaCopy.UnavailableInCurrentRules(CreationKarmaCopy.Metatype));
@@ -448,6 +482,17 @@ internal sealed partial class CreationKarmaPage : NativePageBase
         _body.Add(NativeTheme.Body(CreationKarmaCopy.QualityHelp, NativeTheme.Muted));
         AddQualityTotals();
         long render = _render, appearance = CaptureAppearanceGeneration();
+        // Every control rendered for this draft shares its current replacement.
+        // Edits from another page/authority still invalidate the whole render.
+        var editing = selection;
+        var original = Coordinator.State;
+        bool CurrentDraft() => Current(render, appearance) && _body.IsEnabled
+            && ReferenceEquals(editing, _session.Selection) && Coordinator.IsCreationCatalogDisplayCurrent(original);
+        void ChangeDraft(CreationKarmaPhoneSelection next)
+        {
+            Change(next);
+            editing = _session.Selection!;
+        }
         var page = ReferenceEquals(_qualitySelection, selection) ? _qualityPage : null;
         var groups = page?.Groups ?? [];
         var rendered = new HashSet<string>(StringComparer.Ordinal);
@@ -482,13 +527,13 @@ internal sealed partial class CreationKarmaPage : NativePageBase
         AddButton(CreationKarmaCopy.Next, "karma-quality-next", async () =>
         { _qualityOffsets.Add(page!.NextOffset!.Value); await PrepareQualityPageAsync(default, reset: false); }, page?.NextOffset is not null);
 
-        void AddRemove(string id)
+        void AddRemove(string id, CharacterCreationQualityCatalogOption? removing = null)
         {
             rendered.Add(id);
             AddButton(CreationKarmaCopy.Remove, "karma-remove-quality-" + id, async () =>
             {
-                if (!ReferenceEquals(selection, _session.Selection)) return;
-                Change(selection with { QualityOptionIds = selected.Where(item => item != id).ToArray() });
+                if (!CurrentDraft()) return;
+                ChangeDraft(editing.WithQualityIds(editing.QualityOptionIds!.Where(item => item != id).ToArray(), removing is null ? [] : [removing]));
                 await Preview();
             });
         }
@@ -499,9 +544,6 @@ internal sealed partial class CreationKarmaPage : NativePageBase
             var option = group.Members.FirstOrDefault(member => selected.Contains(member.OptionId, StringComparer.Ordinal))
                 ?? group.Available[0];
             var ratings = group.Available;
-            var original = Coordinator.State;
-            bool CurrentChoice() => Current(render, appearance) && _body.IsEnabled
-                && ReferenceEquals(selection, _session.Selection) && Coordinator.IsCreationCatalogDisplayCurrent(original);
             var heading = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto)], ColumnSpacing = 10 };
             var title = NativeTheme.Body(string.Empty);
             var summary = NativeTheme.Body(string.Empty, NativeTheme.Muted);
@@ -520,14 +562,45 @@ internal sealed partial class CreationKarmaPage : NativePageBase
             Show();
             info.Clicked += async (_, _) => await RunAsync(async () =>
             {
-                if (CurrentChoice()) await Navigation.PushAsync(new CreationQualityInfoPage(Coordinator, original, option));
+                if (CurrentDraft()) await Navigation.PushAsync(new CreationQualityInfoPage(Coordinator, original, option));
             });
             heading.Add(title, 0); heading.Add(info, 1);
             _body.Add(heading); _body.Add(summary);
+            if (selected.Contains(option.OptionId, StringComparer.Ordinal)
+                && option.SourceExecutionSchema == CharacterCreationKarmaQualityPrompts.SourceSchema
+                && option.FollowUpChoiceId is { } promptId)
+            {
+                var input = NativeTheme.WithColors(new Entry { AutomationId = "karma-quality-answer-" + option.OptionId,
+                    Text = editing.QualityPromptValues?.GetValueOrDefault(promptId) ?? string.Empty,
+                    Placeholder = CreationFlowStrings.Get("Karma.QualityAnswer", "Required detail"),
+                    TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Entry.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+                var hint = NativeTheme.Body(CreationFlowStrings.Get("Karma.QualityAnswerRequired",
+                    "Enter the required detail, then review the answer."), NativeTheme.Muted);
+                input.TextChanged += (_, args) =>
+                {
+                    if (!CurrentDraft()) return;
+                    var values = editing.QualityPromptValues?.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+                        ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                    values[promptId] = args.NewTextValue ?? string.Empty;
+                    ChangeDraft(editing with { QualityPromptValues = values });
+                };
+                _body.Add(input); _body.Add(hint);
+                AddButton(CreationFlowStrings.Get("Karma.ReviewQualityAnswer", "Review answer"), "karma-quality-answer-review-" + option.OptionId, async () =>
+                {
+                    if (!CurrentDraft()) return;
+                    if (!CharacterCreationKarmaQualityPrompts.TryNormalizeAnswer(input.Text ?? string.Empty, out var answer))
+                    { hint.Text = CreationFlowStrings.Get("Karma.QualityAnswerInvalid", "Enter a nonempty answer of at most 1,024 characters without control characters."); return; }
+                    var values = editing.QualityPromptValues?.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+                        ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                    values[promptId] = answer;
+                    ChangeDraft(editing with { QualityPromptValues = values });
+                    await Preview();
+                });
+            }
             Picker? picker = null;
             if (ratings.Length > 1 || ratings.Length == 1 && ratings[0].OptionId != option.OptionId)
             {
-                picker = new Picker
+                picker = NativeTheme.WithColors(new Picker
                 {
                     AutomationId = "karma-quality-rating-" + familyId,
                     Title = CreationFlowStrings.Get("Common.Rating", "Rating"),
@@ -535,7 +608,7 @@ internal sealed partial class CreationKarmaPage : NativePageBase
                         item.Rating, CreationQualitiesPage.Signed(item.KarmaCost))).ToArray(),
                     SelectedIndex = Array.FindIndex(ratings, member => member.OptionId == option.OptionId),
                     TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface
-                };
+                }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
                 SemanticProperties.SetDescription(picker, picker.Title);
                 _body.Add(picker);
             }
@@ -546,10 +619,10 @@ internal sealed partial class CreationKarmaPage : NativePageBase
                 // this family; its closure retains the exact admitted option.
                 apply = AddButton(CreationKarmaCopy.UseSelection, "karma-add-quality-" + familyId, async () =>
                 {
-                    if (!ReferenceEquals(selection, _session.Selection)
+                    if (!CurrentDraft()
                         || !ratings.Any(member => member.OptionId == option.OptionId)
-                        || selected.Contains(option.OptionId, StringComparer.Ordinal)) return;
-                    Change(selection with { QualityOptionIds = CreationQualityCatalogRatings.Replace(selected, group.Members, option) });
+                        || editing.QualityOptionIds!.Contains(option.OptionId, StringComparer.Ordinal)) return;
+                    ChangeDraft(editing.WithQualityIds(CreationQualityCatalogRatings.Replace(editing.QualityOptionIds!, group.Members, option), group.Members));
                     await Preview();
                 });
                 apply.IsEnabled = ratings.Any(member => member.OptionId == option.OptionId)
@@ -557,7 +630,7 @@ internal sealed partial class CreationKarmaPage : NativePageBase
             }
             if (picker is not null) picker.SelectedIndexChanged += (_, _) =>
             {
-                if (!CurrentChoice() || picker.SelectedIndex < 0 || picker.SelectedIndex >= ratings.Length) return;
+                if (!CurrentDraft() || picker.SelectedIndex < 0 || picker.SelectedIndex >= ratings.Length) return;
                 option = ratings[picker.SelectedIndex]; Show();
                 apply!.IsEnabled = !selected.Contains(option.OptionId, StringComparer.Ordinal);
             };
@@ -566,7 +639,7 @@ internal sealed partial class CreationKarmaPage : NativePageBase
                 if (checkedAvailability && !ratings.Any(member => member.OptionId == retained.OptionId))
                     _body.Add(NativeTheme.Body(CreationKarmaCopy.QualitySourceCost(retained.Name, retained.Rating, retained.KarmaCost)
                         + " · " + CreationKarmaCopy.UnavailableInCurrentRules(CreationKarmaCopy.Qualities), NativeTheme.Danger));
-                AddRemove(retained.OptionId);
+                AddRemove(retained.OptionId, retained);
             }
         }
     }
@@ -723,7 +796,8 @@ internal sealed partial class CreationKarmaPage : NativePageBase
         if (quote.Talent is { } talent) _body.Add(NativeTheme.Body(CreationKarmaCopy.Cost(talent.Name, talent.KarmaCost)));
         AddQualityTotals();
         foreach (var quality in quote.Qualities?.Selections ?? [])
-            _body.Add(NativeTheme.Body(CreationKarmaCopy.QualitySourceCost(quality.Name, quality.Rating, quality.KarmaCost)));
+            _body.Add(NativeTheme.Body(CreationKarmaCopy.QualitySourceCost(quality.Name, quality.Rating, quality.KarmaCost)
+                + (quality.FollowUpChoiceLabel is { } answer ? " · " + answer : string.Empty)));
         foreach (var attribute in quote.Attributes?.Attributes ?? [])
             _body.Add(NativeTheme.Body(CreationKarmaCopy.ValueCost(CreationAllocationStrings.AttributeName(attribute.AttributeId),
                 attribute.Current, attribute.KarmaCost)));

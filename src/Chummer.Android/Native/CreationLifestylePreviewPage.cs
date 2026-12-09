@@ -22,6 +22,7 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
     private Button? _confirm;
     private CancellationTokenSource? _forwardLifetime;
     private CharacterCreationLifestylesInteractionLoadResult? _loaded;
+    private bool _loading = true;
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
 
     internal CreationLifestylePreviewPage(
@@ -44,11 +45,22 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
         _loaded = null;
+        _loading = true;
         Refresh();
-        if (_confirmation?.Receipt is not null) return;
-        var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(Coordinator.State, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        _loaded = loaded;
+        try
+        {
+            if (_confirmation?.Receipt is not null) return;
+            var display = Coordinator.State;
+            var loaded = await Coordinator.LoadCreationLifestylesForDisplayAsync(display, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Coordinator.IsCreationCatalogDisplayCurrent(display)) _loaded = loaded;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Render a recoverable message without exposing internal authority errors.
+        }
+        finally { if (!cancellationToken.IsCancellationRequested) _loading = false; }
     }
 
     protected override void Refresh()
@@ -59,6 +71,7 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
         _body.Add(NativeTheme.Title(Copy("Review", "Review lifestyle change")));
         AddBinding();
         AddTargetDiff();
+        AddSelectionDetails();
         AddBudgets();
         AddWritePlan();
         AddBlockers();
@@ -105,6 +118,45 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
     {
         AddBudget(Copy("BudgetBefore", "Starting nuyen before"), _prepared.BudgetBefore, "creation-lifestyle-preview-budget-before");
         AddBudget(Copy("BudgetAfter", "Starting nuyen after"), _prepared.BudgetAfter, "creation-lifestyle-preview-budget-after");
+    }
+
+    private void AddSelectionDetails()
+    {
+        var projection = _prepared.After ?? _prepared.Before;
+        var configuration = projection?.Configuration ?? _prepared.Mutation.Configuration;
+        if (configuration is null) return;
+        var authority = _loaded?.State?.Authority;
+        VerticalStackLayout card = new() { Spacing = 7 };
+        card.Add(NativeTheme.Eyebrow("Selected qualities and aspect ratings"));
+        foreach (var selection in configuration.Qualities)
+        {
+            card.Add(NativeTheme.Body(CreationLifestyleDisplay.Quality(selection, authority)));
+            var mechanics = authority?.QualityOptions.FirstOrDefault(option => option.OptionId == selection.OptionId)?.Mechanics;
+            if (authority is not null && mechanics is not null)
+            {
+                if (mechanics.Required.Count > 0)
+                    card.Add(NativeTheme.Body("Requires: " + string.Join("; ", mechanics.Required.Select(row => CreationLifestyleDisplay.Predicate(row, authority))), NativeTheme.Muted));
+                if (mechanics.Forbidden.Count > 0)
+                    card.Add(NativeTheme.Body("Cannot be combined with: " + string.Join("; ", mechanics.Forbidden.Select(row => CreationLifestyleDisplay.Predicate(row, authority))), NativeTheme.Muted));
+            }
+            _technicalDetails.Add(NativeTheme.Body($"Quality instance · {selection.InstanceId:D}", NativeTheme.Muted));
+            if (selection.TextSelection is { } text)
+            {
+                _technicalDetails.Add(NativeTheme.Body($"Text provenance · {text.Kind} · choice {text.ChoiceId ?? "custom text"}", NativeTheme.Muted));
+                var prompt = authority?.QualityOptions.FirstOrDefault(option => option.OptionId == selection.OptionId)?.Mechanics?.Prompt;
+                if (prompt is not null)
+                    _technicalDetails.Add(NativeTheme.Body($"Prompt source · {prompt.SourceFile} · {prompt.SourceDigest}", NativeTheme.Muted));
+            }
+        }
+        if (projection?.Aspects is { } aspects)
+        {
+            card.Add(NativeTheme.Body($"Area total {aspects.Area} · increase {configuration.Area} / {aspects.MaximumAreaIncrease}"));
+            card.Add(NativeTheme.Body($"Comforts total {aspects.Comforts} · increase {configuration.Comforts} / {aspects.MaximumComfortsIncrease}"));
+            card.Add(NativeTheme.Body($"Security total {aspects.Security} · increase {configuration.Security} / {aspects.MaximumSecurityIncrease}"));
+        }
+        Border border = NativeTheme.Card(card);
+        border.AutomationId = "creation-lifestyle-preview-selections";
+        _body.Add(border);
     }
 
     private void AddBudget(string title, CharacterCreationLifestyleBudget budget, string automationId)
@@ -159,8 +211,13 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
 
     private void AddBlockers()
     {
+        IReadOnlyList<string> selectionBlockers = [];
+        if (_prepared.Mutation.Configuration is { } configuration && _loaded?.State is { } state)
+            CharacterCreationLifestylesRules.TryProject(configuration, state.Authority, out _, out selectionBlockers);
         string[] blockers = _prepared.Blockers
             .Concat(_confirmation?.Blockers ?? [])
+            .Concat(_prepared.After?.Economics.Blockers ?? [])
+            .Concat(selectionBlockers)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         if (blockers.Length == 0)
@@ -168,7 +225,7 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
         VerticalStackLayout card = new() { Spacing = 6 };
         card.Add(NativeTheme.Eyebrow(Copy("NeedsAttention", "Needs attention")));
         foreach (string blocker in blockers)
-            card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
+            card.Add(NativeTheme.Body(CreationLifestyleDisplay.Blocker(blocker, _loaded?.State?.Authority), NativeTheme.Danger));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "creation-lifestyle-confirm-blockers";
         _body.Add(border);
@@ -207,12 +264,18 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
             return;
         }
 
-        CheckBox explicitConfirm = new()
+        if (_loading)
+            _body.Add(NativeTheme.Body("Checking the current runner before confirmation… You can go back while it loads.", NativeTheme.Muted));
+        else if (_loaded?.State is not { } current
+                 || !CreationLifestylesPhoneAuthority.PreparedMatches(_prepared, current, Coordinator.State))
+            _body.Add(NativeTheme.Body("This change could not be verified for the current runner. Go back and review the selection again.", NativeTheme.Danger));
+
+        CheckBox explicitConfirm = NativeTheme.WithColors(new CheckBox()
         {
             AutomationId = "creation-lifestyle-explicit-confirm",
             IsChecked = _explicitlyConfirmed,
             Color = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.CheckBox.ColorProperty);
         Label explicitLabel = NativeTheme.Body(
             Copy("ConfirmHelp", "I have reviewed these details and costs and want to save this change."));
         Grid explicitRow = new()
@@ -312,6 +375,7 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
     {
         var live = _loaded;
         return live?.State is { } state
+               && live.Outcome == CharacterCreationLifestyleOutcomes.Available
                && live.Blockers.Count == 0
                && _prepared.RequiresExplicitConfirmation
                && _prepared.CanConfirm
@@ -363,13 +427,16 @@ public sealed class CreationLifestylePreviewPage : NativePageBase
         => value?.BaseLifestyleName ?? "none";
 
     private static string Cost(CharacterCreationLifestyleProjection? value)
-        => value?.Economics.CostPerIncrement.ToString(CultureInfo.InvariantCulture) ?? "0";
+        => value is null ? "—" : value.Economics.Blockers.Count == 0
+            ? value.Economics.CostPerIncrement.ToString(CultureInfo.InvariantCulture) : "not priced";
 
     private static string Total(CharacterCreationLifestyleProjection? value)
-        => value?.Economics.TotalCost.ToString(CultureInfo.InvariantCulture) ?? "0";
+        => value is null ? "—" : value.Economics.Blockers.Count == 0
+            ? value.Economics.TotalCost.ToString(CultureInfo.InvariantCulture) : "not priced";
 
     private static string Points(CharacterCreationLifestyleProjection? value)
-        => value?.Economics.LifestylePointsRemaining.ToString(CultureInfo.InvariantCulture) ?? "0";
+        => value is null ? "—" : value.Economics.Blockers.Count == 0
+            ? value.Economics.LifestylePointsRemaining.ToString(CultureInfo.InvariantCulture) : "unavailable";
 
     private static string QualityCount(CharacterCreationLifestyleProjection? value)
         => value?.Configuration.Qualities.Count.ToString(CultureInfo.InvariantCulture) ?? "0";

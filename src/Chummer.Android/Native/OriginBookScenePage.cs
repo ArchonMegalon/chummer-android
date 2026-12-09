@@ -63,10 +63,10 @@ internal sealed class OriginBookScenePage : NativePageBase
             notice.AutomationId = "origin-scene-status";
             _body.Add(notice);
         }
-        var description = new Editor { Text = _description, MaxLength = 1024,
+        var description = NativeTheme.WithColors(new Editor { Text = _description, MaxLength = 1024,
             Placeholder = _copy["Origin.SceneDescription"], AutoSize = EditorAutoSizeOption.TextChanges,
             TextColor = NativeTheme.Ink, BackgroundColor = NativeTheme.Paper,
-            AutomationId = "origin-scene-description" };
+            AutomationId = "origin-scene-description" }, global::Microsoft.Maui.Controls.Editor.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         SemanticProperties.SetDescription(description, _copy["Origin.SceneDescription"]);
         _body.Add(description);
         var descriptionRequired = NativeTheme.Body(_copy["Origin.SceneDescriptionRequired"]);
@@ -111,9 +111,9 @@ internal sealed class OriginBookScenePage : NativePageBase
         if (Coordinator.CanRequestOriginBookScene(book, _chapter))
         {
             _body.Add(NativeTheme.Body(_copy["Origin.SceneRemoteExplanation"]));
-            var excerpt = new Editor { Text = _excerpt, MaxLength = 3072,
+            var excerpt = NativeTheme.WithColors(new Editor { Text = _excerpt, MaxLength = 3072,
                 Placeholder = _copy["Origin.SceneExcerpt"], AutoSize = EditorAutoSizeOption.TextChanges,
-                TextColor = NativeTheme.Ink, BackgroundColor = NativeTheme.Paper, AutomationId = "origin-scene-excerpt" };
+                TextColor = NativeTheme.Ink, BackgroundColor = NativeTheme.Paper, AutomationId = "origin-scene-excerpt" }, global::Microsoft.Maui.Controls.Editor.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             SemanticProperties.SetDescription(excerpt, _copy["Origin.SceneExcerpt"]);
             _body.Add(excerpt);
             _body.Add(NativeTheme.Body(_copy["Origin.SceneConsent"]));
@@ -125,7 +125,7 @@ internal sealed class OriginBookScenePage : NativePageBase
             request.IsEnabled = false;
             var read = NativeTheme.ReadingButton(_copy["Origin.SceneRead"]);
             read.AutomationId = "origin-scene-read";
-            var busy = new ActivityIndicator { IsVisible = false, AutomationId = "origin-scene-busy", Color = NativeTheme.Ink };
+            var busy = NativeTheme.WithColors(new ActivityIndicator { IsVisible = false, AutomationId = "origin-scene-busy", Color = NativeTheme.Ink }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
             var waiting = NativeTheme.Body(_copy["Origin.SceneWaiting"]);
             waiting.IsVisible = false;
             void UpdateRequest() => request.IsEnabled = Current() && consent.IsToggled

@@ -1,0 +1,209 @@
+using System.Globalization;
+using Chummer.Contracts.Characters;
+
+namespace Chummer.Android.Native;
+
+/// <summary>Saved Career contacts and Core-authorized, explicitly confirmed changes.</summary>
+public sealed partial class CareerContactsPage : NativePageBase
+{
+    private CareerSocialEntry _entry;
+    private readonly VerticalStackLayout _body = new()
+    {
+        Padding = new Thickness(20, 18, 20, 40), Spacing = 14
+    };
+    private CareerContactsScreen? _screen;
+    private long _renderGeneration;
+    private readonly long _initialNavigationAppearance;
+    private long _readAppearance;
+    private Task? _appearanceRead;
+
+    internal CareerContactsPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry)
+        : base(coordinator)
+    {
+        _entry = entry;
+        _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
+        Title = Sr5CareerFlowStrings.Text("Career · Contacts");
+        AutomationId = "sr5-career-contacts-page";
+        Content = new ScrollView { Content = _body };
+    }
+
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        _screen = null;
+        _actions = null;
+        _draft = null;
+        _review = null;
+        _contactsLifetime?.Cancel();
+        _contactsLifetime?.Dispose();
+        _contactsLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _readAppearance = CaptureAppearanceGeneration();
+        _appearanceRead = null;
+        return EnsureAppearanceReadAsync(_readAppearance);
+    }
+
+    // PushAsync can invoke OnAppearing before this page is the stack top. Only
+    // that first appearance may consume its completion; returns load normally.
+    internal async Task CompleteInitialNavigationAsync()
+    {
+        long appearance = _initialNavigationAppearance;
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        await EnsureAppearanceReadAsync(appearance);
+        if (IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+            && Coordinator.IsCareerSocialEntryCurrent(_entry))
+            await RefreshAfterBackgroundReadAsync(appearance);
+    }
+
+    private Task EnsureAppearanceReadAsync(long appearance)
+    {
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance)
+            || !IsTopPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)
+            || _contactsLifetime is not { IsCancellationRequested: false } lifetime)
+            return Task.CompletedTask;
+        // Appearance and navigation completion share one read, even when it is pending.
+        return _appearanceRead ??= ReadAppearanceAsync(appearance, lifetime.Token);
+    }
+
+    private async Task ReadAppearanceAsync(long appearance, CancellationToken cancellationToken)
+    {
+        bool Current() => !cancellationToken.IsCancellationRequested
+            && IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+            && Coordinator.IsCareerSocialEntryCurrent(_entry);
+        try
+        {
+            var screen = await Coordinator.LoadCareerContactsAsync(_entry, Current, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current()) return;
+            var actions = screen is null ? null
+                : await Coordinator.LoadCareerContactsActionsAsync(screen, Current, cancellationToken);
+            if (Current())
+            {
+                _screen = screen;
+                _actions = actions;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Never retain another appearance's list or present a failed read as empty.
+            if (Current()) { _actions = null; _message = Sr5CareerFlowStrings.Text("Contact changes are unavailable. Reopen Contacts to retry."); }
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _contactsLifetime?.Cancel();
+        _draft = null;
+        _review = null;
+        _actions = null;
+        _screen = null;
+        _body.Clear();
+        ++_renderGeneration;
+        base.OnDisappearing();
+    }
+
+    protected override void Refresh()
+    {
+        long render = ++_renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        _body.Clear();
+        _body.Add(NativeTheme.Title(Title));
+        if (_screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
+        { _screen = null; _actions = null; _draft = null; _review = null; _message = null; }
+        if (_message is not null) AddNotice(_message, "sr5-career-contacts-status");
+        if (_actions is null)
+            AddNotice(Sr5CareerFlowStrings.Text("Contact changes are unavailable. Viewing contacts does not change your runner."),
+                "sr5-career-contacts-mutations-unavailable");
+
+        if (_review is not null) { RenderContactReview(render, appearance); AddClose(render, appearance); return; }
+        if (_draft is not null) { RenderContactDraft(render, appearance); AddClose(render, appearance); return; }
+        if (_actions?.Pending is not null) RenderContactRecovery(render, appearance);
+        _body.Add(ContactAction("Add contact", "sr5-career-contacts-add", CanDraft,
+            render, appearance, () => { _draft = new(null); _message = null; return Task.CompletedTask; }));
+
+        if (_screen is not { } screen)
+        {
+            AddNotice(Sr5CareerFlowStrings.Text("The saved contact list is unavailable. Return to Career and reopen it for the current runner."),
+                "sr5-career-contacts-unavailable");
+        }
+        else if (screen.Section.Contacts.Count == 0)
+        {
+            AddNotice(Sr5CareerFlowStrings.Text("This runner has no saved contacts."), "sr5-career-contacts-empty");
+        }
+        else
+        {
+            for (int index = 0; index < screen.Section.Contacts.Count; index++)
+                AddContact(screen.Section.Contacts[index], index);
+        }
+
+        AddClose(render, appearance);
+    }
+
+    private void AddClose(long render, long appearance)
+    {
+        var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
+        close.AutomationId = "sr5-career-contacts-close";
+        close.Clicked += async (_, _) =>
+        {
+            if (render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
+                && IsTopPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
+                await Navigation.PopAsync();
+        };
+        _body.Add(close);
+    }
+
+    private bool IsTopPage() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private void AddContact(CharacterContactSummary contact, int index)
+    {
+        string suffix = index.ToString(CultureInfo.InvariantCulture);
+        var card = new VerticalStackLayout { Spacing = 8, AutomationId = "sr5-career-contact-" + suffix };
+        card.Add(NativeTheme.FieldLabel(string.IsNullOrWhiteSpace(contact.Name)
+            ? Sr5CareerFlowStrings.Text("Unnamed contact") : contact.Name));
+        AddDetail(contact.CustomName);
+        AddDetail(contact.Role);
+        AddDetail(contact.Location);
+        if (contact.EditSemanticsExact)
+        {
+            var connection = NativeTheme.Body(Sr5CareerFlowStrings.Format("Connection: {0}",
+                contact.Connection.ToString(CultureInfo.CurrentCulture)), NativeTheme.Muted);
+            connection.AutomationId = "sr5-career-contact-connection-" + suffix;
+            card.Add(connection);
+            var loyalty = NativeTheme.Body(Sr5CareerFlowStrings.Format("Loyalty: {0}",
+                contact.Loyalty.ToString(CultureInfo.CurrentCulture)), NativeTheme.Muted);
+            loyalty.AutomationId = "sr5-career-contact-loyalty-" + suffix;
+            card.Add(loyalty);
+        }
+        else
+        {
+            var unavailable = NativeTheme.Body(Sr5CareerFlowStrings.Text("This contact's ratings could not be verified."), NativeTheme.Muted);
+            unavailable.AutomationId = "sr5-career-contact-ratings-unavailable-" + suffix;
+            card.Add(unavailable);
+        }
+        if (contact.EditSemanticsExact && contact.IsGroup)
+            card.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Group contact"), NativeTheme.Muted));
+        AddDetail(contact.GroupName);
+        AddDetail(contact.Notes);
+        bool target = contact.EditSemanticsExact && Guid.TryParse(contact.Guid, out var id) && id != Guid.Empty;
+        long render = _renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        // Projection flags only shape the draft. A successful Core preview is still required.
+        card.Add(ContactAction("Edit contact", "sr5-career-contact-edit-" + suffix, CanDraft && target,
+            render, appearance, () => { _draft = new(contact); _message = null; return Task.CompletedTask; }));
+        card.Add(ContactAction("Remove contact", "sr5-career-contact-remove-" + suffix, CanDraft && target && contact.CanDelete,
+            render, appearance, () => PreviewContactChangeAsync(new(Guid.Parse(contact.Guid), CharacterCareerContactChangeKind.Remove), appearance)));
+        _body.Add(NativeTheme.Card(card));
+
+        void AddDetail(string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) card.Add(NativeTheme.Body(value, NativeTheme.Muted));
+        }
+    }
+
+    private void AddNotice(string text, string id)
+    {
+        var notice = NativeTheme.Body(text, NativeTheme.Muted);
+        notice.AutomationId = id;
+        _body.Add(notice);
+    }
+}

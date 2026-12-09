@@ -40,14 +40,14 @@ public sealed class VehicleLocationAddPage : NativePageBase
             NativeTheme.Muted));
         body.Add(NativeTheme.FieldLabel("Location name"));
 
-        _name = new Entry
+        _name = NativeTheme.WithColors(new Entry
         {
             AutomationId = $"vehicle-location-name-{targetToken}",
             Placeholder = vehicleId is null ? "Team garage" : "Smuggling compartment",
             MaxLength = VehicleLocationAddRequest.MaximumNameLength,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _name.TextChanged += (_, _) => RefreshEnabledState();
         body.Add(_name);
 

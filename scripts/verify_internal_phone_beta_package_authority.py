@@ -38,45 +38,33 @@ RECEIPT_TOP_LEVEL_KEYS = {
     "sdkArchiveSha512", "sdkVersion", "sourceInventory", "status",
     "stubPackagesAllowed", "testExecutions", "testProjects", "uiOwnerFeed",
 }
-EXPECTED_PRESENTATION_COMMIT = "2258f103226d51ecb7f4d8f2bb71e4bbda70c5e3"
-EXPECTED_PRESENTATION_TREE = "8644e26cc51f3233be4d0143ed094f0fc41ddff3"
+EXPECTED_PRESENTATION_COMMIT = '8da98190b6e7b3797fccba55b4c6054d64ede12d'
+EXPECTED_PRESENTATION_TREE = 'fbe2cf80c60ca4df9f94d5dc2a55615ef5f3397d'
 EXPECTED_PRESENTATION_REPOSITORY = "https://github.com/ArchonMegalon/chummer6-ui.git"
 EXPECTED_LOCK_PATH = "config/package-plane.lock.json"
-EXPECTED_LOCK_SHA256 = "6d54d8b1c84759b81837ff15085e87908c4f14aca7ff73c2653923fc65673694"
-EXPECTED_LOCK_SIZE = 73117
-EXPECTED_LOCK_BLOB = "3c5be717053deb1277ed05a27a50094a94d2dbe8"
-EXPECTED_RECEIPT_SHA256 = "bdb0b1d5374af4db9b643174d546d8f00f4610ca31ab035325a7fe4754e58b49"
-EXPECTED_RECEIPT_SIZE = 88169
-EXPECTED_CACHE_KEY = "7a68f1da816fd61ee00554f3e904cc72163f820a15774d4fca7825f65c3be671"
-EXPECTED_CACHE_MANIFEST_SHA256 = "1065404019855bfce391acfd7189dec0b9a025d9875a47f8f7c036feed69134c"
-EXPECTED_CACHE_MANIFEST_SIZE = 13790
-EXPECTED_PACKAGE_COUNT = 18
+EXPECTED_LOCK_SHA256 = '47a246fbd7630874ae11e793078a14d41f6a99cb73477a60db55f56f45eead9e'
+EXPECTED_LOCK_SIZE = 78327
+EXPECTED_LOCK_BLOB = '466d087cc4deb09ef4a0a64ece9d827c65aa9a87'
+EXPECTED_RECEIPT_SHA256 = '5441cc7e20d06cbed7d06a8aca0f4e4d40810c61d0f8efe9c8310936b23729f8'
+EXPECTED_RECEIPT_SIZE = 96334
+EXPECTED_CACHE_KEY = '14d448d617c794d47760eebb06660b076432602ad7b934cd3995f0d603ec2d6b'
+EXPECTED_CACHE_MANIFEST_SHA256 = '3b237296e780a045f096cafb2a1d82173416c79f4f504cc6cc2b0d8545fcc683'
+EXPECTED_CACHE_MANIFEST_SIZE = 14524
+EXPECTED_PACKAGE_COUNT = 19
 EXPECTED_CACHE_AUTHORITY_COUNT = 13
 EXPECTED_SOURCE_GRAPH = {
-    "corePackageRecipeCommit": "976619868661166a151cefc986951f169e139044",
-    "coreRuntimeSourceCommit": "d007b96b62244eb3a96dfbe6b9c16cbb0bbb12c7",
-    "hubProducerCommit": "c77395de9f733427ef952c851f4a95b063cb5573",
+    "corePackageRecipeCommit": "70345d64b53b3c1c7a628115f50438bc2f9dad71",
+    "coreRuntimeSourceCommit": "24fc361ab79c736d748ab9ea54983e04bfb2e3e8",
+    "hubProducerCommit": "e1dd7ef00ca7560da1951caf17d86cbd08b7e6c4",  # Actual qualified full Hub producer.
     "registryCommit": "af9a7e19c3bf331e96411dfb8f9e7820a98cab29",
     "uiKitCommit": "d51ecd99cf72098d4adc8db0192bff7bf9fd8e61",
 }
 EXPECTED_RUNTIME_HUB_COMMIT = "c77395de9f733427ef952c851f4a95b063cb5573"
 RUNTIME_SOURCE_WORKFLOW_PATH = ".github/workflows/api36-editing-e2e.yml"
-EXPECTED_ANDROID_LOCKS = (
-    (
-        "src/Chummer.Android/Chummer.Android.csproj",
-        "src/Chummer.Android/packages.lock.json",
-        "9df26be462de7f3df3c7fd48d6db101ddd2617934ec5b209a23ea5838e1907fe",
-        71019,
-    ),
-    (
-        "tests/Chummer.Android.Native.CompileCheck/Chummer.Android.Native.CompileCheck.csproj",
-        "tests/Chummer.Android.Native.CompileCheck/packages.lock.json",
-        "c72da31b5c7af104bbe7b7dcc15f3b63713db0e24f24ef0097c7abdf3c9eaa41",
-        16822,
-    ),
-)
-CORE_VERSION = "0.0.0-packageplane.candidate.v20261016.2.shd007b96b62244"
-HUB_VERSION = "0.1.1-packageplane.20260927.1"
+EXPECTED_ANDROID_LOCKS = (('src/Chummer.Android/Chummer.Android.csproj', 'src/Chummer.Android/packages.lock.json', 'f3d3ad1d94ddaba970d29ae5f2af6678843096cc10ed5eb46b7dc72a925a2ea2', 71837), ('tests/Chummer.Android.Native.CompileCheck/Chummer.Android.Native.CompileCheck.csproj', 'tests/Chummer.Android.Native.CompileCheck/packages.lock.json', 'f5fa1ae928243402a55e284060c4410c49c9ce6fa5739c9f942778a481fddf4b', 17640))
+CORE_VERSION = "0.0.0-packageplane.candidate.v20261023.1.sh24fc361ab79c7"
+HUB_VERSION = '0.0.0-packageplane.candidate.v20261023.1.sh69b62595d54f3'  # Actual local UI2 seal/cache bytes; consumption remains unsealed.
+EXPECTED_HUB_PACKAGE_SOURCE_COMMIT = '69b62595d54f3ba811393ba185f95298289fdcde'  # Actual local UI2 seal/cache bytes; consumption remains unsealed.
 CAMPAIGN_VERSION = "0.1.0-preview"
 UI_KIT_VERSION = "0.1.0-preview"
 EXPECTED_COMPILE_PACKAGES = {
@@ -91,6 +79,7 @@ EXPECTED_COMPILE_PACKAGES = {
     "Chummer.Rulesets.Sr5": CORE_VERSION,
     "Chummer.Rulesets.Sr6": CORE_VERSION,
     "Chummer.Run.Contracts": HUB_VERSION,
+    "Chummer.Run.Completion": HUB_VERSION,
     "Chummer.Ui.Kit": UI_KIT_VERSION,
 }
 PRODUCT_TEST_PROJECT = "Chummer.Product.UnitTests/Chummer.Product.UnitTests.csproj"
@@ -400,7 +389,36 @@ def require_private_regular_file(path: Path, label: str) -> Path:
     return resolved
 
 
+def require_sealed_authority() -> None:
+    """Prepared updates remain unusable until every reviewed byte pin is real.
+
+    These are source-reviewed constants, never caller-selected manifest defaults,
+    environment overrides, or values learned from whichever feed is supplied.
+    """
+    pins = {
+        "Presentation commit": (EXPECTED_PRESENTATION_COMMIT, 40),
+        "Presentation tree": (EXPECTED_PRESENTATION_TREE, 40),
+        "package lock SHA-256": (EXPECTED_LOCK_SHA256, 64),
+        "package lock Git blob": (EXPECTED_LOCK_BLOB, 40),
+        "receipt SHA-256": (EXPECTED_RECEIPT_SHA256, 64),
+        "cache key": (EXPECTED_CACHE_KEY, 64),
+        "cache manifest SHA-256": (EXPECTED_CACHE_MANIFEST_SHA256, 64),
+        "Hub package source commit": (EXPECTED_HUB_PACKAGE_SOURCE_COMMIT, 40),
+        **{name: (value, 40) for name, value in EXPECTED_SOURCE_GRAPH.items()},
+        **{path: (digest, 64) for _, path, digest, _ in EXPECTED_ANDROID_LOCKS},
+    }
+    for name, (value, length) in pins.items():
+        if not isinstance(value, str) or re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is None:
+            raise ValueError(f"release authority is unsealed: {name}")
+    for size in (EXPECTED_LOCK_SIZE, EXPECTED_RECEIPT_SIZE, EXPECTED_CACHE_MANIFEST_SIZE,
+                 *(row[3] for row in EXPECTED_ANDROID_LOCKS)):
+        if type(size) is not int or size <= 0:
+            raise ValueError("release authority is unsealed: artifact size")
+    require_string(HUB_VERSION, "sealed canonical Hub package version")
+
+
 def validate_manifest(path: Path) -> dict[str, Any]:
+    require_sealed_authority()
     manifest = strict_json(path, "internal phone-beta authority")
     expected_keys = {
         "contractName", "authorityClass", "authorityState", "publicationAuthorized",
@@ -483,6 +501,33 @@ def validate_manifest(path: Path) -> dict[str, Any]:
     return manifest
 
 
+CORE_RUNTIME_PACKAGE_IDS = frozenset({
+    "Chummer.Application", "Chummer.Engine.Contracts", "Chummer.Infrastructure",
+    "Chummer.Rulesets.Hosting", "Chummer.Rulesets.Sr4", "Chummer.Rulesets.Sr5",
+    "Chummer.Rulesets.Sr6", "Chummer.Engine.GmCharacterEdits",
+})
+HUB_PACKAGE_IDS = frozenset({
+    "Chummer.Play.Contracts", "Chummer.Run.Contracts", "Chummer.Run.Completion",
+})
+REGISTRY_PACKAGE_IDS = frozenset({"Chummer.Hub.Registry.Contracts", "Chummer.Run.Registry"})
+
+
+def validate_canonical_hub_rows(
+    rows: Mapping[str, Mapping[str, Any]], source_graph: Mapping[str, Any],
+) -> None:
+    if set(rows) != HUB_PACKAGE_IDS | REGISTRY_PACKAGE_IDS:
+        raise ValueError("Presentation canonical Hub package membership is not exact")
+    version = require_string(HUB_VERSION, "sealed canonical Hub package version")
+    hub_commit = require_string(EXPECTED_HUB_PACKAGE_SOURCE_COMMIT, "sealed Hub package source commit")
+    registry_commit = require_string(source_graph.get("registryCommit"), "sealed Registry source commit")
+    for package_id, row in rows.items():
+        owner = "chummer6-hub" if package_id in HUB_PACKAGE_IDS else "chummer6-hub-registry"
+        commit = hub_commit if package_id in HUB_PACKAGE_IDS else registry_commit
+        if (row.get("version") != version or row.get("commit") != commit
+            or row.get("repository") != f"https://github.com/ArchonMegalon/{owner}.git"):
+            raise ValueError(f"canonical Hub package owner/source/version drifted: {package_id}")
+
+
 def validate_package_plane_lock(lock: Mapping[str, Any]) -> dict[str, Any]:
     lock = require_exact_object(lock, "Presentation package-plane lock", LOCK_TOP_LEVEL_KEYS)
     if lock.get("contractName") != LOCK_CONTRACT or lock.get("contractVersion") != 11:
@@ -512,11 +557,18 @@ def validate_package_plane_lock(lock: Mapping[str, Any]) -> dict[str, Any]:
         "Presentation Core runtime feed",
         {"commit", "fileName", "packageId", "project", "repository", "sha256", "sizeBytes", "version"},
     )
+    if set(core_rows) != CORE_RUNTIME_PACKAGE_IDS:
+        raise ValueError("Presentation Core runtime package membership is not exact")
     core_runtime = require_string(core.get("runtimeSourceCommit"), "Core runtime source commit")
     core_recipe = require_string(core.get("packageRecipeCommit"), "Core package recipe commit")
     core_version = require_string(core.get("packageVersion"), "Core package version")
+    if (core_runtime != EXPECTED_SOURCE_GRAPH["coreRuntimeSourceCommit"]
+        or core_recipe != EXPECTED_SOURCE_GRAPH["corePackageRecipeCommit"]
+        or core.get("repository") != "https://github.com/ArchonMegalon/chummer6-core.git"):
+        raise ValueError("Presentation Core source/recipe authority drifted")
     if any(
-        row.get("commit") != core_runtime or row.get("version") != core_version
+        row.get("repository") != core["repository"]
+        or row.get("commit") != core_runtime or row.get("version") != core_version
         for row in core_rows.values()
     ):
         raise ValueError("Presentation Core runtime package rows drifted")
@@ -539,8 +591,12 @@ def validate_package_plane_lock(lock: Mapping[str, Any]) -> dict[str, Any]:
         {"commit", "fileName", "packageId", "project", "repository", "sha256", "sizeBytes", "version"},
     )
     hub_producer = require_string(canonical.get("producerCommit"), "Hub producer commit")
+    if (hub_producer != EXPECTED_SOURCE_GRAPH["hubProducerCommit"]
+        or canonical.get("producerRepository") != "https://github.com/ArchonMegalon/chummer6-hub.git"):
+        raise ValueError("Presentation Hub producer authority drifted")
     hub_version = require_string(canonical.get("packageVersion"), "Hub package version")
-    for package_id in ("Chummer.Play.Contracts", "Chummer.Run.Contracts"):
+    validate_canonical_hub_rows(canonical_rows, EXPECTED_SOURCE_GRAPH)
+    for package_id in ("Chummer.Play.Contracts", "Chummer.Run.Contracts", "Chummer.Run.Completion"):
         row = canonical_rows.get(package_id)
         if row is None or row.get("version") != hub_version:
             raise ValueError("Presentation Hub package rows drifted")
@@ -1130,7 +1186,7 @@ def validate_package_feed(feed: Path) -> dict[str, Any]:
             raise ValueError("current package cache authority bytes drifted")
     rows = cache.get("packages")
     if not isinstance(rows, list) or len(rows) != EXPECTED_PACKAGE_COUNT:
-        raise ValueError("current package cache must bind exactly eighteen packages")
+        raise ValueError("current package cache must bind the exact complete package set")
     expected: dict[str, tuple[str, int]] = {}
     for value_index, row_value in enumerate(rows):
         row = require_exact_object(
@@ -1147,7 +1203,7 @@ def validate_package_feed(feed: Path) -> dict[str, Any]:
         expected[name] = (digest, size)
     actual = {path.name: path for path in feed.iterdir()}
     if set(actual) != set(expected):
-        raise ValueError("current package feed does not match the exact eighteen-package cache")
+        raise ValueError("current package feed does not match the exact complete package cache")
     for name, path in actual.items():
         digest, size = expected[name]
         inventory, _ = cache_file_inventory(path, "current package file", expected_size=size)
@@ -1164,7 +1220,7 @@ def validate_receipt_cache_equivalence(
 ) -> None:
     # This proves byte equivalence, not hosted execution or publication.
     cache_receipt = validate_owner_cache_receipt(receipt.get("ownerPackageArtifactCache"))
-    # Reauthenticate the independently pinned manifest and all 18/13 files.
+    # Reauthenticate the independently pinned manifest and all pinned package and authority files.
     if validate_package_feed(package_feed) != cache:
         raise ValueError("retained package cache differs from authenticated files")
     cache_rows = cache.get("packages")

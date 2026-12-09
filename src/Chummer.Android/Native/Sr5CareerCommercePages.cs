@@ -7,7 +7,7 @@ namespace Chummer.Android.Native;
 /// <summary>
 /// Phone-first entry point for the bounded typed Career commerce lane. It
 /// does not provide a generic mutation fallback: only Core's complete
-/// Cyberware purchase, custom-drug recipe, and vehicle-workshop authorities are actionable in
+/// Gear purchase, supported whole-stack Gear sale, Cyberware purchase, custom-drug recipe, and vehicle-workshop authorities are actionable in
 /// this build.
 /// </summary>
 public sealed class Sr5CareerCommerceHubPage : NativePageBase
@@ -31,10 +31,10 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Typed commerce")));
         _body.Add(NativeTheme.Title(Text("Gear and implants")));
         _body.Add(NativeTheme.Body(
-            Text("Cyberware purchase, custom-drug recipe, and vehicle or drone workshop are typed end to end in this build."),
+            Text("Buy, sell or remove supported gear, purchase cyberware, define a custom drug or buy more doses, or use the vehicle and drone workshop."),
             NativeTheme.Muted));
         _body.Add(NativeTheme.Body(
-            Text("Choose a bounded commerce lane. Each destination reloads its own exact authority before review or persistence."),
+            Text("Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged."),
             NativeTheme.Muted));
 
         if (Coordinator.State.Profile?.Created != true
@@ -45,12 +45,62 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
             return;
         }
 
+        var gearEntry = Coordinator.CaptureCareerSocialEntry();
+        long gearAppearance = CaptureAppearanceGeneration();
+        bool openingGear = false;
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Buy gear"),
+            Text("Choose gear, review its cost, and confirm a purchase."),
+            async () =>
+            {
+                if (openingGear || !IsCurrentAppearanceGeneration(gearAppearance)
+                    || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                    || gearEntry is null || !Coordinator.IsCareerSocialEntryCurrent(gearEntry)
+                    || !Coordinator.CanEnterCareerGearPurchase) return;
+                openingGear = true;
+                try
+                {
+                    var page = new CareerGearPurchasePage(Coordinator, gearEntry);
+                    await Navigation.PushAsync(page);
+                }
+                finally { openingGear = false; }
+            },
+            enabled: gearEntry is not null && Coordinator.CanEnterCareerGearPurchase,
+            automationId: "sr5-career-purchase-gear"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Purchase cyberware"),
             Text("Source-bound catalog → configuration → Core quote → durable receipt"),
             () => Navigation.PushAsync(new Sr5CareerCyberwarePurchasePage(Coordinator)),
             enabled: Coordinator.CanEnterCareerCyberwarePurchase,
             automationId: "sr5-career-purchase-cyberware"));
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Buy bioware"),
+            Text("Choose an implant, review its cost and effects, then confirm."),
+            () => Navigation.PushAsync(new Sr5CareerBiowarePurchasePage(Coordinator)),
+            enabled: Coordinator.CanEnterCareerBiowarePurchase,
+            automationId: "sr5-career-purchase-bioware"));
+        var doseEntry = Coordinator.CaptureCareerSocialEntry();
+        long doseAppearance = CaptureAppearanceGeneration();
+        bool openingDoses = false;
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Buy more doses"),
+            Text("Choose a saved custom-drug recipe, review additional doses and cost, then confirm."),
+            async () =>
+            {
+                if (openingDoses || !IsCurrentAppearanceGeneration(doseAppearance)
+                    || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                    || doseEntry is null || !Coordinator.IsCareerSocialEntryCurrent(doseEntry)) return;
+                openingDoses = true;
+                try
+                {
+                    var page = new Sr5CareerCustomDrugPurchasePage(Coordinator, doseEntry);
+                    await Navigation.PushAsync(page);
+                    await page.CompleteInitialNavigationAsync();
+                }
+                finally { openingDoses = false; }
+            },
+            enabled: doseEntry is not null && Coordinator.CanEnterCareerCustomDrugPurchase,
+            automationId: "sr5-career-custom-drug-purchase"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Define custom drug"),
             Text("Exact components and levels → Core quote → free initial dose → durable receipt"),
@@ -63,15 +113,53 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
             () => Navigation.PushAsync(new Sr5CareerVehicleWorkshopPage(Coordinator)),
             enabled: Coordinator.CanEnterCareerVehicleWorkshop,
             automationId: "sr5-career-vehicle-workshop"));
+        var saleEntry = Coordinator.CaptureCareerSocialEntry();
+        long saleAppearance = CaptureAppearanceGeneration();
+        bool openingSale = false;
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Sell gear"), Text("Choose a saved whole stack, enter a percentage, and review the sale."),
+            async () =>
+            {
+                if (openingSale || !IsCurrentAppearanceGeneration(saleAppearance)
+                    || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                    || saleEntry is null || !Coordinator.IsCareerSocialEntryCurrent(saleEntry)
+                    || !Coordinator.CanEnterCareerGearSale) return;
+                openingSale = true;
+                try
+                {
+                    var page = new CareerGearSalePage(Coordinator, saleEntry);
+                    await Navigation.PushAsync(page);
+                    await page.CompleteInitialNavigationAsync();
+                }
+                finally { openingSale = false; }
+            }, enabled: saleEntry is not null && Coordinator.CanEnterCareerGearSale,
+            automationId: "sr5-career-sell-gear"));
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Remove gear"), Text("Review a whole stack and its supported contents, then confirm removal."),
+            async () =>
+            {
+                if (openingSale || !IsCurrentAppearanceGeneration(saleAppearance)
+                    || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                    || saleEntry is null || !Coordinator.IsCareerSocialEntryCurrent(saleEntry)
+                    || !Coordinator.CanEnterCareerGearSale) return;
+                openingSale = true; // Shared admission prevents simultaneous Sale/Remove navigation.
+                try
+                {
+                    var page = new CareerGearSalePage(Coordinator, saleEntry,
+                        Chummer.Contracts.Characters.CharacterCareerGearOperationKind.Remove);
+                    await Navigation.PushAsync(page);
+                    await page.CompleteInitialNavigationAsync();
+                }
+                finally { openingSale = false; }
+            }, enabled: saleEntry is not null && Coordinator.CanEnterCareerGearSale,
+            automationId: "sr5-career-remove-gear"));
+        AddUnavailableLane(Text("Other installed gear changes"), "sr5-career-installed-gear-unavailable");
         AddUnavailableLane(
-            Text("Installed gear"),
-            "sr5-career-installed-gear-unavailable");
-        AddUnavailableLane(
-            Text("Installed cyberware and bioware"),
+            Text("Installed bioware"),
             "sr5-career-installed-implants-unavailable");
 
         Label boundary = NativeTheme.Body(
-            Text("Gear, Bioware, installed-implant mutations, later custom-drug quantity purchases, and Creation custom-drug finalization remain unavailable here. Android never opens the generic collection editor from this wizard."),
+            Text("Use Career · Installed implants for supported cyberware sales and grade changes. Gear sales and removals are limited to supported, eligible whole stacks. Other installed gear changes, bioware changes and Creation custom-drug finalization remain unavailable here."),
             NativeTheme.Muted);
         boundary.AutomationId = "sr5-career-commerce-authority-boundary";
         _body.Add(NativeTheme.Card(boundary));
@@ -109,6 +197,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         Spacing = 14
     };
     private string? _operationNotice;
+    private readonly VerticalStackLayout _quoteAndActions = new() { Spacing = 12 };
+    private Sr5CareerCyberwarePurchasePreview? _preview;
 
     public Sr5CareerCyberwarePurchasePage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
@@ -123,6 +213,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     protected override void RenderCatalog(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
+        _preview?.Invalidate();
+        _preview = new Sr5CareerCyberwarePurchasePreview(snapshot);
+        _quoteAndActions.Clear();
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Atomic purchase receipt")));
         _body.Add(NativeTheme.Title(Text("Purchase cyberware")));
@@ -151,8 +244,21 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
         AddSelection(snapshot);
         AddConfiguration(snapshot);
+        _body.Add(_quoteAndActions);
         AddQuote(snapshot);
         AddActions(snapshot);
+    }
+
+    protected override void OnDisappearing()
+    {
+        _preview?.Invalidate();
+        base.OnDisappearing();
+    }
+
+    private void RequireCurrentConfiguration(Sr5CareerCyberwarePurchasePreview preview, long appearance)
+    {
+        if (!ReferenceEquals(_preview, preview) || !IsCurrentAppearanceGeneration(appearance))
+            throw new InvalidOperationException(Text("The Cyberware configuration changed. Reload the purchase page."));
     }
 
     private void AddBinding(CharacterCyberwarePurchasePreparation preparation)
@@ -196,7 +302,23 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void AddConfiguration(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
+        Sr5CareerCyberwarePurchasePreview preview = _preview!;
+        long appearance = CaptureAppearanceGeneration();
         CharacterCyberwarePurchaseSelection original = snapshot.Selection;
+        CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation!.Entries.SingleOrDefault(candidate =>
+            candidate.SourceId == original.SourceId);
+        Entry? rating = null;
+        if (source is not null && (source.MinimumRating != 0 || source.MaximumRating != 0))
+        {
+            rating = NativeTheme.TextField(
+                "career-cyberware-purchase-rating",
+                original.Rating.ToString(CultureInfo.InvariantCulture),
+                Format("Allowed ratings: {0}–{1}", source.MinimumRating, source.MaximumRating));
+            rating.Keyboard = Keyboard.Numeric;
+            AddEntry(Text("Rating"), rating);
+            _body.Add(NativeTheme.Body(
+                Format("Allowed ratings: {0}–{1}", source.MinimumRating, source.MaximumRating), NativeTheme.Muted));
+        }
         Entry essenceDiscount = NativeTheme.TextField(
             "career-cyberware-purchase-essence-discount",
             original.EssenceDiscountPercent.ToString(CultureInfo.InvariantCulture),
@@ -209,8 +331,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
         Entry markup = NativeTheme.TextField(
             "career-cyberware-purchase-markup",
-            original.MarkupPercent.ToString("0.##", CultureInfo.InvariantCulture),
-            Text("-99.00 through 1000.00"));
+            Sr5CareerPriceAdjustmentInput.Format(original.MarkupPercent),
+            Text("-99 to 1000; at most two decimal places"));
         markup.Keyboard = Keyboard.Default;
         AddEntry(Text("Markup percent"), markup);
 
@@ -218,33 +340,52 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             Text("Black-market discount"),
             original.BlackMarketDiscount,
             "career-cyberware-purchase-black-market");
-        CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation.Entries.SingleOrDefault(candidate =>
-            candidate.SourceId == original.SourceId);
         blackMarket.IsEnabled = source?.BlackMarketEligible == true;
         Switch freeCost = AddSwitch(
             Text("Free cost"),
             original.FreeCost,
             "career-cyberware-purchase-free-cost");
 
+        void InvalidateQuote()
+        {
+            if (!ReferenceEquals(_preview, preview) || !IsCurrentAppearanceGeneration(appearance))
+                return;
+            preview.Invalidate();
+            _quoteAndActions.Clear();
+            Label changed = NativeTheme.Body(
+                Text("Configuration changed. Update the exact quote before reviewing or confirming."), NativeTheme.Muted);
+            changed.AutomationId = "career-cyberware-purchase-quote-stale";
+            _quoteAndActions.Add(changed);
+        }
+        if (rating is not null)
+            rating.TextChanged += (_, _) => InvalidateQuote();
+        essenceDiscount.TextChanged += (_, _) => InvalidateQuote();
+        markup.TextChanged += (_, _) => InvalidateQuote();
+        blackMarket.Toggled += (_, _) => InvalidateQuote();
+        freeCost.Toggled += (_, _) => InvalidateQuote();
+
         Button apply = NativeTheme.SecondaryButton(Text("Update exact quote"));
         apply.AutomationId = "career-cyberware-purchase-update-quote";
         apply.Clicked += async (_, _) => await RunAsync(() =>
         {
+            RequireCurrentConfiguration(preview, appearance);
+            int selectedRating = 0;
+            if (source is null || !Sr5CareerCyberwarePurchaseSelectionModel.TryParseRating(
+                    source, rating is null ? "0" : rating.Text, out selectedRating))
+                throw new InvalidOperationException(Text("Choose a rating within the current source range."));
             if (!int.TryParse(
                     essenceDiscount.Text,
                     NumberStyles.Integer,
                     CultureInfo.InvariantCulture,
                     out int discount)
-                || !decimal.TryParse(
-                    markup.Text,
-                    NumberStyles.Number,
-                    CultureInfo.InvariantCulture,
-                    out decimal markupPercent))
+                || !Sr5CareerPriceAdjustmentInput.TryParse(markup.Text, out decimal markupPercent))
             {
-                throw new InvalidOperationException(Text("Discount and markup must be exact invariant numbers."));
+                throw new InvalidOperationException(Text("Enter a whole-number Essence discount.")
+                    + " " + Sr5CareerPriceAdjustmentInput.Instructions);
             }
             Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, original with
             {
+                Rating = selectedRating,
                 EssenceDiscountPercent = discount,
                 MarkupPercent = markupPercent,
                 BlackMarketDiscount = blackMarket.IsToggled,
@@ -258,14 +399,15 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void AddQuote(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
-        _body.Add(NativeTheme.Eyebrow(Text("Exact Core quote")));
-        if (snapshot.Quote is not { Exact: true } quote)
+        _quoteAndActions.Add(NativeTheme.Eyebrow(Text("Exact Core quote")));
+        if (!snapshot.HasMatchingQuote || snapshot.Quote is not { Exact: true } quote)
         {
             Label blocker = NativeTheme.Body(
-                snapshot.Quote?.BlockReason ?? CharacterCyberwarePurchaseBlockers.SourceAuthorityUnavailable,
+                snapshot.Quote is { Exact: false } blocked ? blocked.BlockReason
+                    : Text("The Cyberware configuration changed. Reload the purchase page."),
                 NativeTheme.Danger);
             blocker.AutomationId = "career-cyberware-purchase-quote-blocker";
-            _body.Add(NativeTheme.Card(blocker));
+            _quoteAndActions.Add(NativeTheme.Card(blocker));
             return;
         }
 
@@ -276,6 +418,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         VerticalStackLayout card = new() { Spacing = 6 };
         card.Add(NativeTheme.Metric(Text("Item"), quote.Name));
         card.Add(NativeTheme.Metric(Text("Grade"), quote.GradeName));
+        if (source.MinimumRating != 0 || source.MaximumRating != 0)
+            card.Add(NativeTheme.Metric(Text("Rating"), quote.Rating.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(Text("Base cost"), Nuyen(quote.BaseCost)));
         card.Add(NativeTheme.Metric(Text("Charged now"), Nuyen(quote.ChargedCost)));
         card.Add(NativeTheme.Metric(
@@ -309,24 +453,29 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         card.Add(NativeTheme.Metric(Text("Quote"), ShortDigest(quote.QuoteDigest)));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-cyberware-purchase-quote";
-        _body.Add(border);
+        _quoteAndActions.Add(border);
     }
 
     private void AddActions(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
-        if (snapshot.CanReview)
+        Sr5CareerCyberwarePurchasePreview preview = _preview!;
+        long appearance = CaptureAppearanceGeneration();
+        if (preview.CanReview)
         {
             Button review = NativeTheme.PrimaryButton(Text("Lock exact review"));
             review.AutomationId = "career-cyberware-purchase-review";
             review.Clicked += async (_, _) => await RunAsync(() =>
             {
+                RequireCurrentConfiguration(preview, appearance);
+                if (!preview.CanReview)
+                    throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
                 Sr5CareerCyberwarePurchaseSnapshot reviewed = Coordinator.ReviewCareerCyberwarePurchase(snapshot);
                 _operationNotice = reviewed.Notice;
                 return Task.CompletedTask;
             });
-            _body.Add(review);
+            _quoteAndActions.Add(review);
         }
-        if (!snapshot.CanConfirm)
+        if (!preview.CanConfirm)
             return;
 
         AddReviewDiff(snapshot);
@@ -335,6 +484,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         confirm.AutomationId = "career-cyberware-purchase-confirm";
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
+            RequireCurrentConfiguration(preview, appearance);
+            if (!preview.CanConfirm)
+                throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
             bool accepted = await DisplayAlertAsync(
                 Text("Confirm exact Cyberware purchase"),
                 Text("Apply this digest-bound Core quote to the current clean saved Career revision?"),
@@ -342,11 +494,14 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 Text("Keep reviewing"));
             if (!accepted)
                 return;
+            RequireCurrentConfiguration(preview, appearance);
+            if (!preview.CanConfirm)
+                throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
             Sr5CareerCyberwarePurchaseSnapshot result =
                 await Coordinator.ConfirmCareerCyberwarePurchaseAsync(snapshot);
             _operationNotice = result.Notice;
         });
-        _body.Add(confirm);
+        _quoteAndActions.Add(confirm);
     }
 
     private void AddReviewDiff(Sr5CareerCyberwarePurchaseSnapshot snapshot)
@@ -356,6 +511,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         CharacterCyberwarePurchaseCommand command = snapshot.Checkpoint!.Command!;
         VerticalStackLayout card = new() { Spacing = 6 };
         card.Add(NativeTheme.Eyebrow(Text("Review exact diff")));
+        if (quote.Rating != 0)
+            card.Add(NativeTheme.Metric(Text("Rating"), quote.Rating.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
             Text("Nuyen before / after"),
             Format(
@@ -382,7 +539,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         card.Add(sideEffects);
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-cyberware-purchase-review-diff";
-        _body.Add(border);
+        _quoteAndActions.Add(border);
     }
 
     private void AddReceipt(Sr5CareerCyberwarePurchaseSnapshot snapshot)
@@ -582,17 +739,8 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
         CharacterCyberwarePurchaseCatalogEntry entry)
         => RunWithConditionalRefreshAsync(async () =>
     {
-        CharacterCyberwarePurchaseGrade grade = entry.Grades.First();
-        Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, snapshot.Selection with
-        {
-            SourceId = entry.SourceId,
-            GradeId = grade.Id,
-            Rating = 0,
-            EssenceDiscountPercent = 0,
-            BlackMarketDiscount = false,
-            MarkupPercent = 0m,
-            FreeCost = false
-        });
+        Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot,
+            Sr5CareerCyberwarePurchaseSelectionModel.ForSource(entry));
         await Navigation.PopAsync();
         return false;
     });
@@ -670,4 +818,54 @@ public sealed class Sr5CareerCyberwareGradePage : CareerCommerceCatalogPage<Sr5C
         await Navigation.PopAsync();
         return false;
     });
+}
+
+internal static class Sr5CareerPriceAdjustmentInput
+{
+    internal static string Format(decimal value) =>
+        value.ToString("0.############################", CultureInfo.CurrentCulture);
+
+    internal static string Instructions => Text(
+        "Price adjustment must be from -99 to 1000 with at most two decimal places. "
+        + "Use your local decimal separator or a dot, without thousands separators.");
+
+    internal static bool TryParse(string? text, out decimal value)
+    {
+        value = 0m;
+        if (string.IsNullOrEmpty(text)) return false;
+        NumberFormatInfo numberFormat = CultureInfo.CurrentCulture.NumberFormat;
+        bool negative;
+        string magnitude;
+        if (text.StartsWith(numberFormat.NegativeSign, StringComparison.Ordinal))
+        { negative = true; magnitude = text[numberFormat.NegativeSign.Length..]; }
+        else if (text.StartsWith(numberFormat.PositiveSign, StringComparison.Ordinal))
+        { negative = false; magnitude = text[numberFormat.PositiveSign.Length..]; }
+        else
+        {
+            // Keep the invariant signs accepted by the previous editable form.
+            negative = text[0] == '-';
+            magnitude = text[0] is '-' or '+' ? text[1..] : text;
+        }
+        string normalized = magnitude.Replace(
+            numberFormat.NumberDecimalSeparator, ".", StringComparison.Ordinal);
+        int point = normalized.IndexOf('.');
+        // Three-digit suffixes are ambiguous with grouping. Editable values are
+        // ungrouped decimals in Core's two-place domain; never round input to fit.
+        if (point >= 0 && normalized.Length - point - 1 > CharacterCyberwarePurchaseRules.MarkupDecimalPlaces)
+            return false;
+        try
+        {
+            decimal parsed = Sr5PlayDecimalInput.Parse(magnitude);
+            if (negative) parsed = -parsed;
+            if (parsed < CharacterCyberwarePurchaseRules.MinimumMarkupPercent
+                || parsed > CharacterCyberwarePurchaseRules.MaximumMarkupPercent)
+                return false;
+            value = parsed;
+            return true;
+        }
+        catch (Exception error) when (error is FormatException or OverflowException)
+        {
+            return false;
+        }
+    }
 }

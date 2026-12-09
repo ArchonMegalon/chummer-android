@@ -50,14 +50,19 @@ public sealed class Sr5CareerKnowledgeSkillCoordinator(
     public async Task<CareerKnowledgeSkillAdvanceEditorState?> PrepareAsync(
         CancellationToken cancellationToken = default)
     {
-        Sr5CareerRunnerGuard.RequireCreated(presenter.Binding);
+        Sr5CareerRunnerBinding before = presenter.Binding;
+        Sr5CareerRunnerGuard.RequireCreated(before);
+        Guid owner = ownerAuthority.CurrentOwnerId;
         CareerKnowledgeSkillAdvanceEditorState? editor =
             await presenter.LoadKnowledgeSkillsAsync(cancellationToken).ConfigureAwait(false);
         Sr5CareerRunnerBinding after = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(after);
-        if (editor is not null
-            && (after.WorkspaceId != editor.WorkspaceId
-                || after.ContentRevision != editor.ContentRevision))
+        if (owner == Guid.Empty || ownerAuthority.CurrentOwnerId != owner
+            || before.WorkspaceId != after.WorkspaceId
+            || before.ContentRevision != after.ContentRevision
+            || editor is not null
+                && (after.WorkspaceId != editor.WorkspaceId
+                    || after.ContentRevision != editor.ContentRevision))
         {
             throw new InvalidOperationException(
                 "The SR5 runner changed while its knowledge skills were being loaded.");
@@ -150,7 +155,8 @@ public sealed class Sr5CareerKnowledgeSkillCoordinator(
             await presenter.LoadKnowledgeSkillsAsync(cancellationToken).ConfigureAwait(false);
         Sr5CareerRunnerBinding after = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(after);
-        if (before.WorkspaceId != after.WorkspaceId
+        if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+            || before.WorkspaceId != after.WorkspaceId
             || before.ContentRevision != after.ContentRevision
             || before.SavedRevision != after.SavedRevision)
         {
@@ -183,7 +189,9 @@ public sealed class Sr5CareerKnowledgeSkillCoordinator(
             .Take(2)
             .ToArray();
         bool appliedRevision = checkpoint.Draft.ExpectedContentRevision < long.MaxValue
-            && binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
+            && (binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
+                || checkpoint.Draft.LearningIntent is not null
+                    && binding.ContentRevision > checkpoint.Draft.ExpectedContentRevision + 1)
             && binding.SavedRevision == binding.ContentRevision;
         if (appliedRevision
             && matchingReceipts.Length == 1
@@ -196,7 +204,10 @@ public sealed class Sr5CareerKnowledgeSkillCoordinator(
                 "Fresh typed knowledge skill and persisted receipt projections verify the exact saved advancement.");
         }
 
-        CharacterCareerKnowledgeSkillAdvanceQuote[] matchingQuotes = editor.Skills
+        CharacterCareerKnowledgeSkillAdvanceQuote[] matchingQuotes = (checkpoint.Draft.LearningIntent is null
+                ? editor.Skills
+                : editor.TryResolveLearning(checkpoint.Draft.LearningIntent, out var learning)
+                    ? new[] { learning.Quote } : Array.Empty<CharacterCareerKnowledgeSkillAdvanceQuote>())
             .Where(candidate => candidate.Identity == checkpoint.Draft.Quote.Identity)
             .Take(2)
             .ToArray();

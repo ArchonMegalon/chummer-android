@@ -80,3 +80,32 @@ internal sealed class RunnerSessionSr5TableWizardPhoneAuthority
                true,
                _coordinator.State.Rules?.GameEdition);
 }
+
+public sealed partial class RunnerSessionCoordinator
+{
+    // One page-opening read only: condition and Edge readers may borrow the
+    // same immutable evaluation, with live owner/record/archive checks on each
+    // read. No observation or authority survives into a later user action.
+    internal async Task<Sr5TableWizardSnapshot?> ObserveTableWizardOpeningAsync(
+        Sr5TableWizardLane lane,
+        Func<CancellationToken, Task<Sr5TableWizardSnapshot?>> read,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var state = State;
+        if (lane != Sr5TableWizardLane.BeforeRun
+            || state.DisplayOwnerContext is not { IsValid: true } owner
+            || state.WorkspaceId is not { } workspace
+            || _client is not Chummer.Presentation.IOwnerBoundWorkspaceDisplayObservationClient
+                { SupportsNestedDisplayObservations: true } display)
+            return await read(cancellationToken);
+
+        var snapshot = await display.ObserveWorkspaceDisplayAsync(
+            owner, workspace, read, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return State.DisplayOwnerContext == owner && State.WorkspaceId == workspace
+            && State.ContentRevision == state.ContentRevision
+            && State.SavedRevision == state.SavedRevision && !State.IsDirty
+            ? snapshot : null;
+    }
+}

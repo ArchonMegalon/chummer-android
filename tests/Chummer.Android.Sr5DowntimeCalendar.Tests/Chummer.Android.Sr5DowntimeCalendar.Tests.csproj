@@ -8,6 +8,13 @@
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(ChummerPresentationRoot)/../chummer-core-engine</ChummerCoreEngineRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DurabilityModel)' == 'true'">
+    <DefineConstants>$(DefineConstants);ANDROID;DURABILITY_MODEL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DurabilityModel)' == 'true'">
+    <Compile Include="DurabilityRegression.cs" />
+    <Compile Include="../Chummer.Android.Sr5AfterRunSettlement.Tests/DurabilityModel.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
@@ -19,5 +26,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/Chummer.Contracts.csproj" />
+    <ProjectReference Include="$(ChummerCoreEngineRoot)/Chummer.Application/Chummer.Application.csproj" />
   </ItemGroup>
 </Project>

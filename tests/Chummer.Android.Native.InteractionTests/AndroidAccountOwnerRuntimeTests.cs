@@ -14,6 +14,362 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    public static async Task RunShellInboundOwnerAdmission9852Async(string contentRoot)
+    {
+        await RunDeniedStartupHintObservation9879Async(contentRoot);
+        foreach (bool linked in new[] { false, true })
+            await RunStableInboundWriter9852Async(contentRoot, linked);
+        await RunQueuedImportOwnerChecksAsync();
+        await RunCancelledInboundWriter9852Async(contentRoot);
+        await RunInboundOwnerAba9852Async(contentRoot);
+    }
+
+    private static async Task RunQueuedImportOwnerChecksAsync()
+    {
+        using var fixture = new ActualAccountFixture();
+        await fixture.Owner.InitializeAsync();
+        var gate = (SemaphoreSlim)typeof(AndroidAccountLinkService)
+            .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Account)!;
+        foreach (var scenario in new[] { "stable", "canceled", "owner-changed" })
+        {
+            var expected = fixture.Owner.Capture();
+            using var cancellation = new CancellationTokenSource();
+            using var started = new ManualResetEventSlim();
+            await gate.WaitAsync();
+            Task<bool> admission;
+            try
+            {
+                admission = Task.Run(() =>
+                {
+                    started.Set();
+                    if (!fixture.Owner.TryAcquireForImport(expected, cancellation.Token, out var lease)) return false;
+                    using (lease)
+                    {
+                        Require(lease.Stamp == expected, "Queued import admitted a different owner.");
+                        Require(!fixture.Owner.TryAcquireForImport(expected, cancellation.Token, out _),
+                            "A nested import acquired a second owner lease.");
+                        return true;
+                    }
+                });
+                Require(started.Wait(TimeSpan.FromSeconds(5)), "The import worker did not start.");
+                Require(!admission.IsCompleted, "Import did not wait for the credential writer.");
+                if (scenario == "canceled") cancellation.Cancel();
+                if (scenario == "owner-changed")
+                {
+                    fixture.Account.OwnerAuthority.Invalidate();
+                    fixture.Account.OwnerAuthority.PublishLocal();
+                }
+            }
+            finally { gate.Release(); }
+            try
+            {
+                bool admitted = await admission.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(scenario != "canceled" && admitted == (scenario == "stable"),
+                    "Import settled under the wrong owner or after cancellation.");
+            }
+            catch (OperationCanceledException) when (scenario == "canceled" && cancellation.IsCancellationRequested) { }
+        }
+    }
+
+    private static async Task RunDeniedStartupHintObservation9879Async(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        var owner = account.Owner.Capture();
+        var owners = new DeniedStartupOwner(account.Owner);
+        var roaming = new InboundRoamingProbe9852(account);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            accountService: account.Account, persistenceRoaming: roaming, retainedRuleSources: true);
+        var imported = await runtime.Client.ImportAsync(new WorkspaceImportDocument("""
+            <character><name>Startup observation fixture</name><gameedition>SR5</gameedition>
+            <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+            <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion>
+            <appversion>5.225.0</appversion><created>True</created><karma>30</karma><nuyen>1000</nuyen>
+            <improvements/><contacts/><expenses/></character>
+            """, "sr5"), default);
+        Require((await runtime.Client.SaveAsync(imported.Id, default)).Success,
+            "Startup observation fixture did not save.");
+        var shell = (IOwnerBoundShellStateClient)runtime.Client;
+        await shell.SaveShellSessionAsync(owner, new Chummer.Contracts.Presentation.ShellSessionState(
+            ActiveWorkspaceId: imported.Id.Value, ActiveTabId: "tab-info"), default);
+        var before = SavedBytes();
+        int requests = account.Requests, inbound = roaming.InboundCalls;
+        int denied = 0, projected = 0, unknownReads = 0, selectedReads = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Chummer.Startup.Shell8910",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> options)
+                => System.Diagnostics.ActivitySamplingResult.AllData,
+            SampleUsingParentId = (ref System.Diagnostics.ActivityCreationOptions<string> options)
+                => System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = activity =>
+            {
+                if (activity.OperationName == "roster-selection-unknown-read") Interlocked.Increment(ref unknownReads);
+                if (activity.OperationName == "roster-selected-read") Interlocked.Increment(ref selectedReads);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        owners.Deny = true;
+        owners.BeforeFirstDenial = () => denied++;
+        var startup = (Chummer.Presentation.IOwnerBoundWorkspaceStartupObservationClient)runtime.Client;
+        await startup.ObserveStartupDisplayAsync(owner, async token =>
+        {
+            projected++;
+            Require(denied == 1 && unknownReads == 0 && selectedReads == 0,
+                "Denied optional hint read a workspace before live roster admission.");
+            owners.Deny = false; // The same owner becomes readable; no request is replayed.
+            var bootstrap = await shell.GetShellBootstrapAsync(owner, "sr5", token);
+            var roster = await shell.ListWorkspacesAsync(owner, token);
+            Require(bootstrap.ActiveWorkspaceId == imported.Id && bootstrap.Workspaces.Count == 1
+                && roster.Count == 1 && roster[0].Id == imported.Id,
+                "Recovered hint denial changed the runner selection or roster.");
+            Require(unknownReads == 1 && selectedReads == 1,
+                "Recovered hint denial lost the invocation's first-row display observation.");
+            return true;
+        }, default);
+        // Disposal must end the observation. An ordinary later read admits itself.
+        await shell.ListWorkspacesAsync(owner, default);
+        Require(projected == 1 && unknownReads == 1 && selectedReads == 1
+            && roaming.InboundCalls == inbound + 3 && account.Requests == requests
+            && account.Owner.Capture() == owner,
+            "Hint recovery replayed work, escaped its lifetime, or changed owner/transport.");
+        var after = SavedBytes();
+        Require(before.Count == after.Count && before.All(row => after.GetValueOrDefault(row.Key) == row.Value),
+            "Hint recovery changed the original workspace/source bytes.");
+        Console.WriteLine("PASS denied startup hint retains bounded roster observation and fresh ordinary reads");
+
+        Dictionary<string, string> SavedBytes() => Directory.EnumerateDirectories(
+                runtime.StateDirectory, "workspaces", SearchOption.AllDirectories)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+    }
+
+    private static async Task RunStableInboundWriter9852Async(string contentRoot, bool linked)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        if (linked) await account.LinkAsync("inbound-owner", "inbound-grant");
+        var owner = account.Owner.Capture();
+        var owners = new InboundOwnerProbe9852(account.Owner);
+        var roaming = new InboundRoamingProbe9852(account);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            accountService: account.Account, persistenceRoaming: roaming, retainedRuleSources: true);
+        var imported = await runtime.Client.ImportAsync(new WorkspaceImportDocument("""
+            <character><name>Original inbound runner</name><gameedition>SR5</gameedition>
+            <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+            <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion>
+            <appversion>5.225.0</appversion><created>True</created><karma>30</karma><nuyen>1000</nuyen>
+            <improvements/><contacts/><expenses/><notes>Keep the original runner.</notes></character>
+            """, "sr5"), default);
+        Require((await runtime.Client.SaveAsync(imported.Id, default)).Success, "Inbound fixture did not save.");
+        var shell = (IOwnerBoundShellStateClient)runtime.Client;
+        await shell.SaveShellSessionAsync(owner, new Chummer.Contracts.Presentation.ShellSessionState(
+            ActiveWorkspaceId: imported.Id.Value, ActiveTabId: "tab-info"), default);
+        runtime.Settings.Set("chummer.android.selected-workspace.v1", imported.Id.Value);
+        var before = SavedBytes();
+        Require(before.Count > 0, "Inbound fixture has no saved runner bytes.");
+        int requests = account.Requests;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? writer = null;
+        Task<Chummer.Contracts.Presentation.ShellBootstrapSnapshot>? reading = null;
+        try
+        {
+            var startup = (Chummer.Presentation.IOwnerBoundWorkspaceStartupObservationClient)runtime.Client;
+            var bootstrap = await startup.ObserveStartupDisplayAsync(owner, async token =>
+            {
+                // The real startup hint has already acquired AND disposed its lease.
+                // This actual identity reread now holds the shared credential gate;
+                // it republishes the identical local/linked authority when released.
+                account.Metadata.BeforeReadAsync = _ => { entered.TrySetResult(); return release.Task; };
+                writer = account.Owner.InitializeAsync();
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(!writer.IsCompleted && account.Owner.Capture() == owner,
+                    "Fixture did not hold a real credential writer over a stable original owner.");
+                // Check mutation admission BEFORE queueing the read: the real
+                // executor serializes both, so waiting behind the read would
+                // artificially hold the writer past the read's admission budget.
+                bool mutationRefused = false;
+                try
+                {
+                    await shell.SaveShellSessionAsync(owner,
+                        new Chummer.Contracts.Presentation.ShellSessionState(
+                            ActiveWorkspaceId: "wrong-selection", ActiveTabId: "tab-info"), token)
+                        .WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (InvalidOperationException) { mutationRefused = true; }
+                Require(mutationRefused, "Read admission weakened the mutation's credential exclusion.");
+                owners.ResetDenials();
+                reading = shell.GetShellBootstrapAsync(owner, "sr5", token);
+                try
+                {
+                    await owners.Denied.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(roaming.InboundCalls == 0, "Roaming began before original-owner admission.");
+                    Console.WriteLine($"OBSERVE9854 stableOwner={account.Owner.Capture() == owner} writerPending={!writer.IsCompleted} mutationRefused={mutationRefused} inboundCalls={roaming.InboundCalls} linked={linked}");
+                }
+                finally { release.TrySetResult(); }
+                await writer.WaitAsync(TimeSpan.FromSeconds(10));
+                account.Metadata.BeforeReadAsync = null;
+                // EXPECTED RED on source9831: the first denied inbound lease has
+                // already faulted reading. Only the read-admission correction may
+                // let this SAME request complete; there is no bootstrap retry here.
+                return await reading.WaitAsync(TimeSpan.FromSeconds(10));
+            }, default);
+            Require(account.Owner.Capture() == owner && bootstrap.ActiveWorkspaceId == imported.Id
+                && bootstrap.Workspaces.Any(row => row.Id == imported.Id) && roaming.InboundCalls == 1,
+                "Stable writer prevented one complete original-owner bootstrap or replayed inbound.");
+            Require(account.Requests == requests, "Read-only bootstrap contacted the account transport.");
+            if (!linked)
+            {
+                await runtime.Coordinator.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                var ready = runtime.Coordinator.CaptureInitialPhoneRouteReadiness();
+                Require(ready.Kind == PhoneInitialRouteReadinessKind.Ready && ready.Owner == owner
+                    && ready.WorkspaceId == imported.Id && ready.HasProfile
+                    && runtime.Shell.State.Error is null && runtime.Presenter.State.Error is null,
+                    "Admitted local bootstrap did not permit the original selected runner to recover.");
+                Require(account.Requests == requests, "Local selected-runner recovery contacted Hub.");
+            }
+            var after = SavedBytes();
+            Require(before.Count == after.Count && before.All(row => after.GetValueOrDefault(row.Key) == row.Value),
+                "Inbound admission or selected-runner recovery modified original runner/source bytes.");
+            Console.WriteLine($"PASS stable {(linked ? "linked" : "local")} credential writer admits original bootstrap without inbound replay");
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (writer is not null) await writer.WaitAsync(TimeSpan.FromSeconds(10));
+            account.Metadata.BeforeReadAsync = null;
+            if (reading is not null)
+                try { await reading.WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch (InvalidOperationException) { } // Drain the expected-red request before teardown.
+        }
+
+        Dictionary<string, string> SavedBytes() => Directory.EnumerateDirectories(
+            runtime.StateDirectory, "workspaces", SearchOption.AllDirectories)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+    }
+
+    private static async Task RunCancelledInboundWriter9852Async(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        var owner = account.Owner.Capture();
+        var owners = new InboundOwnerProbe9852(account.Owner);
+        var roaming = new InboundRoamingProbe9852(account);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            accountService: account.Account, persistenceRoaming: roaming);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        account.Metadata.BeforeReadAsync = _ => { entered.TrySetResult(); return release.Task; };
+        Task writer = account.Owner.InitializeAsync();
+        using var cancellation = new CancellationTokenSource();
+        Task? reading = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            reading = ((IOwnerBoundShellStateClient)runtime.Client).GetShellBootstrapAsync(owner, "sr5", cancellation.Token);
+            await owners.Denied.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            cancellation.Cancel();
+            bool cancelled = false;
+            try { await reading.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { cancelled = true; }
+            Require(cancelled && !writer.IsCompleted && roaming.InboundCalls == 0
+                && runtime.Shell.State.OwnerContext is null && account.Owner.Capture() == owner && account.Requests == 0,
+                "Cancelled admission waited for the writer, published a shell, roamed or changed owner.");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await writer.WaitAsync(TimeSpan.FromSeconds(10));
+            account.Metadata.BeforeReadAsync = null;
+            if (reading is not null)
+                try { await reading.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                catch (InvalidOperationException) { } // Drain the expected-red request before teardown.
+        }
+        Console.WriteLine("PASS cancelled inbound admission leaves writer and original owner intact without roaming");
+    }
+
+    private static async Task RunInboundOwnerAba9852Async(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        var original = account.Owner.Capture();
+        var roaming = new InboundRoamingProbe9852(account);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
+            accountService: account.Account, persistenceRoaming: roaming);
+        bool transitionCompleted = false;
+        roaming.DuringInbound = async () =>
+        {
+            // Actual credential publishers must be able to run over this async
+            // interval. They return Local with a NEW revision, never the old stamp.
+            await account.LinkAsync("inbound-other-owner", "inbound-other-grant");
+            await account.Account.UnlinkAsync();
+            transitionCompleted = true;
+        };
+        var shell = (IOwnerBoundShellStateClient)runtime.Client;
+        bool refused = false;
+        try { await shell.GetShellBootstrapAsync(original, "sr5", default).WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (InvalidOperationException) { refused = true; }
+        var current = account.Owner.Capture();
+        Require(refused && transitionCompleted && current.IsValid && current.Owner == original.Owner && current != original
+            && roaming.InboundCalls == 1 && runtime.Shell.State.OwnerContext is null,
+            "Inbound A-B-A published a snapshot under the original revision or repeated roaming.");
+        int requests = account.Requests;
+        refused = false;
+        try { await shell.GetShellBootstrapAsync(original, "sr5", default).WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (InvalidOperationException) { refused = true; }
+        Require(refused && roaming.InboundCalls == 1 && account.Requests == requests,
+            "Already stale original stamp reached inbound or replayed an account operation.");
+        Console.WriteLine("PASS real credential publication during inbound preserves exact original A-B-A rejection");
+    }
+
+    // Observe real rejection only; never grant, substitute or make a lease reentrant.
+    private sealed class InboundOwnerProbe9852(AndroidAccountOwnerContextAccessor actual) : IOwnerContextLeaseAccessor
+    {
+        public TaskCompletionSource Denied { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void ResetDenials() => Denied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public OwnerScope Current => actual.Current;
+        public OwnerContextStamp Capture() => actual.Capture();
+        public bool TryAcquire(OwnerContextStamp expected,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IOwnerContextLease? lease)
+        {
+            bool admitted = actual.TryAcquire(expected, out lease);
+            if (!admitted) Denied.TrySetResult();
+            return admitted;
+        }
+    }
+
+    private sealed class InboundRoamingProbe9852(ActualAccountFixture account)
+        : Chummer.Desktop.Runtime.IDesktopWorkspaceRoamingSync
+    {
+        public int InboundCalls { get; private set; }
+        public Func<Task>? DuringInbound { get; set; }
+        public async Task<Chummer.Desktop.Runtime.DesktopWorkspaceRoamingResult> SynchronizeInboundAsync(
+            OwnerScope owner, CancellationToken ct)
+        {
+            InboundCalls++;
+            var original = account.Owner.Capture();
+            bool admitted = account.Owner.TryAcquire(original, out var lease);
+            Require(original.Owner == owner && admitted,
+                "Inbound started under another owner or while the admission lease remained held.");
+            using (lease)
+                Require(!account.Owner.TryAcquire(original, out _), "Real Android gate became reentrant.");
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            if (DuringInbound is not null) await DuringInbound();
+            else await account.Owner.InitializeAsync(ct); // A writer must also remain free AFTER the await.
+            return new(Chummer.Desktop.Runtime.DesktopWorkspaceRoamingOutcome.Unavailable);
+        }
+        public Task<Chummer.Desktop.Runtime.DesktopWorkspaceRoamingResult> SynchronizeOutboundAsync(
+            OwnerScope owner, CharacterWorkspaceId id, CancellationToken ct)
+            => Task.FromResult(Chummer.Desktop.Runtime.DesktopWorkspaceRoamingResult.AlreadyCurrent(id));
+    }
+
     public static async Task RunAndroidAccountOwnerCasesAsync(string contentRoot)
     {
         await RunAccountResumeAdmissionCasesAsync(contentRoot);
@@ -239,8 +595,50 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS actual torn credential commit → exact local recovery, no false Core authority or runner adoption");
     }
 
+    private static async Task RunAccountLinkProgress9653Async()
+    {
+        foreach (bool cancel in new[] { false, true })
+        {
+            using var fixture = new ActualAccountFixture();
+            await fixture.Account.BeginLinkAsync();
+            Require(fixture.Account.Snapshot.IsPending, "The browser approval must remain a pending link.");
+            string pending = fixture.Metadata.Rows["chummer.account.pending-state.v1"];
+            var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.BeforePoll = async token => { observed.TrySetResult(); await release.Task.WaitAsync(token); };
+            using var cancellation = new CancellationTokenSource();
+            Task resume = fixture.Account.ResumePendingLinkAsync(cancellationToken: cancellation.Token);
+            try
+            {
+                await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(fixture.Account.Snapshot.IsLoading && !fixture.Account.Snapshot.IsPending
+                    && fixture.Account.Snapshot.Label.Contains("Linking", StringComparison.OrdinalIgnoreCase),
+                    "A live account callback did not expose linking progress.");
+                if (cancel)
+                {
+                    cancellation.Cancel();
+                    try { await resume; throw new InvalidOperationException("Cancellation was swallowed."); }
+                    catch (OperationCanceledException) { }
+                    Require(fixture.Account.Snapshot.IsPending && !fixture.Account.Snapshot.IsLoading
+                        && fixture.Metadata.Rows["chummer.account.pending-state.v1"] == pending && fixture.Requests == 1,
+                        "Canceled progress remained busy, lost the original link or replayed its request.");
+                }
+                else
+                {
+                    release.TrySetResult();
+                    await resume.WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(fixture.Account.Snapshot.IsLinked && !fixture.Account.Snapshot.IsLoading && fixture.Requests == 1,
+                        "Successful linking remained busy or sent another poll.");
+                }
+            }
+            finally { release.TrySetResult(); }
+        }
+        Console.WriteLine("PASS account callback progress, success and cancellation with original pending identity retained.");
+    }
+
     public static async Task RunAccountResumeAdmissionCasesAsync(string contentRoot)
     {
+        await RunAccountLinkProgress9653Async();
         await RunAccountInitializationCancellationUiCaseAsync(contentRoot);
         const string stagedKey = "chummer.account.staged-grant-commit.v1";
         foreach (bool linked in new[] { false, true })
@@ -608,6 +1006,7 @@ internal static partial class AfterRunAuthorityHarness
         internal string Subject = "native-account-A";
         internal string NextGrant = "native-grant-A";
         internal Func<CancellationToken, Task>? BeforeStatus;
+        internal Func<CancellationToken, Task>? BeforePoll;
 
         internal ActualAccountFixture(AccountMetadata? metadata = null, AccountDeviceKeys? keys = null)
         {
@@ -653,6 +1052,7 @@ internal static partial class AfterRunAuthorityHarness
             }
             if (path.EndsWith("/revoke", StringComparison.Ordinal))
                 return new(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            if (BeforePoll is not null) await BeforePoll(cancellationToken);
             using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             string install = body.RootElement.GetProperty("installationId").GetString()!;
             string operation = body.RootElement.GetProperty("operationId").GetString()!;

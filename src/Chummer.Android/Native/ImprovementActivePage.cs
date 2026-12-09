@@ -43,7 +43,7 @@ public sealed class ImprovementActivePage : NativePageBase
             item,
             $"{item.DisplayName} · {IdentityToken(item.Identity)}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Improvement",
             ItemsSource = _options,
@@ -52,16 +52,16 @@ public sealed class ImprovementActivePage : NativePageBase
             AutomationId = "improvement-active-target",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Improvement"));
         body.Add(_target);
 
-        _enabled = new Switch
+        _enabled = NativeTheme.WithColors(new Switch
         {
             AutomationId = "improvement-active-toggle",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(_enabled, "Active");
         Grid toggleRow = new()
         {

@@ -44,12 +44,12 @@ public sealed class CritterPowerCountPage : NativePageBase
             "Match Chummer5's Counts towards Critter Power limit checkbox for this exact saved power.",
             NativeTheme.Muted));
 
-        _countsTowardsLimit = new Switch
+        _countsTowardsLimit = NativeTheme.WithColors(new Switch
         {
             IsToggled = state.CountsTowardsLimit,
             AutomationId = $"critter-power-count-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

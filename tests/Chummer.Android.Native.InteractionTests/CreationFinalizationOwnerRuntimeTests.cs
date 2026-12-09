@@ -634,6 +634,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class ReviewRouteApplication : Application
     {
+        public ReviewRouteApplication() => ProductionApplicationResources.Apply(this);
+
         protected override Window CreateWindow(Microsoft.Maui.IActivationState? activationState) => new();
     }
 

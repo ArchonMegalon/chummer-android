@@ -162,9 +162,31 @@ public sealed partial class RunnerSessionCoordinator
             && State.SavedRevision == savedRevision && State.Error is null;
     }
 
+    private (CharacterOverviewState Original, CharacterCreationResourcesReceipt Receipt)? _pendingResourcesDisplayRefresh;
+
+    internal Task<bool> RefreshPendingResourcesAppearanceAsync(CancellationToken ct)
+        => WithWorkspaceActivationGateAsync(async () =>
+        {
+            if (_pendingResourcesDisplayRefresh is not { } pending) return true;
+            if (!CanDisplayCreationPurchase(pending.Original))
+            {
+                _pendingResourcesDisplayRefresh = null;
+                return false;
+            }
+            var receipt = pending.Receipt;
+            bool current = State.ContentRevision == receipt.WorkspaceRevision
+                && State.SavedRevision == receipt.SavedRevision && State.Error is null;
+            if (!current)
+                current = await RefreshCreationPurchaseAsync(pending.Original, receipt.WorkspaceId,
+                    receipt.WorkspaceRevision, receipt.SavedRevision, ct);
+            if (current) _pendingResourcesDisplayRefresh = null;
+            return current;
+        }, ct);
+
     internal Task<CharacterCreationResourcesInteractionConfirmResult> ConfirmCreationResourcesPurchaseAsync(
         ICharacterCreationResourcesInteractionPresenter presenter, CharacterOverviewState original,
-        CharacterCreationResourcesPreparedPreview prepared, CancellationToken ct = default)
+        CharacterCreationResourcesPreparedPreview prepared, CancellationToken ct = default,
+        bool refreshAfterCommit = true)
         => WithWorkspaceActivationGateAsync(async () =>
         {
             // Capture the display before waiting. Core alone owns the synchronous
@@ -185,8 +207,13 @@ public sealed partial class RunnerSessionCoordinator
                 result = await Task.Run(() =>
                 {
                     Interlocked.Exchange(ref entered, 1);
-                    return presenter.Confirm(original, new(prepared, prepared.PreviewDigest,
-                        prepared.IdempotencyKey, ExplicitlyConfirmed: true));
+                    var confirmation = new CharacterCreationResourcesConfirmation(prepared, prepared.PreviewDigest,
+                        prepared.IdempotencyKey, ExplicitlyConfirmed: true);
+                    // This host refreshes the overview and reads the exact current
+                    // Resources authority below after receiving the durable receipt.
+                    return presenter is CharacterCreationResourcesInteractionPresenter concrete
+                        ? concrete.ConfirmForHostRefresh(original, confirmation)
+                        : presenter.Confirm(original, confirmation);
                 }, ct);
             }
             catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
@@ -203,6 +230,21 @@ public sealed partial class RunnerSessionCoordinator
                 || result.Outcome is not (CharacterCreationResourcesOutcomes.Applied or CharacterCreationResourcesOutcomes.Replayed)
                 || !CreationResourcesPhoneAuthority.ReceiptMatches(prepared, receipt))
                 return result;
+            // A verified durable receipt can acknowledge Save without loading the
+            // whole overview and next catalog. Explicit Continue performs those
+            // owner-bound reads before allowing navigation or another purchase.
+            if (!refreshAfterCommit)
+            {
+                // Keep only this verified commit's owner/display stamp. Back
+                // refreshes the real overview before any exact Resources Load;
+                // it never substitutes receipt revisions into display state.
+                _pendingResourcesDisplayRefresh = (original, receipt);
+                return result with
+                {
+                    RefreshedState = null,
+                    Blockers = [CharacterCreationResourcesInteractionBlockers.RefreshAuthorityRequired]
+                };
+            }
             try
             {
                 if (!await RefreshCreationPurchaseAsync(original, receipt.WorkspaceId,
@@ -285,6 +327,27 @@ public sealed partial class RunnerSessionCoordinator
 
     internal sealed record CreationGearContinuation(Page Page, CharacterOverviewState Display);
 
+    private (CharacterOverviewState Original, CharacterCreationGearReceipt Receipt)? _pendingGearDisplayRefresh;
+
+    internal Task<bool> RefreshPendingGearAppearanceAsync(CancellationToken ct)
+        => WithWorkspaceActivationGateAsync(async () =>
+        {
+            if (_pendingGearDisplayRefresh is not { } pending) return true;
+            if (!CanDisplayCreationPurchase(pending.Original))
+            {
+                _pendingGearDisplayRefresh = null;
+                return false;
+            }
+            var receipt = pending.Receipt;
+            bool current = State.ContentRevision == receipt.WorkspaceRevision
+                && State.SavedRevision == receipt.SavedRevision && State.Error is null;
+            if (!current)
+                current = await RefreshCreationPurchaseAsync(pending.Original, receipt.WorkspaceId,
+                    receipt.WorkspaceRevision, receipt.SavedRevision, ct);
+            if (current) _pendingGearDisplayRefresh = null;
+            return current;
+        }, ct);
+
     internal async Task<CreationGearContinuation?> PrepareCreationAfterGearPageAsync(
         ICharacterCreationGearInteractionPresenter gear, CharacterOverviewState original,
         CharacterCreationGearPreparedPreview prepared, CharacterCreationGearReceipt receipt,
@@ -303,6 +366,8 @@ public sealed partial class RunnerSessionCoordinator
                         receipt.WorkspaceRevision, receipt.SavedRevision, ct)) return null;
             var current = State;
             if (!IsCreationCatalogDisplayCurrent(current)) return null;
+            if (_pendingGearDisplayRefresh is { } pending && pending.Original == original && pending.Receipt == receipt)
+                _pendingGearDisplayRefresh = null;
             bool exact = await Task.Run(() => ReadCreationAuthority(current, () =>
                 gear.Load(current).State is { } state
                 && CreationGearPhoneAuthority.RefreshedStateMatches(prepared, receipt, state), ct), ct);
@@ -383,12 +448,25 @@ public sealed partial class RunnerSessionCoordinator
             CharacterCreationGearInteractionConfirmResult result;
             try
             {
-                result = await Task.Run(() =>
+                // A departed Creation page can still own a synchronous read and
+                // its owner lease. Join that read lane before this one purchase;
+                // otherwise non-blocking Core admission reports a false stale
+                // revision. This scheduling pause grants no mutation authority.
+                using (await PauseCreationReadsForSaveAsync(ct))
                 {
-                    Interlocked.Exchange(ref entered, 1);
-                    return presenter.Confirm(original, new(prepared, prepared.Preview.PreviewDigest,
-                        prepared.IdempotencyKey, ExplicitlyConfirmed: true));
-                }, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (!IsCreationCatalogDisplayCurrent(original))
+                        return new CharacterCreationGearInteractionConfirmResult(
+                            CharacterCreationGearOutcomes.Conflict, prepared, null, null,
+                            [CharacterCreationGearInteractionBlockers.OverviewAuthorityRequired]);
+                    result = await Task.Run(() =>
+                    {
+                        Interlocked.Exchange(ref entered, 1);
+                        return presenter.Confirm(original, new(prepared, prepared.Preview.PreviewDigest,
+                            prepared.IdempotencyKey, ExplicitlyConfirmed: true));
+                    }, ct);
+                }
+                // Release the scheduling slot before any subsequent appearance/Continue reads.
             }
             catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
             {
@@ -404,30 +482,12 @@ public sealed partial class RunnerSessionCoordinator
                 || result.Outcome is not (CharacterCreationGearOutcomes.Applied or CharacterCreationGearOutcomes.Replayed)
                 || !CreationGearPhoneAuthority.ReceiptMatches(prepared, receipt))
                 return result;
-            try
-            {
-                if (!await RefreshCreationPurchaseAsync(original, receipt.WorkspaceId,
-                        receipt.WorkspaceRevision, receipt.SavedRevision, ct))
-                    return NeedsReopen();
-                CharacterOverviewState refreshedDisplay = State;
-                var reopened = await Task.Run(() => ReadCreationAuthority(refreshedDisplay,
-                    () => presenter.Load(refreshedDisplay), ct), ct);
-                if (reopened.State is not { } state
-                    || !CreationGearPhoneAuthority.RefreshedStateMatches(prepared, receipt, state)
-                    || !CanDisplayCreationPurchase(original))
-                    return NeedsReopen();
-                // Both purchase lanes spend the same Core budget. Never keep a pre-purchase loadout observation.
-                if (_creationLoadoutPresenter is not null)
-                {
-                    var loadout = await Task.Run(() => ReadCreationAuthority(refreshedDisplay,
-                        () => _creationLoadoutPresenter.Load(refreshedDisplay, ct), ct), ct);
-                    if (loadout.Value is null || !IsCreationCatalogDisplayCurrent(refreshedDisplay)) return NeedsReopen();
-                }
-                NotifyChanged();
-                return result with { RefreshedState = state, Blockers = [] };
-            }
-            catch (Exception error) when (error is not OutOfMemoryException) { return NeedsReopen(); }
-            CharacterCreationGearInteractionConfirmResult NeedsReopen() => result with
+            // Confirm already validates the durable receipt and attempts a Core
+            // Gear reload. Do not hold Save behind another Gear/loadout projection
+            // or shell refresh. Continue and Gear re-entry refresh the real display
+            // before admitting reads; receipt revisions never replace that authority.
+            _pendingGearDisplayRefresh = (original, receipt);
+            return result with
             {
                 RefreshedState = null,
                 Blockers = [CharacterCreationGearInteractionBlockers.RefreshAuthorityRequired]

@@ -50,14 +50,14 @@ public sealed class PlayPage : NativePageBase
         {
             string[] names = Coordinator.Groups.Select(static group => group.Name).ToArray();
             AndroidLinkedGroup? selected = Coordinator.SelectedGroup;
-            Picker groups = new()
+            Picker groups = NativeTheme.WithColors(new Picker()
             {
                 Title = "Campaign",
                 ItemsSource = names,
                 SelectedIndex = Math.Max(0, Coordinator.Groups.ToList().FindIndex(group =>
                     string.Equals(group.GroupId, selected?.GroupId, StringComparison.Ordinal))),
                 BackgroundColor = NativeTheme.Surface
-            };
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             groups.SelectedIndexChanged += (_, _) =>
             {
                 if (groups.SelectedIndex >= 0)
@@ -164,7 +164,7 @@ public sealed class PlayPage : NativePageBase
     {
         VerticalStackLayout notes = new() { Spacing = 10 };
         notes.Add(NativeTheme.Eyebrow("Session notes"));
-        Editor editor = new()
+        Editor editor = NativeTheme.WithColors(new Editor()
         {
             Text = Coordinator.Play.Notes,
             Placeholder = "Quick notes for this table",
@@ -172,7 +172,7 @@ public sealed class PlayPage : NativePageBase
             AutoSize = EditorAutoSizeOption.TextChanges,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Editor.TextColorProperty);
         editor.Unfocused += (_, _) => Coordinator.SetPlayNotes(editor.Text);
         notes.Add(editor);
         _body.Add(NativeTheme.Card(notes));

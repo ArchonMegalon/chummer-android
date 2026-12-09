@@ -21,6 +21,10 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     private readonly Label _details;
     private readonly Label _recovery;
     private readonly Button _continue;
+    private readonly Button _naturalRecovery;
+    private readonly Sr5AfterRunInjuriesView _injuries;
+    private readonly Sr5AfterRunSavedReceiptAction _savedReceipt;
+    private readonly CareerSocialEntry? _recoveryEntry;
     private readonly Button _resume;
     private readonly Button _resolve;
     private readonly Button _abandon;
@@ -62,6 +66,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 Text("The SR5 After Run route requires the exact current clean saved runner revision."));
         }
 
+        _recoveryEntry = coordinator.CaptureNaturalRecoveryEntry();
         _selected = editor.Candidates.FirstOrDefault();
         Title = Text("After the run");
         AutomationId = Sr5CareerWizardRoutes.AfterRunChoose;
@@ -71,7 +76,35 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         body.Add(NativeTheme.Body(
             Text("Only governed proposal, run, and character IDs are selectable. This page never invents a run from the current character file."),
             NativeTheme.Muted));
-        _proposals = new Picker
+        _savedReceipt = new(coordinator, () =>
+        {
+            // Observe current checkpoint custody again on click and after the
+            // awaited read. A saved result never replaces Applying recovery.
+            LoadCheckpoint();
+            return !_discardPageDeparted && Navigation.ModalStack.Count == 0
+                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                && (_checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed
+                    || _checkpoint is null && string.IsNullOrWhiteSpace(_recovery.Text));
+        }, RunAsync, page => Navigation.PushAsync(page));
+        body.Add(_savedReceipt);
+        _naturalRecovery = NativeTheme.SecondaryButton(Text("Review recorded Play ammunition and wounds"));
+        _naturalRecovery.AutomationId = "sr5-after-run-natural-recovery";
+        _naturalRecovery.Clicked += async (_, _) =>
+        {
+            if (!CanOpenNaturalRecovery() || Navigation.ModalStack.Count != 0
+                || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+            _naturalRecovery.IsEnabled = false;
+            await RunAsync(() => CanOpenNaturalRecovery()
+                ? Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)) : Task.CompletedTask);
+        };
+        _injuries = new(coordinator,
+            () => !_discardPageDeparted && _checkpoint is null && _recovery is not null && string.IsNullOrWhiteSpace(_recovery.Text)
+                && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+            RunAsync, page => Navigation.PushAsync(page));
+        body.Add(_injuries);
+        body.Add(_naturalRecovery);
+        body.Add(NativeTheme.Body(Text("Record weapon fire and reloads in Play. Open this review to check saved rounds against current Play rounds, then confirm once to save ammunition and wounds together. This does not edit ammunition stock. After saving, reopen After Run for rewards and consequences.")));
+        _proposals = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-after-run-proposal-picker",
             Title = Text("Completed run proposal"),
@@ -79,7 +112,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             SelectedIndex = editor.Candidates.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _proposals.SelectedIndexChanged += (_, _) => SelectProposal();
         body.Add(_proposals);
         _details = NativeTheme.Body(string.Empty, NativeTheme.Text);
@@ -188,9 +221,13 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 return new Sr5AfterRunRewardWizardPage(coordinator, reward);
         }
 
-        if (!ownsRecovery && recorded is not null)
-            return new Sr5AfterRunSettlementReceiptPage(coordinator, recorded,
-                recorded.Receipt!, dependencies.Store);
+        if (recorded is not null
+            && dependencies.Store.TryReadOwnedRecordedReceipt(out var currentReceipt, out _)
+            && Sr5AfterRunSettlementCheckpointCas.From(recorded).Matches(currentReceipt))
+        {
+            return new Sr5AfterRunSettlementReceiptPage(coordinator, currentReceipt,
+                currentReceipt.Receipt!, dependencies.Store);
+        }
 
         // Advanced, explicit intake is separate from ordinary local rewards.
         // Neither this preference nor missing catalog data can bypass retained
@@ -225,23 +262,25 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     {
         Interlocked.Increment(ref _discardAppearanceGeneration);
         _discardPageDeparted = false;
+        _savedReceipt.Appear();
         base.OnAppearing();
     }
 
     protected override void OnDisappearing()
     {
         _discardPageDeparted = true;
+        _savedReceipt.Disappear();
         Interlocked.Increment(ref _discardAppearanceGeneration);
         base.OnDisappearing();
     }
 
-    protected override Task PrepareForAppearanceRefreshAsync(
+    protected override async Task PrepareForAppearanceRefreshAsync(
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LoadCheckpoint();
+        await _injuries.LoadAsync(cancellationToken);
         RefreshEnabledState();
-        return Task.CompletedTask;
     }
 
     private void SelectProposal()
@@ -270,29 +309,36 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                     Text("A verified Core receipt is durable and ready to inspect."),
                 _ => Text("The durable After Run checkpoint is unavailable.")
             };
-            _recovery.TextColor = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
                 ? NativeTheme.Danger
-                : NativeTheme.Muted;
+                : NativeTheme.Muted);
         }
         else if (_store.TryReadOwnedDiscardableReview(out var discardedReview, out _))
         {
             _checkpoint = discardedReview;
             _recovery.Text = Text(
                 "This saved review no longer matches the current catalog or runner. You can discard it, but cannot resume or apply it.");
-            _recovery.TextColor = NativeTheme.Muted;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         }
         else
         {
             _checkpoint = null;
             _recovery.Text = blocker;
-            _recovery.TextColor = string.IsNullOrWhiteSpace(blocker)
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, string.IsNullOrWhiteSpace(blocker)
                 ? NativeTheme.Muted
-                : NativeTheme.Danger;
+                : NativeTheme.Danger);
         }
     }
 
+    private bool CanOpenNaturalRecovery() => !_discardPageDeparted && _recoveryEntry is { } entry
+        && _checkpoint?.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+        && Coordinator.IsNaturalRecoveryEntryCurrent(entry);
+
     private void RefreshEnabledState()
     {
+        _injuries.Refresh();
+        _savedReceipt.Refresh();
+        _naturalRecovery.IsEnabled = CanOpenNaturalRecovery();
         bool exact = Coordinator.State.WorkspaceId == _editor.WorkspaceId
             && Coordinator.State.ContentRevision == _editor.WorkspaceRevision
             && Coordinator.State.SavedRevision == _editor.WorkspaceRevision
@@ -381,7 +427,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         if (resolution.Status == Sr5AfterRunSettlementRecoveryStatus.OutcomeUnknown)
         {
             _recovery.Text = resolution.Message;
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         if (!_store.TryRecordAuthoritativeResolution(
@@ -391,7 +437,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 out string blocker))
         {
             _recovery.Text = blocker;
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         _checkpoint = stored;
@@ -406,7 +452,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             return;
         }
         _recovery.Text = resolution.Message;
-        _recovery.TextColor = NativeTheme.Muted;
+        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         RefreshEnabledState();
     }
 
@@ -449,7 +495,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         {
             _checkpoint = null;
             _recovery.Text = Text("Reviewed settlement abandoned; no runner mutation occurred.");
-            _recovery.TextColor = NativeTheme.Muted;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         }
         else
         {
@@ -457,7 +503,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             // while confirmation was open. Re-observe before enabling actions.
             LoadCheckpoint();
             _recovery.Text = blocker;
-            _recovery.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
         }
         RefreshEnabledState();
     }
@@ -562,9 +608,9 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
                     Children =
                     {
                         Delta(Text("Heat"), quote.HeatBefore, quote.HeatDelta, quote.HeatAfter),
-                        Delta(Text("Street Cred"), quote.StreetCredBefore, quote.StreetCredDelta, quote.StreetCredAfter),
-                        Delta(Text("Notoriety"), quote.NotorietyBefore, quote.NotorietyDelta, quote.NotorietyAfter),
-                        NativeTheme.Metric(Text("Public Awareness"), $"{quote.PublicAwarenessBefore} → {quote.PublicAwarenessAfter}"),
+                        Delta(Text("Street Cred adjustment"), quote.StreetCredBefore, quote.StreetCredDelta, quote.StreetCredAfter),
+                        Delta(Text("Notoriety adjustment"), quote.NotorietyBefore, quote.NotorietyDelta, quote.NotorietyAfter),
+                        NativeTheme.Metric(Text("Public Awareness adjustment"), $"{quote.PublicAwarenessBefore} → {quote.PublicAwarenessAfter}"),
                         NativeTheme.Metric(Text("GM policy"), Short(quote.GmPolicyDigest))
                     }
                 }));
@@ -779,6 +825,12 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
     private readonly ISr5AfterRunSettlementCheckpointAuthority _checkpointAuthority;
     private readonly Label _status;
     private readonly Button _apply;
+    private readonly Button _resolve;
+    private readonly ActivityIndicator _saving;
+    private readonly Sr5AfterRunRewardRunnerBinding _runner;
+    private readonly Chummer.Application.Owners.OwnerContextStamp? _ownerContext;
+    private bool _applying;
+    private bool _resolving;
 
     internal Sr5AfterRunSettlementReviewPage(
         RunnerSessionCoordinator coordinator,
@@ -796,6 +848,8 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
         _authority = authority;
         _store = store;
         _checkpointAuthority = checkpointAuthority;
+        _runner = coordinator.CaptureAfterRunRewardBinding(checkpoint.Draft.OwnerId);
+        _ownerContext = coordinator.State.DisplayOwnerContext;
         Title = Text("Confirm settlement");
         AutomationId = Sr5CareerWizardRoutes.AfterRunReview;
         VerticalStackLayout body = Sr5AfterRunSettlementWizardPage.Body();
@@ -812,9 +866,9 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             {
                 NativeTheme.Metric(Text("Run"), draft.Candidate.RewardContext.RunTitle),
                 NativeTheme.Metric(Text("Heat"), $"{quote.HeatBefore} → {quote.HeatAfter}"),
-                NativeTheme.Metric(Text("Street Cred"), $"{quote.StreetCredBefore} → {quote.StreetCredAfter}"),
-                NativeTheme.Metric(Text("Notoriety"), $"{quote.NotorietyBefore} → {quote.NotorietyAfter}"),
-                NativeTheme.Metric(Text("Public Awareness"), $"{quote.PublicAwarenessBefore} → {quote.PublicAwarenessAfter}"),
+                NativeTheme.Metric(Text("Street Cred adjustment"), $"{quote.StreetCredBefore} → {quote.StreetCredAfter}"),
+                NativeTheme.Metric(Text("Notoriety adjustment"), $"{quote.NotorietyBefore} → {quote.NotorietyAfter}"),
+                NativeTheme.Metric(Text("Public Awareness adjustment"), $"{quote.PublicAwarenessBefore} → {quote.PublicAwarenessAfter}"),
                 NativeTheme.Metric(Text("Contacts"), quote.Contacts.Count.ToString(CultureInfo.InvariantCulture)),
                 NativeTheme.Metric(Text("Contact Karma"), quote.ContactKarmaCost.ToString(CultureInfo.InvariantCulture)),
                 NativeTheme.Metric(Text("Karma"), $"{quote.KarmaBefore} → {quote.KarmaAfter}"),
@@ -823,7 +877,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             }
         }));
         _status = NativeTheme.Body(
-            Text("Reviewed checkpoint is durable. Applying reserves the shared Career mutation owner before calling Core."),
+            Text("Check the changes above, then confirm to save this run."),
             NativeTheme.Muted);
         _status.AutomationId = "sr5-after-run-review-status";
         body.Add(_status);
@@ -831,6 +885,17 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
         _apply.AutomationId = "sr5-after-run-confirm";
         _apply.Clicked += async (_, _) => await RunAsync(ApplyAsync);
         body.Add(_apply);
+        _resolve = NativeTheme.SecondaryButton(Text("Check whether settlement was saved"));
+        _resolve.AutomationId = "sr5-after-run-review-resolve";
+        _resolve.Clicked += async (_, _) => await RunAsync(ResolveAsync);
+        body.Add(_resolve);
+        _saving = NativeTheme.WithColors(new ActivityIndicator
+        {
+            AutomationId = "sr5-after-run-saving",
+            Color = NativeTheme.Success,
+            IsVisible = false
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+        body.Add(_saving);
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
     }
@@ -839,32 +904,134 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
 
     private void RefreshEnabledState()
     {
-        _apply.IsEnabled = _checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
+        _apply.IsEnabled = !_applying && !_resolving
+            && _checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
             && _checkpointAuthority.OwnsReviewed(_checkpoint)
             && _draft.Matches(
                 Coordinator.State.WorkspaceId,
                 Coordinator.State.ContentRevision)
             && Coordinator.State.SavedRevision == _draft.ExpectedWorkspaceRevision
             && !Coordinator.State.IsDirty;
+        _resolve.IsVisible = _checkpoint.Phase is Sr5CareerCheckpointPhase.Applying
+            or Sr5CareerCheckpointPhase.Applied;
+        _resolve.IsEnabled = _resolve.IsVisible && !_applying && !_resolving
+            && CanPresentResult(CaptureAppearanceGeneration(), _checkpoint);
+    }
+
+    private bool CanPresentResult(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
+        => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && IsOriginalRunnerCurrent(checkpoint);
+
+    private bool IsOriginalRunnerCurrent(Sr5AfterRunSettlementCheckpoint checkpoint)
+        => Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
+            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && _checkpointAuthority.OwnsCurrentRunner(checkpoint);
+
+    private async Task ResolveAsync()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        Sr5AfterRunSettlementCheckpoint original = _checkpoint;
+        if (_applying || _resolving
+            || original.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            || !CanPresentResult(appearance, original)) return;
+
+        if (original.Phase == Sr5CareerCheckpointPhase.Applied)
+        {
+            if (original.Receipt is { } persisted && _store.IsRecordedReceiptForCurrentRunner(original))
+                await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
+                    Coordinator, original, persisted, _store));
+            return;
+        }
+
+        // Observe the captured command only. Neither an unavailable lookup nor
+        // departure releases Applying custody or permits another settlement.
+        Sr5AfterRunSettlementCheckpointCas expected = Sr5AfterRunSettlementCheckpointCas.From(original);
+        string previousStatus = _status.Text;
+        _resolving = true;
+        _status.Text = Text("Checking whether settlement was saved…");
+        _saving.IsVisible = _saving.IsRunning = true;
+        RefreshEnabledState();
+        try
+        {
+            await Task.Yield();
+            if (!CanPresentResult(appearance, original)) return;
+            Sr5AfterRunSettlementRecoveryResolution resolution = await _authority.ResolveAsync(original, _store);
+            if (!CanPresentResult(appearance, original)) return;
+            if (resolution.Status == Sr5AfterRunSettlementRecoveryStatus.OutcomeUnknown)
+            {
+                _status.Text = resolution.Message;
+                NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            if (!_store.TryRecordAuthoritativeResolution(expected, resolution,
+                    out Sr5AfterRunSettlementCheckpoint stored, out string blocker))
+            {
+                _status.Text = blocker;
+                NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            _checkpoint = stored;
+            _status.Text = resolution.Message;
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+            if (stored.Phase == Sr5CareerCheckpointPhase.Applied && stored.Receipt is { } receipt
+                && CanPresentResult(appearance, stored))
+                await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(Coordinator, stored, receipt, _store));
+        }
+        finally
+        {
+            _resolving = false;
+            if (_status.Text == Text("Checking whether settlement was saved…")) _status.Text = previousStatus;
+            _saving.IsVisible = _saving.IsRunning = false;
+            RefreshEnabledState();
+        }
     }
 
     private async Task ApplyAsync()
     {
-        if (!_store.TryBeginApply(
-                Sr5AfterRunSettlementCheckpointCas.From(_checkpoint),
-                out Sr5AfterRunSettlementCheckpoint applying,
-                out string blocker))
+        if (_applying || _resolving) return;
+        long appearance = CaptureAppearanceGeneration();
+        var expected = Sr5AfterRunSettlementCheckpointCas.From(_checkpoint);
+        _applying = true;
+        RefreshEnabledState();
+        _apply.Text = Text("Saving run settlement…");
+        _saving.IsVisible = true;
+        _saving.IsRunning = true;
+        Sr5AfterRunSettlementCheckpoint applying;
+        Sr5AfterRunSettlementApplyResult result;
+        string blocker = string.Empty;
+        try
         {
-            _status.Text = blocker;
-            _status.TextColor = NativeTheme.Danger;
-            return;
+            // Commit is a synchronous disk fence. Keep it off the UI thread so
+            // the saving indication can render even when storage is blocked.
+            // Do not cancel an in-progress fence or turn departure into a retry.
+            var transition = await Task.Run(() =>
+            {
+                bool began = _store.TryBeginApply(expected, out var saved, out var failure);
+                return (Began: began, Saved: saved, Blocker: failure);
+            });
+            if (!transition.Began)
+            {
+                _status.Text = transition.Blocker;
+                NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            applying = transition.Saved;
+            _checkpoint = applying;
+            // The player already confirmed. Leaving this page can suppress the
+            // receipt, but must not strand the saved operation before dispatch.
+            if (!IsOriginalRunnerCurrent(applying)) return;
+            result = await _authority.ApplyAsync(_draft, applying, _store);
         }
-        _checkpoint = applying;
-        _apply.IsEnabled = false;
-        Sr5AfterRunSettlementApplyResult result = await _authority.ApplyAsync(
-            _draft,
-            applying,
-            _store);
+        finally
+        {
+            _applying = false;
+            _saving.IsRunning = false;
+            _saving.IsVisible = false;
+            _apply.Text = Text("Confirm and settle once");
+            RefreshEnabledState();
+        }
         if (result.Status == Sr5AfterRunSettlementApplyStatus.OutcomeUnknown
             || !_store.TryRecordAuthoritativeResolution(
                 Sr5AfterRunSettlementCheckpointCas.From(applying),
@@ -875,12 +1042,13 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             _status.Text = result.Status == Sr5AfterRunSettlementApplyStatus.OutcomeUnknown
                 ? result.Message
                 : blocker;
-            _status.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         _checkpoint = stored;
         if (stored.Phase == Sr5CareerCheckpointPhase.Applied
-            && stored.Receipt is { } receipt)
+            && stored.Receipt is { } receipt
+            && CanPresentResult(appearance, stored))
         {
             await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
                 Coordinator,
@@ -890,7 +1058,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             return;
         }
         _status.Text = result.Message;
-        _status.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
         RefreshEnabledState();
     }
 
@@ -906,6 +1074,10 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
     private readonly Button _acknowledge;
     private readonly Label _status;
     private readonly Label _revision;
+    private readonly Label _savedSync;
+    private readonly Chummer.Application.Owners.OwnerContextStamp? _savedOwner;
+    private readonly Sr5AfterRunInjuriesView _injuries;
+    private readonly Sr5AfterRunExpenseView _expense;
 
     internal Sr5AfterRunSettlementReceiptPage(
         RunnerSessionCoordinator coordinator,
@@ -924,6 +1096,11 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         }
         _checkpoint = checkpoint;
         _store = store;
+        _savedOwner = coordinator.State.DisplayOwnerContext;
+        _injuries = new(coordinator,
+            () => _store.IsRecordedReceiptForCurrentRunner(_checkpoint)
+                && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+            RunAsync, page => Navigation.PushAsync(page));
         Title = Text("Settlement receipt");
         AutomationId = Sr5CareerWizardRoutes.AfterRunReceipt;
         VerticalStackLayout body = Sr5AfterRunSettlementWizardPage.Body();
@@ -936,15 +1113,18 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _revision = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _revision.AutomationId = "sr5-after-run-receipt-revisions";
         body.Add(_revision);
+        _savedSync = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _savedSync.AutomationId = "sr5-after-run-receipt-saved-sync";
+        body.Add(_savedSync);
         body.Add(NativeTheme.Card(new VerticalStackLayout
         {
             Spacing = 7,
             Children =
             {
                 NativeTheme.Metric(Text("Heat"), $"{receipt.HeatBefore} → {receipt.HeatAfter}"),
-                NativeTheme.Metric(Text("Street Cred"), $"{receipt.StreetCredBefore} → {receipt.StreetCredAfter}"),
-                NativeTheme.Metric(Text("Notoriety"), $"{receipt.NotorietyBefore} → {receipt.NotorietyAfter}"),
-                NativeTheme.Metric(Text("Public Awareness"), $"{receipt.PublicAwarenessBefore} → {receipt.PublicAwarenessAfter}"),
+                NativeTheme.Metric(Text("Street Cred adjustment"), $"{receipt.StreetCredBefore} → {receipt.StreetCredAfter}"),
+                NativeTheme.Metric(Text("Notoriety adjustment"), $"{receipt.NotorietyBefore} → {receipt.NotorietyAfter}"),
+                NativeTheme.Metric(Text("Public Awareness adjustment"), $"{receipt.PublicAwarenessBefore} → {receipt.PublicAwarenessAfter}"),
                 NativeTheme.Metric(Text("Karma"), $"{receipt.KarmaBefore} → {receipt.KarmaAfter}"),
                 NativeTheme.Metric(Text("Contacts added"), receipt.AddedContacts.Count.ToString(CultureInfo.InvariantCulture)),
                 ReceiptIdentity(Text("Transaction"), receipt.TransactionId.ToString("D"),
@@ -953,6 +1133,12 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
                     "sr5-after-run-receipt-digest")
             }
         }));
+        _expense = new Sr5AfterRunExpenseView(receipt)
+        {
+            IsVisible = _store.IsRecordedReceiptForCurrentRunner(_checkpoint)
+        };
+        body.Add(_expense);
+        body.Add(_injuries);
         _status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _status.AutomationId = "sr5-after-run-receipt-status";
         body.Add(_status);
@@ -975,9 +1161,18 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         };
     }
 
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+        => _injuries.LoadAsync(cancellationToken);
+
     protected override void Refresh()
     {
+        _injuries.Refresh();
         bool owned = _store.IsRecordedReceiptForCurrentRunner(_checkpoint);
+        _expense.IsVisible = owned;
+        _savedSync.Text = owned
+            ? Coordinator.AfterRunSavedSyncHint(_checkpoint.Draft.WorkspaceId, _savedOwner) ?? string.Empty
+            : string.Empty;
+        _savedSync.IsVisible = !string.IsNullOrEmpty(_savedSync.Text);
         _acknowledge.IsEnabled = owned && !Coordinator.State.IsBusy;
         _revision.Text = owned
             ? Format(
@@ -995,12 +1190,12 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
                 out string blocker))
         {
             _status.Text = blocker;
-            _status.TextColor = NativeTheme.Danger;
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         _acknowledge.IsEnabled = false;
         _status.Text = Text("Receipt acknowledged. The saved runner and Core transaction ledger remain unchanged.");
-        _status.TextColor = NativeTheme.Muted;
+        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         await Navigation.PopToRootAsync();
     }
 }

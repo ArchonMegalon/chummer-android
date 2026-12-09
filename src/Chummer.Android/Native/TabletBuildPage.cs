@@ -230,7 +230,7 @@ public sealed partial class TabletBuildPage : NativePageBase
                         return Task.CompletedTask;
                     },
                     automationId: $"tablet-condition-track-{ConditionMonitorEditPage.Token(track.Track)}");
-                row.BackgroundColor = selected ? NativeTheme.SignalSoft : NativeTheme.Surface;
+                NativeTheme.BindColor(row, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, selected ? NativeTheme.SignalSoft : NativeTheme.Surface);
                 _collection.Add(row);
             }
             return;
@@ -263,7 +263,7 @@ public sealed partial class TabletBuildPage : NativePageBase
                         return Task.CompletedTask;
                     },
                     automationId: $"tablet-attribute-{Token(attribute.AttributeName)}");
-                row.BackgroundColor = selected ? NativeTheme.SignalSoft : NativeTheme.Surface;
+                NativeTheme.BindColor(row, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, selected ? NativeTheme.SignalSoft : NativeTheme.Surface);
                 _collection.Add(row);
             }
             return;
@@ -313,7 +313,7 @@ public sealed partial class TabletBuildPage : NativePageBase
                     return Task.CompletedTask;
                 },
                 automationId: $"tablet-collection-item-{Token(item.Target.NestedItemId ?? item.Target.ItemId)}");
-            row.BackgroundColor = selected ? NativeTheme.SignalSoft : NativeTheme.Surface;
+            NativeTheme.BindColor(row, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, selected ? NativeTheme.SignalSoft : NativeTheme.Surface);
             _collection.Add(row);
         }
     }
@@ -465,14 +465,14 @@ public sealed partial class TabletBuildPage : NativePageBase
         string[] values = Enumerable.Range(0, track.EditableMaximum + 1)
             .Select(value => value.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             AutomationId = $"tablet-condition-filled-{token}",
             ItemsSource = values,
             SelectedIndex = Math.Clamp(track.Filled, 0, values.Length - 1),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _conditionFilledPicker = picker;
         _inspector.Add(picker);
 
@@ -560,7 +560,7 @@ public sealed partial class TabletBuildPage : NativePageBase
             {
                 Button burn = NativeTheme.SecondaryButton("Burn Edge");
                 burn.AutomationId = "tablet-attribute-burn-edge";
-                burn.TextColor = NativeTheme.Danger;
+                NativeTheme.BindColor(burn, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
                 burn.Clicked += async (_, _) =>
                 {
                     if (!burn.IsEnabled || !IsCurrentAttributeInspector(generation, expected, attribute.AttributeName)) return;
@@ -690,13 +690,13 @@ public sealed partial class TabletBuildPage : NativePageBase
 
     private void AddToggle(WorkspaceCollectionToggleValueState value)
     {
-        Switch toggle = new()
+        Switch toggle = NativeTheme.WithColors(new Switch()
         {
             AutomationId = $"tablet-toggle-{Token(value.Field.ToString())}",
             IsToggled = value.Value,
             IsEnabled = value.IsEnabled,
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =
@@ -738,7 +738,7 @@ public sealed partial class TabletBuildPage : NativePageBase
         }
 
         _inspector.Add(NativeTheme.FieldLabel("Filled physical boxes"));
-        _vehiclePhysicalDamagePicker = new Picker
+        _vehiclePhysicalDamagePicker = NativeTheme.WithColors(new Picker
         {
             AutomationId = "tablet-vehicle-physical-damage",
             ItemsSource = Enumerable.Range(0, condition.Maximum + 1)
@@ -747,7 +747,7 @@ public sealed partial class TabletBuildPage : NativePageBase
             SelectedIndex = Math.Clamp(condition.Filled, 0, condition.Maximum),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _inspector.Add(_vehiclePhysicalDamagePicker);
     }
 
@@ -780,7 +780,7 @@ public sealed partial class TabletBuildPage : NativePageBase
         }
 
         _inspector.Add(NativeTheme.FieldLabel("Filled Matrix boxes"));
-        _matrixDamagePicker = new Picker
+        _matrixDamagePicker = NativeTheme.WithColors(new Picker
         {
             AutomationId = kind switch
             {
@@ -797,7 +797,7 @@ public sealed partial class TabletBuildPage : NativePageBase
             SelectedIndex = Math.Clamp(condition.Filled, 0, condition.Maximum),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _inspector.Add(_matrixDamagePicker);
     }
 
@@ -1084,7 +1084,7 @@ public sealed partial class TabletBuildPage : NativePageBase
 
         Button delete = NativeTheme.SecondaryButton("Delete item");
         delete.AutomationId = "tablet-inspector-delete";
-        delete.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(delete, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         delete.IsEnabled = item.CanDelete;
         delete.Clicked += async (_, _) =>
         {
@@ -1140,7 +1140,7 @@ public sealed partial class TabletBuildPage : NativePageBase
         Button remove = NativeTheme.SecondaryButton("Remove");
         remove.AutomationId = "tablet-linked-remove";
         remove.IsEnabled = linked.CanRemove;
-        remove.TextColor = NativeTheme.Danger;
+        NativeTheme.BindColor(remove, global::Microsoft.Maui.Controls.Button.TextColorProperty, NativeTheme.Danger);
         remove.Clicked += async (_, _) =>
         {
             if (!remove.IsEnabled || !IsCurrentInspector(generation, expected, item.Target)) return;
@@ -1171,12 +1171,12 @@ public sealed partial class TabletBuildPage : NativePageBase
         => new()
         {
             AutomationId = automationId,
-            Content = new Border
+            Content = NativeTheme.WithColors(new Border
             {
                 BackgroundColor = NativeTheme.Paper,
                 Padding = new Thickness(8),
                 Content = content
-            }
+            }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty)
         };
 
     private IReadOnlyList<AttributeWorkbenchRow> CurrentAttributes()
@@ -1190,14 +1190,14 @@ public sealed partial class TabletBuildPage : NativePageBase
         string[] values = Enumerable.Range(minimum, safeMaximum - minimum + 1)
             .Select(value => value.ToString(CultureInfo.InvariantCulture))
             .ToArray();
-        return new Picker
+        return NativeTheme.WithColors(new Picker
         {
             AutomationId = automationId,
             ItemsSource = values,
             SelectedIndex = Math.Clamp(selected - minimum, 0, values.Length - 1),
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
     }
 
     private static bool TrySelectedNumber(Picker? picker, out int value)

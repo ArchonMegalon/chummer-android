@@ -39,6 +39,11 @@ RECEIPT_METRIC_LABELS_BY_LANGUAGE = {
     "de": ("Fertigkeit", "Stufe", "Ausgegebenes Karma", "Gespeichertes Karma", "Gespeicherte Revision", "Ausgabenidentität", "Ausgabedatum", "Ausgabengrund", "Ausgabentyp", "Rückerstattung", "In Karriere sichtbar", "Karma-Rücknahmetyp", "Nuyen-Rücknahmetyp", "Rücknahmeobjekt", "Rücknahmemenge", "Rücknahmezusatz"),
     "es": ("Habilidad", "Nivel", "Karma gastado", "Karma guardado", "Revisión guardada", "Identidad del gasto", "Fecha del gasto", "Motivo del gasto", "Tipo de gasto", "Reembolso", "Visible en carrera", "Tipo de deshacer Karma", "Tipo de deshacer Nuyen", "Objeto de deshacer", "Cantidad de deshacer", "Extra de deshacer"),
 }
+TECHNICAL_DETAILS_LABELS_BY_LANGUAGE = {
+    "en": ("Show technical details", "Hide technical details"),
+    "de": ("Technische Details anzeigen", "Technische Details ausblenden"),
+    "es": ("Mostrar detalles técnicos", "Ocultar detalles técnicos"),
+}
 LOWER_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 LOWER_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
 DOTNET_UNSPECIFIED_DATE = re.compile(
@@ -625,6 +630,56 @@ def localized_metric_labels(
     return tuple(str(label) for label in resolved["expectedLabels"])
 
 
+def require_technical_details_expanded(
+    device: shared.Device,
+    toggle_id: str,
+    *,
+    swipes: int,
+) -> None:
+    """Expand once only when NativeTheme reports hidden technical content."""
+    collapsed, expanded = localized_metric_labels(
+        device,
+        "sr5-career-active-skill-technical-details",
+        TECHNICAL_DETAILS_LABELS_BY_LANGUAGE,
+    )
+    toggle = device.wait_exact_resource_id_bidirectional(
+        toggle_id,
+        timeout=90,
+        backward_scrolls=swipes,
+        forward_scrolls=swipes,
+        scroll_distance_ratio=0.18,
+        evidence_prefix=toggle_id,
+        surface_name="SR5 Career technical details toggle",
+        require_tappable=True,
+    )
+    # Proof-instrumented builds already expose these panels. Never collapse them.
+    if toggle.attributes.get("text") == expanded:
+        return
+    if toggle.attributes.get("text") != collapsed:
+        device.capture(f"{toggle_id}-state-invalid")
+        raise RuntimeError(f"Technical details toggle {toggle_id!r} has an unknown state")
+    x, y = toggle.center
+    device.shell("input", "tap", str(x), str(y))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        toggle = device.wait_for_single_exact_resource_id(
+            toggle_id,
+            timeout=30,
+            deadline=deadline,
+            evidence_prefix=toggle_id,
+            surface_name="SR5 Career expanded technical details toggle",
+        )
+        if not device.node_has_tappable_bounds(toggle, deadline=deadline):
+            break
+        if toggle.attributes.get("text") == expanded:
+            return
+        if toggle.attributes.get("text") != collapsed:
+            break
+        time.sleep(0.35)
+    device.capture(f"{toggle_id}-not-expanded")
+    raise RuntimeError(f"Technical details panel {toggle_id!r} did not visibly expand")
+
+
 def read_exact_receipt_binding(
     device: shared.Device,
     *,
@@ -655,6 +710,9 @@ def require_review_text(
     checkpoint: dict[str, object],
 ) -> None:
     wait_exact_route(device, REVIEW_ROUTE)
+    require_technical_details_expanded(
+        device, "sr5-career-active-skill-review-details-toggle", swipes=18,
+    )
     expected_values = (
         "Pilot Ground Craft",
         "3 → 4",
@@ -693,6 +751,9 @@ def require_receipt_text(
     checkpoint: dict[str, object],
 ) -> dict[str, str]:
     wait_exact_route(device, RECEIPT_ROUTE)
+    require_technical_details_expanded(
+        device, "sr5-career-active-skill-receipt-details-toggle", swipes=30,
+    )
     expected_values = (
         "Pilot Ground Craft",
         "3 → 4",

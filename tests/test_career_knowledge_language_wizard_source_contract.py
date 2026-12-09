@@ -128,7 +128,10 @@ class CareerKnowledgeLanguageWizardSourceContractTests(unittest.TestCase):
         for source in (career, build):
             self.assertIn("Sr5CareerKnowledgeSkillCoordinator", source)
             self.assertIn("new Sr5CareerKnowledgeSkillWizardPage", source)
-        self.assertIn("OpenKnowledgeSkillWizardAsync", career)
+        self.assertIn("Sr5CareerWizardActionIds.AdvanceKnowledgeSkill => PrepareKnowledgeSkillWizardAsync(token)", career)
+        prepare = career.split("private async Task<Func<Page>?> PrepareKnowledgeSkillWizardAsync(CancellationToken token)", 1)[1].split("private async Task", 1)[0]
+        self.assertIn("await authority.PrepareAsync(token)", prepare)
+        self.assertIn("new Sr5CareerKnowledgeSkillWizardPage(Coordinator, editor)", prepare)
         self.assertIn('automationId: "build-career-knowledge-language"', build)
 
     def test_managed_harness_covers_identity_native_language_cas_and_recovery(self) -> None:

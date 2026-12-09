@@ -34,7 +34,7 @@ def test_phone_surface_has_every_governed_stage_and_two_entry_points() -> None:
     assert 'automationId: "sr5-career-action-after-run-governed"' in career
     assert "OpenAfterRunSettlementAsync(requestGovernedProposal: true)" in career
     assert "OpenAfterRunSettlementAsync(requestGovernedProposal: false)" in career
-    assert "() => RunAsync(OpenAfterRunSettlementAsync)" in career
+    assert "() => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask" in career
     assert "enabled: canOpenAfterRun" in career
     assert 'blocker.AutomationId = "sr5-career-after-run-unavailable"' in career
     assert "Sr5AfterRunSettlementEntryGuard.TryValidate" in career
@@ -113,28 +113,19 @@ def test_both_external_reviews_must_exist_and_be_explicitly_seen() -> None:
 
 def test_manual_phone_intake_covers_typed_result_policy_contacts_and_approvals() -> None:
     page = read("Sr5AfterRunManualProposalPage.cs")
-    model = read("Sr5CareerWizardModel.cs")
-    source = read("Sr5AfterRunManualProposalSource.cs")
-    for marker in (
-        "AfterRunEnter",
-        "Proposal UUID",
-        "Run UUID",
-        "Character UUID",
-        "Karma awarded",
-        "Nuyen awarded",
-        "Current Heat",
-        "Street Cred delta",
-        "Notoriety delta",
-        "Public Awareness delta",
-        "Contact proposals",
-        "GM actor ID",
-        "Owner actor ID",
-        "GmApproved",
-        "OwnerApproved",
-        "PublishManualAfterRunProposalAsync",
-    ):
-        assert marker in page + model + source
-    assert "Guid.NewGuid()" not in page
+    assert "AfterRunEnter" in read("Sr5CareerWizardModel.cs")
+    for field in ("receipt", "current-heat", "street-cred-delta", "notoriety-delta",
+                  "public-awareness-delta", "contact-add", "gm-approved", "owner-approved"):
+        assert f'"sr5-after-run-entry-{field}"' in page
+
+    submission = page.split("private bool TryCreateSubmission(", 1)[1].split("protected override", 1)[0]
+    for field in ("reward.Command.KarmaAmount", "reward.Command.NuyenAmount", "reward.ReceiptDigest",
+                  "RecordedRewardId = reward.RewardId", "ExpectedOwner = _draft.Snapshot.GuidedFacts!.Owner",
+                  "TryReadPolicy(", "_contacts.ToArray()", "!_gmApproved.IsChecked", "!_ownerApproved.IsChecked"):
+        assert field in submission
+    assert "Guid.NewGuid()" not in submission
+    assert "_draft.Freeze(submission)" in page
+    assert "PublishGuidedAfterRunAsync(_selection, _draft.Dispatched!, observeOnly, token)" in page
     assert "GenericQuickEdit" not in page
 
 

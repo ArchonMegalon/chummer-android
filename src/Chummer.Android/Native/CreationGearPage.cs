@@ -15,6 +15,8 @@ public sealed partial class CreationGearPage : NativePageBase
     private const int CatalogPageSize = 12;
     private long _catalogRefreshGeneration;
     internal Task CatalogRefresh { get; private set; } = Task.CompletedTask;
+    private CancellationTokenSource? _searchCancellation;
+    internal Task SearchRefresh { get; private set; } = Task.CompletedTask;
     private readonly ICharacterCreationGearInteractionPresenter _gear;
     private readonly ICharacterOverviewPresenter _overview;
     private readonly AndroidSurfaceCopy _copy;
@@ -43,9 +45,15 @@ public sealed partial class CreationGearPage : NativePageBase
     private readonly List<(CharacterCreationGearCatalogOption Option, Border Row)> _catalogRows = [];
     private CancellationTokenSource? _continueLifetime;
     private CharacterCreationGearInteractionState? _continueUnavailableState;
+    private CancellationTokenSource? _previewLifetime;
+    private Button? _previewButton;
+    private ActivityIndicator? _previewProgress;
 
     protected override void OnDisappearing()
     {
+        _searchCancellation?.Cancel();
+        _previewLifetime?.Cancel();
+        ResetPreviewFeedback();
         _loadoutRead?.Cancel();
         if (!_loadoutSubmitted && _loadoutPrepared is { } prepared)
         {
@@ -84,7 +92,9 @@ public sealed partial class CreationGearPage : NativePageBase
         _copy = AndroidSurfaceStrings.Resolve();
         Title = _copy["Gear.PageTitle"];
         AutomationId = "creation-gear-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body },
+            () => _ready && _loaded?.State is { } state
+                && !CreationGearPhoneBasket.DiffersFromPersisted(_basket, state.PendingDraft));
         Refresh();
     }
 
@@ -119,13 +129,15 @@ public sealed partial class CreationGearPage : NativePageBase
         _sharedPurchaseBudget = null;
         _loading = true;
         Refresh();
-        CharacterOverviewState original = Coordinator.State;
-        var admitted = ReferenceEquals(original, _initialDisplay)
-            && Coordinator.IsCreationCatalogDisplayCurrent(original) ? _initialLoad : null;
-        _initialDisplay = null;
-        _initialLoad = null;
         try
         {
+            if (!await Coordinator.RefreshPendingGearAppearanceAsync(cancellationToken)) return;
+            cancellationToken.ThrowIfCancellationRequested();
+            CharacterOverviewState original = Coordinator.State;
+            var admitted = ReferenceEquals(original, _initialDisplay)
+                && Coordinator.IsCreationCatalogDisplayCurrent(original) ? _initialLoad : null;
+            _initialDisplay = null;
+            _initialLoad = null;
             // Only the exact coordinator-admitted first appearance can consume
             // this read. Re-entry always refreshes Core catalogue authority.
             var prepared = admitted is not null
@@ -160,6 +172,11 @@ public sealed partial class CreationGearPage : NativePageBase
         if (_loadoutBusy && _loadedDisplay is { } purchasing && Coordinator.CanDisplayCreationPurchase(purchasing)) return;
         if (_continueLifetime is not null && _loadedDisplay is { } continuing
             && Coordinator.IsCreationCatalogDisplayCurrent(continuing)) return;
+        if (_previewLifetime is { IsCancellationRequested: false } && _loadedDisplay is { } reviewing
+            && Coordinator.IsCreationCatalogDisplayCurrent(reviewing)) return;
+        _previewLifetime?.Cancel();
+        ResetPreviewFeedback();
+        _searchCancellation?.Cancel();
         _catalogRefreshGeneration++;
         _catalogRows.Clear();
         _basketBody = new() { Spacing = 14 };
@@ -224,6 +241,7 @@ public sealed partial class CreationGearPage : NativePageBase
         AddBinding(state);
         AddPersistedBudget(state);
         AddLoadout();
+        AddCreationAugmentations(state, original);
         if (!_ready)
         {
             AddBlockers(
@@ -353,6 +371,7 @@ public sealed partial class CreationGearPage : NativePageBase
             next.AutomationId = "creation-gear-saved-continue";
             long appearance = CaptureAppearanceGeneration();
             next.Clicked += async (_, _) => await RunAsync(() => ContinueSavedAsync(state, next, appearance));
+            SetReviewNavigationNext(next);
             _basketBody.Add(next);
             return;
         }
@@ -360,8 +379,21 @@ public sealed partial class CreationGearPage : NativePageBase
         Button preview = NativeTheme.PrimaryButton(_copy["Gear.ReviewBasket"]);
         preview.AutomationId = "creation-gear-preview";
         preview.IsEnabled = differs;
-        preview.Clicked += async (_, _) => await RunAsync(() => OpenPreviewAsync(state));
-        _basketBody.Add(preview);
+        ActivityIndicator progress = new()
+        {
+            IsVisible = false, IsRunning = false,
+            AutomationId = "creation-gear-review-progress",
+            VerticalOptions = LayoutOptions.Center
+        };
+        Grid reviewActions = new() { ColumnSpacing = 8 };
+        reviewActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+        reviewActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        reviewActions.Add(preview, 0, 0);
+        reviewActions.Add(progress, 1, 0);
+        long reviewAppearance = CaptureAppearanceGeneration();
+        preview.Clicked += async (_, _) => await RunAsync(() =>
+            OpenPreviewAsync(state, preview, progress, reviewActions, reviewAppearance));
+        _basketBody.Add(reviewActions);
         Label previewAuthority = NativeTheme.Body(
             differs
                 ? _copy["Gear.CoreWillCalculate"]
@@ -417,7 +449,7 @@ public sealed partial class CreationGearPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow(_copy["Gear.ActiveCatalog"]));
         _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Gear.AvailableCatalog",
             "Only equipment available for this character is shown. Review your basket to check its total cost."), NativeTheme.Muted));
-        SearchBar search = new()
+        SearchBar search = NativeTheme.WithColors(new SearchBar()
         {
             AutomationId = "creation-gear-search",
             Placeholder = _copy["Gear.Search"],
@@ -425,18 +457,30 @@ public sealed partial class CreationGearPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text,
             PlaceholderColor = NativeTheme.Muted
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty);
+        long appearance = CaptureAppearanceGeneration();
+        bool CurrentSearch() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(search.Parent, _body) && ReferenceEquals(state, _loaded?.State)
+            && IsCatalogCurrent();
         search.SearchButtonPressed += (_, _) =>
         {
-            if (!ReferenceEquals(search.Parent, _body) || !IsCatalogCurrent()) return;
+            if (!CurrentSearch()) return;
+            _searchCancellation?.Cancel();
             search.Unfocus();
             ApplyFilter(search.Text);
         };
         search.TextChanged += (_, args) =>
         {
-            if (ReferenceEquals(search.Parent, _body) && IsCatalogCurrent()
-                && string.IsNullOrWhiteSpace(args.NewTextValue) && !string.IsNullOrWhiteSpace(_filter))
+            if (!CurrentSearch()) return;
+            _searchCancellation?.Cancel();
+            if (string.IsNullOrWhiteSpace(args.NewTextValue))
+            {
                 ApplyFilter(string.Empty);
+                return;
+            }
+            var cancellation = new CancellationTokenSource();
+            _searchCancellation = cancellation;
+            SearchRefresh = RefreshSearchAsync(search, state, args.NewTextValue.Trim(), appearance, cancellation);
         };
         _body.Add(search);
 
@@ -447,7 +491,7 @@ public sealed partial class CreationGearPage : NativePageBase
             .OrderBy(CategoryName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(category => category, StringComparer.Ordinal).ToArray();
         if (_category is not null && !categories.Contains(_category, StringComparer.Ordinal)) _category = null;
-        Picker type = new()
+        Picker type = NativeTheme.WithColors(new Picker()
         {
             AutomationId = "creation-gear-type",
             Title = CreationFlowStrings.Get("Gear.Filter.Type", "Equipment type"),
@@ -456,7 +500,7 @@ public sealed partial class CreationGearPage : NativePageBase
             SelectedIndex = _category is null ? 0 : Array.IndexOf(categories, _category) + 1,
             TextColor = NativeTheme.Text,
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         SemanticProperties.SetDescription(type, type.Title);
         type.SelectedIndexChanged += (_, _) =>
         {
@@ -478,6 +522,27 @@ public sealed partial class CreationGearPage : NativePageBase
     private static string CategoryName(string category)
         => CreationFlowStrings.Get("Gear.Type." + category, category);
 
+    private async Task RefreshSearchAsync(SearchBar search, CharacterCreationGearInteractionState state,
+        string query, long appearance, CancellationTokenSource cancellation)
+    {
+        try
+        {
+            // Keep the search field and keyboard in place; only rebuild the
+            // paged results once typing settles, as on the Skills page.
+            await Task.Delay(300, cancellation.Token);
+            if (cancellation.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                || !ReferenceEquals(search.Parent, _body) || !ReferenceEquals(state, _loaded?.State)
+                || !IsCatalogCurrent()) return;
+            ApplyFilter(query);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally
+        {
+            if (ReferenceEquals(_searchCancellation, cancellation)) _searchCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
     private async Task RefreshCatalogAfterPickerAsync(CharacterCreationGearInteractionState state,
         Picker type, long appearance, long request)
     {
@@ -492,6 +557,69 @@ public sealed partial class CreationGearPage : NativePageBase
         && !_loadoutBusy && !_loadoutSubmitted && !_loadoutNeedsRefresh
         && IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
         && _loadedDisplay is { } original && Coordinator.IsCreationCatalogDisplayCurrent(original);
+
+    private void AddCreationAugmentations(CharacterCreationGearInteractionState state, CharacterOverviewState original)
+    {
+        var section = new VerticalStackLayout { Spacing = 10 };
+        section.Add(NativeTheme.Title(CreationFlowStrings.Get("Augmentation.Title", "Augmentations"), 20));
+        section.Add(NativeTheme.Body(CreationFlowStrings.Get("Augmentation.EntryHelp", "Choose supported cyberware or bioware and review shared funds and Essence. Save any new Gear, weapon or armor choices first."), NativeTheme.Muted));
+        bool Ready() => CreationAugmentationEntryMessage(state, original) is null;
+        var open = NativeTheme.SecondaryButton(CreationFlowStrings.Get("Augmentation.Open", "Choose augmentations"));
+        open.AutomationId = "creation-gear-augmentations";
+        open.IsEnabled = Ready();
+        open.Clicked += async (_, _) =>
+        {
+            if (Ready()) await RunAsync(() => Navigation.PushAsync(new CreationAugmentationPage(Coordinator, original)));
+        };
+        section.Add(open);
+        if (CreationAugmentationEntryMessage(state, original) is { } message)
+        {
+            var help = NativeTheme.Body(message, NativeTheme.Muted);
+            help.AutomationId = "creation-gear-augmentations-help";
+            section.Add(help);
+        }
+        _body.Add(NativeTheme.Card(section));
+    }
+
+    private string? CreationAugmentationEntryMessage(CharacterCreationGearInteractionState state, CharacterOverviewState original)
+    {
+        if (!Coordinator.HasCreationAugmentationService)
+            return CreationFlowStrings.Get("Augmentation.EntryUnavailable", "Augmentations are unavailable in this installation.");
+        if (!_ready || !Coordinator.IsCreationCatalogDisplayCurrent(original))
+            return CreationFlowStrings.Get("Augmentation.EntryRefresh", "Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.");
+        if (_loadoutBusy || _loadoutSubmitted)
+            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish or recover the weapon and armor review above before opening augmentations.");
+        if (_loadoutNeedsRefresh || _loadoutState is not { } loadout || _loadoutSnapshot != loadout.Inputs.SnapshotDigest)
+            return CreationFlowStrings.Get("Augmentation.EntryRefresh", "Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.");
+        if (_loadoutPrepared is not null)
+            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish or recover the weapon and armor review above before opening augmentations.");
+        if (!HasSavedLoadoutSelection())
+            return CreationFlowStrings.Get("Augmentation.EntryUnsaved", "Save or discard new equipment choices before opening augmentations.");
+        // An absent Core draft needs explicit review/save even with no choices.
+        // The normal Review equipment action below already accepts an empty basket.
+        if (state.PendingDraft is null && _basket.Count == 0)
+            return CreationFlowStrings.Format("Augmentation.EntryEmpty", "An empty equipment basket is allowed. Tap {0}, then {1}. After saving, go back to {2} and tap {3}.",
+                _copy["Gear.ReviewBasket"], _copy["GearPreview.Confirm"], _copy["Gear.PageTitle"],
+                CreationFlowStrings.Get("Augmentation.Open", "Choose augmentations"));
+        if (CreationGearPhoneBasket.DiffersFromPersisted(_basket, state.PendingDraft))
+            return CreationFlowStrings.Get("Augmentation.EntryUnsaved", "Save or discard new equipment choices before opening augmentations.");
+        if (!CreationGearPhoneBasket.HasCurrentResourcesBinding(state.PendingDraft, state.Binding))
+            return CreationFlowStrings.Get("Gear.BudgetChanged", "Your budget changed. Review your retained equipment to continue.");
+        return null;
+    }
+
+    private bool HasSavedLoadoutSelection()
+    {
+        if (_loadoutState is not { } state || _loadoutSnapshot != state.Inputs.SnapshotDigest
+            || _loadoutNeedsRefresh || _loadoutPrepared is not null)
+            return false;
+        if (state.Correction is null)
+            return _newLoadout.Count == 0;
+        var saved = state.Inputs.OriginalSelections.Weapons.Select(row => (row.OptionId, row.Quantity))
+            .Concat(state.Inputs.OriginalSelections.Armor.Select(row => (row.OptionId, row.Quantity))).ToArray();
+        return _newLoadout.Count == saved.Length
+            && saved.All(row => _newLoadout.TryGetValue(row.OptionId, out int quantity) && quantity == row.Quantity);
+    }
 
     private void RenderCatalog(CharacterCreationGearInteractionState state)
     {
@@ -576,7 +704,9 @@ public sealed partial class CreationGearPage : NativePageBase
     private void ApplyFilter(string? value)
     {
         if (!IsCatalogCurrent() || _loaded?.State is not { } state) return;
-        _filter = value?.Trim() ?? string.Empty;
+        string query = value?.Trim() ?? string.Empty;
+        if (_catalogOffset == 0 && string.Equals(query, _filter, StringComparison.Ordinal)) return;
+        _filter = query;
         _catalogOffset = 0;
         RenderCatalog(state);
     }
@@ -598,7 +728,7 @@ public sealed partial class CreationGearPage : NativePageBase
         int quantity)
     {
         // Retained controls may belong to a departed appearance or account.
-        if (_continueLifetime is not null || _loadoutBusy || _loadoutSubmitted || _loadoutNeedsRefresh
+        if (_previewLifetime is not null || _continueLifetime is not null || _loadoutBusy || _loadoutSubmitted || _loadoutNeedsRefresh
             || !IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
             || !_ready || !ReferenceEquals(state, _loaded?.State)
             || _loadedDisplay is not { } original
@@ -620,7 +750,7 @@ public sealed partial class CreationGearPage : NativePageBase
             bool enabled = CanAddCatalogOption(state, option);
             Grid content = (Grid)row.Content!;
             content.Children.OfType<Button>().Single().IsEnabled = enabled;
-            content.Children.OfType<Label>().Single().TextColor = enabled ? NativeTheme.Muted : NativeTheme.Line;
+            NativeTheme.BindColor(content.Children.OfType<Label>().Single(), global::Microsoft.Maui.Controls.Label.TextColorProperty, enabled ? NativeTheme.Muted : NativeTheme.Line);
             row.Opacity = enabled ? 1 : 0.55;
         }
     }
@@ -641,9 +771,31 @@ public sealed partial class CreationGearPage : NativePageBase
         option.IsSelectable && option.PricingIsExact && option.AvailabilityIsExact
         && option.Blockers.Count == 0;
 
-    private async Task OpenPreviewAsync(CharacterCreationGearInteractionState state)
+    private void ResetPreviewFeedback()
     {
-        if (_continueLifetime is not null || _loadoutBusy || _loadoutSubmitted || _loadoutNeedsRefresh) return;
+        if (_previewButton is { } preview)
+        {
+            preview.IsEnabled = true;
+            preview.Text = _copy["Gear.ReviewBasket"];
+        }
+        if (_previewProgress is { } progress) progress.IsVisible = progress.IsRunning = false;
+        _previewButton = null;
+        _previewProgress = null;
+    }
+
+    private async Task OpenPreviewAsync(CharacterCreationGearInteractionState state, Button preview,
+        ActivityIndicator progress, Grid reviewActions, long appearance)
+    {
+        if (_previewLifetime is not null || _continueLifetime is not null || _loadoutBusy || _loadoutSubmitted
+            || _loadoutNeedsRefresh || _loadedDisplay is not { } original) return;
+        var navigation = Navigation;
+        var stack = navigation.NavigationStack.ToArray();
+        bool Current() => _ready && IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(state, _loaded?.State)
+            && ReferenceEquals(preview.Parent, reviewActions) && ReferenceEquals(reviewActions.Parent, _basketBody)
+            && Coordinator.IsCreationCatalogDisplayCurrent(original)
+            && ReferenceEquals(stack.LastOrDefault(), this) && navigation.NavigationStack.SequenceEqual(stack);
+        if (!Current()) return;
         if (!CreationGearPhoneBasket.TryCreateSelections(
                 _basket,
                 state.Authority.MaximumBasketLines,
@@ -657,26 +809,32 @@ public sealed partial class CreationGearPage : NativePageBase
             return;
         }
 
-        if (_loadedDisplay is not { } original || !ReferenceEquals(state, _loaded?.State)
-            || !Coordinator.IsCreationCatalogDisplayCurrent(original)) return;
-        var review = await Task.Run(() => Coordinator.ReadCreationAuthority(original, () =>
+        using var lifetime = new CancellationTokenSource();
+        _previewLifetime = lifetime;
+        _previewButton = preview;
+        _previewProgress = progress;
+        preview.IsEnabled = false;
+        preview.Text = CreationFlowStrings.Get("Gear.Reviewing", "Reviewing equipment…");
+        progress.IsVisible = progress.IsRunning = true;
+        try
         {
-            var candidate = _gear.Prepare(original, basket);
-            return (Result: candidate, Exact: candidate.PreparedPreview is { } preview
-                && CreationGearPhoneAuthority.PreparedMatches(preview, state, original));
-        }, CancellationToken.None));
-        var result = review.Result;
-        if (result.PreparedPreview is not { } prepared
-            || !string.Equals(result.Outcome, CharacterCreationGearOutcomes.Available, StringComparison.Ordinal)
-            || !review.Exact || !Coordinator.IsCreationCatalogDisplayCurrent(original))
-        {
-            string blocker = result.Blockers.FirstOrDefault()
-                             ?? CharacterCreationGearInteractionBlockers.PreparedPreviewMismatch;
-            await DisplayAlertAsync(_copy["Gear.PreviewUnavailable"], blocker, _copy["Common.Ok"]);
-            Refresh();
-            return;
+            // Prepare on the destination page. Its admitted result already carries
+            // the exact state and cumulative quote; do not rebuild that state with
+            // another full Load after navigation.
+            await navigation.PushAsync(new CreationGearPreviewPage(
+                Coordinator, _gear, _overview, state, basket, _copy, original));
         }
-        await Navigation.PushAsync(new CreationGearPreviewPage(Coordinator, _gear, _overview, prepared, _copy, original));
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException && (lifetime.IsCancellationRequested || !Current())) { }
+        finally
+        {
+            if (ReferenceEquals(_previewLifetime, lifetime))
+            {
+                _previewLifetime = null;
+                if (Current()) ResetPreviewFeedback();
+                else { _previewButton = null; _previewProgress = null; }
+            }
+        }
     }
 
     private async Task ContinueSavedAsync(CharacterCreationGearInteractionState state, Button next, long appearance)
@@ -769,12 +927,79 @@ public sealed class CreationGearPreviewPage : NativePageBase
 {
     private readonly ICharacterCreationGearInteractionPresenter _gear;
     private readonly ICharacterOverviewPresenter _overview;
-    private readonly CharacterCreationGearPreparedPreview _prepared;
+    private CharacterCreationGearPreparedPreview? _prepared;
+    private readonly CharacterCreationGearInteractionState? _reviewState;
+    private readonly CharacterCreationGearSelection[]? _reviewBasket;
     private readonly CharacterOverviewState _original;
     private bool _ready;
     private bool _loading = true;
     private bool _submitted;
     private bool _saving;
+    private bool _budgetReadUnavailable;
+    private bool _budgetReadSlow;
+    private bool _budgetReadInterrupted;
+    private bool _budgetReadFailed;
+    private CancellationTokenSource? _budgetReadLifetime;
+    private BudgetRead? _budgetRead;
+    private BudgetRead? _lastBudgetRead;
+    // This bounds UI waiting only. It neither aborts nor retries a Core read.
+    private static readonly TimeSpan BudgetFeedbackDelay = TimeSpan.FromSeconds(30);
+    internal TimeProvider BudgetFeedbackClock { get; init; } = TimeProvider.System;
+
+    private sealed record BudgetResult(bool Ready,
+        CharacterCreationGearPreparedPreview? Prepared, IReadOnlyList<string> Blockers);
+
+    private sealed class BudgetRead
+    {
+        internal readonly CancellationTokenSource Lifetime = new();
+        internal readonly System.Diagnostics.Stopwatch Elapsed = System.Diagnostics.Stopwatch.StartNew();
+        internal volatile string Stage = "queued-or-authority";
+        internal readonly Task<BudgetResult> Completion;
+
+        internal BudgetRead(RunnerSessionCoordinator coordinator,
+            ICharacterCreationGearInteractionPresenter gear, CharacterOverviewState original,
+            CharacterCreationGearPreparedPreview? prepared,
+            CharacterCreationGearInteractionState? reviewState,
+            CharacterCreationGearSelection[]? reviewBasket)
+        {
+            Completion = Task.Run(() =>
+            {
+                try
+                {
+                    Lifetime.Token.ThrowIfCancellationRequested();
+                    return coordinator.ReadCreationAuthority(original, () =>
+                    {
+                        if (prepared is null && reviewState is not null && reviewBasket is not null)
+                        {
+                            Stage = "gear-prepare";
+                            var result = gear.Prepare(original, reviewBasket);
+                            Stage = "quote-match";
+                            bool exact = result.Outcome == CharacterCreationGearOutcomes.Available
+                                && result.Blockers.Count == 0
+                                && result.PreparedPreview is { } issued && result.State is { } state
+                                && CreationGearPhoneAuthority.PreparedMatches(issued, state, original)
+                                && CreationGearPhoneAuthority.PreparedMatches(issued, reviewState, original);
+                            return new BudgetResult(exact, exact ? result.PreparedPreview : null, result.Blockers);
+                        }
+                        // Existing held previews/reappearance still rebind to current Core state.
+                        Stage = "gear-load";
+                        var load = gear.Load(original);
+                        Stage = "quote-match";
+                        return new BudgetResult(prepared is not null && load.State is { } current
+                            && CreationGearPhoneAuthority.PreparedMatches(prepared, current, original),
+                            prepared, load.Blockers);
+                    }, Lifetime.Token);
+                }
+                finally { Elapsed.Stop(); }
+            });
+            // A departed page may no longer await this synchronous operation.
+            // Observe a later fault without updating UI or dispatching a retry.
+            _ = Completion.ContinueWith(completed => { _ = completed.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted
+                    | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+    private Button? _retryBudget;
     private CancellationTokenSource? _forwardLifetime;
     private bool _nextStepUnavailable;
     private Button? _confirm;
@@ -804,33 +1029,149 @@ public sealed class CreationGearPreviewPage : NativePageBase
         _copy = copy ?? throw new ArgumentNullException(nameof(copy));
         Title = _copy["GearPreview.PageTitle"];
         AutomationId = "creation-gear-preview-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
+    }
+
+    public CreationGearPreviewPage(
+        RunnerSessionCoordinator coordinator,
+        ICharacterCreationGearInteractionPresenter gear,
+        ICharacterOverviewPresenter overview,
+        CharacterCreationGearInteractionState reviewState,
+        IReadOnlyList<CharacterCreationGearSelection> basket,
+        AndroidSurfaceCopy copy, CharacterOverviewState original) : base(coordinator)
+    {
+        _gear = gear ?? throw new ArgumentNullException(nameof(gear));
+        _overview = overview ?? throw new ArgumentNullException(nameof(overview));
+        _reviewState = reviewState ?? throw new ArgumentNullException(nameof(reviewState));
+        // Freeze the exact alternatives/quantities selected before leaving the editor.
+        _reviewBasket = basket?.ToArray() ?? throw new ArgumentNullException(nameof(basket));
+        _original = original ?? throw new ArgumentNullException(nameof(original));
+        _copy = copy ?? throw new ArgumentNullException(nameof(copy));
+        Title = _copy["GearPreview.PageTitle"];
+        AutomationId = "creation-gear-preview-page";
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
     }
 
     protected override void OnDisappearing()
     {
-        // Navigation cancels only the read preparing the next step, never the
+        // Navigation cancels budget/continuation preparation, never the
         // already-submitted durable purchase.
         _forwardLifetime?.Cancel();
+        _budgetReadLifetime?.Cancel();
+        _budgetRead?.Lifetime.Cancel();
+        _ready = false;
         base.OnDisappearing();
     }
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken ct)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken ct)
+        => ReadBudgetAsync(ct);
+
+    private async Task ReadBudgetAsync(CancellationToken ct)
     {
+        long appearance = CaptureAppearanceGeneration();
+        // MAUI can deliver Appearing before its navigation stack projects this
+        // page. NativePageBase owns the appearance generation and cancellation;
+        // an uncommitted stack must not strand the initial loading state.
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        CancellationTokenSource? previousLifetime = _budgetReadLifetime;
+        _budgetReadLifetime = lifetime;
+        previousLifetime?.Cancel();
+        bool Current() => ReferenceEquals(_budgetReadLifetime, lifetime)
+            && !lifetime.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance);
         _ready = false;
+        _budgetReadUnavailable = false;
+        _budgetReadSlow = false;
+        _budgetReadInterrupted = false;
+        _budgetReadFailed = false;
         _loading = true;
         Refresh();
+        bool feedbackShown = false;
+        Task observation = ObserveAsync();
+        using var feedbackLifetime = new CancellationTokenSource();
         try
         {
-            if (_submitted || !Coordinator.IsCreationCatalogDisplayCurrent(_original)) return;
-            _ready = await Task.Run(() => Coordinator.ReadCreationAuthority(_original, () =>
+            await Task.WhenAny(observation, Task.Delay(BudgetFeedbackDelay, BudgetFeedbackClock, feedbackLifetime.Token));
+            if (observation.IsCompleted) await observation;
+            else
             {
-                var load = _gear.Load(_original);
-                return load.State is { } current
-                    && CreationGearPhoneAuthority.PreparedMatches(_prepared, current, _original);
-            }, ct), ct);
+                // Release the appearance/action gate, but keep awaiting this exact
+                // read. Retry replaces only its observer, never an unfinished Load.
+                feedbackShown = true;
+                if (Current())
+                {
+                    _loading = false;
+                    _budgetReadUnavailable = _budgetReadSlow = true;
+                    Refresh();
+                }
+            }
         }
-        finally { if (!ct.IsCancellationRequested) _loading = false; }
+        finally { feedbackLifetime.Cancel(); }
+
+        async Task ObserveAsync()
+        {
+            BudgetRead? read = null;
+            try
+            {
+                if (_submitted || !Coordinator.IsCreationCatalogDisplayCurrent(_original)) return;
+                // Cancellation cannot stop a synchronous Load already inside Core.
+                read = _budgetRead ??= new BudgetRead(Coordinator, _gear, _original, _prepared, _reviewState, _reviewBasket);
+                _lastBudgetRead = read;
+                CancellationToken readCancellation = read.Lifetime.Token;
+                BudgetResult result = await read.Completion.WaitAsync(lifetime.Token);
+                readCancellation.ThrowIfCancellationRequested();
+                if (Current())
+                {
+                    _budgetReadUnavailable = false;
+                    _ready = result.Ready && Coordinator.IsCreationCatalogDisplayCurrent(_original);
+                    if (_ready) _prepared = result.Prepared;
+                    _failure = _ready ? null : result.Blockers.FirstOrDefault();
+                }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (read?.Lifetime.IsCancellationRequested == true)
+            {
+                if (Current() && Coordinator.IsCreationCatalogDisplayCurrent(_original))
+                    _budgetReadUnavailable = _budgetReadInterrupted = true;
+            }
+            // RegexMatchTimeoutException is a real read failure, distinct from
+            // the helpful progress timer, which never completes this observer.
+            catch (TimeoutException)
+            {
+                if (Current() && Coordinator.IsCreationCatalogDisplayCurrent(_original))
+                    _budgetReadUnavailable = true;
+            }
+            catch (InvalidOperationException) when (!Coordinator.IsCreationCatalogDisplayCurrent(_original)) { }
+            catch (Exception error) when (feedbackShown && error is not OutOfMemoryException)
+            {
+                // The caller has returned after progress feedback. Keep a late
+                // failure actionable without an unobserved task or raw error UI.
+                if (Current() && Coordinator.IsCreationCatalogDisplayCurrent(_original))
+                    _budgetReadUnavailable = _budgetReadFailed = true;
+            }
+            finally
+            {
+                bool current = Current();
+                // A superseded observer must not dispose a read used by Retry.
+                if (ReferenceEquals(_budgetReadLifetime, lifetime))
+                {
+                    _budgetReadLifetime = null;
+                    if (read is not null && read.Completion.IsCompleted && ReferenceEquals(_budgetRead, read))
+                    {
+                        _budgetRead = null;
+                        read.Lifetime.Dispose();
+                    }
+                }
+                lifetime.Dispose();
+                if (current)
+                {
+                    _loading = _budgetReadSlow = false;
+                    if (_ready || !Coordinator.IsCreationCatalogDisplayCurrent(_original))
+                        _budgetReadUnavailable = false;
+                    Refresh();
+                }
+            }
+        }
     }
 
     protected override void Refresh()
@@ -841,6 +1182,7 @@ public sealed class CreationGearPreviewPage : NativePageBase
         if (_saveProgress is { } previousProgress)
             previousProgress.IsVisible = previousProgress.IsRunning = false;
         _confirm = null;
+        _retryBudget = null;
         _confirmationStatus = null;
         _saveProgress = null;
         _body.Clear();
@@ -851,12 +1193,12 @@ public sealed class CreationGearPreviewPage : NativePageBase
             _body.Add(NativeTheme.Body(_copy["GearPreview.ConfirmStale"], NativeTheme.Danger));
             return;
         }
-        if (_loading)
-        {
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-gear-preview-loading" });
-            return;
-        }
         AddExactPreview();
+        _body.Add(new ActivityIndicator
+        {
+            IsRunning = _loading, IsVisible = _loading,
+            AutomationId = "creation-gear-preview-loading"
+        });
 
         if (_receipt is { } receipt)
         {
@@ -871,6 +1213,7 @@ public sealed class CreationGearPreviewPage : NativePageBase
                     await RunAsync(() => ContinueToNextAsync(savedAppearance));
             };
             _confirm = next;
+            SetReviewNavigationNext(next);
             _body.Add(next);
             _body.Add(NativeTheme.TechnicalDetails(_technicalDetails, "creation-gear-preview-details"));
             return;
@@ -883,7 +1226,9 @@ public sealed class CreationGearPreviewPage : NativePageBase
             _body.Add(NativeTheme.Card(failure));
         }
 
-        bool exact = !_submitted && _ready && Coordinator.IsCreationCatalogDisplayCurrent(_original);
+        bool currentAuthority = Coordinator.IsCreationCatalogDisplayCurrent(_original);
+        bool retryable = _budgetReadUnavailable && currentAuthority && !_submitted;
+        bool exact = !_submitted && !_loading && _ready && currentAuthority;
         Button confirm = NativeTheme.PrimaryButton(_copy["GearPreview.Confirm"]);
         confirm.AutomationId = "creation-gear-confirm";
         confirm.IsEnabled = exact;
@@ -896,13 +1241,37 @@ public sealed class CreationGearPreviewPage : NativePageBase
         _confirm = confirm;
         _body.Add(confirm);
         Label authority = NativeTheme.Body(
-            exact
-                ? _copy["GearPreview.ConfirmExact"]
-                : _copy["GearPreview.ConfirmStale"],
-            exact ? NativeTheme.Muted : NativeTheme.Danger);
+            !currentAuthority ? _copy["GearPreview.ConfirmStale"]
+                : _loading ? CreationFlowStrings.Get("Gear.BudgetCheckLoading", "Checking budget…")
+                : retryable && _budgetReadSlow ? CreationFlowStrings.Get("Gear.BudgetCheckSlow",
+                    "The budget check is still running. Your equipment choices are still here. Save equipment will become available automatically when the check succeeds.")
+                : retryable && _budgetReadInterrupted ? CreationFlowStrings.Get("Gear.BudgetCheckInterrupted",
+                    "The previous budget check was cancelled. Your equipment choices are still here. Retry the check before saving.")
+                : retryable && _budgetReadFailed ? CreationFlowStrings.Get("Gear.BudgetCheckFailed",
+                    "The budget check could not be completed. Your equipment choices are still here. Retry the check before saving.")
+                : retryable ? CreationFlowStrings.Get("Gear.BudgetCheckUnavailable",
+                    "The budget check timed out. Your equipment choices are still here. Retry the check before saving.")
+                : exact ? _copy["GearPreview.ConfirmExact"] : _copy["GearPreview.ConfirmStale"],
+            exact || ((_loading || _budgetReadSlow) && currentAuthority) ? NativeTheme.Muted : NativeTheme.Danger);
         authority.AutomationId = "creation-gear-confirm-authority";
         _confirmationStatus = authority;
         _body.Add(authority);
+        if (retryable)
+        {
+            Button retry = NativeTheme.PrimaryButton(
+                CreationFlowStrings.Get("Gear.RetryBudgetCheck", "Retry budget check"));
+            retry.AutomationId = "creation-gear-retry-budget";
+            retry.IsEnabled = !_loading;
+            _retryBudget = retry;
+            retry.Clicked += async (_, _) =>
+            {
+                if (ReferenceEquals(_retryBudget, retry) && IsCurrentAppearanceGeneration(appearance)
+                    && !_loading && _budgetReadUnavailable
+                    && !_submitted && Coordinator.IsCreationCatalogDisplayCurrent(_original))
+                    await RunAsync(() => ReadBudgetAsync(CancellationToken.None));
+            };
+            _body.Add(retry);
+        }
         _saveProgress = new ActivityIndicator
         {
             IsVisible = false, IsRunning = false,
@@ -914,21 +1283,59 @@ public sealed class CreationGearPreviewPage : NativePageBase
 
     private void AddExactPreview()
     {
+        // Bounded, local technical evidence only: no owner, basket or source data.
+        // This distinguishes admission waiting, Core preparation/rebinding and quote matching.
+        if (_lastBudgetRead is { } read)
+        {
+            _technicalDetails.Add(ExactValue("creation-gear-budget-read-stage", read.Stage));
+            _technicalDetails.Add(ExactValue("creation-gear-budget-read-elapsed-ms", read.Elapsed.ElapsedMilliseconds));
+            _technicalDetails.Add(ExactValue("creation-gear-budget-read-finished", read.Completion.IsCompleted));
+        }
+        if (_prepared is not { } prepared)
+        {
+            // A pending selection is not a quote. Show only its chosen names and
+            // quantities until the authoritative cumulative result is available.
+            if (_reviewState is { } state && _reviewBasket is { } basket)
+                foreach (var selection in basket)
+                {
+                    var option = state.Authority.Options.FirstOrDefault(item => item.OptionId == selection.OptionId);
+                    if (option is not null)
+                        _body.Add(NativeTheme.Metric(option.Name, selection.Quantity.ToString(_copy.DisplayCulture)));
+                }
+            return;
+        }
         VerticalStackLayout budget = new() { Spacing = 6 };
         budget.Add(NativeTheme.Eyebrow(_copy["GearPreview.ExactProjection"]));
-        budget.Add(NativeTheme.Metric(_copy["GearPreview.BasketBefore"], Nuyen(_prepared.Preview.BudgetBefore.BasketCost)));
-        budget.Add(NativeTheme.Metric(_copy["GearPreview.BasketAfter"], Nuyen(_prepared.Preview.BudgetAfter.BasketCost)));
-        budget.Add(NativeTheme.Metric(_copy["Common.Remaining"], Nuyen(_prepared.Preview.BudgetAfter.RemainingNuyen)));
-        budget.Add(NativeTheme.Metric(_copy["Common.Lines"], _prepared.Preview.After.Lines.Count.ToString(_copy.DisplayCulture)));
-        _technicalDetails.Add(ExactValue("creation-gear-preview-basket-cost", _prepared.Preview.BudgetAfter.BasketCost));
-        _technicalDetails.Add(ExactValue("creation-gear-preview-remaining-nuyen", _prepared.Preview.BudgetAfter.RemainingNuyen));
-        _technicalDetails.Add(ExactValue("creation-gear-preview-digest", _prepared.Preview.PreviewDigest));
-        _technicalDetails.Add(ExactValue("creation-gear-preview-state-snapshot-digest", _prepared.StateSnapshotDigest));
+        budget.Add(NativeTheme.Metric(_copy["GearPreview.BasketBefore"], Nuyen(prepared.Preview.BudgetBefore.BasketCost)));
+        budget.Add(NativeTheme.Metric(_copy["GearPreview.BasketAfter"], Nuyen(prepared.Preview.BudgetAfter.BasketCost)));
+        if ((_receipt is not null || (_ready && Coordinator.IsCreationCatalogDisplayCurrent(_original)))
+            && prepared.Preview.CumulativeBudgetAfter is { IsExact: true, Blockers.Count: 0 } cumulative)
+        {
+            var remaining = NativeTheme.Metric(_copy["Common.Remaining"], Nuyen(cumulative.RemainingNuyen));
+            remaining.AutomationId = "creation-gear-preview-cumulative-remaining";
+            budget.Add(remaining);
+            _technicalDetails.Add(ExactValue("creation-gear-preview-cumulative-remaining-nuyen", cumulative.RemainingNuyen));
+        }
+        else
+        {
+            bool checking = (_loading || _budgetReadSlow) && Coordinator.IsCreationCatalogDisplayCurrent(_original);
+            var status = NativeTheme.Body(checking
+                ? CreationFlowStrings.Get("Gear.BudgetCheckLoading", "Checking budget…")
+                : _copy["Gear.AuthorityUnavailable"], checking ? NativeTheme.Muted : NativeTheme.Danger);
+            status.AutomationId = checking ? "creation-gear-preview-budget-checking"
+                : "creation-gear-preview-budget-unavailable";
+            budget.Add(status);
+        }
+        budget.Add(NativeTheme.Metric(_copy["Common.Lines"], prepared.Preview.After.Lines.Count.ToString(_copy.DisplayCulture)));
+        _technicalDetails.Add(ExactValue("creation-gear-preview-basket-cost", prepared.Preview.BudgetAfter.BasketCost));
+        _technicalDetails.Add(ExactValue("creation-gear-preview-remaining-nuyen", prepared.Preview.BudgetAfter.RemainingNuyen));
+        _technicalDetails.Add(ExactValue("creation-gear-preview-digest", prepared.Preview.PreviewDigest));
+        _technicalDetails.Add(ExactValue("creation-gear-preview-state-snapshot-digest", prepared.StateSnapshotDigest));
         Border budgetCard = NativeTheme.Card(budget);
         budgetCard.AutomationId = "creation-gear-preview-budget";
         _body.Add(budgetCard);
 
-        foreach (CharacterCreationGearLine line in _prepared.Preview.After.Lines)
+        foreach (CharacterCreationGearLine line in prepared.Preview.After.Lines)
         {
             VerticalStackLayout content = new() { Spacing = 5 };
             content.Add(NativeTheme.Title(line.Name, 18));
@@ -953,9 +1360,15 @@ public sealed class CreationGearPreviewPage : NativePageBase
     private async Task ConfirmAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (_submitted || !_ready || !IsCurrentAppearanceGeneration(appearance)
-            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+        if (_submitted || _loading || !_ready || _prepared is not { } prepared
+            || !IsCurrentAppearanceGeneration(appearance)
             || !Coordinator.IsCreationCatalogDisplayCurrent(_original)) return;
+        if (!TryCaptureVisibleNavigation(out _, out _))
+        {
+            _failure = CreationFlowStrings.Get("Gear.PreviewNotCurrent",
+                "This equipment preview is not the active page. Return to this runner's Gear screen and review your equipment again before saving.");
+            return;
+        }
         _submitted = true;
         _ready = false;
         _failure = null;
@@ -968,32 +1381,31 @@ public sealed class CreationGearPreviewPage : NativePageBase
         if (_confirmationStatus is { } status)
         {
             status.Text = CreationFlowStrings.Get("Gear.SavingDetail", "Saving your equipment choices. Please wait…");
-            status.TextColor = NativeTheme.Muted;
+            NativeTheme.BindColor(status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         }
         ActivityIndicator? progress = _saveProgress;
         if (progress is not null) progress.IsVisible = progress.IsRunning = true;
         try
         {
-            var result = await Coordinator.ConfirmCreationGearPurchaseAsync(_gear, _original, _prepared);
+            var result = await Coordinator.ConfirmCreationGearPurchaseAsync(_gear, _original, prepared);
             if (result.Receipt is not { } receipt
                 || result.Outcome is not (CharacterCreationGearOutcomes.Applied or CharacterCreationGearOutcomes.Replayed)
-                || !CreationGearPhoneAuthority.ReceiptMatches(_prepared, receipt))
+                || !CreationGearPhoneAuthority.ReceiptMatches(prepared, receipt))
             {
                 _failure = result.Outcome == "outcome-unknown"
                     ? CreationFlowStrings.Get("Purchases.OutcomeUnknown", "The result could not be verified. Reopen the character before making another purchase.")
                     : result.Blockers.FirstOrDefault() ?? CharacterCreationGearInteractionBlockers.ReceiptMismatch;
                 return;
             }
-            // Retain the durable receipt before refreshing. Refresh failure is not
-            // mutation failure and must not permit a second submission.
+            // A matching durable receipt completes Save. Render that success
+            // before awaiting the read-only continuation so slow reads cannot
+            // leave the confirmed purchase displaying "Saving gear".
             _receipt = receipt;
-            if (result.RefreshedState is not { } refreshed
-                || !CreationGearPhoneAuthority.RefreshedStateMatches(_prepared, receipt, refreshed)
-                || !Coordinator.CanDisplayCreationPurchase(_original))
-            {
-                _failure = CreationFlowStrings.Get("Purchases.SavedReopen", "Saved. Reopen the character to refresh this view.");
-                return;
-            }
+            _saving = false;
+            if (progress is not null) progress.IsVisible = progress.IsRunning = false;
+            Refresh();
+            // Preserve automatic advancement. The receipt and manual Continue
+            // remain available if this guarded continuation cannot finish.
             await ContinueToNextAsync(appearance);
         }
         finally
@@ -1006,13 +1418,61 @@ public sealed class CreationGearPreviewPage : NativePageBase
     private bool CanContinueSaved() => _receipt is not null
         && Coordinator.CanDisplayCreationPurchase(_original) && Coordinator.State.Profile?.Created == false;
 
+    // A Page.Navigation proxy can describe a different projection during Shell
+    // attachment. Only the owning, activated window and its selected native host
+    // can authorize this instance. Appearance and a retained stack alone cannot.
+    private bool TryCaptureVisibleNavigation(out INavigation navigation, out Func<Page, bool> current)
+    {
+        navigation = null!;
+        current = _ => false;
+        if (Window is not { IsActivated: true } window
+            || global::Microsoft.Maui.Controls.Application.Current is not { } application
+            || !application.Windows.Contains(window)) return false;
+        Page? root = window.Page;
+        INavigation host;
+        Func<Page, bool> selected;
+        if (root is Shell shell && shell.CurrentItem is { } item && item.CurrentItem is { } section
+            && section.CurrentItem is { } content)
+        {
+            host = section.Navigation;
+            selected = page => ReferenceEquals(shell.CurrentItem, item) && shell.Items.Contains(item)
+                && ReferenceEquals(item.CurrentItem, section) && item.Items.Contains(section)
+                && ReferenceEquals(section.CurrentItem, content) && section.Items.Contains(content)
+                && item.IsVisible && section.IsVisible && content.IsVisible && !shell.FlyoutIsPresented
+                && ReferenceEquals(shell.CurrentPage, page) && ReferenceEquals(page.Parent, section);
+        }
+        else if (root is NavigationPage native)
+        {
+            host = native.Navigation;
+            selected = page => ReferenceEquals(native.CurrentPage, page) && ReferenceEquals(page.Parent, native);
+        }
+        else return false; // Gear previews are pushed; a detached/root preview is not this route.
+
+        bool Current(Page page) => window.IsActivated
+            && ReferenceEquals(global::Microsoft.Maui.Controls.Application.Current, application)
+            && application.Windows.Contains(window) && ReferenceEquals(window.Page, root)
+            && ReferenceEquals(page.Window, window) && root.IsVisible && page.IsVisible
+            && root.Navigation.ModalStack.Count == 0 && host.ModalStack.Count == 0
+            && selected(page) && ReferenceEquals(host.NavigationStack.LastOrDefault(), page)
+            && host.NavigationStack.Count(candidate => ReferenceEquals(candidate, page)) == 1;
+        if (!Current(this)) return false;
+        navigation = host;
+        current = Current;
+        return true;
+    }
+
     private async Task ContinueToNextAsync(long appearance)
     {
-        if (_forwardLifetime is not null || !CanContinueSaved()) return;
-        var navigation = Navigation;
+        if (_forwardLifetime is not null || _prepared is not { } prepared || !CanContinueSaved()) return;
+        if (!TryCaptureVisibleNavigation(out var navigation, out var visible))
+        {
+            _nextStepUnavailable = true;
+            if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+            return;
+        }
         var stack = navigation.NavigationStack.ToArray();
         bool Current() => IsCurrentAppearanceGeneration(appearance) && CanContinueSaved()
-            && ReferenceEquals(stack.LastOrDefault(), this) && navigation.NavigationStack.SequenceEqual(stack);
+            && visible(this) && navigation.NavigationStack.SequenceEqual(stack);
         if (!Current()) return;
         using var lifetime = new CancellationTokenSource();
         _forwardLifetime = lifetime;
@@ -1027,13 +1487,13 @@ public sealed class CreationGearPreviewPage : NativePageBase
         try
         {
             var continuation = await Coordinator.PrepareCreationAfterGearPageAsync(
-                _gear, _original, _prepared, _receipt!, lifetime.Token);
+                _gear, _original, prepared, _receipt!, lifetime.Token);
             if (!Current() || lifetime.IsCancellationRequested) return;
             if (continuation is null || !Coordinator.IsCreationCatalogDisplayCurrent(continuation.Display))
             { _nextStepUnavailable = true; return; }
             var page = continuation.Page;
             await navigation.PushAsync(page, animated: false);
-            if (navigation.NavigationStack.SequenceEqual(stack.Append(page))) navigation.RemovePage(this);
+            if (visible(page) && navigation.NavigationStack.SequenceEqual(stack.Append(page))) navigation.RemovePage(this);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -1201,6 +1661,7 @@ internal static class CreationGearPhoneAuthority
         && prepared.Preview.After.Budget == prepared.Preview.BudgetAfter
         && prepared.Preview.RequiresExplicitConfirmation
         && prepared.Preview.CanConfirm
+        && prepared.Preview.CumulativeBudgetAfter is { IsExact: true, Blockers.Count: 0 }
         && prepared.Preview.Blockers.Count == 0
         && CharacterCreationGearRules.IsCanonicalDigest(prepared.Preview.PreviewDigest)
         && CharacterCreationGearRules.DigestsEqual(

@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
+using Chummer.Android.Platform;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Presentation;
 using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Layouts;
 
 namespace Chummer.Android.Native;
@@ -13,7 +15,8 @@ public sealed record BuildPageRouteMarker(string AutomationId, string Label);
 public sealed record CreationIdentityRouteState(bool IsEnabled, string Blocker);
 
 internal sealed record CreationBudgetRoute(string Title, string Detail, bool CanOpen, Func<Task> Open,
-    IReadOnlyList<string> Blockers, Func<string, Task>? OpenForBudget = null)
+    IReadOnlyList<string> Blockers, Func<string, Task>? OpenForBudget = null,
+    CreationSkillsDashboardRecovery? SkillsRecovery = null)
 {
     internal Task OpenBudgetAsync(string budgetId) => !CanOpen ? Task.CompletedTask
         : OpenForBudget?.Invoke(budgetId) ?? Open();
@@ -272,7 +275,18 @@ public sealed record CreationDashboardAuthorityPhaseProgress(
             : CreationDashboardAuthorityPhaseState.Ready;
         return phase switch
         {
-            CreationDashboardAuthorityPhase.Prerequisite => this with { Prerequisite = terminal },
+            // A failed prerequisite prevents these dependent reads from starting.
+            // Settle pending dependencies as failures so Retry can finish too.
+            CreationDashboardAuthorityPhase.Prerequisite => this with
+            {
+                Prerequisite = terminal,
+                Attributes = failed && Attributes == CreationDashboardAuthorityPhaseState.Loading
+                    ? CreationDashboardAuthorityPhaseState.Failed
+                    : Attributes,
+                Skills = failed && Skills == CreationDashboardAuthorityPhaseState.Loading
+                    ? CreationDashboardAuthorityPhaseState.Failed
+                    : Skills
+            },
             CreationDashboardAuthorityPhase.Attributes => this with { Attributes = terminal },
             CreationDashboardAuthorityPhase.Skills => this with { Skills = terminal },
             CreationDashboardAuthorityPhase.Contacts => this with { Contacts = terminal },
@@ -321,6 +335,17 @@ public sealed record CreationDashboardAuthorityProjection(
 
 public static class BuildPageUiProjection
 {
+    internal static CreationSkillsDashboardRecovery SkillsRecovery(
+        CharacterCreationFoundationResult<CharacterCreationSkillsState>? skills)
+        => new(skills is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } state }
+            ? state.PendingDraft is not null
+            : null);
+
+    internal static string SkillsRecoveryLabel(CreationSkillsDashboardRecovery recovery)
+        => CreationAllocationStrings.Get(recovery.CheckResourceKey, recovery.HasSavedDraft == true
+            ? "Review saved Skills choices against current rules"
+            : "Check Skills availability");
+
     public const string CreationIdentityDraftContractUnavailable =
         "creation-identity-draft-contract-unavailable";
     public const string CreationKarmaAuthorityRequired =
@@ -435,6 +460,16 @@ public static class BuildPageUiProjection
         if (stage.IsComplete || hasCompleteStatus)
             return stage.IsComplete && hasCompleteStatus && stage.Blockers.Count == 0;
 
+        // A saved composite allocation can need revalidation for finalization
+        // while the current, exact Resources authority still permits editing.
+        // Keep those completion blockers; opening the editor must not strand
+        // the player outside the page needed to review the saved allocation.
+        if (stage.StepId == CharacterCreationWizardStepIds.Resources
+            && stage.Blockers.Count == 2
+            && stage.Blockers.Contains("creation-composite-stage-rebase-required", StringComparer.Ordinal)
+            && stage.Blockers.Contains(CharacterCreationFinalizationBlockers.ResourcesDraftRequired, StringComparer.Ordinal))
+            return true;
+
         // Core can expose an editor as available while finalization
         // still requires its first draft. This is not an editor prerequisite.
         if (stage.Blockers.Count == 1
@@ -477,6 +512,21 @@ public static class BuildPageUiProjection
         return ownMissingDraftBlocker is not null
                && string.Equals(stage.Blockers[0], ownMissingDraftBlocker, StringComparison.Ordinal);
     }
+
+    // Completion describes the saved draft; only the current typed packet admits
+    // editing. A terminal refusal must still offer the existing read-only reload.
+    public static bool CompletedCreationStageNeedsReload(
+        CharacterCreationWizardStageState stage, bool exactTypedAuthorityReady)
+        => !exactTypedAuthorityReady
+           && stage.StepId is (CharacterCreationWizardStepIds.Attributes or CharacterCreationWizardStepIds.Skills)
+           && stage.IsComplete
+           && stage.Status == CharacterCreationWizardStepStatuses.Complete
+           && stage.Blockers.Count == 0;
+
+    public static bool CanReloadCreationAuthority(
+        CharacterOverviewState state, bool displayCurrent, bool loading, bool retryInProgress)
+        => displayCurrent && !state.IsBusy && state.ConflictState is null
+           && !loading && !retryInProgress;
 
     public static bool HasExactTypedResourcesAuthority(
         CharacterCreationResourcesInteractionLoadResult? result,
@@ -566,8 +616,8 @@ public static class BuildPageUiProjection
 }
 
 /// <summary>
-/// Protects a Creation navigation gesture from dashboard rebuilds published between
-/// the hidden button's Pressed and Clicked events. Background completions are still
+/// Protects Creation navigation and Save operations from dashboard rebuilds, including
+/// updates between a hidden button's Pressed and Clicked events. Background completions are still
 /// accepted immediately; only their destructive visual refresh is coalesced.
 /// </summary>
 public sealed class CreationNavigationRefreshLease
@@ -829,6 +879,18 @@ public sealed class CreationNavigationActionRunner
 
 public sealed class BuildPage : NativePageBase
 {
+    private ActivityIndicator? _partialProjectionSpinner;
+    private Label? _partialProjectionStatus;
+
+    private void StopPartialProjectionFeedback()
+    {
+        if (_partialProjectionSpinner is not null)
+            _partialProjectionSpinner.IsRunning = _partialProjectionSpinner.IsVisible = false;
+        if (_partialProjectionStatus is not null) _partialProjectionStatus.IsVisible = false;
+        _partialProjectionSpinner = null;
+        _partialProjectionStatus = null;
+    }
+
     private const string CreationDashboardRouteReadyLogTag = "ChummerRoute";
     private const string CreationNavigationTraceLogTag = "ChummerCreation";
     private const int CreationNavigationTraceMaximumPerAppearance = 64;
@@ -887,11 +949,15 @@ public sealed class BuildPage : NativePageBase
     private readonly CreationNavigationReleaseScheduler _creationNavigationReleaseScheduler;
     private readonly CreationNavigationActionRunner _creationNavigationActionRunner;
     private int _creationNavigationTraceCount;
+    private CancellationTokenSource? _creationRetryLifetime;
+    private CharacterOverviewState? _creationRetryDisplay;
+    private bool _creationRetrySlow;
     private bool _resetScrollOnNextRefresh;
     private CharacterOverviewState? _persistedReceiptDisplay;
     private CharacterCreationFinalizationReceipt? _persistedCreationReceipt;
     private CreationKarmaPhoneSession? _karmaDashboardSession;
     private ToolbarItem? _creationRules;
+    private CancellationTokenSource? _pdfShareCancellation;
 
     public BuildPage(
         RunnerSessionCoordinator coordinator,
@@ -972,6 +1038,10 @@ public sealed class BuildPage : NativePageBase
         Content = _bodyScroll;
     }
 
+    protected override string GetOperationFailureText(Exception error)
+        => CreationFlowStrings.Get("Dashboard.Unavailable",
+            "Your creation choices could not be loaded. Reopen this runner to try again.");
+
     protected override void OnAppearing()
     {
         BeginRunnerLoad();
@@ -982,28 +1052,98 @@ public sealed class BuildPage : NativePageBase
     {
         var original = Coordinator.State;
         long appearance = CaptureAppearanceGeneration();
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
-        bool refreshKarma = Coordinator.CanOpenCreationKarma();
-        await Coordinator.SaveAsync();
-        // Save changes the saved-revision binding even when no choices changed.
-        // This dashboard retains no editable draft: reopen the persisted Core
-        // authority, without rebasing a child editor or dispatching another save.
-        if (refreshKarma && IsCurrentAppearanceGeneration(appearance)
-            && Coordinator.State.WorkspaceId == original.WorkspaceId
-            && Coordinator.State.DisplayOwnerContext == original.DisplayOwnerContext
-            && Coordinator.State.Session.OwnerContext == original.DisplayOwnerContext
-            && Coordinator.CanOpenCreationKarma())
-            await PrepareForAppearanceRefreshAsync(_creationDashboardRouteReadyLifetime!.Token);
+        if (!IsCurrentAppearanceGeneration(appearance) || !Coordinator.CanSaveToolbarRunner) return;
+        // The same dashboard refresh lease that protects navigation also
+        // prevents queued read completions from starting new readers while
+        // Save joins the old readers and obtains mutation admission.
+        long saveGeneration = 0;
+        IDisposable? scheduledReadPause = null;
+        if (original.Profile?.Created == false
+            && !_creationNavigationRefreshLease.TryBeginNavigation(0, out saveGeneration)) return;
+        try
+        {
+            bool refreshKarma = Coordinator.CanOpenCreationKarma();
+            if (original.Profile?.Created == false)
+            {
+                // Background Creation reads use the same Android owner lease as
+                // Save. Cancellation alone does not mean a synchronous Core read
+                // has returned that lease. Join those readers without blocking the
+                // UI, then recheck this gesture's exact owner, runner and appearance.
+                if (_creationDashboardRouteReadyLifetime is not { } lifetime) return;
+                CancellationToken token = lifetime.Token;
+                _save.Text = PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+                _save.IsEnabled = false;
+                CancelCreationRetry();
+                CancelCreationProjectionQueues();
+                _creationProjection = null;
+                await Task.WhenAll(
+                    _creationPrerequisiteQueue.CancelAndWaitAsync(token),
+                    _creationAttributesQueue.CancelAndWaitAsync(token),
+                    _creationSkillsQueue.CancelAndWaitAsync(token),
+                    _creationContactsQueue.CancelAndWaitAsync(token),
+                    _creationResourcesQueue.CancelAndWaitAsync(token),
+                    _creationFinalizationQueue.CancelAndWaitAsync(token));
+                // Child pages can still own a scheduled synchronous read after
+                // departure. Join that shared read lane and hold new readers
+                // until this one Save returns; Core owner admission is unchanged.
+                scheduledReadPause = await Coordinator.PauseCreationReadsForSaveAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (!IsCurrentAppearanceGeneration(appearance)) return;
+                if (!Coordinator.IsCreationFinalizationDisplayCurrent(original))
+                {
+                    Coordinator.RefuseToolbarSaveBeforeDispatch(original);
+                    return;
+                }
+            }
+            await Coordinator.SaveAsync();
+            scheduledReadPause?.Dispose();
+            scheduledReadPause = null;
+            // Save changes the saved-revision binding even when no choices changed.
+            // This dashboard retains no editable draft: reopen the persisted Core
+            // authority, without rebasing a child editor or dispatching another save.
+            if (refreshKarma && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.State.WorkspaceId == original.WorkspaceId
+                && Coordinator.State.DisplayOwnerContext == original.DisplayOwnerContext
+                && Coordinator.State.Session.OwnerContext == original.DisplayOwnerContext
+                && Coordinator.CanOpenCreationKarma())
+            {
+                try { await PrepareForAppearanceRefreshAsync(_creationDashboardRouteReadyLifetime!.Token); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    Coordinator.ReportToolbarSaveRefreshFailure(original);
+                }
+            }
+        }
+        finally
+        {
+            scheduledReadPause?.Dispose();
+            if (saveGeneration != 0)
+            {
+                bool departed = !IsCurrentAppearanceGeneration(appearance)
+                    || !IsCurrentCreationDashboardPage();
+                bool refresh = _creationNavigationRefreshLease.CompleteNavigation(saveGeneration, departed);
+                if (refresh && !departed)
+                {
+                    try { await RefreshAfterBackgroundReadAsync(appearance); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        Coordinator.ReportToolbarSaveRefreshFailure(original);
+                    }
+                }
+            }
+        }
     }
 
     private void BeginRunnerLoad()
     {
+        CancelCreationRetry();
         Interlocked.Exchange(ref _creationNavigationTraceCount, 0);
         _resetScrollOnNextRefresh = true;
         _creationDashboardRouteReadyLifetime?.Cancel();
         _creationDashboardRouteReadyLifetime?.Dispose();
         _creationDashboardRouteReadyLifetime = new CancellationTokenSource();
         _creationDashboardAppearanceGeneration++;
+        _body.IsEnabled = true;
         // This page survives child navigation and workspace selection. Neither
         // path may expose old controls while the current quote/receipt loads.
         _dossierRenderGeneration++;
@@ -1065,6 +1205,9 @@ public sealed class BuildPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        StopPartialProjectionFeedback();
+        CancelCreationRetry();
+        _pdfShareCancellation?.Cancel();
         _lifeStoryLoad = null;
         _persistedReceiptDisplay = null;
         _persistedCreationReceipt = null;
@@ -1087,10 +1230,12 @@ public sealed class BuildPage : NativePageBase
 
     protected override void Refresh()
     {
+        StopPartialProjectionFeedback();
         _dossierRenderGeneration++;
         _body.Clear();
-        _save.Text = BuildPageUiProjection.SaveToolbarText(Coordinator.HasDurableSaveNotice);
-        _save.IsEnabled = Coordinator.State.Profile is not null;
+        _save.Text = Coordinator.ToolbarSaveText
+            ?? BuildPageUiProjection.SaveToolbarText(Coordinator.HasDurableSaveNotice);
+        _save.IsEnabled = Coordinator.CanSaveToolbarRunner;
         UpdateCreationRulesMenu();
         BuildPageRouteMarker routeMarker = BuildPageUiProjection.RouteMarker(Coordinator.State.Profile);
         AddRouteMarker(routeMarker.AutomationId, routeMarker.Label);
@@ -1098,6 +1243,15 @@ public sealed class BuildPage : NativePageBase
         // A refused action must be visible before the long creation dashboard,
         // not several screens below it. Keep the exact existing state/notice.
         AddFeedback();
+        if (Coordinator.State.Profile is not null && Coordinator.HasColdCompletionCustody())
+        {
+            _body.Add(NativeTheme.Body(CreationCompletionPage.Copy("SaveStatus.Help",
+                "Check whether your last changes were saved, then reopen your saved runner or draft."), NativeTheme.Muted));
+            var recovery = NativeTheme.PrimaryButton(CreationCompletionPage.Copy("CheckResult", "Check save status"));
+            recovery.AutomationId = "creation-completion-cold-open";
+            recovery.Clicked += async (_, _) => await Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator));
+            _body.Add(recovery);
+        }
         if (Coordinator.State.Profile is null)
         {
             Title = "Runner";
@@ -1143,7 +1297,14 @@ public sealed class BuildPage : NativePageBase
         }
 
         Title = PhoneStrings.Get("RunnerSheet", "Sheet");
-        AddWorkspacePicker();
+        if (!AddWorkspacePicker())
+        {
+            Label runnerName = NativeTheme.Title(
+                PhoneStrings.RunnerName(Coordinator.State.Profile.Name, Coordinator.State.Profile.Alias), 24);
+            runnerName.AutomationId = "build-career-runner-name";
+            _body.Add(runnerName);
+        }
+        AddCharacterPdfShare();
         bool isSr5CareerRunner = Sr5CareerWizardCatalog.IsSr5CareerRunner(
             Coordinator.State.Profile.Created,
             Coordinator.State.Rules?.GameEdition);
@@ -1166,6 +1327,95 @@ public sealed class BuildPage : NativePageBase
             NativeTheme.Danger);
         unavailable.AutomationId = "build-career-wizard-unavailable";
         _body.Add(NativeTheme.Card(unavailable));
+    }
+
+    private void AddCharacterPdfShare()
+    {
+        CharacterOverviewState display = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        long render = _dossierRenderGeneration;
+        bool PageCurrent() => IsCurrentAppearanceGeneration(appearance)
+            && render == _dossierRenderGeneration;
+        string shareAction = PhoneStrings.Get("CharacterPdfShareAction", "Share character sheet PDF");
+        string retryAction = PhoneStrings.Get("CharacterPdfRetryAction", "Try sharing PDF again");
+        string preparing = PhoneStrings.Get("CharacterPdfPreparing", "Preparing PDF on this device…");
+        Button share = NativeTheme.PrimaryButton(shareAction);
+        share.AutomationId = "character-sheet-share-pdf";
+        var spinner = new ActivityIndicator { IsRunning = false, IsVisible = false,
+            AutomationId = "character-sheet-pdf-progress" };
+        Label status = NativeTheme.Body("", NativeTheme.Muted);
+        status.AutomationId = "character-sheet-pdf-status";
+        Label retention = NativeTheme.Body(PhoneStrings.Get(
+            "CharacterPdfRetention", CharacterPdfSharePolicy.RetentionNotice), NativeTheme.Muted);
+        retention.AutomationId = "character-sheet-pdf-retention";
+        SemanticProperties.SetDescription(spinner, preparing);
+        void SetStatus(string message)
+        {
+            status.Text = message;
+            SemanticProperties.SetDescription(status, message);
+            Microsoft.Maui.Accessibility.SemanticScreenReader.Default.Announce(message);
+        }
+        share.Clicked += async (_, _) =>
+        {
+            // Cancellation bypasses the page gate; a repeated tap cannot enqueue a render.
+            if (_pdfShareCancellation is { } pending) { pending.Cancel(); return; }
+            await RunWithConditionalRefreshAsync(async () =>
+            {
+                if (!PageCurrent()) return false;
+                var request = Coordinator.CaptureCharacterPdfShare(display);
+                using var cancellation = new CancellationTokenSource();
+                _pdfShareCancellation = cancellation;
+                bool retry = true;
+                share.Text = PhoneStrings.Get("CharacterPdfCancelAction", "Cancel PDF preparation");
+                spinner.IsVisible = spinner.IsRunning = true;
+                try
+                {
+                    SetStatus(preparing);
+                    bool opened = await Coordinator.ShareCharacterPdfAsync(request, PageCurrent, cancellation.Token);
+                    if (PageCurrent() && Coordinator.IsCharacterPdfShareCurrent(request))
+                    {
+                        retry = !opened;
+                        SetStatus(opened
+                            ? PhoneStrings.Get("CharacterPdfChooserOpened", "Share chooser opened.")
+                            : PhoneStrings.Get("CharacterPdfChooserFailed", "The share chooser could not be opened. Return to the sheet and try again."));
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (PageCurrent()) SetStatus(PhoneStrings.Get(
+                        "CharacterPdfCancelled", "PDF preparation cancelled. You can try again."));
+                }
+                catch (Exception error)
+                {
+                    if (PageCurrent() && Coordinator.IsCharacterPdfShareCurrent(request))
+                    {
+                        string message = PhoneStrings.CharacterPdfFailure(
+                            CharacterPdfSharePolicy.ClassifyFailure(error).ToString());
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+                        if (error is CharacterPdfShareException { PreparationRefusalProofMarker: { } proof })
+                            message += " " + proof;
+#endif
+                        SetStatus(message);
+                    }
+                }
+                finally
+                {
+                    if (ReferenceEquals(_pdfShareCancellation, cancellation)) _pdfShareCancellation = null;
+                    if (PageCurrent())
+                    {
+                        spinner.IsVisible = spinner.IsRunning = false;
+                        share.Text = retry ? retryAction : shareAction;
+                    }
+                }
+                return false;
+            });
+        };
+        var actions = new VerticalStackLayout { Spacing = 8 };
+        actions.Add(share);
+        actions.Add(retention);
+        actions.Add(spinner);
+        actions.Add(status);
+        _body.Add(NativeTheme.Card(actions));
     }
 
     private void AddRouteMarker(string automationId, string label)
@@ -1271,7 +1521,17 @@ public sealed class BuildPage : NativePageBase
     {
         RunnerSessionSr5CareerQualityPresenter quality = new(Coordinator);
         Sr5CareerQualityCoordinator authority = new(quality, quality);
-        CareerQualityEditorState? editor = await authority.PrepareAsync();
+        CareerQualityEditorState? editor;
+        try
+        {
+            editor = await authority.PrepareAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            // Missing or invalid quality authority is a denied entry. The
+            // presenter throws for a missing snapshot instead of returning null.
+            editor = null;
+        }
         if (editor is not null)
         {
             await Navigation.PushAsync(new Sr5CareerQualityWizardPage(Coordinator, editor));
@@ -1311,9 +1571,33 @@ public sealed class BuildPage : NativePageBase
 
     private void AddFeedback()
     {
+        if (Coordinator.ToolbarSaveMessage is { } saveMessage)
+        {
+            _body.Add(NativeTheme.Body(saveMessage, NativeTheme.Muted));
+            if (Coordinator.CanCheckToolbarSave)
+            {
+                var check = NativeTheme.SecondaryButton(PhoneStrings.Get("CheckLocalSave", "Check local save"));
+                check.AutomationId = "runner-toolbar-check-local-save";
+                var original = Coordinator.State;
+                long appearance = CaptureAppearanceGeneration();
+                check.Clicked += async (_, _) =>
+                {
+                    if (IsCurrentAppearanceGeneration(appearance))
+                        await RunAsync(() => Coordinator.CheckToolbarSaveAsync(original));
+                };
+                _body.Add(check);
+            }
+            // A completed Save notice must not hide an unrelated later error.
+            if (Coordinator.HasToolbarSaveIssue
+                || string.IsNullOrWhiteSpace(Coordinator.State.Error ?? Coordinator.Surface.Error)) return;
+        }
         if (!string.IsNullOrWhiteSpace(Coordinator.State.Error ?? Coordinator.Surface.Error))
         {
-            _body.Add(NativeTheme.Body(Coordinator.State.Error ?? Coordinator.Surface.Error!, NativeTheme.Danger));
+            string message = Coordinator.State.Profile?.Created != true
+                ? CreationFlowStrings.Get("Dashboard.Unavailable",
+                    "Your creation choices could not be loaded. Reopen this runner to try again.")
+                : Coordinator.State.Error ?? Coordinator.Surface.Error!;
+            _body.Add(NativeTheme.Body(message, NativeTheme.Danger));
         }
         else if (!string.IsNullOrWhiteSpace(Coordinator.Notice))
         {
@@ -1372,13 +1656,12 @@ public sealed class BuildPage : NativePageBase
                      .Concat(snapshot.CompletionBlockers).Distinct(StringComparer.Ordinal))
             diagnosticValues.Add(NativeTheme.Body(code, NativeTheme.Muted));
 
-        AddCreationCompletionEntry();
-
         if (snapshot.RulesetId == "sr5" && snapshot.BuildMethod == CharacterCreationBuildMethods.Karma)
         {
             CancelCreationProjectionQueues();
             _creationProjection = null;
             AddKarmaCreationDashboard(snapshot);
+            AddCreationCompletionEntry();
             _body.Add(diagnostics);
             return;
         }
@@ -1391,6 +1674,7 @@ public sealed class BuildPage : NativePageBase
             CancelCreationProjectionQueues();
             _creationProjection = null;
             AddLifeModuleCreationDashboard();
+            AddCreationCompletionEntry();
             _body.Add(diagnostics);
             return;
         }
@@ -1415,12 +1699,26 @@ public sealed class BuildPage : NativePageBase
         }
 
         CreationDashboardAuthorityProjection? projection = ResolveCreationProjection(snapshot);
+        bool retryLoading = IsCreationRetryCurrent();
+        if (retryLoading)
+        {
+            var loading = NativeTheme.Body(CreationRetryLoadingText(), NativeTheme.Muted);
+            loading.AutomationId = "creation-dashboard-retry-status";
+            SemanticProperties.SetDescription(loading, loading.Text);
+            var feedback = new VerticalStackLayout { Spacing = 8 };
+            feedback.Add(new ActivityIndicator
+                { IsRunning = true, AutomationId = "creation-dashboard-retry-busy" });
+            feedback.Add(loading);
+            _body.Add(NativeTheme.Card(feedback));
+        }
         foreach (string? code in new[] { projection?.PrerequisiteFailureReason, projection?.AttributesFailureReason,
                      projection?.SkillsFailureReason, projection?.ContactsFailureReason, projection?.ResourcesFailureReason }
                  .Concat(projection?.Prerequisite?.Blockers ?? [])
                  .Concat(projection?.Prerequisite?.Value?.Blockers ?? [])
                  .Concat(projection?.Attributes?.Blockers ?? [])
+                 .Concat(projection?.Attributes?.Value?.Blockers ?? [])
                  .Concat(projection?.Skills?.Blockers ?? [])
+                 .Concat(projection?.Skills?.Value?.Blockers ?? [])
                  .Concat(projection?.Contacts?.Blockers ?? [])
                  .Concat(projection?.Resources?.Blockers ?? [])
                  .Concat(projection?.Resources?.State?.Blockers ?? [])
@@ -1438,7 +1736,6 @@ public sealed class BuildPage : NativePageBase
             projection?.Contacts;
         CharacterCreationResourcesInteractionLoadResult? creationResources =
             projection?.Resources;
-        int continueIndex = _body.Count;
         var methodRoute = AddCreationMethodRoute(snapshot, projection, prerequisite);
         foreach (string code in methodRoute.Blockers)
             diagnosticValues.Add(NativeTheme.Body(code, NativeTheme.Muted));
@@ -1449,15 +1746,31 @@ public sealed class BuildPage : NativePageBase
                 CreationFlowStrings.Get("Dashboard.Loading", "Loading your creation choices…"),
                 NativeTheme.Muted);
             loading.AutomationId = "creation-dashboard-authority-loading";
-            _body.Add(NativeTheme.Card(loading));
+            if (!retryLoading) _body.Add(NativeTheme.Card(loading));
+            AddCreationCompletionEntry();
             _body.Add(diagnostics);
             return;
         }
-        if (projection.HasFailure)
+        // Local to this render: no authority survives a changed revision, owner,
+        // asynchronous phase completion, or route departure through this object.
+        var readiness = new CreationDashboardRenderReadiness(
+            () => HasAuthoritativeAttributes(attributes), () => HasAuthoritativeSkills(skills),
+            HasAuthoritativeQualities, HasAuthoritativeMagicResonance,
+            () => HasAuthoritativeCreationContacts(creationContacts),
+            () => HasAuthoritativeResources(creationResources));
+        bool completedStageNeedsReload = snapshot.Steps.Any(stage =>
+            (stage.StepId == CharacterCreationWizardStepIds.Attributes
+                ? projection.Progress.Attributes != CreationDashboardAuthorityPhaseState.Loading
+                : projection.Progress.Skills != CreationDashboardAuthorityPhaseState.Loading)
+            && BuildPageUiProjection.CompletedCreationStageNeedsReload(stage,
+                stage.StepId == CharacterCreationWizardStepIds.Attributes ? readiness.Attributes : readiness.Skills));
+        if (projection.HasFailure || completedStageNeedsReload)
         {
             VerticalStackLayout failure = new() { Spacing = 8 };
             Label failed = NativeTheme.Body(
-                projection.Progress.Prerequisite == CreationDashboardAuthorityPhaseState.Failed
+                completedStageNeedsReload && !projection.HasFailure
+                    ? CreationFlowStrings.DashboardBlocker("creation-authority-refresh-required")
+                    : projection.Progress.Prerequisite == CreationDashboardAuthorityPhaseState.Failed
                     ? CreationFlowStrings.Get("Dashboard.LoadFailed", "Some choices could not be loaded. Try loading them again or reopen this runner.")
                     : CreationFlowStrings.Get("Dashboard.PartialFailed", "Some steps could not be loaded. You can use the ready steps or try loading the others again."),
                 NativeTheme.Danger);
@@ -1465,21 +1778,49 @@ public sealed class BuildPage : NativePageBase
                 ? "creation-dashboard-authority-failed"
                 : "creation-dashboard-authority-partial-failed";
             failure.Add(failed);
-            Button retry = NativeTheme.SecondaryButton(CreationFlowStrings.Get("Dashboard.Retry", "Try loading again"));
+            string fixDetail = WizardStrings.Get("Creation.Dashboard.FixItDetail",
+                "Reload choices. Your saved choices stay as they are.");
+            failure.Add(NativeTheme.Body(fixDetail, NativeTheme.Muted));
+            Button retry = NativeTheme.SecondaryButton(WizardStrings.Get("Creation.Dashboard.FixIt", "Fix it"));
+            SemanticProperties.SetDescription(retry, fixDetail);
             retry.AutomationId = "creation-dashboard-authority-retry";
+            retry.IsEnabled = BuildPageUiProjection.CanReloadCreationAuthority(Coordinator.State,
+                Coordinator.IsCreationFinalizationDisplayCurrent(Coordinator.State),
+                projection.Progress.HasLoading, _creationRetryLifetime is not null);
+            var retryBusy = new ActivityIndicator
+            {
+                IsRunning = false, IsVisible = false,
+                AutomationId = "creation-dashboard-retry-starting"
+            };
             long retryRender = _dossierRenderGeneration;
             long retryAppearance = CaptureAppearanceGeneration();
             var retryDisplay = Coordinator.State;
-            retry.Clicked += (_, _) =>
+            if (!Coordinator.IsCreationFinalizationDisplayCurrent(retryDisplay))
             {
-                if (retryRender != _dossierRenderGeneration
+                retry.IsEnabled = false;
+                failed.Text = CreationFlowStrings.Get("Dashboard.Unavailable",
+                    "Your creation choices could not be loaded. Reopen this runner to try again.");
+            }
+            retry.Clicked += async (_, _) =>
+            {
+                if (!BuildPageUiProjection.CanReloadCreationAuthority(Coordinator.State,
+                        Coordinator.IsCreationFinalizationDisplayCurrent(retryDisplay),
+                        _creationProjection?.Progress.HasLoading == true, _creationRetryLifetime is not null)
+                    || retryRender != _dossierRenderGeneration
                     || !IsCurrentAppearanceGeneration(retryAppearance)
-                    || !IsCurrentCreationDashboardPage()
-                    || !Coordinator.IsCreationFinalizationDisplayCurrent(retryDisplay)
-                    || !_creationNavigationRefreshLease.TryPrepareExplicitRefresh())
+                    || !IsCurrentCreationDashboardPage())
                     return;
-                RetryCreationProjection();
+                if (!Coordinator.IsCreationFinalizationDisplayCurrent(retryDisplay))
+                {
+                    retry.IsEnabled = false;
+                    failed.Text = CreationFlowStrings.Get("Dashboard.Unavailable",
+                        "Your creation choices could not be loaded. Reopen this runner to try again.");
+                    return;
+                }
+                if (!_creationNavigationRefreshLease.TryPrepareExplicitRefresh()) return;
+                await RetryCreationProjectionAsync(retry, failed, retryBusy, retryDisplay, retryAppearance);
             };
+            failure.Add(retryBusy);
             failure.Add(retry);
             _body.Add(NativeTheme.Card(failure));
         }
@@ -1492,15 +1833,14 @@ public sealed class BuildPage : NativePageBase
                     projection.Progress.LoadingCount),
                 NativeTheme.Muted);
             loading.AutomationId = "creation-dashboard-authority-partial-loading";
-            _body.Add(NativeTheme.Card(loading));
+            SemanticProperties.SetDescription(loading, loading.Text);
+            var feedback = new VerticalStackLayout { Spacing = 8 };
+            _partialProjectionSpinner = NativeTheme.LoadingIndicator("creation-dashboard-authority-partial-busy", loading.Text);
+            _partialProjectionStatus = loading;
+            feedback.Add(_partialProjectionSpinner);
+            feedback.Add(loading);
+            _body.Add(NativeTheme.Card(feedback));
         }
-        // Local to this render: no authority survives a changed revision, owner,
-        // asynchronous phase completion, or route departure through this object.
-        var readiness = new CreationDashboardRenderReadiness(
-            () => HasAuthoritativeAttributes(attributes), () => HasAuthoritativeSkills(skills),
-            HasAuthoritativeQualities, HasAuthoritativeMagicResonance,
-            () => HasAuthoritativeCreationContacts(creationContacts),
-            () => HasAuthoritativeResources(creationResources));
         var budgetRoutes = AddWizardStages(
             snapshot,
             projection,
@@ -1509,10 +1849,14 @@ public sealed class BuildPage : NativePageBase
             skills,
             creationContacts,
             creationResources, readiness);
-        AddLegalNextSteps(snapshot, readiness, budgetRoutes, methodRoute, continueIndex);
+        AddCreationCompletionEntry();
+        AddBudgetRibbon(snapshot, attributes, skills, readiness, budgetRoutes, projection);
+        // Keep ordinary actions ahead of asynchronous guidance. Finalization
+        // can finish while a stage is being tapped; adding Continue above that
+        // stage would move its target between the user's observation and tap.
+        AddLegalNextSteps(snapshot, readiness, budgetRoutes, methodRoute);
         var shownCompletionWarnings = new HashSet<string>(StringComparer.Ordinal);
         AddFinalizationReviewAction(shownCompletionWarnings);
-        AddBudgetRibbon(snapshot, attributes, skills, readiness, budgetRoutes, projection);
         AddCompletionBlockers(snapshot, shownCompletionWarnings);
         _body.Add(diagnostics);
     }
@@ -1596,7 +1940,10 @@ public sealed class BuildPage : NativePageBase
         // Keep the next-step explanation inside its tappable row rather than
         // repeating the same paragraph above it. The exact authority is unchanged.
         _body.Add(CreationNavigationRow(
-            finished ? CreationAllocationStrings.Get("LifeDashboard.Complete", "Complete your runner") : CreationAllocationStrings.Get("LifeDashboard.Continue", "Continue your story"),
+            finished ? CreationAllocationStrings.Get("LifeDashboard.Complete", "Complete your runner")
+                : openingNotStarted || story is { OpeningSetupComplete: false }
+                    ? CreationAllocationStrings.Get("LifeDashboard.Start", "Start your story")
+                    : CreationAllocationStrings.Get("LifeDashboard.Continue", "Continue your story"),
             CurrentPhoneWizardScope.MarkExperimental(guidance),
             async () =>
             {
@@ -1765,14 +2112,18 @@ public sealed class BuildPage : NativePageBase
             : CreationFlowStrings.DashboardBlocker(blocker);
         if (canOpen && !CurrentPhoneWizardScope.CoversCreationMethod(snapshot.BuildMethod))
             detail = CurrentPhoneWizardScope.MarkExperimental(detail);
+        bool methodLocked = !canOpen && blocker == "creation-prerequisite-dependent-attributes-draft-exists";
+        string title = methodLocked
+            ? CreationFlowStrings.Format("Dashboard.MethodReadOnlyTitle", "Build method · {0} · read-only", method)
+            : PhoneStrings.Format("CreationMethodTitle", "Build method · {0}", method);
         _body.Add(CreationNavigationRow(
-            PhoneStrings.Format("CreationMethodTitle", "Build method · {0}", method),
+            title,
             detail,
             selected,
             enabled: canOpen,
             automationId: "creation-stage-method",
             missingRequired: IsMissingRequiredCreationChoice(CharacterCreationWizardStepIds.Method)));
-        return new(PhoneStrings.Format("CreationMethodTitle", "Build method · {0}", method), detail, canOpen, selected, canOpen ? [] : [blocker]);
+        return new(title, detail, canOpen, selected, canOpen ? [] : [blocker]);
     }
 
     private void AddCreationCompletionEntry()
@@ -1781,8 +2132,8 @@ public sealed class BuildPage : NativePageBase
         long generation = _dossierRenderGeneration;
         bool supported = CreationCompletionPage.Supports(displayed);
         _body.Add(CreationNavigationRow(
-            CreationCompletionPage.Copy("Title", "Finish this character"),
-            supported ? CreationCompletionPage.Copy("Entry", "Review starter suggestions while keeping your choices. Apply only after the final check.")
+            CreationCompletionPage.Copy("Title", "Starter suggestions"),
+            supported ? CreationCompletionPage.Copy("Entry", "Optional help with unused points and starter choices. Review before applying, or continue manually.")
                 : CreationCompletionPage.Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps."),
             () => supported && generation == _dossierRenderGeneration && IsCurrentCreationDashboardPage()
                 && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
@@ -1799,15 +2150,17 @@ public sealed class BuildPage : NativePageBase
         bool missingRequired = false)
     {
         long pressGeneration = 0;
-        return NativeTheme.NavigationRow(
+        Border? row = null;
+        row = NativeTheme.NavigationRow(
             title,
             detail,
-            () => RunCreationNavigationAsync(selected, pressGeneration),
+            () => RunCreationNavigationAsync(selected, pressGeneration, row),
             enabled,
             automationId,
             pressed: () => pressGeneration = BeginCreationNavigationPress(),
             released: () => ScheduleCreationNavigationPressCancellation(pressGeneration),
             missingRequired: missingRequired);
+        return row;
     }
 
     private bool IsMissingRequiredCreationChoice(string stepId)
@@ -1857,7 +2210,7 @@ public sealed class BuildPage : NativePageBase
                     catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
                         if (IsCurrentCreationDashboardPage())
-                            _ = TryShowCreationNavigationErrorAsync(ex.Message);
+                            _ = TryShowCreationNavigationErrorAsync();
                     }
                 });
             if (scheduled)
@@ -1872,7 +2225,7 @@ public sealed class BuildPage : NativePageBase
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (IsCurrentCreationDashboardPage())
-                _ = TryShowCreationNavigationErrorAsync(ex.Message);
+                _ = TryShowCreationNavigationErrorAsync();
             else
                 _creationNavigationRefreshLease.DiscardForDeparture();
         }
@@ -1880,14 +2233,15 @@ public sealed class BuildPage : NativePageBase
 
     private async Task RunCreationNavigationAsync(
         Func<Task> selected,
-        long pressGeneration)
+        long pressGeneration,
+        Border? row = null)
     {
         try
         {
             CreationNavigationActionResult result =
                 await _creationNavigationActionRunner.RunAsync(
                     pressGeneration,
-                    selected,
+                    () => RunCreationNavigationWithFeedbackAsync(selected, row),
                     () => !IsCurrentCreationDashboardPage(),
                     (claimed, generation) => TraceCreationNavigation(
                         claimed ? "click-claimed" : "click-rejected",
@@ -1899,7 +2253,7 @@ public sealed class BuildPage : NativePageBase
                 TraceCreationNavigation("departed", result.Generation);
 
             if (result.Error is not null && IsCurrentCreationDashboardPage())
-                await TryShowCreationNavigationErrorAsync(result.Error.Message);
+                await TryShowCreationNavigationErrorAsync();
             if (result.RefreshRequired && IsCurrentCreationDashboardPage())
                 Refresh();
         }
@@ -1908,20 +2262,69 @@ public sealed class BuildPage : NativePageBase
             // This method is awaited by an async-void MAUI Clicked handler. Contain
             // every recoverable UI/dispatcher failure at that boundary.
             if (IsCurrentCreationDashboardPage())
-                await TryShowCreationNavigationErrorAsync(ex.Message);
+                await TryShowCreationNavigationErrorAsync();
         }
     }
 
-    private async Task TryShowCreationNavigationErrorAsync(string message)
+    private async Task RunCreationNavigationWithFeedbackAsync(Func<Task> selected, Border? row)
+    {
+        long appearance = _creationDashboardAppearanceGeneration;
+        long render = _dossierRenderGeneration;
+        if (!IsCurrentCreationDashboardPage()) return;
+        CancellationToken cancellation = _creationDashboardRouteReadyLifetime!.Token;
+        var originalContent = row?.Content;
+        bool wasEnabled = _body.IsEnabled;
+        var toolbar = ToolbarItems.Select(item => (Item: item, Enabled: item.IsEnabled)).ToArray();
+        ActivityIndicator spinner = new()
+        {
+            AutomationId = "creation-navigation-loading",
+            HeightRequest = 24,
+            IsRunning = true
+        };
+        Label status = NativeTheme.Body(CreationFlowStrings.Get("Dashboard.LoadingChoices",
+            "Loading choices…"), NativeTheme.Muted);
+        status.AutomationId = "creation-navigation-status";
+        VerticalStackLayout feedback = new() { Spacing = 4 };
+        feedback.Add(spinner);
+        feedback.Add(status);
+        try
+        {
+            if (row is not null) row.Content = feedback;
+            else _body.Children.Insert(0, feedback);
+            _body.IsEnabled = false;
+            foreach (var entry in toolbar) entry.Item.IsEnabled = false;
+            // Leave a render turn before the selected route performs synchronous
+            // authority checks or constructs its next page.
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellation);
+            if (appearance != _creationDashboardAppearanceGeneration
+                || render != _dossierRenderGeneration || !IsCurrentCreationDashboardPage()) return;
+            await selected();
+        }
+        finally
+        {
+            spinner.IsRunning = false;
+            if (row is not null) row.Content = originalContent;
+            else _body.Children.Remove(feedback);
+            if (appearance == _creationDashboardAppearanceGeneration && IsCurrentCreationDashboardPage())
+            {
+                _body.IsEnabled = wasEnabled;
+                if (render == _dossierRenderGeneration)
+                    foreach (var entry in toolbar) entry.Item.IsEnabled = entry.Enabled;
+            }
+        }
+    }
+
+    private async Task TryShowCreationNavigationErrorAsync()
     {
         try
         {
-            await DisplayAlertAsync("Chummer", message, "OK");
+            await DisplayAlertAsync("Chummer", CreationFlowStrings.Get("Dashboard.Unavailable",
+                "Your creation choices could not be loaded. Reopen this runner to try again."), "OK");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
 #if ANDROID
-            global::Android.Util.Log.Warn("ChummerNavigation", ex.Message);
+            global::Android.Util.Log.Warn("ChummerNavigation", ex.GetType().Name);
 #else
             Console.Error.WriteLine($"Creation navigation alert suppressed: {ex.GetType().Name}");
 #endif
@@ -1943,6 +2346,11 @@ public sealed class BuildPage : NativePageBase
 
     protected override bool TryDeferCoordinatorRefresh()
     {
+        if (_creationProjection is { } projection
+            && (Coordinator.State.CreationWizard is not { } wizard
+                || !CreationDashboardProjectionBinding.TryCreate(Coordinator.State, wizard, out var binding)
+                || !projection.Binding.Equals(binding)))
+            StopPartialProjectionFeedback();
         bool deferred = Coordinator.State.Profile?.Created == false
                         && _creationNavigationRefreshLease.TryDeferRefresh();
         if (deferred)
@@ -2264,12 +2672,13 @@ public sealed class BuildPage : NativePageBase
                             AcceptCreationAttributes);
                         break;
                     case CreationDashboardAuthorityPhase.Skills:
+                        CharacterOverviewState skillsOverview = Coordinator.State;
                         ResolveCreationPhase(
                             binding,
                             projection.Progress.Skills,
                             phase,
                             _creationSkillsQueue,
-                            Coordinator.LoadCreationSkills,
+                            () => Coordinator.LoadCreationSkillsForDashboard(skillsOverview),
                             AcceptCreationSkills);
                         break;
                     case CreationDashboardAuthorityPhase.Contacts:
@@ -2529,6 +2938,7 @@ public sealed class BuildPage : NativePageBase
 
     private void CancelCreationProjectionQueues()
     {
+        StopPartialProjectionFeedback();
         _creationPrerequisiteQueue.Cancel();
         _creationAttributesQueue.Cancel();
         _creationSkillsQueue.Cancel();
@@ -2538,6 +2948,96 @@ public sealed class BuildPage : NativePageBase
         _creationFinalizationBinding = null;
         _creationFinalizationAuthority = null;
         _creationFinalizationFailureReason = null;
+    }
+
+    private bool IsCreationRetryCurrent()
+        => _creationRetryLifetime is { IsCancellationRequested: false }
+           && _creationRetryDisplay is { } display && IsCurrentCreationDashboardPage()
+           && Coordinator.IsCreationFinalizationDisplayCurrent(display);
+
+    private string CreationRetryLoadingText()
+        => _creationRetrySlow
+            ? CreationFlowStrings.Get("Dashboard.RetrySlow",
+                "Still loading your creation choices. You can leave this page; your saved choices are unchanged.")
+            : CreationFlowStrings.Get("Dashboard.Loading", "Loading your creation choices…");
+
+    private void CancelCreationRetry()
+    {
+        // The async handler owns disposal. A later appearance can start its own
+        // retry while this canceled handler finishes without clearing new state.
+        _creationRetryLifetime?.Cancel();
+        _creationRetryLifetime = null;
+        _creationRetryDisplay = null;
+        _creationRetrySlow = false;
+    }
+
+    private async Task RetryCreationProjectionAsync(Button retry, Label feedback,
+        ActivityIndicator busy, CharacterOverviewState display, long appearance)
+    {
+        if (_creationRetryLifetime is not null || _creationDashboardRouteReadyLifetime is null) return;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
+            _creationDashboardRouteReadyLifetime.Token);
+        _creationRetryLifetime = lifetime;
+        _creationRetryDisplay = display;
+        _creationRetrySlow = false;
+        string? originalFeedback = feedback.Text;
+        bool Current() => ReferenceEquals(_creationRetryLifetime, lifetime)
+            && IsCurrentAppearanceGeneration(appearance) && IsCreationRetryCurrent();
+        try
+        {
+            retry.IsEnabled = false;
+            retry.Text = CreationRetryLoadingText();
+            feedback.Text = retry.Text;
+            SemanticProperties.SetDescription(feedback, feedback.Text);
+            busy.IsVisible = busy.IsRunning = true;
+            // Paint feedback before starting the existing background read queues.
+            // No owner refresh or mutation is retried by this UI handler.
+            await Task.Yield();
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (!Current()) return;
+            RetryCreationProjection();
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (Current() && _creationProjection?.Progress.HasLoading == true)
+            {
+                await Task.Delay(150, lifetime.Token);
+                if (!Current()) return;
+                if (!_creationRetrySlow && elapsed.Elapsed >= TimeSpan.FromSeconds(5))
+                {
+                    _creationRetrySlow = true;
+                    RequestCreationAuthorityRefresh();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            // Departure/selection cancellation never applies results to a new page.
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (Current()) await TryShowCreationNavigationErrorAsync();
+        }
+        finally
+        {
+            bool refresh = Current();
+            if (ReferenceEquals(_creationRetryLifetime, lifetime))
+            {
+                _creationRetryLifetime = null;
+                _creationRetryDisplay = null;
+                _creationRetrySlow = false;
+            }
+            busy.IsVisible = busy.IsRunning = false;
+            retry.Text = WizardStrings.Get("Creation.Dashboard.FixIt", "Fix it");
+            feedback.Text = originalFeedback;
+            SemanticProperties.SetDescription(feedback, feedback.Text);
+            retry.IsEnabled = BuildPageUiProjection.CanReloadCreationAuthority(Coordinator.State,
+                refresh, _creationProjection?.Progress.HasLoading == true, _creationRetryLifetime is not null);
+            if (refresh)
+            {
+                try { RequestCreationAuthorityRefresh(); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                { await TryShowCreationNavigationErrorAsync(); }
+            }
+        }
     }
 
     private void RetryCreationProjection()
@@ -2660,24 +3160,71 @@ public sealed class BuildPage : NativePageBase
                 ? CreationAllocationStrings.Format("Budget.Open", "Review {0}", route.Title)
                 : CreationAllocationStrings.Get("Budget.Check", "Check what is missing");
             var displayed = Coordinator.State;
+            Label actionHint = NativeTheme.Body(action, NativeTheme.Muted);
+            actionHint.FontSize = 13;
+            actionHint.AutomationId = $"creation-budget-action-{Token(projectedBudget.BudgetId)}";
+            Button? budgetInteraction = null;
+            long appearance = _creationDashboardAppearanceGeneration;
+            void ShowAction(string message)
+            {
+                actionHint.Text = message;
+                if (budgetInteraction is not null)
+                    SemanticProperties.SetDescription(budgetInteraction,
+                        $"{budgetLabel}. {amount}. " + (budget.IsExact ? $"{detail}. " : string.Empty) + message);
+            }
             Border budgetCard = CreationNavigationRow($"{budgetLabel} · {amount}",
                 budget.IsExact ? detail : null, async () =>
                 {
                     if (displayed.Profile?.Created != false
-                        || !Coordinator.IsCreationFinalizationDisplayCurrent(displayed)) return;
-                    if (route?.CanOpen == true)
-                        await route.OpenBudgetAsync(projectedBudget.BudgetId);
-                    else
+                        || !Coordinator.IsCreationFinalizationDisplayCurrent(displayed))
                     {
-                        // Read-only recovery, not fabricated points or an automatic
-                        // allocation. Do not cancel projections already in flight.
-                        if (_creationProjection?.Progress.HasLoading == true)
+                        var current = Coordinator.State;
+                        if (displayed.Profile?.Created == false && current.Profile?.Created == false
+                            && displayed.WorkspaceId is not null && current.WorkspaceId == displayed.WorkspaceId
+                            && displayed.DisplayOwnerContext is { IsValid: true } owner
+                            && displayed.Session.OwnerContext == owner
+                            && current.DisplayOwnerContext == owner && current.Session.OwnerContext == owner
+                            && current.ActiveTabId == displayed.ActiveTabId
+                            && current.ActiveActionId == displayed.ActiveActionId
+                            && current.ActiveSectionId == displayed.ActiveSectionId
+                            && appearance == _creationDashboardAppearanceGeneration
+                            && _creationDashboardRouteReadyLifetime is { IsCancellationRequested: false }
+                            && IsCurrentCreationDashboardPage()
+                            && Coordinator.IsCreationFinalizationDisplayCurrent(current))
+                        {
+                            // Re-evaluate only this still-admitted dashboard. Never
+                            // invoke or rebind the route captured by the stale row.
+                            ShowAction(PhoneStrings.Get("Checking", "Checking"));
                             RequestCreationAuthorityRefresh();
-                        else RetryCreationProjection();
-                        await DisplayAlertAsync(budgetLabel,
-                            CreationAllocationStrings.Get("Budget.Refreshing",
-                                "Checking this budget again. Finish priorities and metatype first; then review the matching creation step. No points or choices have been changed.")
-                            + (route is { Detail.Length: > 0 } ? $"\n\n{route.Detail}" : string.Empty), "OK");
+                        }
+                        else
+                            ShowAction(PhoneStrings.Get("CreationBudgetsUnavailable",
+                                "Your available points could not be determined. Reopen the runner and try again."));
+                        return;
+                    }
+                    ShowAction(route?.CanOpen == true
+                        ? CreationFlowStrings.Get("Qualities.Review.OpeningNext", "Opening the next step…")
+                        : PhoneStrings.Get("Checking", "Checking"));
+                    try
+                    {
+                        if (route?.CanOpen == true)
+                            await route.OpenBudgetAsync(projectedBudget.BudgetId);
+                        else
+                        {
+                            // Read-only recovery, not fabricated points or an automatic
+                            // allocation. Do not cancel projections already in flight.
+                            if (_creationProjection?.Progress.HasLoading == true)
+                                RequestCreationAuthorityRefresh();
+                            else RetryCreationProjection();
+                            await DisplayAlertAsync(budgetLabel,
+                                CreationAllocationStrings.Get("Budget.Refreshing",
+                                    "Checking this budget again. Finish priorities and metatype first; then review the matching creation step. No points or choices have been changed.")
+                                + (route is { Detail.Length: > 0 } ? $"\n\n{route.Detail}" : string.Empty), "OK");
+                        }
+                    }
+                    finally
+                    {
+                        ShowAction(action);
                     }
                 }, enabled: true, automationId: $"creation-budget-open-{Token(projectedBudget.BudgetId)}");
             // One flat list rather than a card and repeated instruction for
@@ -2687,15 +3234,17 @@ public sealed class BuildPage : NativePageBase
             budgetCard.Padding = new Thickness(14, 8);
             Grid budgetRow = (Grid)budgetCard.Content!;
             budgetRow.MinimumHeightRequest = 48;
+            budgetRow.Children.OfType<VerticalStackLayout>().Single().Add(actionHint);
             Button interaction = budgetRow.Children.OfType<Button>().Single();
+            budgetInteraction = interaction;
             string accessibleCopy = $"{budgetLabel}. {amount}. "
                 + (budget.IsExact ? $"{detail}. " : string.Empty) + action;
             SemanticProperties.SetDescription(budgetCard, accessibleCopy);
             SemanticProperties.SetDescription(interaction, accessibleCopy);
             budgetCard.AutomationId = $"creation-budget-{Token(projectedBudget.BudgetId)}";
             if (ribbon.Count > 0)
-                ribbon.Add(new BoxView { Color = NativeTheme.Line, HeightRequest = 1,
-                    Margin = new Thickness(14, 0), InputTransparent = true });
+                ribbon.Add(NativeTheme.WithColors(new BoxView { Color = NativeTheme.Line, HeightRequest = 1,
+                    Margin = new Thickness(14, 0), InputTransparent = true }, global::Microsoft.Maui.Controls.BoxView.ColorProperty));
             ribbon.Add(budgetCard);
         }
         if (hasInexactBudget)
@@ -2772,11 +3321,12 @@ public sealed class BuildPage : NativePageBase
                 stage,
                 CharacterCreationWizardStepIds.Skills,
                 readiness.Skills);
-            // A stale saved Skills draft must stay non-editable, but the same
-            // stage/budget tap can open Core's separate read-only re-review.
-            // Do not infer migration eligibility or exact budgets here: the
-            // fresh owner-bound load decides that after the user opens it.
-            bool canCheckSkillsReReview = skillStage && !canOpenSkills && readiness.Attributes;
+            // A known fresh snapshot follows its actual dependency blockers.
+            // Unknown state can offer a neutral check without claiming history.
+            // The owner-bound read on tap still decides recovery eligibility.
+            var skillsRecovery = BuildPageUiProjection.SkillsRecovery(skills);
+            bool canCheckSkillsReReview = skillStage && readiness.Attributes
+                && skillsRecovery.CanCheck(canOpenSkills);
             bool qualitiesStage = string.Equals(
                 stage.StepId,
                 CharacterCreationWizardStepIds.Qualities,
@@ -2872,7 +3422,7 @@ public sealed class BuildPage : NativePageBase
                 : canOpenSkills
                     ? SkillsStageDetail(skills!.Value!)
                 : canCheckSkillsReReview
-                    ? CreationAllocationStrings.Get("SkillsReReview.Check", "Review saved Skills choices against current rules")
+                    ? BuildPageUiProjection.SkillsRecoveryLabel(skillsRecovery)
                 : canOpenQualities
                     ? QualitiesStageDetail(Coordinator.State.CreationQualities!)
                 : canOpenMagicResonance
@@ -2899,6 +3449,9 @@ public sealed class BuildPage : NativePageBase
                             ? CreationFlowStrings.Get("Contacts.NeedsReview",
                                 "Contact points are not ready. Review and save the earlier creation steps before adding contacts.")
                             : CreationFlowStrings.DashboardBlocker("creation-contacts-authority-load-failed")
+                    : BuildPageUiProjection.CompletedCreationStageNeedsReload(stage,
+                        attributeStage ? readiness.Attributes : readiness.Skills)
+                        ? CreationFlowStrings.DashboardBlocker("creation-authority-refresh-required")
                         : HumanizeStatus(stage.Status);
             if (stage.Blockers.Count > 0
                 && !canOpenAttributes
@@ -2915,7 +3468,9 @@ public sealed class BuildPage : NativePageBase
                 if (!string.Equals(detail, guidance, StringComparison.Ordinal))
                     detail += $" · {guidance}";
             }
-            if (canOpen && !CurrentPhoneWizardScope.CoversCreationStage(stage.StepId))
+            if (canOpen && !CurrentPhoneWizardScope.CoversCreationStage(
+                    stage.StepId, snapshot.RulesetId, snapshot.BuildMethod,
+                    canOpenAttributes ? attributes!.Value : null))
                 detail = CurrentPhoneWizardScope.MarkExperimental(detail);
             // A section hint belongs only to the admitted ordinary editor.
             // Recovery and prerequisite fallbacks keep their own destination.
@@ -2923,7 +3478,8 @@ public sealed class BuildPage : NativePageBase
                 contactsStage ? stage.Blockers.Concat(creationContacts?.Blockers ?? [])
                     .Distinct(StringComparer.Ordinal).ToArray() : stage.Blockers,
                 canOpenAttributes ? budgetId => OpenCreationAttributesAsync(attributes!.Value!, budgetId)
-                : canOpenMagicResonance ? budgetId => OpenCreationMagicResonanceAsync(budgetId) : null);
+                : canOpenMagicResonance ? budgetId => OpenCreationMagicResonanceAsync(budgetId) : null,
+                SkillsRecovery: skillStage ? skillsRecovery : null);
             Border row = CreationNavigationRow(
                 StageLabel(snapshot, stage.StepId),
                 detail,
@@ -2932,6 +3488,13 @@ public sealed class BuildPage : NativePageBase
                 automationId: $"creation-stage-{Token(stage.StepId)}",
                 missingRequired: IsMissingRequiredCreationChoice(stage.StepId));
             _body.Add(row);
+            if (contactsStage)
+            {
+                // Opening a fresh read is separate from the legacy stage's edit
+                // readiness. The Contacts page admits V4 replacement independently.
+                if (!canOpenContacts) _body.Add(CreationSavedContactsRow());
+                _body.Add(CreationLifestylesRecoveryRow());
+            }
             if (resourcesStage)
             {
                 // Gear is a Resources substep, not a Contacts prerequisite the
@@ -2943,6 +3506,53 @@ public sealed class BuildPage : NativePageBase
             }
         }
         return routes;
+    }
+
+    private Border CreationSavedContactsRow()
+    {
+        CharacterOverviewState displayed = Coordinator.State;
+        long render = _dossierRenderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        bool current = displayed.Profile?.Created == false
+            && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
+            && Coordinator.CanDisplayCreationPurchase(displayed);
+        // Navigation grants only a fresh owner-bound read. It does not mark the
+        // old Contacts projection editable or lend read-only observer authority.
+        return CreationNavigationRow(
+            CreationFlowStrings.Get("Contacts.Heading", "Contacts"),
+            "Open and review saved contacts.",
+            () => current && render == _dossierRenderGeneration
+                && IsCurrentAppearanceGeneration(appearance) && IsCurrentCreationDashboardPage()
+                && Navigation.ModalStack.Count == 0
+                && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
+                && Coordinator.CanDisplayCreationPurchase(displayed)
+                    ? Navigation.PushAsync(new CreationContactsPage(Coordinator))
+                    : Task.CompletedTask,
+            enabled: current, automationId: "creation-stage-saved-contacts");
+    }
+
+    private Border CreationLifestylesRecoveryRow()
+    {
+        CharacterOverviewState displayed = Coordinator.State;
+        long render = _dossierRenderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        bool current = displayed.Profile?.Created == false
+            && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
+            && Coordinator.CanDisplayCreationPurchase(displayed);
+        // This entry admits only a fresh read. It never lends Contacts authority,
+        // marks a stage ready, or constructs an editor from failed projection data.
+        return CreationNavigationRow(
+            CreationFlowStrings.Get("Lifestyles.Heading", "Lifestyles"),
+            WizardStrings.Get("Creation.Dashboard.LifestylesRecovery",
+                "Open or reload lifestyle choices."),
+            () => current && render == _dossierRenderGeneration
+                && IsCurrentAppearanceGeneration(appearance) && IsCurrentCreationDashboardPage()
+                && Navigation.ModalStack.Count == 0
+                && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
+                && Coordinator.CanDisplayCreationPurchase(displayed)
+                    ? Navigation.PushAsync(new CreationLifestylesPage(Coordinator))
+                    : Task.CompletedTask,
+            enabled: current, automationId: "creation-stage-lifestyles");
     }
 
     private CreationBudgetRoute CreationGearRoute(
@@ -3058,17 +3668,18 @@ public sealed class BuildPage : NativePageBase
         CharacterCreationWizardSnapshot snapshot,
         CreationDashboardRenderReadiness readiness,
         IReadOnlyDictionary<string, CreationBudgetRoute> routes,
-        CreationBudgetRoute methodRoute,
-        int insertAt)
+        CreationBudgetRoute methodRoute)
     {
+        CreationBudgetRoute? skillsRoute = routes.GetValueOrDefault(CharacterCreationWizardStepIds.Skills);
+        var skillsRecovery = skillsRoute?.SkillsRecovery ?? new CreationSkillsDashboardRecovery(null);
         if (!readiness.Skills
-            && routes.GetValueOrDefault(CharacterCreationWizardStepIds.Skills)?.CanOpen != true
+            && skillsRoute?.CanOpen != true
+            && skillsRecovery.CanCheck(canOpenSkills: false)
             && snapshot.Steps.Any(stage => stage.StepId == CharacterCreationWizardStepIds.Skills))
         {
             // This opens a separate read-only recovery check, never the blocked
             // ordinary Skills editor. Core decides whether history is reviewable.
-            _body.Add(CreationNavigationRow(CreationAllocationStrings.Get(
-                "SkillsReReview.Check", "Review saved Skills choices against current rules"), null,
+            _body.Add(CreationNavigationRow(BuildPageUiProjection.SkillsRecoveryLabel(skillsRecovery), null,
                 OpenCreationSkillsReReviewAsync, enabled: true, automationId: "creation-skills-rereview-open"));
         }
         CharacterCreationWizardStageState? active = snapshot.Steps.FirstOrDefault(stage =>
@@ -3099,9 +3710,9 @@ public sealed class BuildPage : NativePageBase
                 ? methodRoute
                 : routes.GetValueOrDefault(stepId);
             if (route?.CanOpen != true) continue;
-            // One direct continuation, ahead of setup and budgets. The stage
-            // list remains the complete index; don't repeat it as "Continue".
-            _body.Insert(insertAt, CreationNavigationRow(
+            // Append one direct continuation after the ordinary actions so a
+            // newly ready recommendation cannot move their tap targets.
+            _body.Add(CreationNavigationRow(
                 PhoneStrings.Get("CreationContinue", "Continue") + " · " + StageLabel(snapshot, stage.StepId),
                 route.Detail,
                 route.Open,
@@ -3138,7 +3749,8 @@ public sealed class BuildPage : NativePageBase
                 CreationDashboardAuthorityPhaseState.Loading => "creation-authority-loading",
                 CreationDashboardAuthorityPhaseState.Failed => projection.AttributesFailureReason
                     ?? "creation-attributes-authority-load-failed",
-                _ => null
+                _ => projection.Attributes?.Blockers.FirstOrDefault()
+                    ?? projection.Attributes?.Value?.Blockers.FirstOrDefault()
             };
         }
         if (skillStage)
@@ -3148,7 +3760,8 @@ public sealed class BuildPage : NativePageBase
                 CreationDashboardAuthorityPhaseState.Loading => "creation-authority-loading",
                 CreationDashboardAuthorityPhaseState.Failed => projection.SkillsFailureReason
                     ?? "creation-skills-authority-load-failed",
-                _ => null
+                _ => projection.Skills?.Blockers.FirstOrDefault()
+                    ?? projection.Skills?.Value?.Blockers.FirstOrDefault()
             };
         }
         if (contactsStage)
@@ -3279,8 +3892,18 @@ public sealed class BuildPage : NativePageBase
         ToolbarItems.Add(_creationRules);
     }
 
+    internal static string OriginLifeModuleFailureDetail(
+        OriginDossierLifeModulePhoneResult result, AndroidSurfaceCopy copy, string fallback)
+        => result.Blockers.Contains(OriginDossierLifeModulePhoneRuntime.SavedDraftUnreadable)
+            ? copy["Origin.SavedDraftUnreadable"]
+            : result.Blockers.FirstOrDefault() ?? copy[fallback];
+
     private async Task OpenSr5LifeModuleOriginAsync()
     {
+#if ANDROID
+        if (IPlatformApplication.Current?.Services.GetService<Chummer.Android.Platform.AndroidOriginChapterNotifications>() is { } chapterNotifications)
+            await chapterNotifications.AskAtLifeModulesEntryAsync();
+#endif
         // Core owns completion of the saved module sequence. A missing or stale
         // optional book timeline must not trap an otherwise admitted runner in
         // Origin.Start's pending-draft conflict. Opening the completion page
@@ -3306,8 +3929,7 @@ public sealed class BuildPage : NativePageBase
         {
             await DisplayAlertAsync(
                 copy["Origin.UnavailableTitle"],
-                opened.Blockers.FirstOrDefault()
-                ?? copy["Origin.UnavailableDetail"],
+                OriginLifeModuleFailureDetail(opened, copy, "Origin.UnavailableDetail"),
                 copy["Common.Ok"]);
             return;
         }
@@ -3335,7 +3957,7 @@ public sealed class BuildPage : NativePageBase
                     return prepared;
                 await DisplayAlertAsync(
                     copy["Origin.PreviewUnavailableTitle"],
-                    prepared.Blockers.FirstOrDefault() ?? copy["Origin.PreviewUnavailableDetail"],
+                    OriginLifeModuleFailureDetail(prepared, copy, "Origin.PreviewUnavailableDetail"),
                     copy["Common.Ok"]);
                 return null;
             },
@@ -3347,7 +3969,7 @@ public sealed class BuildPage : NativePageBase
                     return confirmed;
                 await DisplayAlertAsync(
                     copy["Origin.DecisionNotSavedTitle"],
-                    confirmed.Blockers.FirstOrDefault() ?? copy["Origin.DecisionNotSavedDetail"],
+                    OriginLifeModuleFailureDetail(confirmed, copy, "Origin.DecisionNotSavedDetail"),
                     copy["Common.Ok"]);
                 return null;
             },
@@ -3372,7 +3994,11 @@ public sealed class BuildPage : NativePageBase
             (checkpoint, current) => Coordinator.LoadOpeningStoryDetailsAsync(checkpoint,
                 () => current() && Coordinator.State.DisplayOwnerContext == decisionOwner),
             (expected, checkpoint, brief, current) => Coordinator.SaveChapterRefinementAsync(expected, checkpoint, brief,
-                () => current() && Coordinator.State.DisplayOwnerContext == decisionOwner));
+                () => current() && Coordinator.State.DisplayOwnerContext == decisionOwner),
+            languageCatalog: Coordinator.LifeModuleSuggestionCatalog,
+            lifeSuggestions: decisionOwner is { } suggestionOwner
+                ? Coordinator.CreateLifeModuleSuggestionSession(suggestionOwner) : null,
+            openAiPreference: () => Navigation.PushAsync(new AccountPrivacyPage(Coordinator)));
         await Navigation.PushAsync(page);
     }
 
@@ -3637,12 +4263,21 @@ public sealed class BuildPage : NativePageBase
             "Add Denial and convert an eligible non-Free Sprite",
             async () =>
             {
-                FreeSpriteConversionEditorState? editor =
-                    await Coordinator.PrepareFreeSpriteConversionAsync();
-                if (editor is not null)
+                if (Coordinator.State.Profile?.Created == true)
                 {
-                    await Navigation.PushAsync(new FreeSpriteConversionPage(Coordinator, editor));
+                    if (Coordinator.CaptureCareerSocialEntry() is { } entry)
+                        await Navigation.PushAsync(new FreeSpriteConversionPage(Coordinator, entry));
+                    else
+                        await DisplayAlertAsync("Conversion unavailable",
+                            "Save or reload this SR5 runner under its current account, resolve any conflict, then reopen Free Sprite conversion.", "OK");
+                    return;
                 }
+                FreeSpriteConversionEditorState? editor = await Coordinator.PrepareFreeSpriteConversionAsync();
+                if (editor is not null)
+                    await Navigation.PushAsync(new FreeSpriteConversionPage(Coordinator, editor));
+                else
+                    await DisplayAlertAsync("Conversion unavailable",
+                        Coordinator.State.Error ?? "Reload this Sprite and check its selected sources before converting it.", "OK");
             },
             automationId: "build-free-sprite-conversion"));
         _body.Add(NativeTheme.NavigationRow(
@@ -3941,7 +4576,7 @@ public sealed class BuildPage : NativePageBase
 
         string[] labels = workspaces.Select(static workspace =>
             PhoneStrings.RunnerName(workspace.Name, workspace.Alias)).ToArray();
-        Picker picker = new()
+        Picker picker = NativeTheme.WithColors(new Picker()
         {
             AutomationId = "build-workspace-picker",
             Title = "Runner",
@@ -3951,7 +4586,7 @@ public sealed class BuildPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Ink,
             TitleColor = NativeTheme.Muted
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty);
         var displayed = Coordinator.State;
         long appearance = CaptureAppearanceGeneration();
         long render = _dossierRenderGeneration;
@@ -4015,10 +4650,8 @@ public sealed class BuildPage : NativePageBase
 
     private void AddSummary()
     {
-        string name = PhoneStrings.RunnerName(Coordinator.State.Profile?.Name, Coordinator.State.Profile?.Alias);
         VerticalStackLayout summary = new() { Spacing = 10 };
         summary.Add(NativeTheme.Eyebrow(Coordinator.State.IsDirty ? PhoneStrings.Get("RunnerUnsaved", "Unsaved changes") : "Runner"));
-        summary.Add(NativeTheme.Title(name, 24));
         summary.Add(NativeTheme.Metric(CreationKarmaCopy.Metatype, Coordinator.State.Profile?.Metatype ?? string.Empty));
         summary.Add(NativeTheme.Metric(PhoneStrings.Get("RunnerMetavariant", "Metavariant"), Coordinator.State.Profile?.Metavariant ?? string.Empty));
         summary.Add(NativeTheme.Metric(PhoneStrings.Get("RunnerRules", "Rules"), Coordinator.State.Rules?.GameEdition ?? string.Empty));

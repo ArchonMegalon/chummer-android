@@ -62,7 +62,7 @@ public sealed class GearDataProcessingFirewallSwapPage : NativePageBase
 
         _nodes = editor.Nodes.Select(node => new NodeOption(
             node, $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}")).ToArray();
-        _gear = new Picker
+        _gear = NativeTheme.WithColors(new Picker
         {
             Title = "Matrix Gear",
             ItemsSource = _nodes,
@@ -71,7 +71,7 @@ public sealed class GearDataProcessingFirewallSwapPage : NativePageBase
             AutomationId = $"gear-dp-firewall-swap-gear-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _gear.SelectedIndexChanged += (_, _) => RefreshValues();
         body.Add(NativeTheme.FieldLabel("Selected Gear"));
         body.Add(_gear);
@@ -80,7 +80,7 @@ public sealed class GearDataProcessingFirewallSwapPage : NativePageBase
         _values.AutomationId = $"gear-dp-firewall-swap-values-{token}";
         body.Add(_values);
 
-        _changed = new Picker
+        _changed = NativeTheme.WithColors(new Picker
         {
             Title = "Changed Matrix attribute",
             ItemsSource = ChangedOptions,
@@ -89,18 +89,18 @@ public sealed class GearDataProcessingFirewallSwapPage : NativePageBase
             AutomationId = $"gear-dp-firewall-swap-changed-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         body.Add(NativeTheme.FieldLabel("Changed saved attribute"));
         body.Add(_changed);
 
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Swap with",
             ItemDisplayBinding = new Binding(nameof(StatOption.Label)),
             AutomationId = $"gear-dp-firewall-swap-target-{token}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _changed.SelectedIndexChanged += (_, _) => RefreshTargetOptions();
         body.Add(NativeTheme.FieldLabel("Other saved attribute"));
         body.Add(_target);

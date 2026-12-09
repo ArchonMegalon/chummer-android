@@ -25,6 +25,18 @@ internal sealed class NativeProblemReporter : IDisposable
         Func<NativeProblemSubmission, CancellationToken, Task<NativeProblemDeliveryResult>> send)
     { _log = log; _outbox = outbox; _send = send; }
 
+    // Materialization precedes the service provider. Read the same bounded saved
+    // choice before it runs, without starting delivery or changing consent.
+    internal static void InitializeEarlyMeasurements(NativeProblemLog log, NativeProblemOutbox outbox)
+    {
+        try
+        {
+            bool enabled = Task.Run(() => outbox.IsEnabledAsync()).GetAwaiter().GetResult();
+            log.SetRecoveryMeasurementEnabled(enabled);
+        }
+        catch { log.SetRecoveryMeasurementEnabled(false); }
+    }
+
     internal void Start()
     {
         lock (_stateGate) _loop ??= Task.Run(async () =>
@@ -53,6 +65,7 @@ internal sealed class NativeProblemReporter : IDisposable
         await _changes.WaitAsync(_stop.Token).ConfigureAwait(false);
         try
         {
+            if (!enabled) _log.SetRecoveryMeasurementEnabled(false);
             Task cancellation;
             lock (_stateGate)
             {
@@ -66,6 +79,7 @@ internal sealed class NativeProblemReporter : IDisposable
             {
                 bool saved = await _outbox.SetEnabledAsync(enabled, _stop.Token).ConfigureAwait(false);
                 _enabled = saved && enabled;
+                _log.SetRecoveryMeasurementEnabled(_enabled);
                 _initialized = true;
                 // Exact sequence boundary also excludes older events whose UTC
                 // timestamp happens to equal the new consent timestamp.
@@ -110,6 +124,7 @@ internal sealed class NativeProblemReporter : IDisposable
     {
         if (_initialized) return;
         _enabled = await _outbox.IsEnabledAsync(_stop.Token).ConfigureAwait(false);
+        _log.SetRecoveryMeasurementEnabled(_enabled);
         _revision = _log.CurrentRevision;
         _initialized = true;
     }

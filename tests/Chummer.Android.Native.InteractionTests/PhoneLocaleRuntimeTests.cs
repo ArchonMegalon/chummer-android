@@ -8,6 +8,7 @@ internal static class PhoneLocaleRuntimeTests
 {
     public static void Run()
     {
+        PhoneLocaleImmutableFormatTests.Run();
         CultureInfo originalUi = CultureInfo.CurrentUICulture;
         CultureInfo originalFormats = CultureInfo.CurrentCulture;
         CultureInfo? originalDefaultUi = CultureInfo.DefaultThreadCurrentUICulture;
@@ -86,6 +87,7 @@ internal static class PhoneLocaleRuntimeTests
             MagicCatalogCopy();
             QualityCatalogCopy();
             RunnerFeedbackCopy();
+            ConditionMonitorFeedbackCopy();
             NewRunnerAndPrerequisiteCopy();
             Console.WriteLine("PASS phone language/region: EN/DE/ES, independent formats, save/reopen, system reset, corrupt-value fallback; no domain writes");
         }
@@ -234,6 +236,60 @@ internal static class PhoneLocaleRuntimeTests
             && PhoneStrings.RunnerNotice("Restored 11 runner dossiers.") == "Se han restaurado 11 expedientes de runner.",
             "Spanish feedback resources are missing.");
         Console.WriteLine("PASS runner feedback: DE/EN/ES, singular/plural/zero, unknown and partial failures retained; display only");
+    }
+
+    private static void ConditionMonitorFeedbackCopy()
+    {
+        CultureInfo originalUi = CultureInfo.CurrentUICulture;
+        CultureInfo originalFormats = CultureInfo.CurrentCulture;
+        try
+        {
+            const string unverified = "The damage change could not be verified for the original runner. Reopen it to review the outcome before retrying.";
+            foreach (var (language, saved, updated, warning) in new[]
+            {
+                ("en", "Saved.",
+                    "Damage track updated. This change is not saved yet. Save this runner to keep it.",
+                    "The damage change could not be verified for the original runner. Reopen that same runner and review the outcome before trying again."),
+                ("de", "Gespeichert.",
+                    "Schadensmonitor aktualisiert. Diese Änderung ist noch nicht gespeichert. Speichere diesen Runner, um sie zu behalten.",
+                    "Die Schadensänderung für den ursprünglichen Runner konnte nicht überprüft werden. Öffne denselben Runner erneut und prüfe das Ergebnis, bevor du es noch einmal versuchst."),
+                ("es", "Guardado.",
+                    "Monitor de daño actualizado. Este cambio aún no se ha guardado. Guarda este runner para conservarlo.",
+                    "No se ha podido verificar el cambio de daño del runner original. Vuelve a abrir ese mismo runner y revisa el resultado antes de intentarlo de nuevo.")
+            })
+            foreach (string locale in new[] { language, language switch { "de" => "de-AT", "es" => "es-MX", _ => "en-GB" } })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(language == "en" ? "de-AT" : "en-US");
+                Require(PhoneStrings.RunnerNotice("Damage saved.") == saved
+                    && PhoneStrings.RunnerNotice("Saved.") == saved,
+                    $"Condition saves must reuse ordinary saved copy in {locale}.");
+                Require(PhoneStrings.RunnerNotice("Damage track updated.") == updated,
+                    $"An unsaved legacy condition edit needs localized Save guidance in {locale}.");
+                Require(PhoneStrings.RunnerNotice(unverified) == warning,
+                    $"An unverified edit must direct the player back to the same runner before retrying in {locale}.");
+                foreach (string? unknown in new string?[] { null, "", "Damage saved. Online sync failed.",
+                    "Damage track updated. Save failed.", "damage saved.", "Damage saved. ",
+                    unverified + " More details.", "My runner is named Damage saved." })
+                    Require(PhoneStrings.RunnerNotice(unknown) == unknown,
+                        $"Unknown or partial condition feedback was rewritten in {locale}.");
+            }
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ja-JP");
+            Require(PhoneStrings.RunnerNotice("Damage saved.") == "Saved."
+                && PhoneStrings.RunnerNotice("Damage track updated.") ==
+                    "Damage track updated. This change is not saved yet. Save this runner to keep it."
+                && PhoneStrings.RunnerNotice(unverified) ==
+                    "The damage change could not be verified for the original runner. Reopen that same runner and review the outcome before trying again.",
+                "Unsupported UI languages must retain the English condition guidance.");
+            Require(PhoneStrings.Get("MissingConditionNoticeTestKey", "Retained phone fallback.") == "Retained phone fallback.",
+                "Missing phone resource keys must retain their supplied fallback.");
+            Console.WriteLine("PASS ordinary condition feedback: EN/DE/ES and regional fallback, saved/unsaved/unverified, same-runner guidance, exact matching and English fallback");
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = originalUi;
+            CultureInfo.CurrentCulture = originalFormats;
+        }
     }
 
     private static void GermanCreationCopy()

@@ -54,15 +54,17 @@ internal static class OriginBookEpub
                 new XAttribute("version", "1.0"), new XElement(container + "rootfiles",
                     new XElement(container + "rootfile", new XAttribute("full-path", "EPUB/package.opf"),
                         new XAttribute("media-type", "application/oebps-package+xml")))));
-            Write(zip, "EPUB/style.css", "body{font-family:serif;line-height:1.65;margin:5%;overflow-wrap:anywhere}h1,h2{line-height:1.25}p{margin:0 0 1em;white-space:pre-wrap}figure{margin:1em 0;break-inside:avoid}img{max-width:100%;height:auto}nav ol{line-height:1.7}");
+            Write(zip, "EPUB/style.css", "body{font-family:serif;line-height:1.65;margin:5%;overflow-wrap:anywhere}h1,h2{line-height:1.25}p{margin:0 0 1em;white-space:pre-wrap}p:empty{min-height:1em}figure{margin:1em 0;break-inside:avoid}img{max-width:100%;height:auto}nav ol{line-height:1.7}");
             WriteXml(zip, "EPUB/title.xhtml", Page(book.RunnerName, language,
                 new XElement(Html + "h1", Text(book.RunnerName)),
                 new XElement(Html + "p", Text(copy["Origin.BookSavedChapters"])),
                 new XElement(Html + "p", Text(copy.Format("Origin.BookMetadata", "chummer.run")))));
             foreach (var chapter in chapters)
             {
+                // Empty paragraphs preserve intentional scene spacing in the
+                // selected prose; the stylesheet keeps those gaps visible.
                 var paragraphs = chapter.Text.Replace("\r\n", "\n").Replace('\r', '\n')
-                    .Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+                    .Split("\n\n", StringSplitOptions.None)
                     .Select(p => new XElement(Html + "p", Text(p)));
                 WriteXml(zip, $"EPUB/{chapter.Id}.xhtml", Page(chapter.Title, language,
                     new XElement(Html + "h1", Text(chapter.Title)),

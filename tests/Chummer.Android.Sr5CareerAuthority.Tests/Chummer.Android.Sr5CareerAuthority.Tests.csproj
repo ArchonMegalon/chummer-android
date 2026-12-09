@@ -9,6 +9,37 @@
     <ChummerCoreRoot Condition="'$(ChummerCoreRoot)' == ''">../../../chummer-core-engine</ChummerCoreRoot>
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DurabilityModel)' == 'true'">
+    <DefineConstants>$(DefineConstants);ANDROID;DURABILITY_MODEL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DurabilityModel)' == 'true'">
+    <Compile Include="DurabilityRegression.cs" />
+    <Compile Include="DurabilityGroupsAndSpecializations.cs" />
+    <Compile Include="GroupSpecializationCompileStubs.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSkillGroupCheckpointStore.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSkillGroupCoordinator.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSkillGroupWizardModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSkillGroupWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationCheckpointStore.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationCoordinator.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationWizardModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationJournal.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationDurableCoordinator.cs" />
+    <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Application/Chummer.Application.csproj" />
+    <Compile Include="DurabilityPreferences.cs" />
+    <Compile Include="KnowledgeDurabilityRegression.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerKnowledgeSkillCoordinator.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerKnowledgeSkillWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerKnowledgeSkillWizardModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerKnowledgeSkillCheckpointStore.cs" />
+
+    <Compile Include="../Chummer.Android.Sr5AfterRunSettlement.Tests/DurabilityModel.cs" Link="DurabilityModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeCoordinator.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeWizardPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeWizardModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerAttributeCheckpointStore.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
   </ItemGroup>
@@ -18,6 +49,7 @@
   <ItemGroup>
     <Compile Include="../Chummer.Android.Sr5CareerWizard.Tests/Program.cs" Link="Program.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
+    <Compile Include="../Chummer.Android.Native.CompileCheck/MauiGlobalUsings.cs" Link="MauiGlobalUsings.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerActiveSkillCoordinator.cs" Link="Native/Sr5CareerActiveSkillCoordinator.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerActiveSkillWizardPage.cs" Link="Native/Sr5CareerActiveSkillWizardPage.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />

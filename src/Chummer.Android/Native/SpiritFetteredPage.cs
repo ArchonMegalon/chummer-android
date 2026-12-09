@@ -49,12 +49,12 @@ public sealed class SpiritFetteredPage : NativePageBase
                 : "Match Chummer5's Fettered checkbox, including its one-Fettered/Pet entity and Career unbound limits.",
             NativeTheme.Muted));
 
-        _fettered = new Switch
+        _fettered = NativeTheme.WithColors(new Switch
         {
             IsToggled = state.Fettered,
             AutomationId = $"spirit-fettered-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         Grid row = new()
         {
             ColumnDefinitions =

@@ -6,7 +6,7 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Sr5CareerQuality.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     private const string CoreOwner = "local-single-user";
     private static readonly Guid OwnerId = Sr5CareerQualityDraft.CheckpointOwnerId(CoreOwner);
@@ -16,8 +16,11 @@ internal static class Program
     private static readonly Guid SourceId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
     private static readonly CharacterWorkspaceId WorkspaceId = new("quality-workspace");
 
-    public static async Task Main()
+    public static async Task Main(string[] args)
     {
+#if DURABILITY_MODEL
+        if (args.Length != 0) { UiPump.Run(() => CheckDurabilityAsync(args)); return; }
+#endif
         await ExactReviewBindsAllAuthorityAsync();
         await OwnerScopeAndCoreAuthorityRemainDistinctAsync();
         await AtomicApplyAndRestartRecoveryNeverReplayAsync();
@@ -657,6 +660,10 @@ internal static class Program
         public bool ThrowBeforeCommit { get; set; }
         public bool ThrowAfterCommit { get; set; }
         public Action? AfterCorrection { get; set; }
+#if DURABILITY_MODEL
+        public Action? BeforeConfirm { get; set; }
+        public Action? AfterConfirm { get; set; }
+#endif
         public Sr5CareerRunnerBinding? OverrideBinding { get; set; }
 
         public Sr5CareerRunnerBinding Binding => OverrideBinding ?? new(
@@ -685,6 +692,9 @@ internal static class Program
             DateTime expenseDateLocal,
             CancellationToken cancellationToken)
         {
+#if DURABILITY_MODEL
+            BeforeConfirm?.Invoke();
+#endif
             if (ThrowBeforeCommit)
             {
                 throw new IOException("transport failed before commit");
@@ -695,6 +705,9 @@ internal static class Program
                 transactionId,
                 expenseDateLocal,
                 cancellationToken);
+#if DURABILITY_MODEL
+            AfterConfirm?.Invoke();
+#endif
             if (ThrowAfterCommit)
             {
                 throw new IOException("transport failed after commit");
@@ -732,6 +745,14 @@ internal static class Program
             []);
 
         public void SetCandidate(CharacterCareerQualityInput candidate) => _candidate = candidate;
+#if DURABILITY_MODEL
+        public void Restore(CareerQualityAuthoritySnapshot snapshot)
+        {
+            _candidate = snapshot.Candidates.Single();
+            _receipts.Clear(); _receipts.AddRange(snapshot.PersistedReceipts);
+            _corrections.Clear(); _corrections.AddRange(snapshot.PersistedCorrections);
+        }
+#endif
 
         public Task<CareerQualityAuthoritySnapshot?> ReadAsync(
             CharacterWorkspaceId workspaceId,
@@ -785,6 +806,11 @@ internal static class Program
                 MatchingInstances = plan.InstancesAfter,
                 Binding = targetBinding
             };
+#if DURABILITY_MODEL
+            if (plan.InstancesAfter.Count == 0)
+                _candidate = _candidate with { Operation = CharacterCareerQualityOperation.AcquireLevel,
+                    ProposedInternalIdUnused = true, TargetOwnedByCharacter = false };
+#endif
             _receipts.Add(new CareerQualityPersistedReceiptProjection(receipt, observed, expense));
             return Task.FromResult<CareerQualityAtomicCommitResult?>(new(
                 plan,
@@ -830,6 +856,11 @@ internal static class Program
                 MatchingInstances = receipt.InstancesBefore,
                 Binding = targetBinding
             };
+#if DURABILITY_MODEL
+            if (receipt.InstancesBefore.Count > 0)
+                _candidate = _candidate with { Operation = CharacterCareerQualityOperation.RemoveAllLevels,
+                    ProposedInternalIdUnused = false, TargetOwnedByCharacter = true };
+#endif
             _corrections.Add(new CareerQualityPersistedCorrectionProjection(
                 correction,
                 receipt,

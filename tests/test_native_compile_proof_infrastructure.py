@@ -70,6 +70,27 @@ class NativeCompileSourcePathTests(unittest.TestCase):
         self.assertEqual([], issues)
         self.assertEqual(5, len(compiled))
 
+    def test_manifest_anchored_shared_stubs_remain_owned(self) -> None:
+        text = self.manifest.read_text(encoding="utf-8").replace(
+            "../../tests/Compile/CompileStubs.cs", "$(MSBuildThisFileDirectory)CompileStubs.cs")
+        (self.project.parent / "MauiGlobalUsings.cs").write_text("// shared usings\n", encoding="utf-8")
+        text = text.replace("</ItemGroup>",
+            '<Compile Include="$(MSBuildThisFileDirectory)MauiGlobalUsings.cs" /></ItemGroup>')
+        self.manifest.write_text(text, encoding="utf-8")
+        compiled, issues = compile_graph.verify_source_graph(self.repo, self.project)
+        self.assertEqual([], issues)
+        self.assertEqual(6, len(compiled))
+
+    def test_manifest_anchor_does_not_expand_other_properties_or_paths(self) -> None:
+        original = self.manifest.read_text(encoding="utf-8")
+        for include in ("$(OtherRoot)CompileStubs.cs",
+                        "$(MSBuildThisFileDirectory)../../outside.cs"):
+            with self.subTest(include=include):
+                self.manifest.write_text(original.replace(
+                    "../../tests/Compile/CompileStubs.cs", include), encoding="utf-8")
+                _, issues = compile_graph.verify_source_graph(self.repo, self.project)
+                self.assertIn(f"unsupported-compile-input-property:{include}", issues)
+
     def _add_proof_inputs(self) -> str:
         paths = (
             "src/Chummer.Android/Proof/Api36ProofState.cs",

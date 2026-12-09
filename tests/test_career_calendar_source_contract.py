@@ -23,7 +23,7 @@ class CareerCalendarSourceContractTests(unittest.TestCase):
             "sr5-downtime-calendar-notes-color",
             "sr5-downtime-calendar-review",
             "sr5-downtime-calendar-preview",
-            "sr5-downtime-calendar-confirm",
+            "sr5-downtime-calendar-edit-review",
             "sr5-downtime-calendar-apply",
             "sr5-downtime-calendar-status",
             "sr5-downtime-calendar-outcome-unknown",
@@ -34,7 +34,9 @@ class CareerCalendarSourceContractTests(unittest.TestCase):
         self.assertIn("_session.TryPreviewAdd(Guid.NewGuid()", page)
         self.assertIn("_session.TryPreviewEdit", page)
         self.assertIn("_session.TryPreviewDelete", page)
-        self.assertIn("_session.TryConfirm", page)
+        self.assertIn('await DisplayAlertAsync(Text("Confirm Calendar change")', page)
+        self.assertIn("if (!accepted) { session.TryConfirm(string.Empty); return false; }", page)
+        self.assertIn("return session.TryConfirm(preview.PreviewDigest", page)
         self.assertIn("_journalStore.TryWriteReview", page)
         self.assertIn("_journalStore.TryBeginApplying", page)
         self.assertIn("_journalStore.TryComplete", page)

@@ -1,0 +1,607 @@
+using System.Globalization;
+using System.Reflection;
+using System.Xml.Linq;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
+using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation;
+using Chummer.Presentation.Overview;
+using Microsoft.Maui.Controls;
+using Microsoft.Extensions.DependencyInjection;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    public static async Task RunBeforeRunContactSelectionAsync(string contentRoot, string? clonedLocalFixture = null)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            Guid a = Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01"), b = Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc02");
+            bool focused = clonedLocalFixture is not null;
+            string? runnerXml = focused ? null : await CreateRunContactImportAsync(contentRoot, a, b);
+            foreach (bool linked in focused ? new[] { false } : new[] { false, true })
+            {
+                using var account = linked ? new ActualAccountFixture() : null;
+                if (account is not null)
+                { await account.Account.InitializeAsync(); await account.LinkAsync("run-contacts-A", "run-contacts-grant-A"); }
+                await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account?.Owner,
+                    accountService: account?.Account, runContacts: true, retainedRuleSources: true,
+                    retainedStateDirectory: clonedLocalFixture);
+                await runtime.Coordinator.InitializeAsync();
+                if (account is not null) await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
+                if (focused) runtime.Id = runtime.Coordinator.State.OpenWorkspaces.Single().Id;
+                else await runtime.LoadRunnerAsync(runnerXml);
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var coordinator = runtime.Coordinator;
+                RunContactTimingProbe? timing = null;
+                if (focused)
+                {
+                    Require(coordinator.CaptureBeforeRunEntry()?.Owner.Owner == OwnerScope.LocalSingleUser,
+                        "Focused removal requires a cloned synthetic local runner.");
+                    var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    timing = new((IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!);
+                    capability.SetValue(coordinator, timing);
+                }
+                if (!focused)
+                {
+                    var unprepared = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                    await unprepared.InitializeAsync();
+                    Require(unprepared.CanEdit && unprepared.RewardId != Guid.Empty,
+                        "Existing runners without preparation must retain ordinary After Run entry.");
+                    await VerifyAfterRunPreparationReadsAsync(runtime, unprepared, ui);
+                    await AdmitRunContactFixtureAsync(runtime);
+                    var admitted = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                    await admitted.InitializeAsync();
+                    Require(admitted.CanEdit, "An admitted runner with no plan must retain ordinary After Run entry.");
+                    await VerifyAfterRunPreparationReadsAsync(runtime, admitted, ui);
+                    await VerifyDamagedRunContactRulesAsync(runtime);
+                }
+                var entry = coordinator.CaptureBeforeRunEntry()!;
+                var parent = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.BeforeRun);
+                var navigation = new NavigationPage(parent);
+                string phase = "seed";
+                Task Join(Task callback, string stage) => focused
+                    ? ObserveRunContactCallbackAsync(ui, callback, phase + "/" + stage) : JoinIssuedPageAsync(callback);
+                Task Appear(NativePageBase page) => Join(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")), "appear");
+                async Task Click(Button button)
+                {
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await Join(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()), button.AutomationId);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                Button Find(Page page, string id) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == id);
+                object? Field(object value, string name) => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(value);
+                await Appear(parent);
+                Require(IssuedElements(parent).Any(x => x.AutomationId == "sr5-before-run-contacts"), "Contact maintenance must remain separate.");
+                await Click(Find(parent, "sr5-before-run-contact-selection-entry"));
+                Require(navigation.CurrentPage is Sr5BeforeRunContactsPage, "Before Run must open the typed selection page.");
+                IssuedPageLifecycle(parent, "OnDisappearing");
+                var page = (Sr5BeforeRunContactsPage)navigation.CurrentPage;
+                await Appear(page);
+                if (focused)
+                    Require(((Sr5RunContactsFrame)Field(page, "_frame")!).Snapshot is { Plan: null, Completed: false },
+                        "The cloned fixture must begin before any contact-plan mutation; never resume uncertain writes.");
+                if (timing is not null)
+                {
+                    string loadFailure = Sr5CareerFlowStrings.Text("Contact selection could not be loaded. Reload the saved runner.");
+                    int VisibleLoadErrors() => IssuedElements(page).OfType<Label>().Count(label => label.Text == loadFailure);
+                    var originalRevision = coordinator.State.ContentRevision;
+                    timing.FailNextRead = true;
+                    await Click(Find(page, "run-contacts-reload"));
+                    Require(VisibleLoadErrors() == 1, "One failed contact read must show one explanation and allow retry.");
+
+                    var reload = Find(page, "run-contacts-reload");
+                    Task retry = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                    bool loadingWithoutFailure = IssuedElements(page).Any(item => item.AutomationId == "run-contacts-loading")
+                        && VisibleLoadErrors() == 0;
+                    await Join(retry, "retry-contact-read");
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(loadingWithoutFailure, "A new contact read must show progress with the old failure cleared.");
+                    Require(VisibleLoadErrors() == 0 && IssuedElements(page).OfType<CheckBox>().Count() == 2,
+                        "A successful retry must display the two contacts and clear the previous read error.");
+                    Require(coordinator.State.ContentRevision == originalRevision && timing.Commits == 0,
+                        "Reloading a contact selection must leave the runner unchanged.");
+                }
+                CheckBox Contact(Guid id) => IssuedElements(page).OfType<CheckBox>().Single(x => x.AutomationId == "run-contact-" + id.ToString("N"));
+                Require(IssuedElements(page).OfType<CheckBox>().Count() == 2, "Only unique saved IDs can be chosen, even when names match.");
+                Contact(a).IsChecked = true; Contact(b).IsChecked = true;
+                await Click(Find(page, "run-contacts-review"));
+                var canceled = (Sr5RunContactsReview)Field(page, "_review")!;
+                Require(canceled.Selection.Selected.Count == 2, "The full proposed set must be reviewed.");
+                await Click(Find(page, "run-contacts-cancel"));
+                Require(coordinator.State.ContentRevision == entry.Runner.ContentRevision, "Cancel must not mutate the runner.");
+                bool refused = false;
+                try { await coordinator.ConfirmRunContactsAsync(canceled, () => true, default); }
+                catch (InvalidOperationException) { refused = true; }
+                Require(refused, "Canceled review must lose confirmation authority.");
+                await Click(Find(page, "run-contacts-review"));
+                Guid rewardId = ((Sr5RunContactsReview)Field(page, "_review")!).Selection.After.RewardId;
+                var staleConfirm = Find(page, "run-contacts-confirm");
+                await Click(staleConfirm);
+                long savedRevision = coordinator.State.ContentRevision;
+                Require(savedRevision > entry.Runner.ContentRevision && savedRevision == coordinator.State.SavedRevision, "Confirm must really save.");
+                await Click(staleConfirm);
+                Require(coordinator.State.ContentRevision == savedRevision, "Retained confirm control cannot dispatch again.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PopAsync();
+                var fresh = coordinator.CaptureBeforeRunEntry()!;
+                page = new Sr5BeforeRunContactsPage(coordinator, fresh);
+                await navigation.PushAsync(page); await Appear(page);
+                Require(Contact(a).IsChecked && Contact(b).IsChecked, "A new editor must read the persisted selection.");
+                var reward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                await reward.InitializeAsync();
+                Require(reward.RewardId == rewardId, "After Run must use the persisted preparation RewardId.");
+                var returningReward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                Guid draftRewardId = returningReward.RewardId;
+                await returningReward.InitializeAsync();
+                Require(returningReward.RewardId == rewardId, "An admitted plan must replace the draft identity.");
+                await ReviewRunContactNoAwardAsync(returningReward, ui, "Returning draft");
+                phase = "remove-b";
+                Contact(b).IsChecked = false;
+                await Click(Find(page, "run-contacts-review"));
+                var removal = (Sr5RunContactsReview)Field(page, "_review")!;
+                Require(removal.Selection.Removed.Single().ContactId == b && removal.Selection.Selected.Single().ContactId == a,
+                    "Review must show both the complete remaining set and the removed contact.");
+                await Click(Find(page, "run-contacts-confirm"));
+                if (focused)
+                {
+                    Require(coordinator.State.ContentRevision == savedRevision + 1
+                        && coordinator.State.SavedRevision == coordinator.State.ContentRevision
+                        && timing!.Commits == 2 && !returningReward.CanConfirm,
+                        "Removal must save once and invalidate the earlier reward review.");
+                    Require(Contact(a).IsChecked && !Contact(b).IsChecked,
+                        "Applied removal must refresh the page from the current Core snapshot.");
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await navigation.PopAsync();
+                    page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
+                    await navigation.PushAsync(page); await Appear(page);
+                    Require(Contact(a).IsChecked && !Contact(b).IsChecked && timing.Commits == 2,
+                        "Reopening must preserve the complete remaining set without another mutation.");
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    Console.WriteLine("PASS contacts0136 local cloned removal: cancel, full set, save/reopen, stale confirm/reward, two commits.");
+                    GC.KeepAlive(navigation);
+                    continue;
+                }
+                await Click(Find(page, "run-contacts-clear"));
+                await Click(Find(page, "run-contacts-review"));
+                Require(((Sr5RunContactsReview)Field(page, "_review")!).Selection.After.ContactIds.Count == 0, "Empty selection is explicit intent.");
+
+                // Drop only the response after the real Core commit. Recovery must query
+                // the original operation, including after a new journal instance opens.
+                var field = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var fault = new RunContactsLostResponse((IWorkspaceWizardMutationCapability)field.GetValue(coordinator)!);
+                field.SetValue(coordinator, fault);
+                await Click(Find(page, "run-contacts-confirm"));
+                Require(fault.Commits == 1, "One confirmed dispatch is permitted.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PopAsync();
+                typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(coordinator, new Sr5RunContactsJournal(Path.Combine(runtime.StateDirectory, "run-contact-plan")));
+                page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
+                await navigation.PushAsync(page); await Appear(page);
+                await Click(Find(page, "run-contacts-recover"));
+                Require(fault.Commits == 1 && fault.Lookups == 1, "Lost-response recovery must not replay the write.");
+                Require(!Contact(a).IsChecked && !Contact(b).IsChecked, "Recovered empty selection must come from saved Core state.");
+                reward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                await reward.InitializeAsync();
+                Require(reward.RewardId == rewardId, "Clear must preserve the same run identity.");
+                await ReviewRunContactNoAwardAsync(reward, ui, "Run complete");
+                await VerifyPreparedRewardRecoveryAsync(runtime, reward);
+                await reward.ConfirmAsync();
+                Require(reward.Status == Sr5AfterRunRewardPhoneStatus.Recorded, "NoAward must complete the prepared run.");
+                var next = await coordinator.LoadRunContactsAsync(coordinator.CaptureBeforeRunEntry()!, default);
+                Require(next.Snapshot!.Completed && new Sr5RunContactsDraft(next.Snapshot).RewardId != rewardId,
+                    "A completed run must allow a new reward identity.");
+                Require(!returningReward.CanConfirm, "A changed saved revision must invalidate the old reward review.");
+                await returningReward.InitializeAsync();
+                Require(returningReward.CanEdit && returningReward.RewardId == draftRewardId
+                    && returningReward.Review is null && !returningReward.CanConfirm,
+                    "Authoritative completion must retire the old prepared ID and review, retaining this draft's own ID.");
+                await returningReward.InitializeAsync();
+                Require(returningReward.RewardId == draftRewardId, "Repeated completed reads must keep the new draft identity stable.");
+                var completedDocument = ReadRunContactFixture(runtime);
+                await returningReward.ConfirmAsync();
+                RequireSameRewardDocument(completedDocument, ReadRunContactFixture(runtime));
+                await VerifyRecordedRewardPreparationIndependenceAsync(runtime, reward);
+                var staleReview = await coordinator.ReviewRunContactsAsync(next, Guid.NewGuid(), [a], default);
+                if (account is not null)
+                { await account.Account.UnlinkAsync(); await account.LinkAsync("run-contacts-B", "run-contacts-grant-B"); }
+                else await runtime.LoadRunnerAsync();
+                refused = false;
+                try { await coordinator.ConfirmRunContactsAsync(staleReview, () => true, default); }
+                catch (InvalidOperationException) { refused = true; }
+                Require(refused, "Owner/grant or workspace changes must invalidate issued review.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                GC.KeepAlive(navigation);
+                Console.WriteLine($"PASS run contacts: linked={linked}, real page, cancel, save/reopen, removal/empty, read admission, completed identity, issued/recorded recovery, NoAward, stale owner/workspace.");
+            }
+        });
+    }
+
+    // Observation only: this bound does not cancel, retry or declare a write
+    // successful. The old 30-second helper and the aggregate route stay intact.
+    private static async Task ObserveRunContactCallbackAsync(IssuedPageUiContext ui, Task callback, string stage)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        Console.WriteLine($"CONTACTS0136 callback start stage={stage}");
+        Task joined = callback.WaitAsync(TimeSpan.FromSeconds(120));
+        while (!joined.IsCompleted)
+        {
+            await Task.WhenAny(joined, Task.Delay(10000)).ConfigureAwait(false);
+            if (joined.IsCompleted) break;
+            var heartbeat = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ui.Post(_ => heartbeat.TrySetResult(), null);
+            await Task.WhenAny(heartbeat.Task, Task.Delay(1000)).ConfigureAwait(false);
+            Console.WriteLine($"CONTACTS0136 callback pending stage={stage} elapsedMs={clock.ElapsedMilliseconds} cpuMs={(long)(process.TotalProcessorTime - cpu).TotalMilliseconds} uiResponsive={heartbeat.Task.IsCompletedSuccessfully}");
+        }
+        try { await joined.ConfigureAwait(false); }
+        catch (TimeoutException error)
+        { throw new IssuedPageUnjoinedException("Focused contact callback exceeded 120 seconds; stop without replay.", error); }
+        Console.WriteLine($"CONTACTS0136 callback joined stage={stage} elapsedMs={clock.ElapsedMilliseconds} cpuMs={(long)(process.TotalProcessorTime - cpu).TotalMilliseconds}");
+    }
+
+    // The failure injection affects one read. Mutations use the production capability.
+    private sealed class RunContactTimingProbe(IWorkspaceWizardMutationCapability inner) : IWorkspaceWizardMutationCapability
+    {
+        public int Commits { get; private set; }
+        public bool FailNextRead { get; set; }
+        private static T Measure<T>(string operation, Func<T> action)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var cpu = process.TotalProcessorTime;
+            bool returned = false;
+            Console.WriteLine($"CONTACTS0136 core start operation={operation}");
+            try
+            {
+                var result = action();
+                returned = true;
+                return result;
+            }
+            finally
+            {
+                Console.WriteLine($"CONTACTS0136 core end operation={operation} returned={returned} elapsedMs={clock.ElapsedMilliseconds} cpuMs={(long)(process.TotalProcessorTime - cpu).TotalMilliseconds}");
+            }
+        }
+        public CharacterRunContactsReadResult ReadWizardRunContacts(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, CancellationToken token = default)
+        {
+            if (FailNextRead)
+            {
+                FailNextRead = false;
+                throw new IOException("Synthetic contact read failure.");
+            }
+            return Measure("read", () => inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token));
+        }
+        public WorkspaceWizardAdvancementCatalog ReadWizardAdvancement(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, bool attributes, CancellationToken token = default)
+            => inner.ReadWizardAdvancement(owners, owner, lease, id, revision, attributes, token);
+        public WorkspaceWizardResult PreviewWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default)
+            => Measure("preview", () => inner.PreviewWizardMutation(owners, owner, lease, request, token));
+        public WorkspaceWizardResult CommitWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardCommand command, CancellationToken token = default)
+        { Commits++; return Measure("commit", () => inner.CommitWizardMutation(owners, owner, lease, command, token)); }
+        public WorkspaceWizardResult LookupWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default)
+            => Measure("lookup", () => inner.LookupWizardMutation(owners, owner, lease, request, token));
+    }
+
+    private static async Task<string> CreateRunContactImportAsync(string contentRoot, Guid a, Guid b)
+    {
+        // Use the existing real creation/finalization setup for native saved XML.
+        // A hand-written EDG-only document lacks the full current-rule semantics.
+        await using var runtime = new NativeRewardRuntime(contentRoot, creationFinalization: true);
+        await runtime.Coordinator.InitializeAsync();
+        PrepareActualFinalizationReadyContext(runtime);
+        await runtime.Shell.InitializeAsync(CancellationToken.None);
+        await runtime.Presenter.InitializeAsync(CancellationToken.None);
+        await runtime.Presenter.LoadAsync(runtime.Id, CancellationToken.None);
+        var ready = runtime.Coordinator.LoadCreationFinalization().Value!;
+        var review = await runtime.Coordinator.ReviewCreationFinalizationAsync(ready.Binding, FinalizationFixtureCash(ready));
+        Require(review.Value is { CanConfirm: true }, "Run-contact import needs an actual finalization review.");
+        var finalized = await runtime.Coordinator.ConfirmCreationFinalizationAsync(review.Value!, "run-contact-import");
+        Require(finalized.Outcome == CharacterCreationFinalizationOutcomes.Applied,
+            "Run-contact import must be finalized by Core.");
+        var xml = XElement.Parse(runtime.Services.GetRequiredService<IWorkspaceStore>().Get(runtime.Id).Value!.Document.Content);
+        xml.SetElementValue("name", "Run contact UI");
+        xml.SetElementValue("notes", "Preserve unrelated preparation data");
+        var contacts = xml.Element("contacts");
+        if (contacts is null) { contacts = new XElement("contacts"); xml.Add(contacts); }
+        contacts.ReplaceNodes(new[] { (Id: a, Role: "Fixer"), (Id: b, Role: "Medic") }.Select(contact =>
+            new XElement("contact", new XElement("guid", contact.Id), new XElement("name", "Alex"),
+                new XElement("role", contact.Role), new XElement("type", "Contact"),
+                new XElement("connection", 2), new XElement("loyalty", 3))));
+        contacts.Add(new XElement("contact", new XElement("name", "No ID"), new XElement("role", "Unidentified")));
+        return xml.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static WorkspaceStoredDocument ReadRunContactFixture(NativeRewardRuntime runtime)
+    {
+        var owners = (IOwnerContextLeaseAccessor)runtime.Services.GetRequiredService<IOwnerContextAccessor>();
+        var owner = owners.Capture();
+        var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+        // Ordinary Get deliberately refuses a retained current environment.
+        var persisted = new FileWorkspaceStore(runtime.StateDirectory);
+        var ordinary = owner.Owner == OwnerScope.LocalSingleUser
+            ? persisted.Get(runtime.Id)
+            : persisted.Get(owner.Owner, runtime.Id);
+        return ordinary.Success ? ordinary.Value! : store.WithCurrentRuleEnvironment(owners, owner, runtime.Id, (saved, _) => saved);
+    }
+
+    private static async Task AdmitRunContactFixtureAsync(NativeRewardRuntime runtime)
+    {
+        var owners = (IOwnerContextLeaseAccessor)runtime.Services.GetRequiredService<IOwnerContextAccessor>();
+        var owner = owners.Capture();
+        var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var before = ReadRunContactFixture(runtime);
+        Require(owners.TryAcquire(owner, out var lease), "Run-contact fixture owner must be current.");
+        using (lease)
+        {
+            var legacy = store.ReadWizardRunContacts(owners, owner, lease!, runtime.Id, before.ContentRevision);
+            Require(legacy is { Outcome: WorkspaceWizardOutcome.Legacy, Error: null, Snapshot.Plan: null }
+                && legacy.Snapshot?.WorkspaceId == runtime.Id && legacy.Snapshot.ContentRevision == before.ContentRevision,
+                "Only an admitted unbound empty plan may retain ordinary After Run entry.");
+            Require(store.ReadWizardRunContacts(owners, owner, lease!, runtime.Id, before.ContentRevision + 1).Outcome
+                == WorkspaceWizardOutcome.Rejected, "Unprepared legacy must still reject a different saved revision.");
+            Require(store.ReadWizardRunContacts(owners, owner with { TransitionRevision = owner.TransitionRevision + 1 },
+                lease!, runtime.Id, before.ContentRevision).Outcome == WorkspaceWizardOutcome.Rejected,
+                "Unprepared legacy must still reject a stale owner stamp.");
+        }
+        // Same genuine capture/review/confirmation used by Core's SavedRunner.
+        // This publishes complete retained sources; it never replaces the protected read.
+        var bridge = new WorkspaceRoamingRuleEnvironmentBridge(store, owners, runtime.SourceResolver,
+            runtime.Services.GetRequiredService<ICharacterFileQueries>());
+        using var exported = bridge.Export(owner, runtime.Id);
+        using var review = bridge.ReviewLocalCapture(owner, exported);
+        Require(review.Result.Outcome == WorkspaceContinuationRestoreOutcome.Available,
+            "Run-contact source admission failed: " + string.Join(",", review.Result.Blockers ?? []));
+        var applied = bridge.ConfirmLocalCapture(review);
+        Require(applied.Outcome == WorkspaceContinuationRestoreOutcome.Applied,
+            "Run-contact source publication failed: " + string.Join(",", applied.Blockers ?? []));
+        await ((IOwnerBoundWorkspaceRefreshPresenter)runtime.Presenter).LoadAsync(owner, runtime.Id, CancellationToken.None);
+        var frame = await runtime.Coordinator.LoadRunContactsAsync(runtime.Coordinator.CaptureBeforeRunEntry()!, default);
+        Require(frame.Snapshot is { Plan: null, Completed: false, Contacts.Count: 2, OmittedContactCount: 1 },
+            "The real guarded read must admit the complete rule environment and original contact IDs.");
+    }
+
+    private static async Task VerifyDamagedRunContactRulesAsync(NativeRewardRuntime runtime)
+    {
+        string archive = Directory.EnumerateDirectories(runtime.StateDirectory, ".retained-rule-sources", SearchOption.AllDirectories)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.bin", SearchOption.AllDirectories)).First();
+        byte[] bytes = File.ReadAllBytes(archive);
+        var timestamp = File.GetLastWriteTimeUtc(archive);
+        var before = ReadRunContactFixture(runtime);
+        var journal = new FileSr5AfterRunRewardJournalBackend(runtime.StateDirectory);
+        string beforeJournal = journal.Read();
+        var model = runtime.Coordinator.CreateAfterRunRewardModel(DateTime.Now);
+        try
+        {
+            File.WriteAllBytes(archive, [0]);
+            await model.InitializeAsync();
+            Require(model.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable && !model.CanEdit,
+                "Damaged retained rules must not become an unprepared legacy runner.");
+            await model.PreviewAsync(CultureInfo.InvariantCulture);
+            await model.ConfirmAsync();
+            Require(journal.Read() == beforeJournal, "Damaged rule reads must not write a reward journal.");
+        }
+        finally { File.WriteAllBytes(archive, bytes); File.SetLastWriteTimeUtc(archive, timestamp); }
+        RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+        await model.InitializeAsync();
+        Require(model.CanEdit, "Restored unchanged sources must admit the original empty plan again.");
+    }
+
+    private static async Task ReviewRunContactNoAwardAsync(Sr5AfterRunRewardPhoneModel model,
+        IssuedPageUiContext ui, string reason)
+    {
+        Console.WriteLine($"ENTER run contacts NoAward review: {reason}");
+        Task pending = Task.CompletedTask;
+        var view = new Sr5AfterRunRewardView(model, action => pending = action(), () => Task.CompletedTask);
+        RewardElement<CheckBox>(view, "sr5-reward-no-award").IsChecked = true;
+        RewardElement<Microsoft.Maui.Controls.Editor>(view, "sr5-reward-reason").Text = reason;
+        var preview = RewardElement<Button>(view, "sr5-reward-preview");
+        Require(preview.IsEnabled && MinimalVisible(view).Contains(preview), "NoAward preview must be available in the native form.");
+        Console.WriteLine($"ENTER run contacts native preview click: {reason}");
+        await ui.BeginAsyncVoid(() => ((IButtonController)preview).SendClicked());
+        await pending;
+        await ui.DrainDispatchedAsyncVoidAsync();
+        Require(model.CanConfirm, $"{reason} needs an issued Core review; status={model.Status}.");
+        Require(CharacterAfterRunRewardProjector.IsDigest(model.Review!.Preview.Command.ExpectedCurrentBindingDigest),
+            "The native review must bind the real owner-scoped current environment.");
+        Console.WriteLine($"PASS run contacts guarded NoAward review: {reason}");
+    }
+
+    private static async Task VerifyAfterRunPreparationReadsAsync(NativeRewardRuntime runtime, Sr5AfterRunRewardPhoneModel model,
+        IssuedPageUiContext ui)
+    {
+        var coordinator = runtime.Coordinator;
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", flags)!;
+        var journal = typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", flags)!;
+        var original = (IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!;
+        var originalJournal = journal.GetValue(coordinator);
+        var probe = new PreparationReadProbe(original);
+        capability.SetValue(coordinator, probe);
+        Guid rewardId = model.RewardId, operationId = model.OperationId;
+        var before = ReadRunContactFixture(runtime);
+        var rewardJournal = new FileSr5AfterRunRewardJournalBackend(runtime.StateDirectory);
+        string beforeJournal = rewardJournal.Read();
+        try
+        {
+            await model.InitializeAsync();
+            Require(model.CanEdit && model.RewardId == rewardId, "A successful empty plan must keep the unprepared draft identity.");
+            await ReviewRunContactNoAwardAsync(model, ui, "Read boundary");
+
+            Func<CharacterRunContactsReadResult, CancellationToken, CharacterRunContactsReadResult>[] failures =
+            [
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected },
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.NotFound },
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.Legacy, Snapshot = read.Snapshot! with { Plan = new(Guid.NewGuid(), []) } },
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.Legacy, Snapshot = read.Snapshot! with { Completed = true } },
+                (read, _) => read with { Snapshot = null },
+                (read, _) => read with { Snapshot = read.Snapshot! with { ContentRevision = read.Snapshot.ContentRevision + 1 } },
+                (read, _) => read with { Snapshot = read.Snapshot! with { WorkspaceId = default } },
+                (read, _) => read with { Error = "Injected unavailable preparation" },
+                (read, _) => read with { Snapshot = read.Snapshot! with { Plan = new(Guid.Empty, []) } }
+            ];
+            foreach (var failure in failures)
+            {
+                probe.Result = failure;
+                await model.InitializeAsync();
+                Require(model.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable && !model.CanEdit
+                    && !model.CanConfirm && model.Review is null && model.RewardId == rewardId && model.OperationId == operationId,
+                    "An unavailable or wrongly bound read must block the existing draft without substituting identity or retaining review authority.");
+                Require(!model.UpdateDraft(model.Draft with { Reason = "Must not edit" }), "A blocked draft cannot be edited.");
+                await model.PreviewAsync(CultureInfo.InvariantCulture);
+                await model.ConfirmAsync();
+                var fresh = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+                await fresh.InitializeAsync();
+                Require(!fresh.CanEdit && fresh.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable,
+                    "A failed first read must not admit an unrelated reward.");
+                RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+                Require(rewardJournal.Read() == beforeJournal && probe.NonReadCalls == 0,
+                    "Failed preparation reads must not write a reward journal or dispatch a contact mutation.");
+                probe.Result = null;
+                await model.InitializeAsync();
+                Require(model.CanEdit && model.RewardId == rewardId, "A later authoritative empty read must recover the same unprepared draft.");
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            probe.Result = (read, _) => { cancellation.Cancel(); return read with { Snapshot = read.Snapshot! with { Plan = new(Guid.NewGuid(), []) } }; };
+            var canceled = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+            Guid canceledId = canceled.RewardId;
+            await canceled.InitializeAsync(cancellation.Token);
+            Require(!canceled.CanEdit && canceled.RewardId == canceledId, "Cancellation must not publish the prepared identity or admit a fresh draft.");
+            probe.Result = null;
+
+            capability.SetValue(coordinator, null);
+            var partial = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+            await partial.InitializeAsync();
+            Require(!partial.CanEdit, "Partial contact-feature wiring must not be mistaken for a legacy host.");
+            journal.SetValue(coordinator, null);
+            var legacy = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+            Guid legacyId = legacy.RewardId;
+            await legacy.InitializeAsync();
+            await legacy.InitializeAsync();
+            Require(legacy.CanEdit && legacy.RewardId == legacyId, "A host omitting the contact feature must retain stable ordinary After Run entry.");
+            RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+            Require(rewardJournal.Read() == beforeJournal && probe.NonReadCalls == 0, "Entry observation must never mutate saved state.");
+        }
+        finally
+        {
+            capability.SetValue(coordinator, original);
+            journal.SetValue(coordinator, originalJournal);
+        }
+    }
+
+    private static async Task VerifyPreparedRewardRecoveryAsync(NativeRewardRuntime runtime, Sr5AfterRunRewardPhoneModel reviewed)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var coordinator = runtime.Coordinator;
+        var review = reviewed.Review!;
+        var command = review.Preview.Command with { ExplicitlyConfirmed = true };
+        var checkpoint = new Sr5AfterRunRewardCheckpoint(1, 1, review.Runner.OwnerId,
+            Sr5AfterRunRewardCheckpointPhase.Confirmed, command, command.CommandDigest());
+        var checkpoints = (Sr5AfterRunRewardCheckpointStore)typeof(RunnerSessionCoordinator)
+            .GetField("_afterRunRewardCheckpoints", flags)!.GetValue(coordinator)!;
+        Require(checkpoints.TryPrepare(checkpoint, () => coordinator.CaptureAfterRunRewardBinding(review.Runner.OwnerId) == review.Runner,
+            out string blocker), "Already-issued reward fixture could not be prepared: " + blocker);
+        var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", flags)!;
+        var original = (IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!;
+        var probe = new PreparationReadProbe(original) { Result = (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected } };
+        var before = ReadRunContactFixture(runtime);
+        capability.SetValue(coordinator, probe);
+        try
+        {
+            var recovery = coordinator.CreateAfterRunRewardModel(DateTime.Now);
+            await recovery.InitializeAsync();
+            await recovery.InitializeAsync();
+            Require(recovery.HasRetainedIntent && recovery.Status == Sr5AfterRunRewardPhoneStatus.Pending
+                && recovery.OperationId == command.OperationId && recovery.RewardId == command.RewardId
+                && recovery.Checkpoint!.CommandDigest == checkpoint.CommandDigest && probe.Reads == 0 && probe.NonReadCalls == 0,
+                "Recovery must retain the already-issued command without depending on preparation or retrying it on appearance.");
+            RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+        }
+        finally { capability.SetValue(coordinator, original); }
+    }
+
+    private static async Task VerifyRecordedRewardPreparationIndependenceAsync(NativeRewardRuntime runtime, Sr5AfterRunRewardPhoneModel recorded)
+    {
+        var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var original = (IWorkspaceWizardMutationCapability)capability.GetValue(runtime.Coordinator)!;
+        var probe = new PreparationReadProbe(original) { Result = (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected } };
+        var checkpoint = recorded.Checkpoint!;
+        capability.SetValue(runtime.Coordinator, probe);
+        try
+        {
+            await recorded.InitializeAsync();
+            Require(recorded.Status == Sr5AfterRunRewardPhoneStatus.Recorded && recorded.CanContinue
+                && recorded.OperationId == checkpoint.Command.OperationId && recorded.RewardId == checkpoint.Command.RewardId
+                && recorded.Checkpoint == checkpoint && probe.Reads == 0,
+                "A recorded reward must keep its receipt and identity without consulting a new preparation read.");
+        }
+        finally { capability.SetValue(runtime.Coordinator, original); }
+        var historyProbe = new PreparationReadProbe(original)
+        {
+            Result = (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected }
+        };
+        capability.SetValue(runtime.Coordinator, historyProbe);
+        var history = runtime.Coordinator.CreateAfterRunRewardModel(DateTime.Now);
+        try { await history.InitializeAsync(); }
+        finally { capability.SetValue(runtime.Coordinator, original); }
+        Require(history.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable
+            && !history.CanEdit && history.CanReviewHistory
+            && history.RecordedRewards.Any(x => x.Command.OperationId == checkpoint.Command.OperationId),
+            "An unavailable preparation read must preserve verified reward history without admitting a new write.");
+        var before = ReadRunContactFixture(runtime);
+        await history.ResumeRecordedRewardAsync(checkpoint.Command.OperationId);
+        Require(history.CanContinue && history.RewardId == checkpoint.Command.RewardId && history.OperationId == checkpoint.Command.OperationId,
+            "Explicit history resume must retain the recorded identity after completion.");
+        RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+    }
+
+    private sealed class PreparationReadProbe(IWorkspaceWizardMutationCapability inner) : IWorkspaceWizardMutationCapability
+    {
+        public Func<CharacterRunContactsReadResult, CancellationToken, CharacterRunContactsReadResult>? Result;
+        public int Reads;
+        public int NonReadCalls;
+        public CharacterRunContactsReadResult ReadWizardRunContacts(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, CancellationToken token = default)
+        { Reads++; var read = inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token); return Result?.Invoke(read, token) ?? read; }
+        private T Unexpected<T>() { NonReadCalls++; throw new InvalidOperationException("Preparation observation dispatched a non-read call."); }
+        public WorkspaceWizardAdvancementCatalog ReadWizardAdvancement(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, bool attributes, CancellationToken token = default) => Unexpected<WorkspaceWizardAdvancementCatalog>();
+        public WorkspaceWizardResult PreviewWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default) => Unexpected<WorkspaceWizardResult>();
+        public WorkspaceWizardResult CommitWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardCommand command, CancellationToken token = default) => Unexpected<WorkspaceWizardResult>();
+        public WorkspaceWizardResult LookupWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default) => Unexpected<WorkspaceWizardResult>();
+    }
+
+    private sealed class RunContactsLostResponse(IWorkspaceWizardMutationCapability inner) : IWorkspaceWizardMutationCapability
+    {
+        public int Commits { get; private set; }
+        public int Lookups { get; private set; }
+        public CharacterRunContactsReadResult ReadWizardRunContacts(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, CancellationToken token = default) => inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token);
+        public WorkspaceWizardAdvancementCatalog ReadWizardAdvancement(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            CharacterWorkspaceId id, long revision, bool attributes, CancellationToken token = default) => inner.ReadWizardAdvancement(owners, owner, lease, id, revision, attributes, token);
+        public WorkspaceWizardResult PreviewWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default) => inner.PreviewWizardMutation(owners, owner, lease, request, token);
+        public WorkspaceWizardResult CommitWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardCommand command, CancellationToken token = default)
+        { Commits++; var result = inner.CommitWizardMutation(owners, owner, lease, command, token); if (result.Applied) throw new IOException("Injected lost reply"); return result; }
+        public WorkspaceWizardResult LookupWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
+            WorkspaceWizardRequest request, CancellationToken token = default)
+        { Lookups++; return inner.LookupWizardMutation(owners, owner, lease, request, token); }
+    }
+}

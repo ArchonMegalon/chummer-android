@@ -20,6 +20,13 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 14
     };
+    private readonly ActivityIndicator _openingProgress = NativeTheme.WithColors(
+        new ActivityIndicator
+        {
+            AutomationId = "creation-prerequisite-preview-opening-progress",
+            Color = NativeTheme.Text,
+            HeightRequest = 28
+        }, ActivityIndicator.ColorProperty);
     private CreationPrerequisitePhoneConfirmResult? _confirmation;
     private CancellationTokenSource? _forwardPreparation;
     private bool _nextStepUnavailable;
@@ -54,6 +61,29 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
         Title = WizardStrings.Get("Priority.Preview.PageTitle", "Review assignments");
         AutomationId = "creation-prerequisite-preview-page";
         Content = new ScrollView { Content = _body };
+        ShowOpeningProgress();
+    }
+
+    protected override void OnAppearing()
+    {
+        _revalidated = false;
+        ShowOpeningProgress();
+        base.OnAppearing();
+    }
+
+    private void ShowOpeningProgress()
+    {
+        // Populate before the first native paint and retire held controls before
+        // NativePageBase awaits initialization or revalidates this appearance.
+        _body.Clear();
+        string text = WizardStrings.Get("Priority.Preview.Loading", "Preparing assignment review…");
+        SemanticProperties.SetDescription(_openingProgress, text);
+        _openingProgress.IsRunning = true;
+        _body.Add(_openingProgress);
+        Label status = NativeTheme.Body(text, NativeTheme.Muted);
+        status.AutomationId = "creation-prerequisite-preview-opening-status";
+        SemanticProperties.SetDescription(status, text);
+        _body.Add(status);
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
@@ -70,12 +100,14 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        _openingProgress.IsRunning = false;
         _forwardPreparation?.Cancel();
         base.OnDisappearing();
     }
 
     protected override void Refresh()
     {
+        _openingProgress.IsRunning = false;
         _renderGeneration++;
         _body.Clear();
         // The previous disclosure still owns its native child after _body.Clear().
@@ -429,21 +461,27 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
                             && _preview.CreationKarmaBudget.Blockers.Count == 0
                             && CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(
                                 _preview.PreviewDigest);
-        confirm.Clicked += async (_, _) => await RunAsync(async () =>
+        confirm.Clicked += async (_, _) =>
         {
+            // A queued click from removed controls must not replace the current
+            // appearance's loading view through a no-op action refresh.
             if (!IsCurrentPreview(render, appearance)) return;
-            _confirmation = await Coordinator.ConfirmCreationPrerequisiteAsync(
-                _preview,
-                _assignments,
-                _selections,
-                isCurrentPreview: () => IsCurrentPreview(render, appearance));
-            if (IsCurrentAppearanceGeneration(appearance))
+            await RunAsync(async () =>
             {
-                _onConfirmed?.Invoke(_confirmation);
-                confirm.Text = WizardStrings.Get("Priority.Preview.OpeningAttributes", "Opening attributes…");
-                await ContinueToAttributesAsync(_confirmation, render, appearance);
-            }
-        });
+                if (!IsCurrentPreview(render, appearance)) return;
+                _confirmation = await Coordinator.ConfirmCreationPrerequisiteAsync(
+                    _preview,
+                    _assignments,
+                    _selections,
+                    isCurrentPreview: () => IsCurrentPreview(render, appearance));
+                if (IsCurrentAppearanceGeneration(appearance))
+                {
+                    _onConfirmed?.Invoke(_confirmation);
+                    confirm.Text = WizardStrings.Get("Priority.Preview.OpeningAttributes", "Opening attributes…");
+                    await ContinueToAttributesAsync(_confirmation, render, appearance);
+                }
+            });
+        };
         _body.Add(confirm);
 
         Label explicitAction = NativeTheme.Body(

@@ -21,6 +21,8 @@ PHYSICAL_ACTIVE_SKILL_DRIVER = (
 def test_sr5_career_hub_is_edition_gated_and_never_falls_through_to_generic_all_actions() -> None:
     model = MODEL.read_text(encoding="utf-8")
     hub = HUB.read_text(encoding="utf-8")
+    phone_authority = PHONE_AUTHORITY.read_text(encoding="utf-8")
+    coordinator = COORDINATOR.read_text(encoding="utf-8")
 
     assert 'public const string Edition = "SR5";' in model
     assert "IsSr5CareerRunner" in model
@@ -30,11 +32,36 @@ def test_sr5_career_hub_is_edition_gated_and_never_falls_through_to_generic_all_
     assert "ApplyCollection" not in hub
     assert "Sr5CareerWizardDesktopSession" in hub
     assert "navigation only" in hub
-    assert ".Where(static action => action.CanOpen)" in hub
-    assert "OpenTypedDestinationAsync" in hub
+    # The hub now admits navigation lazily; each selected typed flow checks its
+    # own availability. Both the menu and retained callbacks must use the same
+    # owner/runner/edition guard, defined in the linked coordinator partial.
+    assert hub.index("Profile?.Created == true") < hub.index(
+        "foreach (var family in Sr5CareerWizardPhoneCatalog.Families)")
+    assert "Coordinator.IsSr5CareerWizardNavigationCurrent(entry)" in hub
+    navigation_guard = phone_authority.split(
+        "internal bool IsSr5CareerWizardNavigationCurrent(CareerSocialEntry entry)", 1
+    )[1].split("internal Task<T> ObserveSr5CareerWizardDisplayAsync<T>", 1)[0]
+    for requirement in (
+        "!_disposed && entry.Owner.IsValid && current.OwnerId != Guid.Empty",
+        "State.WorkspaceId is { } workspace && workspace == current.WorkspaceId",
+        "current.ActivationGeneration > 0 && current.Created && !current.IsBusy",
+        "&& Sr5CareerWizardCatalog.IsSr5CareerRunner(true, current.GameEdition)",
+        "&& current.SameSelection(entry.Runner)",
+        "&& current.ContentRevision == entry.Runner.ContentRevision",
+        "&& current.SavedRevision == entry.Runner.SavedRevision",
+        "State.ConflictState is null && IsCareerNavigationOwnerCurrent(entry.Owner)",
+        "&& _shellPresenter.State.OwnerContext == entry.Owner",
+    ):
+        assert requirement in navigation_guard
+    owner_guard = coordinator.split(
+        "internal bool IsCareerNavigationOwnerCurrent(OwnerContextStamp? expectedOwner)", 1
+    )[1].split("private CareerQualityInteractionPresenter?", 1)[0]
+    assert "State.DisplayOwnerContext == expectedOwner" in owner_guard
+    assert "&& State.Session.OwnerContext == expectedOwner" in owner_guard
+    assert "&& IsNativePersistenceOwnerCurrent(expectedOwner)" in owner_guard
 
 
-def test_phone_action_family_chooser_is_exactly_bound_and_missing_authority_stays_hidden() -> None:
+def test_phone_action_family_chooser_is_exactly_bound_and_dispatches_only_typed_actions() -> None:
     hub = HUB.read_text(encoding="utf-8")
     phone_model = PHONE_MODEL.read_text(encoding="utf-8")
     phone_authority = PHONE_AUTHORITY.read_text(encoding="utf-8")
@@ -67,16 +94,66 @@ def test_phone_action_family_chooser_is_exactly_bound_and_missing_authority_stay
 
     assert "Sr5CareerWizardProjector.Project(binding, authorities)" in phone_model
     assert "Sr5CareerWizardBlockers.AuthorityUnavailable" not in hub
-    assert "family.HasAvailableAction" in hub
-    assert "action.CanOpen" in hub
-    assert phone_authority.count("CaptureSr5CareerWizardWorkspaceAuthorityAsync") == 2
-    assert "verified != first" in phone_authority
-    assert "RequireCurrent(first)" in phone_authority
+    # The current chooser lists navigation routes, even before availability is
+    # known. Its catalog is family-scoped and its callback rechecks admission.
+    navigation = hub.split("private void RefreshNavigation()", 1)[1].split(
+        "private async Task OpenActionAsync(", 1)[0]
+    assert "Sr5CareerWizardPhoneCatalog.RequireFamily(_familyId)" in navigation
+    assert "Sr5CareerWizardPhoneCatalog.Actions.Where(action => action.FamilyId == _familyId)" in navigation
+    assert "Coordinator.IsSr5CareerWizardNavigationCurrent(entry)" in navigation
+    assert "!_preparingAction && Current()" in navigation
+    assert "OpenPreparedDestinationAsync(route.ActionId, entry, Current)" in navigation
+
+    # The retained snapshot path still disables unavailable actions and refuses
+    # stale owners, workspaces or revisions before writing its checkpoint.
+    assert "() => action.CanOpen && CurrentActionPage()" in hub
+    assert "enabled: action.CanOpen" in hub
+    snapshot_guard = hub.split("private bool MatchesCurrentRunner(", 1)[1].split(
+        "private async Task<Func<Page>?> PrepareActiveSkillWizardAsync", 1)[0]
+    for requirement in (
+        "IsOriginalRunnerCurrent()",
+        "Coordinator.State.Profile?.Created == true",
+        "Sr5CareerWizardCatalog.IsSr5CareerRunner(true, Coordinator.State.Rules?.GameEdition)",
+        "string.Equals(binding.WorkspaceId, workspaceId.Value, StringComparison.Ordinal)",
+        "binding.WorkspaceRevision == Coordinator.State.ContentRevision",
+        "binding.SavedRevision == Coordinator.State.SavedRevision",
+    ):
+        assert requirement in snapshot_guard
+    original_runner = hub.split("private bool IsOriginalRunnerCurrent()", 1)[1].split(
+        "private async Task LoadCurrentActionsAsync", 1)[0]
+    assert "Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)" in original_runner
+    assert "string.Equals(Coordinator.State.WorkspaceId?.Value, _workspaceId, StringComparison.Ordinal)" in original_runner
+
+    dispatch = hub.split("private async Task OpenPreparedDestinationAsync(", 1)[1].split(
+        "private bool MatchesCurrentRunner(", 1)[0]
+    assert "if (!currentPage()" in dispatch
+    assert "Page? selfLoading = actionId switch" in dispatch
+    assert "_ => null" in dispatch
+    assert "authority.PrepareSelectedAsync(actionId, entry," in dispatch
+    assert "prepareToken => PrepareDestinationAsync(actionId, prepareToken)" in dispatch
+    assert "=> actionId switch" in dispatch
+    assert '_ => throw new InvalidOperationException("Unknown SR5 Career destination.")' in dispatch
+
+    selected_authority, legacy_authority = phone_authority.split(
+        "public async Task<Sr5CareerWizardPhoneLoadResult> LoadAsync(", 1)
+    assert "Sr5CareerWizardPhoneCatalog.RequireAction(actionId)" in selected_authority
+    assert "_coordinator.IsSr5CareerWizardNavigationCurrent(entry)" in selected_authority
+    assert selected_authority.count("CaptureSr5CareerWizardWorkspaceAuthorityAsync(token, entry.Owner)") == 2
+    assert selected_authority.index("var first =") < selected_authority.index("await prepare(token)") < selected_authority.index("var final =")
+    assert "final == first && first.Matches(_coordinator.State) && Current() ? prepared : null" in selected_authority
+    assert legacy_authority.count("CaptureSr5CareerWizardWorkspaceAuthorityAsync") == 2
+    assert "verified != first" in legacy_authority
+    assert "RequireCurrent(first)" in legacy_authority
     assert "allowReadOnlyProductCapture: true" in coordinator
     assert "expectedPayloadSha256: null" in coordinator
     assert "_checkpointStore.TryWrite(_session)" in hub
     assert "_checkpointStore.Clear()" in hub
-    assert "Sr5CareerWizardCheckpointInvalidationReasons.SnapshotChanged" in hub
+    reload = hub.split("private async Task LoadCurrentActionsAsync(", 1)[1].split(
+        "protected override void Refresh()", 1)[0]
+    assert "!IsOriginalRunnerCurrent() || !loaded.IsReady" in reload
+    assert reload.index("!MatchesCurrentRunner(snapshot.Binding)") < reload.index(
+        "current.Bind(snapshot);") < reload.index("_checkpointStore.Clear();") < reload.index(
+        "_session = current;")
 
 
 def test_active_skill_vertical_slice_has_review_apply_and_durable_receipt_boundaries() -> None:
@@ -101,7 +178,6 @@ def test_advancement_review_and_receipt_put_technical_details_after_primary_acti
         ("Attribute", "attribute"),
         ("KnowledgeSkill", "knowledge-skill"),
         ("SkillGroup", "skill-group"),
-        ("Specialization", "specialization"),
     ):
         page = (ACTIVE_SKILL.parent / f"Sr5Career{name}WizardPage.cs").read_text(encoding="utf-8")
         review = page.split(f"public sealed class Sr5Career{name}ReviewPage", 1)[1]
@@ -116,6 +192,25 @@ def test_advancement_review_and_receipt_put_technical_details_after_primary_acti
         for line in (review + receipt).splitlines():
             if 'ToString("D")' in line and "NativeTheme.Metric" in line:
                 assert "technical.Add(" in line
+
+    # Specialization now uses three stable steps on one page. It has no
+    # technical disclosure or GUID metrics; its review and receipt actions must
+    # remain primary controls outside any optional disclosure.
+    specialization = (ACTIVE_SKILL.parent / "Sr5CareerSpecializationWizardPage.cs").read_text(encoding="utf-8")
+    layout = specialization.split("private Button Button(", 1)[0]
+    assert '_confirm = Button(Text("Confirm and save")' in layout
+    assert '_acknowledge = Button(Text("Acknowledge and continue")' in layout
+    assert "_reviewStep.Add(_confirm);" in layout
+    assert "_receiptStep.Add(_acknowledge);" in layout
+    assert layout.index("body.Add(_review);") < layout.index("body.Add(_reviewStep);") < layout.index("body.Add(_receiptStep);")
+    assert "NativeTheme.PrimaryButton(title)" in specialization
+    assert "NativeTheme.TechnicalDetails" not in specialization
+    assert "NativeTheme.Metric" not in specialization
+    assert 'ToString("D")' not in specialization
+    assert "_reviewStep.IsVisible = _confirm.IsVisible;" in specialization
+    assert "_confirm.IsEnabled = choose && _preview is not null;" in specialization
+    assert "_receiptStep.IsVisible = _acknowledge.IsVisible;" in specialization
+    assert "_acknowledge.IsEnabled = current && _acknowledge.IsVisible;" in specialization
 
 
 def test_compact_receipts_show_effective_ratings_not_only_paid_allocations() -> None:
@@ -230,14 +325,15 @@ def test_active_skill_deep_return_reloads_durable_recovery_before_routing() -> N
         "protected override void OnDisappearing()",
         maxsplit=1,
     )[0]
-    assert "await Coordinator.InitializeAsync();" in base_appearing
+    assert "=> Coordinator.InitializeAsync();" in native_page_base
+    assert "await InitializeForAppearanceAsync(appearanceToken);" in base_appearing
     assert "await PrepareForAppearanceRefreshAsync(appearanceToken);" in base_appearing
-    assert base_appearing.index("await Coordinator.InitializeAsync();") < base_appearing.index(
+    assert base_appearing.index("await InitializeForAppearanceAsync(appearanceToken);") < base_appearing.index(
         "await PrepareForAppearanceRefreshAsync(appearanceToken);"
     )
-    assert "LoadRecoveryCheckpoint();" in appearing
+    assert "await LoadRecoveryCheckpointAsync(cancellationToken);" in appearing
     assert "RefreshEnabledState();" in appearing
-    assert appearing.index("LoadRecoveryCheckpoint();") < appearing.index(
+    assert appearing.index("await LoadRecoveryCheckpointAsync(cancellationToken);") < appearing.index(
         "RefreshEnabledState();"
     )
     assert appearing.index("RefreshEnabledState();") < appearing.index(

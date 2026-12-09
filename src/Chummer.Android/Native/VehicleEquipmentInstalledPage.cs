@@ -49,7 +49,7 @@ public sealed class VehicleEquipmentInstalledPage : NativePageBase
             node,
             $"{node.DisplayPath} · {KindLabel(node.Identity.Path[^1].Kind)} · {node.Identity.Path[^1].Id.ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Vehicle equipment node",
             ItemsSource = (System.Collections.IList)_options,
@@ -58,16 +58,16 @@ public sealed class VehicleEquipmentInstalledPage : NativePageBase
             AutomationId = $"vehicle-equipment-installed-target-{vehicleToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected Vehicle equipment"));
         body.Add(_target);
 
-        _installed = new Switch
+        _installed = NativeTheme.WithColors(new Switch
         {
             AutomationId = $"vehicle-equipment-installed-toggle-{vehicleToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(_installed, "Installed");
         Grid row = new()
         {

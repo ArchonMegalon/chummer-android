@@ -15,6 +15,9 @@ public sealed class CreationContactsPage : NativePageBase
     private CharacterCreationContactsInteractionState? _authority;
     private CharacterCreationContactsInteractionLoadResult? _loaded;
     private bool _loading;
+    private bool _loadFailed;
+    private CreationContactsRebasePanel? _replacement;
+    private bool _replacementApplies;
     private readonly CharacterOverviewState? _forwardDisplay;
     private readonly CharacterCreationGearReceipt? _gearReceipt;
     private readonly CharacterCreationContactReceipt? _contactReceipt;
@@ -40,23 +43,62 @@ public sealed class CreationContactsPage : NativePageBase
         _contactReceipt = contactReceipt;
         Title = CreationFlowStrings.Get("Contacts.PageTitle", "Creation contacts");
         AutomationId = "creation-contacts-page";
-        Content = new ScrollView { Content = _body };
+        Content = WithReviewNavigation(new ScrollView { Content = _body });
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
-        if (_authority is { } current && CreationContactsPhoneAuthority.IsReady(current, Coordinator.State)) return;
-        _loading = true;
+        var original = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        bool PageCurrent() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        bool Current() => !cancellationToken.IsCancellationRequested && PageCurrent()
+            && Coordinator.IsCreationCatalogDisplayCurrent(original);
+
+        _replacement?.Retire();
+        _replacement = null;
+        _replacementApplies = false;
         _loaded = null;
+        _loadFailed = false;
+        _loading = true;
         Refresh();
         try
         {
-            var loaded = await Coordinator.LoadCreationContactsForDisplayAsync(Coordinator.State, cancellationToken);
+            if (!Current()) return;
+            var replacement = await Coordinator.LoadContactsReplacementAsync(original, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            if (!Current()) return;
+            if (replacement is not null)
+            {
+                _replacement = new CreationContactsRebasePanel(Coordinator, original, replacement, PageCurrent, Refresh);
+                _replacementApplies = true;
+                return;
+            }
+            if (_authority is { } current && CreationContactsPhoneAuthority.IsReady(current, original)) return;
+            if (!Current()) return;
+            var loaded = await Coordinator.LoadCreationContactsForDisplayAsync(original, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current()) return;
             _loaded = loaded;
-            _authority = _loaded.State;
+            _authority = loaded.State;
         }
-        finally { if (!cancellationToken.IsCancellationRequested) _loading = false; }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Loading failures use the same localized recovery guidance as the
+            // panel. NativePageBase must not surface a raw transport exception.
+            _loadFailed = Current();
+        }
+        finally
+        {
+            if (PageCurrent()) { _loading = false; Refresh(); }
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _replacement?.Retire();
+        base.OnDisappearing();
     }
 
     protected override void Refresh()
@@ -70,6 +112,19 @@ public sealed class CreationContactsPage : NativePageBase
                 "Contacts.Intro",
                 "Add someone your runner can turn to. Review their details and point cost before saving."),
             NativeTheme.Muted));
+        if (_loadFailed)
+        {
+            _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Contacts.Rebase.Unavailable",
+                "This contact change is unavailable. Check the contact details, sync this runner with the current account and campaign, then reopen Contacts. Resolve any pending draft recovery before trying again."), NativeTheme.Danger));
+            return;
+        }
+        if (_replacementApplies && _replacement is not null)
+        {
+            if (_replacement.RefreshForCurrentDisplay()) _body.Add(_replacement);
+            else _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Contacts.Rebase.ContextChanged",
+                "Your runner or account changed. Reopen this runner and Contacts to continue."), NativeTheme.Muted));
+            return;
+        }
         if (_loading)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-contacts-loading" });
@@ -152,6 +207,7 @@ public sealed class CreationContactsPage : NativePageBase
                 && CreationContactsPhoneAuthority.IsReady(state, nextDisplay))
                 await RunAsync(() => Navigation.PushAsync(new CreationLifestylesPage(Coordinator)));
         };
+        SetReviewNavigationNext(next);
         _body.Add(next);
         AddSourceAuthority(state);
         CharacterOverviewState original = Coordinator.State;

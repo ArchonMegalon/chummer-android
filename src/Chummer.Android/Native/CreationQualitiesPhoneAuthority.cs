@@ -130,6 +130,34 @@ internal static class CreationQualitiesPhoneAuthority
            && Equal(left.AuthorityDigest, right.AuthorityDigest)
            && Equal(left.RuntimeDigest, right.RuntimeDigest);
 
+    // A removal is a proposed OptionId set, never a name/source-wide delete or a
+    // local budget adjustment. The caller must preview the proposal through the
+    // coordinator and durably retain that exact preview before replacing the UI.
+    public static bool TryRemoveReviewedSelection(
+        CharacterCreationQualitiesState state,
+        CharacterOverviewState overview,
+        CharacterCreationFoundationResult<CharacterCreationQualitiesPreview> reviewed,
+        string optionId,
+        out IReadOnlyList<string> selectedOptionIds)
+    {
+        selectedOptionIds = [];
+        if (reviewed.Value is not { } preview || string.IsNullOrWhiteSpace(optionId))
+            return false;
+        string[] current = preview.Selections.Select(row => row.OptionId).ToArray();
+        if (!CanDisplayPreview(state, overview, reviewed, current)
+            || current.Count(id => string.Equals(id, optionId, StringComparison.Ordinal)) != 1)
+            return false;
+        // Grants are separate Core authority rows. Even if a catalog projection
+        // includes a free/granted option, it must not become a manual remove action.
+        var option = state.Authority.Options.SingleOrDefault(row =>
+            string.Equals(row.OptionId, optionId, StringComparison.Ordinal));
+        if (option is null || option.IsFreeOrGranted)
+            return false;
+        selectedOptionIds = current.Where(id => !string.Equals(id, optionId, StringComparison.Ordinal))
+            .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        return true;
+    }
+
     /// <summary>
     /// A blocked preview may be displayed so the user can see Core's exact budget failure.
     /// It can never be promoted to Review/Apply.

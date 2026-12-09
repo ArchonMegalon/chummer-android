@@ -22,6 +22,8 @@
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerRunCapabilityCatalog.cs"
              Link="Native/Sr5CareerRunCapabilityCatalog.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="CatalogUsage.cs" />
+    <Compile Include="CatalogUsageTests.cs" />
     <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/Sr5CareerFlowStrings.resx"
                       Link="Resources/Localization/Sr5CareerFlowStrings.resx">
       <ManifestResourceName>Chummer.Android.Resources.Localization.Sr5CareerFlowStrings</ManifestResourceName>

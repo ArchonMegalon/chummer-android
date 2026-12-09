@@ -79,11 +79,18 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
     }
 
-    public Sr5CareerVehicleWorkshopSnapshot Confirm(CharacterWorkspaceId workspaceId)
+    public Sr5CareerVehicleWorkshopSnapshot Confirm(CharacterWorkspaceId workspaceId,
+        CharacterVehicleWorkshopCommitCommand? expectedCommand = null)
     {
         lock (_gate)
         {
-            Sr5CareerVehicleWorkshopSnapshot live = RequireReady(LoadLocked(workspaceId));
+            Sr5CareerVehicleWorkshopSnapshot live = LoadLocked(workspaceId);
+            if (expectedCommand is not null
+                && (!live.IsReady || !live.CanConfirm || live.Checkpoint?.Command is not { } currentCommand
+                    || !string.Equals(CharacterVehicleWorkshopRules.ComputeCommandDigest(expectedCommand),
+                        CharacterVehicleWorkshopRules.ComputeCommandDigest(currentCommand), StringComparison.Ordinal)))
+                return live with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+            live = RequireReady(live);
             if (!live.CanConfirm || live.Checkpoint?.Command is not { } command)
                 throw new InvalidOperationException("The reviewed vehicle workshop quote is stale.");
 
@@ -228,10 +235,32 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
         if (!live.Preparation.Exact)
         {
+            string notice = string.Empty;
+            if (checkpoint is not null && !checkpoint.Matches(live.Preparation))
+            {
+                // A removed source can also make the catalog structurally incomplete.
+                // Prune only draft choices; never substitute a chassis or repair authority.
+                // Pending commands/receipts were routed to recovery above and stay intact.
+                CharacterVehicleWorkshopSelection selection = checkpoint.Selection with
+                {
+                    Modifications = checkpoint.Selection.Modifications.Where(selected =>
+                        live.Preparation.Modifications.Any(candidate => candidate.SourceId == selected.SourceId
+                            && candidate.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact)).ToArray(),
+                    WeaponMounts = checkpoint.Selection.WeaponMounts.Select(mount => mount with
+                    {
+                        Components = (mount.Components ?? []).Where(selected =>
+                            live.Preparation.WeaponMountComponents.Any(candidate => candidate.SourceId == selected.SourceId
+                                && candidate.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact)).ToArray()
+                    }).ToArray()
+                };
+                checkpoint = EditingCheckpoint(workspaceId, live.Preparation, selection);
+                checkpoints.Write(checkpoint);
+                notice = Sr5CareerVehicleWorkshopNotices.ReviewStale;
+            }
             return new Sr5CareerVehicleWorkshopSnapshot(
                 workspaceId, live.Preparation,
                 checkpoint?.Selection ?? DefaultSelection(live.Preparation),
-                null, checkpoint, string.Empty, live.Preparation.Blockers);
+                null, checkpoint, notice, live.Preparation.Blockers);
         }
         if (checkpoint is null)
             return Snapshot(workspaceId, live.Preparation, null, string.Empty,
@@ -271,9 +300,24 @@ public sealed class Sr5CareerVehicleWorkshopService(
             if (live.Stored.ContentRevision == command.ExpectedContentRevision
                 && string.Equals(live.Preparation.CharacterDigest,
                     command.ExpectedCharacterDigest, StringComparison.Ordinal)
-                && string.Equals(live.Preparation.CatalogDigest,
-                    command.ExpectedCatalogDigest, StringComparison.Ordinal))
+                && (string.Equals(live.Preparation.CatalogDigest,
+                        command.ExpectedCatalogDigest, StringComparison.Ordinal)
+                    || string.Equals(CharacterVehicleWorkshopRules.ComputeLegacySlotCatalogDigest(live.Catalog),
+                        command.ExpectedCatalogDigest, StringComparison.Ordinal)
+                    || string.Equals(CharacterVehicleWorkshopRules.ComputeLegacyVariantCatalogDigest(live.Catalog),
+                        command.ExpectedCatalogDigest, StringComparison.Ordinal)))
             {
+                if (!string.Equals(live.Preparation.CatalogDigest, command.ExpectedCatalogDigest, StringComparison.Ordinal))
+                {
+                    // Exact pre-commit bytes prove no write. The upgraded catalog needs a fresh review,
+                    // so do not retain or replay the previous command.
+                    Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
+                        live.Stored.WorkspaceId, live.Preparation,
+                        RebindSelection(live.Preparation, checkpoint.Selection));
+                    checkpoints.Write(editing);
+                    return Snapshot(live.Stored.WorkspaceId, live.Preparation, editing,
+                        Sr5CareerVehicleWorkshopNotices.ReviewStale);
+                }
                 Sr5CareerVehicleWorkshopCheckpoint reviewed = checkpoint with
                 {
                     Phase = Sr5CareerVehicleWorkshopPhase.Reviewed,

@@ -101,9 +101,9 @@ internal sealed class PreferencesSr5CareerSpecializationCheckpointBackend :
 {
     private const string StorageKey = "sr5.career.specialization.draft.v1";
 
-    public string Read() => Preferences.Default.Get(StorageKey, string.Empty);
-    public void Write(string payload) => Preferences.Default.Set(StorageKey, payload);
-    public void Remove() => Preferences.Default.Remove(StorageKey);
+    public string Read() => Sr5DurablePreferences.Get(StorageKey, string.Empty);
+    public void Write(string payload) => Sr5DurablePreferences.Set(StorageKey, payload);
+    public void Remove() => Sr5DurablePreferences.Remove(StorageKey);
 }
 
 public sealed record Sr5CareerSpecializationCheckpointCas(
@@ -177,10 +177,7 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         {
             found = TryReadLocked(out checkpoint, out blocker);
         }
-        if (found)
-        {
-            TryReconcileResolvedOwner(checkpoint);
-        }
+        // Schema v1 has no durable Core authority. Reading it must never release ownership.
         return found;
     }
 
@@ -190,26 +187,8 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         out string blocker)
     {
         stored = null!;
-        lock (Gate)
-        {
-            if (checkpoint.Version != 1
-                || checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
-                || !checkpoint.IsStructurallyValid()
-                || _authority is null
-                || !_authority.OwnsReviewed(checkpoint))
-            {
-                blocker = "A specialization checkpoint must begin as an authenticated exact Reviewed action.";
-                return false;
-            }
-            if (TryReadLocked(out _, out blocker) || !string.IsNullOrWhiteSpace(blocker))
-            {
-                blocker = string.IsNullOrWhiteSpace(blocker)
-                    ? "Another specialization action owns the durable checkpoint."
-                    : blocker;
-                return false;
-            }
-            return TryWriteAndReadBack(checkpoint, rollback: null, out stored, out blocker);
-        }
+        blocker = "Earlier reviews must be abandoned explicitly and quoted again through Core.";
+        return false;
     }
 
     public bool TryBeginApply(
@@ -218,61 +197,7 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         out string blocker)
     {
         stored = null!;
-        Sr5CareerMutationOwner owner;
-        lock (Gate)
-        {
-            if (!TryRequireCas(expected, out Sr5CareerSpecializationCheckpoint current, out blocker)
-                || current.Phase != Sr5CareerCheckpointPhase.Reviewed
-                || _authority is null
-                || !_authority.OwnsReviewed(current))
-            {
-                blocker = string.IsNullOrWhiteSpace(blocker)
-                    ? "Only the exact authenticated Reviewed specialization action may begin apply."
-                    : blocker;
-                return false;
-            }
-            owner = OwnerForApplying(current with
-            {
-                Version = checked(current.Version + 1),
-                Phase = Sr5CareerCheckpointPhase.Applying
-            });
-        }
-
-        Sr5CareerSpecializationCheckpoint? durable = null;
-        bool began = _mutationOwners.TryBegin(
-            owner,
-            () =>
-            {
-                lock (Gate)
-                {
-                    if (!TryRequireCas(expected, out Sr5CareerSpecializationCheckpoint current, out string casBlocker)
-                        || _authority is null
-                        || !_authority.OwnsReviewed(current))
-                    {
-                        return new Sr5CareerMutationBeginResult(false, false, casBlocker);
-                    }
-                    Sr5CareerSpecializationCheckpoint next = current with
-                    {
-                        Version = checked(current.Version + 1),
-                        Phase = Sr5CareerCheckpointPhase.Applying
-                    };
-                    bool wrote = TryWriteAndReadBack(next, current, out Sr5CareerSpecializationCheckpoint written, out string writeBlocker);
-                    if (wrote)
-                    {
-                        durable = written;
-                        return new Sr5CareerMutationBeginResult(true, false, string.Empty);
-                    }
-                    bool restored = TryReadLocked(out Sr5CareerSpecializationCheckpoint readBack, out _)
-                        && expected.Matches(readBack);
-                    return new Sr5CareerMutationBeginResult(false, restored, writeBlocker);
-                }
-            },
-            out blocker);
-        if (began && durable is not null)
-        {
-            stored = durable;
-            return true;
-        }
+        blocker = "Earlier reviews must be abandoned explicitly and quoted again through Core.";
         return false;
     }
 
@@ -336,6 +261,7 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         => TryDelete(
             expected,
             current => current.Phase == Sr5CareerCheckpointPhase.Reviewed
+                && current.Version == 1
                 && _authority?.OwnsReviewed(current) == true,
             out blocker);
 
@@ -345,8 +271,7 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         out string blocker)
         => TryDelete(
             expected,
-            current => current.Phase == Sr5CareerCheckpointPhase.Applied
-                && _authority?.OwnsImmediateAppliedReceipt(current, receipt) == true,
+            current => false /* v1 process proofs cannot authorize durable migration or acknowledgement */,
             out blocker);
 
     private bool TryComplete(
@@ -357,52 +282,7 @@ public sealed class Sr5CareerSpecializationCheckpointStore
         out string blocker)
     {
         stored = null!;
-        Sr5CareerMutationOwner owner;
-        lock (Gate)
-        {
-            if (!TryRequireCas(expected, out Sr5CareerSpecializationCheckpoint current, out blocker)
-                || current.Phase != Sr5CareerCheckpointPhase.Applying)
-            {
-                blocker = string.IsNullOrWhiteSpace(blocker)
-                    ? "Only the exact Applying specialization checkpoint may record an outcome."
-                    : blocker;
-                return false;
-            }
-            owner = OwnerForApplying(current);
-        }
-        Sr5CareerSpecializationCheckpoint? durable = null;
-        bool completed = _mutationOwners.TryComplete(
-            owner,
-            () =>
-            {
-                lock (Gate)
-                {
-                    if (!TryRequireCas(expected, out Sr5CareerSpecializationCheckpoint current, out string casBlocker)
-                        || !ownsResolution(current))
-                    {
-                        return (false, string.IsNullOrWhiteSpace(casBlocker)
-                            ? "The outcome is not an exact authoritative specialization resolution."
-                            : casBlocker);
-                    }
-                    Sr5CareerSpecializationCheckpoint next = current with
-                    {
-                        Version = checked(current.Version + 1),
-                        Phase = nextPhase
-                    };
-                    bool wrote = TryWriteAndReadBack(next, current, out Sr5CareerSpecializationCheckpoint written, out string writeBlocker);
-                    if (wrote)
-                    {
-                        durable = written;
-                    }
-                    return (wrote, writeBlocker);
-                }
-            },
-            out blocker);
-        if (completed && durable is not null)
-        {
-            stored = durable;
-            return true;
-        }
+        blocker = "Earlier pending purchases have no durable Core receipt and cannot be cleared here.";
         return false;
     }
 

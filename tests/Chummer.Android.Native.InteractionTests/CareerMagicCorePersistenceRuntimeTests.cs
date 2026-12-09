@@ -1,0 +1,529 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text.Json;
+using System.Xml.Linq;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Workspaces;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    // Real page handlers, production native adapter, canonical source admissions and file store.
+    // Reopening below replaces the managed service graph; it is not an OS/device restart.
+    internal static async Task RunCareerMagicCorePersistenceAsync(string contentRoot)
+    {
+        if (!Path.IsPathFullyQualified(contentRoot) || !Directory.Exists(Path.Combine(contentRoot, "data")))
+            throw new ArgumentException("Supply the explicit sealed Chummer directory containing data/.", nameof(contentRoot));
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            int passed = 0;
+            foreach (var (name, initiation) in new[]
+            {
+                ("CareerMagic.Core.PowerPurchase.Persistence", false),
+                ("CareerMagic.Core.Initiation.Persistence", true)
+            })
+            {
+                // Retain evidence on success/failure; neither graph owns deletion of this directory.
+                string directory = Directory.CreateTempSubdirectory("chummer-career-magic-core-").FullName;
+                Console.WriteLine($"RUN {name} state={directory}");
+                try
+                {
+                    await RunMagicCorePersistenceCaseAsync(contentRoot, directory, ui, initiation);
+                    passed++;
+                    Console.WriteLine("PASS " + name);
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine($"FAIL {name}: {error.GetType().Name}: {error.Message}; state={directory}");
+                    throw;
+                }
+            }
+            Require(passed == 2, "Career Magic Core persistence did not execute both cases.");
+            Console.WriteLine("PASS CareerMagic.Core.Persistence 2/2");
+        });
+    }
+
+    private sealed record MagicCoreExpected(CharacterCareerPowerPlan? Power,
+        CharacterCareerInitiationPlan? Initiation, WorkspaceDocument Document,
+        decimal RemainingPoints, int Karma, int Grade)
+    {
+        public Guid Operation => Power?.Command.TransactionId ?? Initiation!.TransactionId;
+        public long Revision => Power?.TargetWorkspaceRevision ?? Initiation!.TargetWorkspaceRevision;
+    }
+
+    private static async Task RunMagicCorePersistenceCaseAsync(string contentRoot, string directory,
+        IssuedPageUiContext ui, bool initiation)
+    {
+        MagicCoreExpected expected;
+        WorkspaceStoredDocument committed;
+        CharacterWorkspaceId id;
+        CareerMagicPending retained;
+        string journalPath;
+        byte[] journalBytes;
+        var firstOwners = new ControlledLinkedOwner();
+        OwnerContextStamp originalOwner;
+
+        await using (var first = new NativeRewardRuntime(contentRoot, linkedOwners: firstOwners,
+            retainedStateDirectory: directory))
+        {
+            await first.Coordinator.InitializeAsync();
+            await AccountStartupTask(first.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await first.LoadRunnerAsync(MagicCoreRunner(contentRoot));
+            id = first.Id;
+            originalOwner = firstOwners.Capture();
+            using var services = MagicCoreServices(first, firstOwners);
+            var adapter = services.GetRequiredService<ICareerMagicTransactions>();
+            var journal = services.GetRequiredService<CareerMagicPendingStore>();
+            var before = MagicCoreSaved(first, firstOwners);
+            Require(before.ContentRevision == 1 && before.SavedRevision == 1
+                && (before.Document.AuxiliaryState.CharacterCareerPowerTransactions?.Count ?? 0) == 0
+                && (before.Document.AuxiliaryState.CharacterCareerInitiationTransactions?.Count ?? 0) == 0,
+                "SETUP: expected an untouched, saved Career fixture with no Magic receipts.");
+
+            var navigation = new NavigationPage(new ContentPage());
+            var page = new CareerMagicPage(first.Coordinator);
+            await navigation.PushAsync(page, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                var catalog = MagicCoreField<CareerMagicScreen>(page, "_screen").Catalog
+                    ?? throw new InvalidOperationException("SETUP: real Core returned no awakened catalog.");
+                Require(catalog.Applicable && catalog.AllowsOwnerManagedTransactions && catalog.IsAdept
+                    && catalog.RemainingPowerPoints == 6m && catalog.OwnedPowers.Count == 0
+                    && MagicCoreNumber(before, "karma") == 100m && MagicCoreNumber(before, "initiategrade") == 0m,
+                    "SETUP: canonical awakened fixture must admit 6 PP, 100 Karma, grade 0: "
+                        + string.Join(";", catalog.Blockers));
+                Require(catalog.Binding.OwnerId == originalOwner.Owner.NormalizedValue
+                    && catalog.Binding.WorkspaceId == id.Value
+                    && catalog.Binding.OwnerAuthorityInstanceId == originalOwner.AuthorityInstanceId
+                    && catalog.Binding.OwnerTransitionRevision == originalOwner.TransitionRevision
+                    && catalog.Binding.WorkspaceRevision == before.ContentRevision
+                    && catalog.Binding.SavedRevision == before.SavedRevision
+                    && catalog.Binding.CharacterDigest == CharacterCareerPowerTransaction.Hash(before.Document.Content)
+                    && catalog.Binding.AuxiliaryDigest == before.Document.AuxiliaryStateDigest,
+                    "SETUP: Core catalog is not bound to this exact saved runner and live owner.");
+
+                if (initiation)
+                    await MagicCoreChooseInitiationAsync(first, before, page, ui);
+                else
+                    await MagicCoreChoosePowerAsync(first, before, catalog, page, ui);
+                Require(MagicCoreHas(page, "career-magic-confirm"),
+                    "Actual review handler did not issue confirmation: " + MinimalVisibleText(page));
+                var review = MagicCoreField<CareerMagicReview>(page, "_review");
+                Require(initiation ? review.Initiation is not null && review.Power is null
+                    : review.Power is not null && review.Initiation is null, "Review issued the wrong transaction kind.");
+                expected = MagicCoreBuildExpected(services, firstOwners, before, catalog, review);
+                MagicCoreSameSaved(before, MagicCoreSaved(first, firstOwners), "Selection/review/admission wrote the runner");
+
+                await MagicCoreClickAsync(page, ui, "career-magic-confirm");
+                // A silent handler exception, denial or unknown result is a failure, never a skipped assertion.
+                Require(MagicCoreHas(page, "career-magic-forward") && !MagicCoreHas(page, "career-magic-confirm"),
+                    "Actual confirm handler did not resolve a saved result: " + MinimalVisibleText(page)
+                        + "; canonical lookup=" + MagicCoreLookupDiagnostic(adapter, originalOwner, expected));
+                Require(MagicCoreField<CareerMagicResolution>(page, "_resolution").Status == CareerMagicStatus.Saved,
+                    "Confirm resolved something other than the original saved transaction.");
+                committed = MagicCoreSaved(first, firstOwners);
+                MagicCoreAssertCommitted(expected, committed, adapter, originalOwner);
+                MagicCoreAssertUnrelated(before.Document, committed.Document, initiation);
+                MagicCoreAssertLookup(adapter, originalOwner, expected);
+                retained = journal.Read(originalOwner, id)
+                    ?? throw new InvalidOperationException("Saved result lost its recovery intent before refresh.");
+                Require(retained.Operation == expected.Operation && retained.TargetRevision == expected.Revision
+                    && CharacterCareerInitiationRules.Same(retained.Power, expected.Power)
+                    && CharacterCareerInitiationRules.Same(retained.Initiation, expected.Initiation),
+                    "Recovery intent did not retain the exact reviewed plan and operation.");
+                journalPath = Path.Combine(directory, "career-magic",
+                    CharacterCareerInitiationRules.Hash(originalOwner.Owner.NormalizedValue + "\0" + id.Value) + ".json");
+                journalBytes = File.ReadAllBytes(journalPath);
+                Require(firstOwners.ActiveLeases == 0, "First graph retained an owner lease.");
+                // Deliberately leave the normal saved-but-not-yet-forwarded intent for the next graph.
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        }
+
+        var freshOwners = new ControlledLinkedOwner();
+        Require(freshOwners.Capture().AuthorityInstanceId != originalOwner.AuthorityInstanceId,
+            "SETUP: fresh graph reused the old owner authority.");
+        await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners,
+            retainedStateDirectory: directory);
+        await fresh.Coordinator.InitializeAsync();
+        await AccountStartupTask(fresh.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        fresh.Id = id;
+        await fresh.Presenter.LoadAsync(id, default); // Reopen the original workspace; never import it again.
+        using var reopenedServices = MagicCoreServices(fresh, freshOwners);
+        var reopenedAdapter = reopenedServices.GetRequiredService<ICareerMagicTransactions>();
+        var reopenedJournal = reopenedServices.GetRequiredService<CareerMagicPendingStore>();
+        Require(fresh.Coordinator.State.WorkspaceId == id && fresh.Coordinator.State.Profile?.Created == true
+            && fresh.Coordinator.State.ContentRevision == expected.Revision
+            && fresh.Coordinator.State.SavedRevision == expected.Revision
+            && fresh.Coordinator.State.DisplayOwnerContext == freshOwners.Capture()
+            && fresh.Coordinator.State.Error is null,
+            "Fresh coordinator/presenter did not reopen the same saved Career runner.");
+        MagicCoreSameSaved(committed, MagicCoreSaved(fresh, freshOwners), "Fresh graph changed saved state");
+        Require(CharacterCareerInitiationRules.Same(retained, reopenedJournal.Read(freshOwners.Capture(), id))
+            && journalBytes.SequenceEqual(File.ReadAllBytes(journalPath)),
+            "Fresh graph changed the original recovery plan or journal bytes.");
+
+        var freshNavigation = new NavigationPage(new ContentPage());
+        var freshPage = new CareerMagicPage(fresh.Coordinator);
+        await freshNavigation.PushAsync(freshPage, animated: false);
+        var freshWindow = new Window(freshNavigation);
+        using var freshAlerts = new IssuedPageAlerts(freshPage, freshWindow);
+        await freshAlerts.PreflightAsync();
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(freshPage, "OnAppearing")));
+            Require(MagicCoreHas(freshPage, "career-magic-recover")
+                && !MagicCoreHas(freshPage, "career-magic-power") && !MagicCoreHas(freshPage, "career-magic-confirm"),
+                "Fresh page did not retain exclusive recovery of the original operation.");
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-recover");
+            var resolution = MagicCoreField<CareerMagicResolution>(freshPage, "_resolution");
+            Require(resolution.Status == CareerMagicStatus.Saved && resolution.Pending.Operation == expected.Operation
+                && MagicCoreHas(freshPage, "career-magic-forward"),
+                "Actual recovery handler did not resolve the original canonical receipt: " + MinimalVisibleText(freshPage)
+                    + "; canonical lookup=" + MagicCoreLookupDiagnostic(reopenedAdapter, freshOwners.Capture(), expected));
+            MagicCoreAssertLookup(reopenedAdapter, freshOwners.Capture(), expected);
+            Require(journalBytes.SequenceEqual(File.ReadAllBytes(journalPath)), "Read-only recovery rewrote the intent.");
+            MagicCoreSameSaved(committed, MagicCoreSaved(fresh, freshOwners), "Recovery charged or rewrote the runner");
+
+            // An exact commit retry through a freshly composed real adapter must only return the old receipt.
+            MagicCoreAssertReplay(reopenedAdapter, freshOwners.Capture(), expected);
+            MagicCoreSameSaved(committed, MagicCoreSaved(fresh, freshOwners), "Exact replay charged or rewrote the runner");
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-forward");
+            Require(freshNavigation.Navigation.NavigationStack.Last() is BuildPage
+                && !freshNavigation.Navigation.NavigationStack.Contains(freshPage)
+                && reopenedJournal.Read(freshOwners.Capture(), id) is null,
+                "Saved recovery did not refresh/advance and release its resolved intent.");
+            var afterRefresh = MagicCoreSaved(fresh, freshOwners);
+            MagicCoreSameSaved(committed, afterRefresh, "Forward refresh changed the runner or auxiliary state");
+            MagicCoreAssertCommitted(expected, afterRefresh, reopenedAdapter, freshOwners.Capture());
+            Require(freshOwners.ActiveLeases == 0, "Fresh graph retained an owner lease.");
+        }
+        finally { IssuedPageLifecycle(freshPage, "OnDisappearing"); }
+    }
+
+    private static ServiceProvider MagicCoreServices(NativeRewardRuntime runtime, ControlledLinkedOwner owners)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(runtime.Services.GetRequiredService<IWorkspaceStore>());
+        services.AddSingleton(runtime.Services.GetRequiredService<ICharacterSourceDataResolver>());
+        services.AddSingleton<IOwnerContextAccessor>(owners);
+        services.AddAndroidCareerMagic(runtime.StateDirectory);
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        Require(provider.GetRequiredService<IWorkspaceStore>() is FileWorkspaceStore
+            && provider.GetRequiredService<ICharacterCareerMagicReader>() is OwnerBoundCharacterCareerMagicReader
+            && provider.GetRequiredService<ICharacterCareerPowerAuthorityResolver>() is CampaignDenyingCareerPowerAuthorityResolver
+            && provider.GetRequiredService<ICareerMagicTransactions>() is CareerMagicTransactions,
+            "SETUP: Core persistence case requires the real store, reader, authority and native adapter.");
+        SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", provider.GetRequiredService<ICareerMagicTransactions>());
+        SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", provider.GetRequiredService<CareerMagicPendingStore>());
+        return provider;
+    }
+
+    private static async Task MagicCoreChoosePowerAsync(NativeRewardRuntime runtime, WorkspaceStoredDocument before,
+        CharacterCareerMagicRead catalog, CareerMagicPage page, IssuedPageUiContext ui)
+    {
+        var context = runtime.Services.GetRequiredService<ICharacterSourceDataResolver>().TryCreateContext(before.Document.Content)
+            ?? throw new InvalidOperationException("SETUP: canonical power source context unavailable.");
+        Require(context.TryResolveCareerPowerCatalog(out var sources), "SETUP: complete canonical power catalog unavailable.");
+        // A deterministic fixture choice from the full effective catalog, not an embedded rule/price table.
+        var source = sources.Single(x => x.Name == "Combat Sense");
+        Require(Guid.Parse(XElement.Parse(source.RawSourceXml).Element("id")!.Value) == source.SourceId,
+            "SETUP: selected source row lost its typed identity.");
+        var choices = catalog.Choices.Where(x => x.Targets.Any(t => t.Plan.Quote.HasEnoughPoints)).ToArray();
+        int choiceIndex = Array.FindIndex(choices, x => x.ChoiceLabel == ""
+            && x.Targets.Any(t => t.Plan.Command.Identity.SourceId == source.SourceId && !t.Plan.Command.ApplyWayDiscount));
+        Require(choiceIndex >= 0, "SETUP: full source catalog did not admit Combat Sense: " + string.Join(";", catalog.Blockers));
+        await MagicCorePickAsync(page, ui, "career-magic-power", choiceIndex);
+        var targets = choices[choiceIndex].Targets.Where(t => t.Plan.Quote.HasEnoughPoints).ToArray();
+        int targetIndex = Array.FindIndex(targets, t => t.Plan.Command.PaidRating == 1 && !t.Plan.Command.ApplyWayDiscount);
+        Require(targetIndex >= 0, "SETUP: no source-admitted paid rating 1 for Combat Sense.");
+        var target = targets[targetIndex].Plan;
+        Require(target.Command.Identity.SourceId == source.SourceId && target.Command.Identity.InternalId != Guid.Empty
+            && target.Command.Identity.Extra == "" && target.Command.ReadBinding == catalog.Binding
+            && target.Quote.Current.PaidRating == 0 && target.Quote.IncrementalCost > 0,
+            "SETUP: selected purchase lacks exact source/instance/read binding or a real PP debit.");
+        await MagicCorePickAsync(page, ui, "career-magic-rating", targetIndex);
+        await MagicCoreClickAsync(page, ui, "career-magic-review-power");
+        Require(CharacterCareerInitiationRules.Same(MagicCoreField<CareerMagicReview>(page, "_review").Power, target),
+            "Page review changed the admitted power command/quote.");
+    }
+
+    private static async Task MagicCoreChooseInitiationAsync(NativeRewardRuntime runtime, WorkspaceStoredDocument before,
+        CareerMagicPage page, IssuedPageUiContext ui)
+    {
+        await MagicCoreClickAsync(page, ui, "career-magic-initiation");
+        var initial = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+        Require(initial.Selection == new CharacterCareerInitiationSelection(Guid.Empty)
+            && !MagicCoreHas(page, "career-magic-review-initiation"), "Initiation silently selected a benefit or obligations.");
+        var benefits = initial.Benefits.Where(x => x.Blockers.Count == 0).ToArray();
+        var selected = benefits.Where(x => x.Kind == CharacterCareerInitiationBenefitKind.PowerPoint)
+            .OrderBy(x => x.SourceId).FirstOrDefault()
+            ?? throw new InvalidOperationException("SETUP: no allowed PP benefit in full source catalog: "
+                + JsonSerializer.Serialize(new { initial.Blockers, Benefits = initial.Benefits
+                    .Where(x => x.Kind == CharacterCareerInitiationBenefitKind.PowerPoint)
+                    .Select(x => new { x.SourceId, x.Name, x.Blockers }) }));
+        var context = runtime.Services.GetRequiredService<ICharacterSourceDataResolver>().TryCreateContext(before.Document.Content)
+            as ICharacterCareerInitiationSourceContext
+            ?? throw new InvalidOperationException("SETUP: canonical initiation source context unavailable.");
+        Require(context.TryResolveCareerInitiationSources(out var sources) && sources is not null,
+            "SETUP: complete initiation sources unavailable.");
+        var source = sources!.Metamagics.Single(x => Guid.Parse(XElement.Parse(x.Xml).Element("id")!.Value) == selected.SourceId);
+        Require(source.Enabled && selected.PowerPoints > 0
+            && XNode.DeepEquals(XElement.Parse(source.Xml), XElement.Parse(selected.SourceXml))
+            && initial.SourceAuthorityDigest == CharacterCareerInitiationRules.Digest(sources),
+            "SETUP: benefit is not bound to the complete admitted source catalog.");
+        await MagicCorePickAsync(page, ui, "career-magic-benefit", Array.IndexOf(benefits, selected));
+        var unaccepted = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+        Require(unaccepted.Obligations.Count > 0 && !unaccepted.Selection.AcceptObligations
+            && !MagicCoreHas(page, "career-magic-review-initiation"), "Training obligations were absent or implicitly accepted.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => MinimalVisible(page).OfType<CheckBox>()
+            .Single(x => x.AutomationId == "career-magic-obligations").IsChecked = true));
+        var accepted = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+        Require(accepted.Selection == new CharacterCareerInitiationSelection(selected.SourceId, AcceptObligations: true)
+            && accepted.CanApply && accepted.KarmaCost > 0 && accepted.KarmaBefore >= accepted.KarmaCost
+            && accepted.Adjustments.All(x => !x.Selected),
+            "Explicit benefit/obligations were not admitted: " + string.Join(";", accepted.Blockers));
+        await MagicCoreClickAsync(page, ui, "career-magic-review-initiation");
+        Require(CharacterCareerInitiationRules.Same(MagicCoreField<CareerMagicReview>(page, "_review").Initiation?.Quote, accepted),
+            "Page review changed the admitted initiation quote.");
+    }
+
+    private static MagicCoreExpected MagicCoreBuildExpected(ServiceProvider services, ControlledLinkedOwner owners,
+        WorkspaceStoredDocument before, CharacterCareerMagicRead catalog, CareerMagicReview review)
+    {
+        var owner = owners.Capture();
+        Require(owners.TryAcquire(owner, out var lease), "SETUP: cannot acquire live owner for canonical expectation.");
+        using (lease)
+        using (var scope = services.CreateScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IWorkspaceStore>();
+            if (review.Power is { } power)
+            {
+                var atomic = (ICharacterCareerPowerAtomicCommitCapability)store;
+                using var admission = scope.ServiceProvider.GetRequiredService<ICharacterCareerPowerAuthorityResolver>()
+                    .OpenDetailed(owner.Owner, before, power.Command, atomic.CareerPowerRuntimeFingerprint, out var blocker);
+                Require(admission is not null && admission.IsCurrent()
+                    && CharacterCareerInitiationRules.Same(admission.Plan, power), "SETUP: canonical power admission failed: " + blocker);
+                Require(CharacterCareerPowerTransaction.TryBuild(owner.Owner, before, power, admission!,
+                    atomic.CareerPowerRuntimeFingerprint, out var replacement, out var entry) && replacement is not null && entry is not null,
+                    "SETUP: canonical power transaction could not build the admitted expected state.");
+                Require(power.Quote.CurrentRemainingPoints == catalog.RemainingPowerPoints
+                    && power.Quote.ProposedRemainingPoints == power.Quote.CurrentRemainingPoints - power.Quote.IncrementalCost,
+                    "Admitted PP quote does not agree with the before-state.");
+                return new(power, null, replacement!, power.Quote.ProposedRemainingPoints,
+                    decimal.ToInt32(MagicCoreNumber(before, "karma")), decimal.ToInt32(MagicCoreNumber(before, "initiategrade")));
+            }
+            var initiation = review.Initiation ?? throw new InvalidOperationException("Missing typed initiation review.");
+            var initiationAtomic = (ICharacterCareerInitiationAtomicCommitCapability)store;
+            Require(scope.ServiceProvider.GetRequiredService<ICharacterCareerInitiationAuthorityResolver>() is CharacterCareerInitiationAuthorityResolver,
+                "SETUP: initiation expectation requires canonical source authority.");
+            using var initiationAdmission = scope.ServiceProvider.GetRequiredService<ICharacterCareerInitiationAuthorityResolver>()
+                .Open(owner, before, initiation.Quote.Selection, initiationAtomic.CareerInitiationRuntimeFingerprint);
+            Require(initiationAdmission is not null && initiationAdmission.IsCurrent()
+                && CharacterCareerInitiationRules.Same(initiationAdmission.Quote, initiation.Quote),
+                "SETUP: canonical initiation admission differs from the page review.");
+            Require(CharacterCareerInitiationTransaction.TryBuild(owner, before, initiation, initiationAdmission!,
+                initiationAtomic.CareerInitiationRuntimeFingerprint, out var initiated, out var receipt) && initiated is not null && receipt is not null,
+                "SETUP: canonical initiation transaction could not build the admitted expected state.");
+            var quote = initiation.Quote;
+            Require(quote.KarmaBefore == MagicCoreNumber(before, "karma") && quote.CurrentGrade == MagicCoreNumber(before, "initiategrade")
+                && quote.NextGrade == quote.CurrentGrade + 1, "Initiation quote does not agree with the before-state.");
+            var benefit = quote.Benefits.Single(x => x.SourceId == quote.Selection.BenefitSourceId);
+            return new(null, initiation, initiated!, catalog.RemainingPowerPoints!.Value + benefit.PowerPoints,
+                quote.KarmaBefore - quote.KarmaCost, quote.NextGrade);
+        }
+    }
+
+    private static void MagicCoreAssertCommitted(MagicCoreExpected expected, WorkspaceStoredDocument saved,
+        ICareerMagicTransactions adapter, OwnerContextStamp owner)
+    {
+        Require(saved.ContentRevision == expected.Revision && saved.SavedRevision == expected.Revision
+            && saved.Document.Content == expected.Document.Content
+            && saved.Document.AuxiliaryStateDigest == expected.Document.AuxiliaryStateDigest
+            && CharacterCareerInitiationRules.Same(saved.Document.AuxiliaryState, expected.Document.AuxiliaryState),
+            "Saved content/revisions/complete auxiliary state differ from the canonical admitted transaction.");
+        Require(MagicCoreNumber(saved, "karma") == expected.Karma && MagicCoreNumber(saved, "initiategrade") == expected.Grade,
+            "Saved Karma or initiation grade differs from the admitted quote.");
+        var read = adapter.Read(owner, saved.Id);
+        Require(read is { Applicable: true, IsAdept: true } && read.RemainingPowerPoints == expected.RemainingPoints,
+            "Real Core reread has incorrect PP: " + JsonSerializer.Serialize(new
+                { RemainingPowerPoints = read?.RemainingPowerPoints, Blockers = read?.Blockers }));
+        var root = XElement.Parse(saved.Document.Content);
+        if (expected.Power is { } power)
+        {
+            var entry = saved.Document.AuxiliaryState.CharacterCareerPowerTransactions!.Single();
+            Require(CharacterCareerPowerTransaction.IsValidHistory(saved)
+                && entry.Plan.Command.TransactionId == expected.Operation
+                && CharacterCareerPowerTransaction.EntryDigest(entry) == entry.EntryDigest
+                && CharacterCareerPowerTransaction.Hash(saved.Document.Content) == power.ResultCharacterDigest,
+                "Saved power receipt/digest is not the original admitted purchase.");
+            var node = root.Element("powers")!.Elements("power").Single();
+            Require(Guid.Parse(node.Element("guid")!.Value) == power.Command.Identity.InternalId
+                && Guid.Parse(node.Element("sourceid")!.Value) == power.Command.Identity.SourceId
+                && read!.OwnedPowers.Single(x => x.SourceId == power.Command.Identity.SourceId).TotalRating == power.Quote.Proposed.TotalRating,
+                "Power instance/source/rating identity did not survive persistence.");
+        }
+        else
+        {
+            var plan = expected.Initiation!;
+            var entry = saved.Document.AuxiliaryState.CharacterCareerInitiationTransactions!.Single();
+            Require(CharacterCareerInitiationTransaction.IsValidLedger(saved.Id, saved.ContentRevision,
+                    saved.Document.AuxiliaryState.CharacterCareerInitiationTransactions)
+                && entry.Plan.TransactionId == expected.Operation
+                && CharacterCareerInitiationTransaction.EntryDigest(entry) == entry.EntryDigest
+                && CharacterCareerInitiationRules.Hash(saved.Document.Content) == entry.CharacterDigestAfter
+                && Guid.Parse(root.Element("initiationgrades")!.Elements().Single().Element("guid")!.Value) == entry.GradeId
+                && root.Element("initiationgrades")!.Elements().Single().Element("notes")!.Value == string.Join("\n", plan.Quote.Obligations),
+                "Initiation grade/obligation/receipt identity did not survive persistence.");
+            var benefit = root.Element("metamagics")!.Elements().Single();
+            Require(Guid.Parse(benefit.Element("guid")!.Value) == entry.BenefitId
+                && Guid.Parse(benefit.Element("sourceid")!.Value) == plan.Quote.Selection.BenefitSourceId
+                && Guid.Parse(root.Element("expenses")!.Elements().Single().Element("guid")!.Value) == entry.KarmaExpenseId
+                && MagicCoreNumber(saved, "nuyen") == plan.Quote.NuyenBefore - plan.Quote.NuyenCost,
+                "Initiation benefit/expense/source identity or funds differ from the admitted quote.");
+        }
+    }
+
+    private static void MagicCoreAssertLookup(ICareerMagicTransactions adapter, OwnerContextStamp owner, MagicCoreExpected expected)
+    {
+        if (expected.Power is { } power)
+        {
+            var result = adapter.LookupPower(owner, power);
+            Require(result.Outcome == CharacterCareerPowerOutcome.Replayed && result.CurrentRevision == expected.Revision
+                && CharacterCareerInitiationRules.Same(result.Entry, expected.Document.AuxiliaryState.CharacterCareerPowerTransactions!.Single()),
+                "Canonical power receipt lookup failed: " + JsonSerializer.Serialize(new { result.Outcome, result.CurrentRevision, result.Error }));
+        }
+        else
+        {
+            var result = adapter.LookupInitiation(owner, expected.Initiation!);
+            Require(result.Outcome == CharacterCareerInitiationOutcome.Replayed && result.CurrentRevision == expected.Revision
+                && CharacterCareerInitiationRules.Same(result.Entry, expected.Document.AuxiliaryState.CharacterCareerInitiationTransactions!.Single()),
+                "Canonical initiation receipt lookup failed: " + JsonSerializer.Serialize(new { result.Outcome, result.CurrentRevision, result.Error }));
+        }
+    }
+
+    private static void MagicCoreAssertReplay(ICareerMagicTransactions adapter, OwnerContextStamp owner, MagicCoreExpected expected)
+    {
+        if (expected.Power is { } power)
+        {
+            var replay = adapter.CommitPower(owner, power);
+            Require(replay.Outcome == CharacterCareerPowerOutcome.Replayed && replay.CurrentRevision == expected.Revision
+                && CharacterCareerInitiationRules.Same(replay.Entry, expected.Document.AuxiliaryState.CharacterCareerPowerTransactions!.Single()),
+                "Fresh-service exact power retry did not replay the original receipt: " + JsonSerializer.Serialize(new { replay.Outcome, replay.CurrentRevision, replay.Error }));
+        }
+        else
+        {
+            var replay = adapter.CommitInitiation(owner, expected.Initiation!);
+            Require(replay.Outcome == CharacterCareerInitiationOutcome.Replayed && replay.CurrentRevision == expected.Revision
+                && CharacterCareerInitiationRules.Same(replay.Entry, expected.Document.AuxiliaryState.CharacterCareerInitiationTransactions!.Single()),
+                "Fresh-service exact initiation retry did not replay the original receipt: " + JsonSerializer.Serialize(new { replay.Outcome, replay.CurrentRevision, replay.Error }));
+        }
+    }
+
+    private static string MagicCoreLookupDiagnostic(ICareerMagicTransactions adapter, OwnerContextStamp owner, MagicCoreExpected expected)
+    {
+        if (expected.Power is { } power)
+        {
+            var result = adapter.LookupPower(owner, power);
+            return JsonSerializer.Serialize(new { result.Outcome, result.CurrentRevision, result.Error });
+        }
+        var initiation = adapter.LookupInitiation(owner, expected.Initiation!);
+        return JsonSerializer.Serialize(new { initiation.Outcome, initiation.CurrentRevision, initiation.Error });
+    }
+
+    private static void MagicCoreAssertUnrelated(WorkspaceDocument before, WorkspaceDocument after, bool initiation)
+    {
+        string[] changed = initiation ? ["attributes", "initiategrade", "karma", "nuyen", "initiationgrades", "metamagics", "improvements", "expenses"]
+            : ["powers", "improvements"];
+        string Unchanged(string xml) => string.Concat(XElement.Parse(xml).Elements()
+            .Where(x => !changed.Contains(x.Name.LocalName)).Select(x => x.ToString(SaveOptions.DisableFormatting)));
+        Require(Unchanged(before.Content) == Unchanged(after.Content), "Magic transaction rewrote unrelated runner elements.");
+        if (initiation)
+        {
+            // Grade may change native caps, but does not buy MAG or change its base/karma/total.
+            string MagicValues(string xml) => string.Concat(XElement.Parse(xml).Element("attributes")!.Elements("attribute")
+                .SelectMany(x => x.Elements().Where(v => v.Name.LocalName is "name" or "base" or "karma" or "totalvalue"))
+                .Select(x => x.ToString(SaveOptions.DisableFormatting)));
+            Require(MagicValues(before.Content) == MagicValues(after.Content), "Initiation changed actual attribute ratings.");
+        }
+    }
+
+    private static WorkspaceStoredDocument MagicCoreSaved(NativeRewardRuntime runtime, ControlledLinkedOwner owners)
+    {
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var owner = owners.Capture();
+        var read = owner.Owner.IsLocalSingleUser ? store.Get(runtime.Id) : store.Get(owner.Owner, runtime.Id);
+        Require(read.Success && read.Value is not null, "Durable workspace read failed: " + read.Outcome + " " + read.Error);
+        return read.Value!;
+    }
+
+    private static void MagicCoreSameSaved(WorkspaceStoredDocument before, WorkspaceStoredDocument after, string failure)
+        => Require(before.Id == after.Id && before.ContentRevision == after.ContentRevision && before.SavedRevision == after.SavedRevision
+            && before.Document.Content == after.Document.Content && before.Document.AuxiliaryStateDigest == after.Document.AuxiliaryStateDigest
+            && CharacterCareerInitiationRules.Same(before.Document.AuxiliaryState, after.Document.AuxiliaryState), failure + ".");
+
+    private static decimal MagicCoreNumber(WorkspaceStoredDocument saved, string name)
+        => decimal.Parse(XElement.Parse(saved.Document.Content).Element(name)!.Value, CultureInfo.InvariantCulture);
+    private static T MagicCoreField<T>(CareerMagicPage page, string name) where T : class
+        => typeof(CareerMagicPage).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(page) as T
+            ?? throw new InvalidOperationException("Actual page has no " + name + ": " + MinimalVisibleText(page));
+    private static bool MagicCoreHas(CareerMagicPage page, string id)
+        => MinimalVisible(page).OfType<VisualElement>().Any(x => x.AutomationId == id);
+    private static Task MagicCoreClickAsync(CareerMagicPage page, IssuedPageUiContext ui, string id)
+        => JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
+        {
+            var button = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
+            Require(button.IsEnabled, "Actual page disabled " + id + ": " + MinimalVisibleText(page));
+            ((IButtonController)button).SendClicked();
+        }));
+    private static async Task MagicCorePickAsync(CareerMagicPage page, IssuedPageUiContext ui, string id, int index)
+    {
+        var picker = MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == id);
+        Require(picker.IsEnabled && index >= 0 && index < picker.Items.Count, "Actual page has no legal selection for " + id);
+        // Power pickers are synchronous; initiation requotes asynchronously. Drain either real event path.
+        picker.SelectedIndex = index;
+        await ui.DrainDispatchedAsyncVoidAsync();
+    }
+
+    private static string MagicCoreRunner(string contentRoot)
+    {
+        // Canonical WorkspaceCharacterCareerPowerTests.Runner + initiation containers and the
+        // native enableattribute marker used by Review605/Initiation593 (Munin_Career.chum5).
+        // All-source Priority profile stays untouched; Core resolves every price and permission.
+        var human = XDocument.Load(Path.Combine(contentRoot, "data", "metatypes.xml")).Root!
+            .Element("metatypes")!.Elements("metatype").Single(x => x.Element("name")?.Value == "Human");
+        var root = XElement.Parse($"""
+            <character><name>Native Core Career adept</name><gameedition>SR5</gameedition>
+            <settings>{CharacterCreationBootstrapProfiles.PrioritySettingsProfileId}</settings><buildmethod>Priority</buildmethod>
+            <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+            <metatype>Human</metatype><metatypeguid>{human.Element("id")!.Value}</metatypeguid>
+            <created>True</created><karma>100</karma><nuyen>20000</nuyen>
+            <adept>True</adept><magician>False</magician><magenabled>True</magenabled><initiategrade>0</initiategrade>
+            <magsplitadept>0</magsplitadept><adeptpowerpoints>0</adeptpowerpoints>
+            <attributes/>
+            <powers/><qualities/><initiationgrades/><metamagics/><expenses/><cyberwares/><contacts/>
+            <improvements><improvement><unique>enableattribute</unique><target/><improvedname>MAG</improvedname>
+            <sourcename>fcdeeb08-1c3a-401e-ac33-662c0acf2318</sourcename><min>0</min><max>0</max><aug>0</aug><augmax>0</augmax>
+            <val>0</val><rating>0</rating><exclude/><condition/><improvementttype>Attribute</improvementttype>
+            <improvementsource>Quality</improvementsource><custom>False</custom><customname/><customid/><customgroup/>
+            <addtorating>False</addtorating><enabled>True</enabled><order>0</order><notes/></improvement></improvements>
+            <notes>Retain unrelated Career fixture data exactly.</notes></character>
+            """);
+        foreach (var (name, value, augmented) in new[] { ("MAG", 6, 6), ("MAGAdept", 3, 6), ("BOD", 3, 10) })
+            root.Element("attributes")!.Add(new XElement("attribute", new XElement("name", name),
+                new XElement("metatypemin", 1), new XElement("metatypemax", 6), new XElement("metatypeaugmax", augmented),
+                new XElement("base", value - 1), new XElement("karma", 0), new XElement("totalvalue", value)));
+        return root.ToString(SaveOptions.DisableFormatting);
+    }
+}

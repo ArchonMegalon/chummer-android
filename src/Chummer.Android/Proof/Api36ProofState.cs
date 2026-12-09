@@ -102,6 +102,10 @@ public sealed record Api36ImportWorkspaceState(
     string ExpectedPayloadSha256,
     Api36ProofWorkspaceState Authority);
 
+// Bounded metadata only. This is observation, never review or mutation authority.
+public sealed record Api36ImportPostReadState(
+    string Stage, long ElapsedTicks, bool? Result, string? CoreOutcome, string? ExitFrom);
+
 public sealed record Api36ImportProofState(
     string Schema,
     long Sequence,
@@ -117,7 +121,11 @@ public sealed record Api36ImportProofState(
     Api36ImportWorkspaceState? Workspace,
     bool ActivationIssued,
     string? FailureCode,
-    string StateDigest);
+    string StateDigest)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Api36ImportPostReadState? PostRead { get; init; }
+}
 
 public static class Api36ImportProofStateContract
 {
@@ -141,7 +149,8 @@ public static class Api36ImportProofStateContract
         Api36ImportStreamState? stream,
         Api36ImportWorkspaceState? workspace,
         bool activationIssued,
-        string? failureCode)
+        string? failureCode,
+        Api36ImportPostReadState? postRead = null)
     {
         Api36ImportProofState unsigned = new(
             CurrentSchema,
@@ -160,7 +169,8 @@ public static class Api36ImportProofStateContract
             string.Empty);
         Api36ImportProofState state = unsigned with
         {
-            StateDigest = ComputeDigest(unsigned)
+            PostRead = postRead,
+            StateDigest = ComputeDigest(unsigned with { PostRead = postRead })
         };
         if (!IsExact(state))
             throw new InvalidOperationException("The API-36 import proof observation is incomplete.");
@@ -194,6 +204,7 @@ public static class Api36ImportProofStateContract
             || !IsPicker(state.Picker)
             || !IsStream(state.Stream)
             || !IsWorkspace(state.Workspace)
+            || !IsPostRead(state.PostRead)
             || state.FailureCode is not null && !IsToken(state.FailureCode, 128))
         {
             return false;
@@ -247,7 +258,7 @@ public static class Api36ImportProofStateContract
         Api36ImportStreamState? stream = state.Stream;
         Api36ImportWorkspaceState? workspace = state.Workspace;
         Api36ProofWorkspaceState? authority = workspace?.Authority;
-        return Api36ProofStateContract.Hash(
+        string digest = Api36ProofStateContract.Hash(
             DigestSchema,
             state.Schema,
             state.Sequence.ToString(CultureInfo.InvariantCulture),
@@ -281,7 +292,43 @@ public static class Api36ImportProofStateContract
             authority?.SnapshotDigest,
             state.ActivationIssued ? "true" : "false",
             state.FailureCode);
+        // Preserve the original v1 digest exactly when the optional extension is absent.
+        return state.PostRead is not { } postRead ? digest : Api36ProofStateContract.Hash(
+            "chummer.android.api36-import-post-read-digest/v1", digest,
+            postRead.Stage, postRead.ElapsedTicks.ToString(CultureInfo.InvariantCulture),
+            postRead.Result switch { true => "true", false => "false", null => null },
+            postRead.CoreOutcome, postRead.ExitFrom);
     }
+
+    private static bool IsPostRead(Api36ImportPostReadState? value)
+        => value is null || value.ElapsedTicks >= 0 && IsPostReadStage(value.Stage)
+            && (value.Stage is "document-return" or "journal-branch"
+                ? value.Result is not null : value.Result is null)
+            && (value.CoreOutcome is null || value.CoreOutcome is
+                "available" or "applied" or "recovered" or "already-current" or "conflict"
+                or "rejected" or "unavailable" or "review-consumed" or "review-expired"
+                or "recovery-proof-missing" or "canceled" or "unknown")
+            && (value.Stage != "core-return" || value.CoreOutcome is not null)
+            && (value.ExitFrom is null || IsPostReadStage(value.ExitFrom))
+            && (value.ExitFrom is null || value.Stage is "cancellation-exit" or "exception-exit");
+
+    internal static bool IsReviewTimingStage(string? stage) => stage is
+        "review.bytes-capture3120" or "review.bytes-captured3120"
+        or "review.queue-submit3120" or "review.queue-admitted3120"
+        or "review.import3120" or "review.import-return3120"
+        or "review.inspect3120" or "review.inspect-return3120"
+        or "review.restore-admission3120" or "review.restore-admission-return3120"
+        or "review.update-admission3120" or "review.update-admission-return3120"
+        or "review.export-continuation3120" or "review.export-continuation-return3120";
+
+    private static bool IsPostReadStage(string stage) => IsReviewTimingStage(stage) || stage is
+        "document-return" or "document-cancellation-clear" or "document-null"
+        or "selection-current" or "selection-exit" or "decode-start" or "decode-return"
+        or "owner-mismatch" or "journal-branch" or "recovery-return" or "core-start"
+        or "core-return" or "review-cancellation-clear" or "lifetime-exit"
+        or "cancellation-exit" or "exception-exit" or "review-issued"
+        or "home-review-ready" or "home-review-retired" or "home-appearance-retired"
+        or "home-show-entry";
 
     private static bool IsSuccessfulPicker(Api36ImportPickerState? picker)
         => picker is { Result: "ok", UriPresent: true };

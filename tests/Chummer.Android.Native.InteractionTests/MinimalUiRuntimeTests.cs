@@ -4210,10 +4210,16 @@ internal static partial class AfterRunAuthorityHarness
                 BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(dashboard, [snapshot, projection, lockedMethod])!;
             Require(!methodRoute.CanOpen && methodRoute.Detail == CreationFlowStrings.DashboardBlocker(
                 "creation-prerequisite-dependent-attributes-draft-exists")
+                && methodRoute.Title == CreationFlowStrings.Format("Dashboard.MethodReadOnlyTitle", "missing",
+                    BuildPageUiProjection.MethodLabel(snapshot.BuildMethod))
                 && methodRoute.Blockers.SequenceEqual(["creation-prerequisite-dependent-attributes-draft-exists"])
                 && !MinimalVisible(dashboard).OfType<Button>().Single(x =>
                     x.AutomationId == "creation-stage-method").IsEnabled,
                 "Plain locked-method guidance changed readiness or gave a misleading Karma reason.");
+            var lockedDisplay = runtime.Coordinator.State;
+            await methodRoute.Open();
+            Require(ReferenceEquals(lockedDisplay, runtime.Coordinator.State),
+                "A read-only Method route must not reset drafts or alter its owner-bound display.");
             var header = new VerticalStackLayout();
             bool hasPicker = (bool)typeof(BuildPage).GetMethod("AddWorkspacePicker",
                 BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(dashboard, [header])!;

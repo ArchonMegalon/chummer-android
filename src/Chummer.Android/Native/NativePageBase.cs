@@ -20,10 +20,221 @@ public abstract class NativePageBase : ContentPage
     {
         Coordinator = coordinator;
         _diagnostics = IPlatformApplication.Current?.Services.GetService<NativeProblemLog>();
-        BackgroundColor = NativeTheme.Paper;
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
     }
 
     protected RunnerSessionCoordinator Coordinator { get; }
+
+    // Pages can reflect admission in their controls without introducing another gate.
+    protected bool IsPageActionRunning => _actionGate.IsClaimed;
+    protected virtual void OnPageActionAvailabilityChanged() { }
+
+    private View? _reviewContent;
+    private Button? _reviewNext;
+    private Button? _reviewPrevious;
+    private Func<Task>? _reviewNextAction;
+    private Func<Task>? _reviewPreviousAction;
+    private Func<bool>? _reviewPreviousAllowed;
+    private Command? _reviewNextCommand;
+    private Command? _reviewPreviousCommand;
+    private ToolbarItem? _reviewNextMenu;
+    private ToolbarItem? _reviewPreviousMenu;
+    private bool _reviewUsesExplicitPrevious;
+    private bool _reviewNavigating;
+    private readonly HashSet<Element> _reviewObserved = [];
+    private readonly Dictionary<Label, (SwipeGestureRecognizer Left, SwipeGestureRecognizer Right)> _reviewSwipes = [];
+
+    // Explicit page opt-in only. Recognizers belong to ordinary display text,
+    // never an ancestor of inputs, interactive cards, or horizontal scrollers.
+    // Vertical ScrollViews retain their own native touch/interception behavior.
+    protected View WithReviewNavigation(View content, Func<bool>? canGoPrevious = null,
+        bool explicitPrevious = false)
+    {
+        _reviewContent = content;
+        _reviewPreviousAllowed = canGoPrevious;
+        _reviewUsesExplicitPrevious = explicitPrevious;
+        _reviewPreviousCommand = new Command(async () => await NavigateReviewAsync(false), CanReviewPrevious);
+        _reviewNextCommand = new Command(async () => await NavigateReviewAsync(true),
+            () => IsLiveReviewButton(_reviewNext) && _reviewNextAction is not null);
+        _reviewPreviousMenu = new ToolbarItem
+        {
+            Text = CreationFlowStrings.Get("Qualities.Previous", "Previous"),
+            AutomationId = "creation-review-previous-action",
+            Order = ToolbarItemOrder.Secondary,
+            Command = _reviewPreviousCommand
+        };
+        _reviewNextMenu = new ToolbarItem
+        {
+            Text = CreationFlowStrings.Get("Qualities.Next", "Next"),
+            AutomationId = "creation-review-next-action",
+            Order = ToolbarItemOrder.Secondary,
+            Command = _reviewNextCommand
+        };
+        ToolbarItems.Add(_reviewPreviousMenu);
+        ToolbarItems.Add(_reviewNextMenu);
+        ObserveReviewContent(content);
+        return content;
+    }
+
+    private void ObserveReviewContent(Element element)
+    {
+        if (element is not View || element is InputView or SearchBar or Picker or Slider or Stepper or Button or ImageButton
+            or Switch or CheckBox or RadioButton or WebView or DatePicker or TimePicker
+            or CollectionView or CarouselView or SwipeView
+            || element is ScrollView { Orientation: not ScrollOrientation.Vertical }
+            || element is View { GestureRecognizers.Count: > 0 })
+            return;
+        if (!_reviewObserved.Add(element)) return;
+        element.ChildAdded += OnReviewChildAdded;
+        element.ChildRemoved += OnReviewChildRemoved;
+        if (element is Label { InputTransparent: false } label)
+        {
+            var left = new SwipeGestureRecognizer
+            {
+                Direction = SwipeDirection.Left, Threshold = 72,
+                AutomationId = "creation-review-swipe-left"
+            };
+            var right = new SwipeGestureRecognizer
+            {
+                Direction = SwipeDirection.Right, Threshold = 72,
+                AutomationId = "creation-review-swipe-right"
+            };
+            left.Swiped += async (_, _) => await NavigateReviewAsync(true);
+            right.Swiped += async (_, _) => await NavigateReviewAsync(false);
+            _reviewSwipes.Add(label, (left, right));
+            label.GestureRecognizers.Add(left);
+            label.GestureRecognizers.Add(right);
+        }
+        if (element is Microsoft.Maui.IVisualTreeElement tree)
+            foreach (var child in tree.GetVisualChildren().OfType<Element>()) ObserveReviewContent(child);
+    }
+
+    private void OnReviewChildAdded(object? sender, ElementEventArgs args)
+    {
+        ObserveReviewContent(args.Element);
+        if (IsWithin(_reviewNext, args.Element) || IsWithin(_reviewPrevious, args.Element)) UpdateReviewCommands();
+    }
+
+    private void OnReviewChildRemoved(object? sender, ElementEventArgs args)
+    {
+        ForgetReviewContent(args.Element);
+        if (IsWithin(_reviewNext, args.Element) || IsWithin(_reviewPrevious, args.Element)) UpdateReviewCommands();
+    }
+
+    private void ForgetReviewContent(Element element)
+    {
+        if (!_reviewObserved.Remove(element)) return;
+        element.ChildAdded -= OnReviewChildAdded;
+        element.ChildRemoved -= OnReviewChildRemoved;
+        if (element is Label label && _reviewSwipes.Remove(label, out var swipes))
+        {
+            label.GestureRecognizers.Remove(swipes.Left);
+            label.GestureRecognizers.Remove(swipes.Right);
+        }
+        if (element is Microsoft.Maui.IVisualTreeElement tree)
+            foreach (var child in tree.GetVisualChildren().OfType<Element>()) ForgetReviewContent(child);
+    }
+
+    protected void SetReviewNavigationNext(Button? next, Func<Task>? action)
+    {
+        if (_reviewNext is not null) _reviewNext.PropertyChanged -= OnReviewButtonChanged;
+        _reviewNext = next;
+        _reviewNextAction = action;
+        if (next is not null)
+        {
+            next.IsVisible = false;
+            next.PropertyChanged += OnReviewButtonChanged;
+            if (_reviewNextMenu is not null) _reviewNextMenu.Text = next.Text;
+        }
+        UpdateReviewCommands();
+    }
+
+    protected void SetReviewNavigationNext(Button next)
+        => SetReviewNavigationNext(next, () =>
+        {
+            ((IButtonController)next).SendClicked();
+            return Task.CompletedTask;
+        });
+
+    protected void SetReviewNavigationPrevious(Button? previous, Func<Task>? action)
+    {
+        if (_reviewPrevious is not null) _reviewPrevious.PropertyChanged -= OnReviewButtonChanged;
+        _reviewPrevious = previous;
+        _reviewPreviousAction = action;
+        if (previous is not null)
+        {
+            previous.IsVisible = false;
+            previous.PropertyChanged += OnReviewButtonChanged;
+            if (_reviewPreviousMenu is not null) _reviewPreviousMenu.Text = previous.Text;
+        }
+        UpdateReviewCommands();
+    }
+
+    protected void SetReviewNavigationPrevious(Button previous)
+        => SetReviewNavigationPrevious(previous, () =>
+        {
+            ((IButtonController)previous).SendClicked();
+            return Task.CompletedTask;
+        });
+
+    private bool IsLiveReviewButton(Button? button)
+    {
+        if (button is not { IsEnabled: true } || _reviewContent is null) return false;
+        // The adapter hides the step button, but its current rendered membership
+        // remains required. Detached callbacks are not navigation authority.
+        return IsWithin(button, _reviewContent);
+    }
+
+    private static bool IsWithin(Element? element, Element ancestor)
+    {
+        for (Element? parent = element; parent is not null; parent = parent.Parent)
+            if (ReferenceEquals(parent, ancestor)) return true;
+        return false;
+    }
+
+    private bool CanReviewPrevious() => _reviewPreviousAllowed?.Invoke() != false
+        && (!_reviewUsesExplicitPrevious || IsLiveReviewButton(_reviewPrevious) && _reviewPreviousAction is not null);
+
+    private void OnReviewButtonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(Button.Text))
+        {
+            if (_reviewNextMenu is not null && _reviewNext is not null) _reviewNextMenu.Text = _reviewNext.Text;
+            if (_reviewPreviousMenu is not null && _reviewPrevious is not null) _reviewPreviousMenu.Text = _reviewPrevious.Text;
+        }
+        UpdateReviewCommands();
+    }
+
+    private void UpdateReviewCommands()
+    {
+        _reviewNextCommand?.ChangeCanExecute();
+        _reviewPreviousCommand?.ChangeCanExecute();
+    }
+
+    private async Task NavigateReviewAsync(bool forward)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        if (_reviewNavigating || _actionGate.IsClaimed || Volatile.Read(ref _appearanceRefreshActive) > 0
+            || !IsCurrentAppearanceGeneration(appearance) || Navigation.ModalStack.Count != 0
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+        if (forward ? !IsLiveReviewButton(_reviewNext) || _reviewNextAction is null
+            : !CanReviewPrevious() || Navigation.NavigationStack.Count < 2) return;
+        _reviewNavigating = true;
+        try
+        {
+            if (forward) await _reviewNextAction!();
+            else if (_reviewUsesExplicitPrevious) await _reviewPreviousAction!();
+            // The override owns its async-save guard. Never nest it under RunAsync.
+            else if (!OnBackButtonPressed())
+                await RunAsync(async () =>
+                {
+                    if (IsCurrentAppearanceGeneration(appearance)
+                        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                        await Navigation.PopAsync();
+                });
+        }
+        finally { _reviewNavigating = false; }
+    }
 
     internal bool UsesCoordinator(RunnerSessionCoordinator coordinator)
         => ReferenceEquals(Coordinator, coordinator);
@@ -38,6 +249,8 @@ public abstract class NativePageBase : ContentPage
     protected string? ReadableNotice => HasUnsavedWorkspaceSwitchNotice
         ? PhoneStrings.Get("HomeUnsavedSwitch", "Save your current runner before switching.")
         : PhoneStrings.RunnerNotice(Coordinator.Notice);
+
+    protected virtual string GetOperationFailureText(Exception error) => error.Message;
 
     protected override async void OnAppearing()
     {
@@ -59,7 +272,7 @@ public abstract class NativePageBase : ContentPage
 
         try
         {
-            await Coordinator.InitializeAsync();
+            await InitializeForAppearanceAsync(appearanceToken);
             initializationCompleted = true;
             ThrowIfAppearanceIsStale(appearanceGeneration, appearanceToken);
             await PrepareForAppearanceRefreshAsync(appearanceToken);
@@ -95,7 +308,7 @@ public abstract class NativePageBase : ContentPage
             bool inlineFailure = !initializationCompleted && TryShowInitializationFailure();
             if (!inlineFailure) Refresh();
             ClearAppearanceRefreshIfCurrent(appearanceGeneration);
-            if (!inlineFailure) await DisplayAlertAsync("Chummer", ex.Message, "OK");
+            if (!inlineFailure) await DisplayAlertAsync("Chummer", GetOperationFailureText(ex), "OK");
         }
         finally
         {
@@ -132,6 +345,12 @@ public abstract class NativePageBase : ContentPage
     // runner controls after initialization failed. Other pages keep their existing
     // failure behavior; an already initialized page error is not a startup failure.
     protected virtual bool TryShowInitializationFailure() => false;
+
+    // Home may show an admitted restoration-progress view during this task.
+    // Normal Refresh, dialog handling and gesture readiness still wait for full
+    // initialization, with the existing appearance-generation guards intact.
+    protected virtual Task InitializeForAppearanceAsync(CancellationToken cancellationToken)
+        => Coordinator.InitializeAsync();
 
     protected virtual Task PrepareForAppearanceRefreshAsync(
         CancellationToken cancellationToken)
@@ -223,6 +442,7 @@ public abstract class NativePageBase : ContentPage
         bool succeeded = false;
         try
         {
+            OnPageActionAvailabilityChanged();
             before = CapturePlayReviewMeaningfulState();
             await action();
             if (IsCurrentAppearanceGeneration(actionGeneration))
@@ -250,13 +470,14 @@ public abstract class NativePageBase : ContentPage
             diagnostic?.Fail(ex);
             if (IsCurrentAppearanceGeneration(actionGeneration))
             {
-                await DisplayAlertAsync("Chummer", ex.Message, "OK");
+                await DisplayAlertAsync("Chummer", GetOperationFailureText(ex), "OK");
             }
         }
         finally
         {
             PlayReviewInteractionGuard.ExitAction();
             _actionGate.Release();
+            OnPageActionAvailabilityChanged();
             TryScheduleCoordinatorRefresh(Volatile.Read(ref _appearanceGeneration));
         }
 
@@ -298,6 +519,7 @@ public abstract class NativePageBase : ContentPage
         bool succeeded = false;
         try
         {
+            OnPageActionAvailabilityChanged();
             before = CapturePlayReviewMeaningfulState();
             if (await action() && IsCurrentAppearanceGeneration(actionGeneration))
             {
@@ -321,13 +543,14 @@ public abstract class NativePageBase : ContentPage
             diagnostic?.Fail(ex);
             if (IsCurrentAppearanceGeneration(actionGeneration))
             {
-                await DisplayAlertAsync("Chummer", ex.Message, "OK");
+                await DisplayAlertAsync("Chummer", GetOperationFailureText(ex), "OK");
             }
         }
         finally
         {
             PlayReviewInteractionGuard.ExitAction();
             _actionGate.Release();
+            OnPageActionAvailabilityChanged();
             TryScheduleCoordinatorRefresh(Volatile.Read(ref _appearanceGeneration));
         }
 
@@ -479,7 +702,7 @@ public abstract class NativePageBase : ContentPage
             diagnostic?.Fail(ex);
             if (IsCurrentAppearanceGeneration(appearanceGeneration))
             {
-                await DisplayAlertAsync("Chummer", ex.Message, "OK");
+                await DisplayAlertAsync("Chummer", GetOperationFailureText(ex), "OK");
             }
         }
         finally

@@ -70,6 +70,30 @@ public sealed class AndroidCareerQualityAtomicWorkspace : ICareerQualityAtomicWo
         }
     }
 
+    public async Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(
+        CharacterCareerQualityPlan plan, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ThrowIfDisposed();
+            var authority = ResolveAuthority();
+            if (authority is null || !CharacterCareerQualityRules.IsCoherent(plan)) return null;
+            var workspace = new CharacterWorkspaceId(plan.WorkspaceId);
+            var before = await ReadRequiredAsync(authority, workspace, ct).ConfigureAwait(false);
+            _ = RequireCompleteProjection(before);
+            var recovered = await authority.RecoverReceiptAsync(plan, ct).ConfigureAwait(false);
+            if (recovered?.Outcome != CharacterCareerQualityCommitOutcome.Replayed) return null;
+            var after = await ReadRequiredAsync(authority, workspace, ct).ConfigureAwait(false);
+            _ = RequireCompleteProjection(after);
+            if (!ExactPayloadEquals(before, after)) return null;
+            _ = CareerQualityWorkflow.ValidateSavedReceiptRecovery(plan, recovered, after.Binding);
+            return recovered;
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task<CareerQualityAtomicCommitResult?> CommitAsync(
         CharacterCareerQualityPlan plan,
         CancellationToken ct)

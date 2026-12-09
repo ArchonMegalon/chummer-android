@@ -16,7 +16,8 @@ public enum Sr5AfterRunRewardPhoneStatus
     Recorded,
     RefreshRequired,
     RunnerChanged,
-    JournalUnavailable
+    JournalUnavailable,
+    PreparationUnavailable
 }
 
 /// <summary>Editable local intent only. IDs belong to the model, never text fields.</summary>
@@ -35,20 +36,23 @@ public sealed class Sr5AfterRunRewardPhoneModel
     private readonly ISr5AfterRunRewardRunnerAuthority _authority;
     private readonly ISr5AfterRunRewardSavedRunnerRefresh _refresh;
     private readonly Sr5AfterRunRewardRunnerBinding _selection;
+    private readonly Guid _unpreparedRewardId;
     private bool _initialized;
+    private readonly Func<CancellationToken, Task<Guid?>>? _preparedReward;
     private bool _busy;
     private CharacterAfterRunRewardCommand? _confirmedIntent;
 
     public Sr5AfterRunRewardPhoneModel(Sr5AfterRunRewardCoordinator coordinator,
         ISr5AfterRunRewardRunnerAuthority authority, ISr5AfterRunRewardSavedRunnerRefresh refresh,
-        DateTime localNow)
+        DateTime localNow, Func<CancellationToken, Task<Guid?>>? preparedReward = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _authority = authority ?? throw new ArgumentNullException(nameof(authority));
         _refresh = refresh ?? throw new ArgumentNullException(nameof(refresh));
         _selection = authority.Current;
         OperationId = Guid.NewGuid();
-        RewardId = Guid.NewGuid();
+        RewardId = _unpreparedRewardId = Guid.NewGuid();
+        _preparedReward = preparedReward;
         Draft = new("0", "0", string.Empty, localNow.Date,
             new TimeSpan(localNow.Hour, localNow.Minute, localNow.Second), false);
     }
@@ -64,7 +68,8 @@ public sealed class Sr5AfterRunRewardPhoneModel
     public bool IsBusy => _busy;
     public bool HasCurrentSelection => OwnsReloadableSelection();
     public bool HasRetainedIntent => _confirmedIntent is not null;
-    public bool CanEdit => _initialized && !_busy && !HasRetainedIntent && OwnsSelection()
+    public bool CanEdit => CanReviewHistory && Status != Sr5AfterRunRewardPhoneStatus.PreparationUnavailable;
+    public bool CanReviewHistory => _initialized && !_busy && !HasRetainedIntent && OwnsSelection()
         && Status != Sr5AfterRunRewardPhoneStatus.JournalUnavailable;
     public bool CanConfirm => CanEdit && Review is { } review
         && review.Runner == _authority.Current && Status == Sr5AfterRunRewardPhoneStatus.Review;
@@ -101,22 +106,49 @@ public sealed class Sr5AfterRunRewardPhoneModel
         if (_busy) return;
         if (!OwnsSelection()) { ChangedRunner(); return; }
         if (_initialized && HasRetainedIntent) return;
+        bool readingPreparation = false;
         _busy = true;
         try
         {
             var state = await _coordinator.ReadEntryStateAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!OwnsSelection()) { ChangedRunner(); return; }
             RecordedRewards = state.Recorded;
-            _initialized = true;
             if (state.RecoveryRequired is { } pending)
             {
                 Retain(pending);
                 Status = Sr5AfterRunRewardPhoneStatus.Pending;
             }
             else if (!HasRetainedIntent)
+            {
+                // Recovery owns its original identity. Only a new reward adopts preparation.
+                readingPreparation = true;
+                Guid? prepared = _preparedReward is null ? null : await _preparedReward(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!OwnsSelection()) { ChangedRunner(); return; }
+                // A successful empty/completed read retires any adopted prepared ID.
+                // Keep this draft's own identity stable across repeated appearances.
+                Guid reward = prepared ?? _unpreparedRewardId;
+                if (reward == Guid.Empty) throw new InvalidOperationException("The prepared run identity is unavailable.");
+                if (reward != RewardId)
+                { RewardId = reward; Review = null; }
                 Status = Review is null ? Sr5AfterRunRewardPhoneStatus.Editing : Sr5AfterRunRewardPhoneStatus.Review;
+            }
+            _initialized = true;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!OwnsSelection()) ChangedRunner();
+        }
+        catch (Exception) when (readingPreparation)
+        {
+            if (!OwnsSelection()) { ChangedRunner(); return; }
+            // The journal read succeeded. Its verified history can still be inspected.
+            Review = null;
+            Handoff = null;
+            _initialized = true;
+            Status = Sr5AfterRunRewardPhoneStatus.PreparationUnavailable;
+        }
         catch (Exception) { EntryUnavailable(); }
         finally { _busy = false; }
     }
@@ -126,9 +158,10 @@ public sealed class Sr5AfterRunRewardPhoneModel
     /// then verify through Core Lookup and refresh. No Commit or new IDs. A
     /// different pending operation always takes priority over history selection.
     /// </summary>
-    public async Task ResumeRecordedRewardAsync(Guid operationId, CancellationToken cancellationToken = default)
+    public async Task ResumeRecordedRewardAsync(Guid operationId, CancellationToken cancellationToken = default,
+        Action? savedProgress = null)
     {
-        if (!CanEdit || cancellationToken.IsCancellationRequested) return;
+        if (!CanReviewHistory || cancellationToken.IsCancellationRequested) return;
         _busy = true;
         Review = null;
         Handoff = null;
@@ -152,7 +185,7 @@ public sealed class Sr5AfterRunRewardPhoneModel
             Retain(selected);
             Status = Sr5AfterRunRewardPhoneStatus.Pending;
             var result = await _coordinator.RecoverAsync(operationId, cancellationToken);
-            await AcceptAsync(result, cancellationToken);
+            await AcceptAsync(result, cancellationToken, savedProgress);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -192,7 +225,7 @@ public sealed class Sr5AfterRunRewardPhoneModel
     }
 
     /// <summary>Only called by the explicit confirm button for the displayed Core review.</summary>
-    public async Task ConfirmAsync(CancellationToken cancellationToken = default)
+    public async Task ConfirmAsync(CancellationToken cancellationToken = default, Action? savedProgress = null)
     {
         // No coordinator call and no durable intent exist yet. Preserve the
         // displayed review when the page lifetime has already been canceled.
@@ -213,20 +246,20 @@ public sealed class Sr5AfterRunRewardPhoneModel
                 Status = Sr5AfterRunRewardPhoneStatus.ReviewUnavailable;
                 return;
             }
-            await AcceptAsync(result, cancellationToken);
+            await AcceptAsync(result, cancellationToken, savedProgress);
         }
         catch (Exception) { Status = Sr5AfterRunRewardPhoneStatus.OutcomeUnknown; }
         finally { _busy = false; }
     }
 
-    public Task RecoverAsync(CancellationToken cancellationToken = default)
-        => ResolveAsync(retry: false, cancellationToken);
+    public Task RecoverAsync(CancellationToken cancellationToken = default, Action? savedProgress = null)
+        => ResolveAsync(retry: false, cancellationToken, savedProgress);
 
     /// <summary>Explicit user retry only; coordinator looks up and uses original persisted command.</summary>
-    public Task RetryAsync(CancellationToken cancellationToken = default)
-        => ResolveAsync(retry: true, cancellationToken);
+    public Task RetryAsync(CancellationToken cancellationToken = default, Action? savedProgress = null)
+        => ResolveAsync(retry: true, cancellationToken, savedProgress);
 
-    private async Task ResolveAsync(bool retry, CancellationToken cancellationToken)
+    private async Task ResolveAsync(bool retry, CancellationToken cancellationToken, Action? savedProgress)
     {
         if (!CanRecover || retry && !CanRetry) return;
         _busy = true;
@@ -246,13 +279,14 @@ public sealed class Sr5AfterRunRewardPhoneModel
             var result = retry
                 ? await _coordinator.RetryAsync(OperationId, cancellationToken)
                 : await _coordinator.RecoverAsync(OperationId, cancellationToken);
-            await AcceptAsync(result, cancellationToken);
+            await AcceptAsync(result, cancellationToken, savedProgress);
         }
         catch (Exception) { Status = Sr5AfterRunRewardPhoneStatus.OutcomeUnknown; }
         finally { _busy = false; }
     }
 
-    private async Task AcceptAsync(Sr5AfterRunRewardResolution result, CancellationToken cancellationToken)
+    private async Task AcceptAsync(Sr5AfterRunRewardResolution result, CancellationToken cancellationToken,
+        Action? savedProgress)
     {
         if (result.Checkpoint is { } checkpoint)
         {
@@ -273,6 +307,15 @@ public sealed class Sr5AfterRunRewardPhoneModel
         }
 
         Status = Sr5AfterRunRewardPhoneStatus.RefreshRequired;
+        // This action-scoped callback runs on the caller's UI context, after
+        // exact receipt/owner validation and before the two full refresh reads.
+        // The model stays busy: showing a durable save does not enable retry,
+        // continuation or a new award before the current runner is verified.
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            try { savedProgress?.Invoke(); }
+            catch (Exception) { /* A render failure must not skip reconciliation. */ }
+        }
         try
         {
             await _refresh.ReloadAsync(_selection.WorkspaceId, cancellationToken);

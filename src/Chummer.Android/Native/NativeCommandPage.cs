@@ -12,13 +12,13 @@ public sealed class NativeCommandPage : ContentPage
     {
         _coordinator = coordinator;
         Title = "Actions";
-        BackgroundColor = NativeTheme.Paper;
-        SearchBar search = new()
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        SearchBar search = NativeTheme.WithColors(new SearchBar()
         {
             AutomationId = "command-search",
             Placeholder = "Find an action",
             BackgroundColor = NativeTheme.Surface
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         search.TextChanged += (_, args) =>
         {
             _filter = args.NewTextValue?.Trim() ?? string.Empty;
@@ -42,6 +42,7 @@ public sealed class NativeCommandPage : ContentPage
     {
         _commands.Clear();
         AppCommandDefinition[] commands = _coordinator.State.Commands
+            .Where(command => command.Id != "new_character_origin")
             .Where(command => string.IsNullOrWhiteSpace(_filter)
                 || command.Id.Contains(_filter, StringComparison.OrdinalIgnoreCase)
                 || RunnerSessionCoordinator.HumanizeId(command.Id).Contains(_filter, StringComparison.OrdinalIgnoreCase))

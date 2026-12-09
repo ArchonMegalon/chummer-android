@@ -14,6 +14,7 @@ public sealed class CreationPriorityDetailPage : NativePageBase
     private long _renderGeneration;
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
     private readonly string _categoryId;
+    private readonly string? _heritageMetatypeName;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -24,7 +25,8 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         RunnerSessionCoordinator coordinator,
         CreationPrerequisitePhoneDraft draft,
         CharacterCreationPrerequisiteState state,
-        string categoryId) : base(coordinator)
+        string categoryId,
+        string? heritageMetatypeName = null) : base(coordinator)
     {
         _draft = draft ?? throw new ArgumentNullException(nameof(draft));
         _state = state ?? throw new ArgumentNullException(nameof(state));
@@ -34,12 +36,16 @@ public sealed class CreationPriorityDetailPage : NativePageBase
             : throw new ArgumentException(
                 "An authority-projected Heritage or Talent category is required.",
                 nameof(categoryId));
+        _heritageMetatypeName = _categoryId == CharacterCreationPriorityCategoryIds.Heritage
+            ? heritageMetatypeName : null;
         Title = string.Equals(
             _categoryId,
             CharacterCreationPriorityCategoryIds.Heritage,
             StringComparison.Ordinal)
             ? WizardStrings.Get("Priority.DetailPage.ChooseHeritage", "Choose heritage")
             : WizardStrings.Get("Priority.DetailPage.ChooseTalent", "Choose talent");
+        if (_heritageMetatypeName is not null)
+            Title = MagicCatalogStrings.MetatypeName(_heritageMetatypeName);
         AutomationId = $"creation-prerequisite-{Token(_categoryId)}-page";
         Content = new ScrollView { Content = _body };
     }
@@ -49,9 +55,10 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         _renderGeneration++;
         _body.Clear();
         _technicalDetails = new() { Spacing = 6 };
-        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.DetailPage.Eyebrow", "Core-projected choice")));
         string categoryFallback = RunnerSessionCoordinator.HumanizeId(_categoryId);
-        _body.Add(NativeTheme.Title(WizardStrings.PriorityCategory(_categoryId, categoryFallback)));
+        _body.Add(NativeTheme.Title(_heritageMetatypeName is null
+            ? WizardStrings.PriorityCategory(_categoryId, categoryFallback)
+            : MagicCatalogStrings.MetatypeName(_heritageMetatypeName)));
 
         CharacterCreationPrerequisiteState state = _state;
         if (!Coordinator.IsCreationPrerequisiteStateCurrent(state)
@@ -120,6 +127,39 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                         string.Join(" · ", option.SourceAnchorIds))
                     : null,
                 string.Join(" · ", option.Blockers)), NativeTheme.Muted));
+        }
+
+        if (_heritageMetatypeName is null)
+        {
+            // A parent row only navigates. Core's exact leaf IDs remain the only
+            // selections, including when a metatype's base choice is unavailable.
+            foreach (var group in options.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))
+            {
+                if (!group.Any(option => option.IsEnabled && option.Blockers.Count == 0))
+                    continue;
+
+                bool isSelected = selected is not null
+                    && string.Equals(selected.MetatypeName, group.Key, StringComparison.Ordinal);
+                _body.Add(NativeTheme.NavigationRow(
+                    MagicCatalogStrings.MetatypeName(group.Key),
+                    isSelected ? JoinDetails(
+                        HeritageTitle(selected!),
+                        WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current selection")) : null,
+                    () => IsCurrentSelection(render, appearance)
+                        ? Navigation.PushAsync(new CreationPriorityDetailPage(
+                            Coordinator, _draft, state, _categoryId, group.Key)) : Task.CompletedTask,
+                    automationId: $"creation-prerequisite-heritage-option-metatype-{Token(group.Key)}"));
+            }
+            if (!options.Any(option => option.IsEnabled && option.Blockers.Count == 0))
+                AddBlockers([CharacterCreationPrerequisiteBlockers.AuthorityUnavailable]);
+            return;
+        }
+
+        CharacterCreationPriorityHeritageOptionProjection[] leaves = options
+            .Where(option => string.Equals(option.MetatypeName, _heritageMetatypeName, StringComparison.Ordinal))
+            .ToArray();
+        foreach (CharacterCreationPriorityHeritageOptionProjection option in leaves)
+        {
             // Keep Core's rejected choices in diagnostics, not in the selectable list.
             // Selection and save still revalidate the original authority projection.
             if (!option.IsEnabled || option.Blockers.Count != 0)
@@ -130,11 +170,9 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                                   selected.SelectionId,
                                   option.SelectionId,
                                   StringComparison.Ordinal);
-            string title = string.IsNullOrWhiteSpace(option.MetavariantName)
-                ? MagicCatalogStrings.MetatypeName(option.MetatypeName)
-                : $"{MagicCatalogStrings.MetatypeName(option.MetatypeName)} · {option.MetavariantName}";
+            string title = HeritageTitle(option);
             string detail = JoinDetails(
-                isSelected ? WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current typed draft selection") : null,
+                isSelected ? WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current selection") : null,
                 WizardStrings.PriorityHeritageKind(
                     option.Kind,
                     RunnerSessionCoordinator.HumanizeId(option.Kind)),
@@ -158,9 +196,14 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                 option.IsEnabled && option.Blockers.Count == 0,
                 $"creation-prerequisite-heritage-option-{Token(option.SelectionId)}"));
         }
-        if (!options.Any(option => option.IsEnabled && option.Blockers.Count == 0))
+        if (!leaves.Any(option => option.IsEnabled && option.Blockers.Count == 0))
             AddBlockers([CharacterCreationPrerequisiteBlockers.AuthorityUnavailable]);
     }
+
+    private static string HeritageTitle(CharacterCreationPriorityHeritageOptionProjection option)
+        => string.IsNullOrWhiteSpace(option.MetavariantName)
+            ? MagicCatalogStrings.MetatypeName(option.MetatypeName)
+            : option.MetavariantName;
 
     private void AddTalentOptions(CharacterCreationPrerequisiteState state)
     {
@@ -193,7 +236,7 @@ public sealed class CreationPriorityDetailPage : NativePageBase
             int? requiredGrantCount = option.ActiveSkillGrant?.Quantity
                                       ?? option.SkillGroupGrant?.Quantity;
             string detail = JoinDetails(
-                isSelected ? WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current typed draft selection") : null,
+                isSelected ? WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current selection") : null,
                 option.Value,
                 WizardStrings.Format(
                     "Common.SpecialAttributePoints",

@@ -9,9 +9,14 @@ namespace Chummer.Android.Native;
 public sealed class RunnersPage : HomePage
 {
     public RunnersPage(RunnerSessionCoordinator coordinator)
+        : this(coordinator, PhoneShellRoutes.RunnerAbsolute)
+    {
+    }
+
+    internal RunnersPage(RunnerSessionCoordinator coordinator, string runnerRoute)
         : base(
             coordinator,
-            PhoneShellRoutes.RunnerAbsolute,
+            runnerRoute,
             PhoneStrings.Get("ShellRunners", "Runners"))
     {
         AutomationId = "phone-runners";
@@ -167,7 +172,7 @@ public sealed class PhoneTablePage : NativePageBase
 
         View beforeRun = NativeTheme.NavigationRow(
             Text("Before Run"),
-            Text("Review one exact point of Edge use before the run. Loadout, preparation, contacts, and commitments remain unavailable until they have typed authority."),
+            Text("Review saved wounds and this runner’s supported gear, loadout, Edge and contact actions. Where supported, open Natural recovery for healing or Sustained spells to track spells already being sustained."),
             () => Navigation.PushAsync(new Sr5TableWizardPage(
                 Coordinator,
                 Sr5TableWizardLane.BeforeRun)),
@@ -200,7 +205,7 @@ public sealed class PhoneTablePage : NativePageBase
         _body.Add(downtime);
         View playtime = NativeTheme.NavigationRow(
             Text("Playtime"),
-            Text("Quote, review and confirm exact Edge, direct-weapon ammunition, or Physical/Stun damage changes with a restart-safe receipt"),
+            Text("Review Edge or choose Open all Play actions for this runner’s supported actions. Use After Run to review and save ammunition and wounds to the character."),
             () => Navigation.PushAsync(new Sr5TableWizardPage(
                 Coordinator,
                 Sr5TableWizardLane.Playtime)),
@@ -208,7 +213,7 @@ public sealed class PhoneTablePage : NativePageBase
         playtime.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(playtime);
         Label blocker = NativeTheme.Body(
-            Text("Before Run exposes only typed Edge, and Playtime exposes only typed Edge, direct-weapon ammunition, and Physical/Stun damage tracks. Downtime healing, training, acquisition/install/repair/crafting, lifestyle/contact/project planning, and Playtime temporary modifiers, initiative and run-state remain blocked until composed typed quote/time/receipt authorities exist. No generic mutation fallback is used."),
+            Text("Where available, open Buy gear, Owned gear, Loadout presets or Contacts in Before Run; each route checks this runner’s Core authorities. Buy gear uses the Career shop with cost review and confirmation. Contacts uses the Career contact editor. Selecting contacts for a run and saved run commitments are unavailable here. Downtime calendar manages calendar entries; use Natural recovery · Downtime for supported healing."),
             NativeTheme.Danger);
         blocker.AutomationId = "phone-table-unavailable-authorities";
         _body.Add(NativeTheme.Card(blocker));

@@ -83,8 +83,8 @@ internal sealed class CreationKarmaCompletionPage : NativePageBase
         _body.Add(NativeTheme.Body(source.SourceBook + " · " + source.Page, NativeTheme.Muted));
         _body.Add(NativeTheme.Body(CreationKarmaCopy.DiceTotal));
         _body.Add(NativeTheme.Body(CreationKarmaCopy.DiceTotalHelp, NativeTheme.Muted));
-        var input = new Entry { Text = _roll, Keyboard = Keyboard.Numeric, AutomationId = "karma-completion-roll",
-            TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface };
+        var input = NativeTheme.WithColors(new Entry { Text = _roll, Keyboard = Keyboard.Numeric, AutomationId = "karma-completion-roll",
+            TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Entry.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         var preview = NativeTheme.SecondaryButton(CreationKarmaCopy.PreviewCompletion);
         preview.AutomationId = "karma-completion-preview";
         var details = new VerticalStackLayout { Spacing = 10 };

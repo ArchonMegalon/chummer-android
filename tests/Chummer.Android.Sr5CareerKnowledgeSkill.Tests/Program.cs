@@ -460,6 +460,9 @@ internal static class KnowledgeSkillAuthorityHarness
         public Guid CurrentOwnerId { get; } = currentOwnerId;
         public Sr5CareerKnowledgeSkillRecoveryStatus? AllowedResolution { get; set; }
 
+        public bool MayReconcileResolved(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+            => OwnsCurrentRunner(checkpoint);
+
         public bool OwnsReviewed(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
             => checkpoint.Draft.OwnerId == CurrentOwnerId
                 && checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed;

@@ -32,7 +32,7 @@ for selector in (
     assert selector in decision, selector
 
 assert "OriginStoryDecisionText.Prompt(_state)" in decision
-assert "OriginStoryDecisionText.Choice(_state, choice.ChoiceId)" in decision
+assert "string storyChoice = choice.Label;" in decision
 assert "NativeTheme.BookProse(_state.VisibleStoryMarkdown)" not in decision
 assert "activeAppLocale" in decision
 assert "OriginDossierNarrativeLocalePolicy.Resolve(activeAppLocale)" in decision

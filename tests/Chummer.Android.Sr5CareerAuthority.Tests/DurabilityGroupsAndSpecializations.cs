@@ -1,0 +1,299 @@
+// Extends the existing managed durability mode with the real group and specialization
+// pages, journals and coordinators. Authority services/appearance are explicit seams.
+using System.Reflection;
+using System.Text.Json;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation.Overview;
+using Microsoft.Maui.Controls;
+
+internal static partial class Program
+{
+    private static Sr5CareerSkillGroupDraft GroupDraft()
+    {
+        var input = new CharacterCareerSkillGroupAdvanceInput(new(SkillId), true, "sr5", true, true,
+            "Stealth", 2, 1, 6, 40, false, false, new(5, 5),
+            [new(SkillId, 3, true, "Physical Active"), new(SourceSkillId, 3, true, "Physical Active")],
+            [], "<skills><group name='Stealth' /></skills>", "<settings />");
+        Require(CharacterCareerSkillGroupAdvanceRules.TryCreateQuote(input, out var quote), "Invalid group quote.");
+        Require(Sr5CareerSkillGroupDraft.TryCreate(new(WorkspaceId, 41, [quote], 0), quote,
+            OwnerId, ActionId, SerializedExpenseDate, out var draft, out var blocker), blocker);
+        return draft;
+    }
+
+    private static Fixture GroupFixture(string mode)
+    {
+        var draft = GroupDraft();
+        var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
+        var session = Session(presenter.Binding); var owner = new MutableOwnerAuthority(OwnerId);
+        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding);
+        var store = Sr5CareerSkillGroupCheckpointStore.CreateDefault(authority);
+        var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, authority);
+        Sr5CareerSkillGroupCheckpoint reviewed;
+        if (mode == "reopen") Require(store.TryRead(out reviewed, out _), "Group checkpoint missing after restart.");
+        else Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out reviewed, out _), "Group review failed.");
+        const string key = "sr5.career.skill-group.draft.v1";
+        presenter.Dispatch = command =>
+        {
+            Require(command == draft.ToCommand(), "The reviewed group command changed."); AssertDiskApplying(key);
+        };
+        NativePageBase page = mode == "reopen" ? new EmptyPage(session)
+            : new Sr5CareerSkillGroupReviewPage(session, draft, reviewed, coordinator, store, authority);
+        return new(page, key, () => presenter.Calls,
+            () => store.TryRead(out var saved, out _) ? saved.Phase : null,
+            () => store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _, out _),
+            () => store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _),
+            async () => { await coordinator.ResolveAsync(reviewed, store); Require(presenter.Lookups == 1, "Group recovery did not use Lookup."); },
+            () => owner.CurrentOwnerId = Guid.NewGuid(),
+            kind => { presenter.Binding = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding); }, () => presenter.Failure);
+    }
+
+    private sealed class GroupPresenter : ISr5CareerSkillGroupPresenter
+    {
+        public required Sr5CareerRunnerBinding Binding { get; set; }
+        public Action<CharacterCareerSkillGroupAdvanceCommand>? Dispatch;
+        public int Calls, Lookups;
+        public Exception? Failure;
+        public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
+            => Task.FromResult<CareerSkillGroupAdvanceEditorState?>(null);
+        public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command, CancellationToken token)
+        { Calls++; try { Dispatch?.Invoke(command); } catch (Exception e) { Failure = e; } return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null); }
+        public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command, CancellationToken token)
+        { Lookups++; return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null); }
+    }
+
+    private static CharacterCareerSkillSpecializationInput SpecializationInput()
+        => new(new(SkillId, SourceSkillId, CharacterCareerSkillKind.Active), true, true, false, true, true, false,
+            "Sneaking", "Physical Active", "Sneaking", "Stealth", 4, 0, 20, 2, false, false,
+            new(7, 3, true), [], [], new("Urban", CharacterCareerSkillSpecializationOptionKind.Custom, null),
+            "character-before", "source-state", "rule-state");
+    private static readonly Guid SpecId = Guid.Parse("55555555-5555-5555-5555-555555555555");
+    private static readonly Guid SpecExpenseId = Guid.Parse("66666666-6666-6666-6666-666666666666");
+    private static readonly OwnerContextStamp SpecOwner = new(OwnerScope.LocalSingleUser, "test-authority", 4);
+    private static CharacterCareerSpecializationCommand SpecializationPreview()
+    {
+        var input = SpecializationInput();
+        Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(input, out var quote), "Invalid specialization quote.");
+        string digest = new('a', 64), generation = SkillId.ToString("N");
+        return new(new(WorkspaceId, ActionId, input.Identity, quote.Selection, SpecId, SpecExpenseId, SerializedExpenseDate),
+            new(SpecOwner.Owner.NormalizedValue, true, WorkspaceId, 41, 41, digest, digest, digest, digest, generation, generation)
+            { OwnerAuthorityInstanceId = SpecOwner.AuthorityInstanceId, OwnerTransitionRevision = SpecOwner.TransitionRevision }, quote);
+    }
+    private static Sr5CareerSpecializationCheckpoint LegacySpecialization()
+    {
+        var preview = SpecializationPreview(); var q = preview.Quote;
+        var editor = new CareerSkillSpecializationEditorState(WorkspaceId, 41,
+            [new(q.Identity, q.SkillName, q.SkillCategory, q.SkillGroup, q.TotalBaseRating, q.ExistingSpecializationCount, [])], 0);
+        Require(Sr5CareerSpecializationDraft.TryCreate(editor, q, OwnerId, SpecId, SpecExpenseId, SerializedExpenseDate,
+            out var draft, out var failure), failure);
+        return Sr5CareerSpecializationCheckpoint.FromDraft(draft);
+    }
+    private sealed class SpecializationHost : ISpecializationNativeHost
+    {
+        public Sr5CareerRunnerBinding Binding { get; set; } = new(true, "SR5", WorkspaceId, 41, 41, false, null);
+        public Guid LocalOwnerId { get; set; } = OwnerId;
+        public OwnerContextStamp? DisplayOwner { get; set; } = SpecOwner;
+        public bool Authorized { get; set; } = true;
+        public bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease)
+        {
+            bool valid = Authorized && DisplayOwner == expected && Binding.WorkspaceId == workspace;
+            lease = valid ? new EmptyLease() : null; return valid;
+        }
+        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token) => Task.CompletedTask;
+    }
+    private sealed class EmptyLease : IDisposable { public void Dispose() { } }
+    private sealed class SpecializationService : ICharacterCareerSpecializationService
+    {
+        public int Commits, Lookups;
+        public Exception? Failure;
+        public Action? OnCommit;
+        public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
+            => new(CharacterCareerSpecializationOutcome.Available, new(SpecializationPreview().Binding, [SpecializationInput()], 0));
+        public CharacterCareerSpecializationPreviewResult Preview(OwnerContextStamp owner, CharacterCareerSpecializationBinding binding, CharacterCareerSpecializationRequest request)
+            => new(CharacterCareerSpecializationOutcome.Available, SpecializationPreview() with { Request = request });
+        public CharacterCareerSpecializationCommand Confirm(CharacterCareerSpecializationCommand preview)
+        {
+            var confirmed = preview with { ExplicitlyConfirmed = true };
+            Require(CharacterCareerSpecializationTransaction.IsConfirmedCommand(confirmed), "Invalid confirmed specialization fixture."); return confirmed;
+        }
+        public CharacterCareerSpecializationResult Commit(OwnerContextStamp owner, CharacterCareerSpecializationCommand command, CancellationToken token)
+        { Commits++; try { OnCommit?.Invoke(); } catch (Exception e) { Failure = e; } return new(CharacterCareerSpecializationOutcome.Pending); }
+        public CharacterCareerSpecializationResult Lookup(OwnerContextStamp owner, string originalOwner, bool local, CharacterWorkspaceId workspace,
+            Guid operationId, string digest, string incarnation, string slot)
+        { Lookups++; return new(CharacterCareerSpecializationOutcome.NotFound); }
+    }
+    private static T Field<T>(object source, string name) => (T)source.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(source)!;
+    private const string SpecKey = "sr5.specialization.test-command.v2";
+    private static Sr5CareerSpecializationJournal SpecJournal(ISr5CareerCheckpointBackend? legacy = null)
+        => new(new SpecializationPreferenceBackend(SpecKey), new SpecializationPreferenceBackend(SpecKey + ".witness"),
+            legacy ?? new PreferencesSr5CareerSpecializationCheckpointBackend(), Sr5CareerMutationOwnerStore.CreateDefault());
+
+    private static async Task SpecializationDurabilityAsync(string mode)
+    {
+        if (mode == "legacy-load") { await LegacyLoadAsync("specialization"); return; }
+        var disk = global::Android.Preferences.PreferenceManager.Store;
+        if (mode is "legacy-write" or "legacy-write-false" or "legacy-remove" or "legacy-remove-false")
+        {
+            var backend = new PreferencesSr5CareerSpecializationCheckpointBackend();
+            string payload = JsonSerializer.Serialize(LegacySpecialization());
+            if (mode.StartsWith("legacy-remove")) await Task.Run(() => backend.Write(payload));
+            if (mode.EndsWith("false")) disk.BeforeCommit = (_, _) => false;
+            bool success = true;
+            try { await Task.Run(() => { if (mode.StartsWith("legacy-remove")) backend.Remove(); else backend.Write(payload); }); }
+            catch (InvalidOperationException) { success = false; }
+            Require(success == !mode.EndsWith("false"), "Legacy storage ignored disk failure.");
+            Require(disk.ApplyCount == 0, "Legacy storage used MAUI Apply.");
+            Require(disk.Disk.ContainsKey("sr5.career.specialization.draft.v1") == (mode == "legacy-write" || mode == "legacy-remove-false"), "Legacy key/bytes changed.");
+            if (!success) { try { backend.Read(); throw new Exception("Uncertain cache accepted."); } catch (InvalidOperationException) { } }
+            Console.WriteLine($"PASS specialization {mode}"); return;
+        }
+        var host = new SpecializationHost(); var service = new SpecializationService(); var journal = SpecJournal();
+        var coordinator = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, SpecOwner, WorkspaceId);
+        var preview = SpecializationPreview();
+        var page = new Sr5CareerSpecializationWizardPage(Session(host.Binding), coordinator);
+        if (mode == "reopen")
+        {
+            Require(journal.TryRead(out var saved, out _) && saved?.Phase == SpecializationJournalPhase.Applying, "Specialization Applying lost on restart.");
+            var resolved = await coordinator.ResolveAsync();
+            Require(!resolved.CanAcknowledge && service.Lookups == 1 && service.Commits == 0, "Recovery did not remain read-only.");
+            await coordinator.ConfirmAndCommitAsync(preview, () => true);
+            Require(service.Commits == 0, "Recovered purchase was replayed.");
+            Console.WriteLine("PASS specialization fresh-process reopen without dispatch"); return;
+        }
+        await page.ModelAppearance();
+        Field<Entry>(page, "_custom").Text = "Urban";
+        var previewButton = Field<Button>(page, "_previewButton");
+        Require(previewButton.IsEnabled, "Specialization preview was not available.");
+        ((IButtonController)previewButton).SendClicked(); await page.LastAction;
+        preview = Field<CharacterCareerSpecializationCommand?>(page, "_preview")
+            ?? throw new InvalidOperationException("Specialization preview was not returned.");
+        var apply = Field<Button>(page, "_confirm");
+        Require(apply.IsEnabled, "Specialization confirmation was not available.");
+        int uiThread = Environment.CurrentManagedThreadId;
+        bool committedOnUi = false;
+        using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
+        bool block = mode is "blocked" or "depart" or "switch-owner" or "switch-workspace" or "switch-revision" or "stale-lease" or "switch-local-owner";
+        bool failure = mode is "owner-false" or "checkpoint-false" or "checkpoint-throw";
+        disk.BeforeCommit = (key, remove) =>
+        {
+            committedOnUi |= Environment.CurrentManagedThreadId == uiThread;
+            Require(!committedOnUi, "Specialization disk commit ran on UI.");
+            if (mode == "owner-false" && key.StartsWith("sr5.career.mutation-owner.")) return false;
+            if (key == SpecKey)
+            {
+                if (mode == "checkpoint-false") return false;
+                if (mode == "checkpoint-throw") throw new IOException("Modeled disk unavailable");
+                if (block) { entered.Set(); Require(release.Wait(TimeSpan.FromSeconds(10)), "UI never released specialization commit."); }
+            }
+            return true;
+        };
+        service.OnCommit = () =>
+        {
+            Require(disk.Disk.ContainsKey(SpecKey) && disk.Disk.Keys.Any(k => k.StartsWith("sr5.career.mutation-owner.")), "Specialization escaped durable command/owner fence.");
+            Require(journal.TryRead(out var saved, out _) && saved is not null
+                && CharacterCareerSpecializationTransaction.Same(saved.Command, preview with { ExplicitlyConfirmed = true }), "Confirmed bytes changed.");
+        };
+        try
+        {
+            ((IButtonController)apply).SendClicked(); Task action = page.LastAction;
+            Require(!committedOnUi, "Specialization disk commit ran on UI.");
+            ((IButtonController)apply).SendClicked();
+            if (block)
+            {
+                await Until(() => entered.IsSet);
+                Require(!action.IsCompleted && service.Commits == 0, "Specialization dispatched while commit blocked.");
+                var heartbeat = new TaskCompletionSource(); var input = new Entry(); bool changed = false;
+                input.TextChanged += (_, _) => changed = true;
+                SynchronizationContext.Current!.Post(_ => { input.Text = "responsive"; heartbeat.SetResult(); }, null);
+                await heartbeat.Task; Require(changed, "Input blocked behind specialization persistence.");
+                if (mode == "depart") page.ModelDeparture();
+                if (mode == "switch-owner") host.DisplayOwner = SpecOwner with { TransitionRevision = 5 };
+                if (mode == "switch-workspace") host.Binding = Changed(host.Binding, "workspace");
+                if (mode == "switch-revision") host.Binding = Changed(host.Binding, "revision");
+                if (mode == "stale-lease") host.Authorized = false;
+                if (mode == "switch-local-owner") host.LocalOwnerId = Guid.NewGuid();
+                release.Set();
+            }
+            await action.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(!committedOnUi, "Specialization disk commit ran on UI after a wait.");
+            Require(service.Failure is null, service.Failure?.ToString() ?? "");
+            bool stale = mode.StartsWith("switch-") || mode == "stale-lease";
+            Require(service.Commits == (failure || stale ? 0 : 1), "Wrong specialization commit count.");
+            if (mode == "depart") Require(Field<SpecializationNativeOutcome?>(page, "_outcome") is null, "Departed page displayed result.");
+            else if (!stale)
+            {
+                var shown = Field<SpecializationNativeOutcome?>(page, "_outcome");
+                Require(shown is not null && Field<Label>(page, "_status").Text == shown.Message,
+                    "Current page did not keep its completed error/result.");
+                Require(!Field<bool>(page, "_busy"), "Current page remained busy after completion.");
+            }
+            Require(disk.ApplyCount == 0, "Specialization used MAUI Apply.");
+            if (failure)
+            {
+                Require(!journal.TryRead(out _, out _), "Uncertain specialization cache accepted.");
+                Require(!Sr5CareerMutationOwnerStore.CreateDefault().TryRunWhenUnowned(() => (true, ""), out _), "Uncertain storage opened another lane.");
+            }
+            await coordinator.ConfirmAndCommitAsync(preview, () => true);
+            Require(service.Commits == (failure || stale ? 0 : 1), "Second confirmation replayed purchase.");
+            Console.WriteLine($"PASS specialization {mode}: actual page confirmation, disk fence, dispatch and replay guards");
+        }
+        finally { release.Set(); }
+    }
+
+    private sealed class ReadProbe(ISr5CareerCheckpointBackend inner, Action read) : ISr5CareerCheckpointBackend
+    {
+        public string Read() { read(); return inner.Read(); }
+        public void Write(string payload) => inner.Write(payload);
+        public void Remove() => inner.Remove();
+    }
+    private static async Task LegacyLoadAsync(string feature)
+    {
+        var disk = global::Android.Preferences.PreferenceManager.Store;
+        using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
+        int uiThread = Environment.CurrentManagedThreadId;
+        void BlockRead()
+        {
+            Require(Environment.CurrentManagedThreadId != uiThread, "First legacy disk load ran on UI.");
+            entered.Set(); Require(release.Wait(TimeSpan.FromSeconds(10)), "Legacy read blocked UI.");
+        }
+        NativePageBase page;
+        string key, payload;
+        if (feature == "group")
+        {
+            var draft = GroupDraft(); var editor = new CareerSkillGroupAdvanceEditorState(WorkspaceId, 41, [draft.Quote], 0);
+            var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
+            var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(new MutableOwnerAuthority(OwnerId), editor, () => presenter.Binding);
+            var store = new Sr5CareerSkillGroupCheckpointStore(new ReadProbe(new PreferencesSr5CareerSkillGroupCheckpointBackend(), BlockRead), authority, Sr5CareerMutationOwnerStore.CreateDefault());
+            key = "sr5.career.skill-group.draft.v1"; payload = JsonSerializer.Serialize(Sr5CareerSkillGroupCheckpoint.FromDraft(draft));
+            disk.Memory[key] = payload; disk.PersistSetup();
+            page = new Sr5CareerSkillGroupWizardPage(Session(presenter.Binding), editor,
+                new Sr5CareerSkillGroupCoordinator(presenter, authority), store, authority);
+            Require(!Field<Button>(page, "_review").IsEnabled, "New review enabled before legacy read.");
+        }
+        else
+        {
+            key = "sr5.career.specialization.draft.v1"; payload = JsonSerializer.Serialize(LegacySpecialization());
+            disk.Memory[key] = payload; disk.PersistSetup();
+            var host = new SpecializationHost();
+            var journal = SpecJournal(new ReadProbe(new PreferencesSr5CareerSpecializationCheckpointBackend(), BlockRead));
+            var coordinator = new Sr5CareerSpecializationDurableCoordinator(new SpecializationService(), host, journal, SpecOwner, WorkspaceId);
+            page = new Sr5CareerSpecializationWizardPage(Session(host.Binding), coordinator);
+        }
+        try
+        {
+            Task load = page.ModelAppearance(); await Until(() => entered.IsSet);
+            Require(!load.IsCompleted, "Legacy read did not block.");
+            var beat = new TaskCompletionSource(); SynchronizationContext.Current!.Post(_ => beat.SetResult(), null); await beat.Task;
+            release.Set(); await load.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(disk.Disk[key] == payload && disk.CommitCount == 0 && disk.ApplyCount == 0, "First load rewrote legacy evidence.");
+            if (feature == "group") Require(Field<Button>(page, "_resume").IsVisible, "Legacy group review not rendered.");
+            else Require(Field<Button>(page, "_abandon").IsVisible, "Legacy specialization review not rendered.");
+            Console.WriteLine($"PASS {feature} first-load legacy data: background read, unchanged bytes, current UI");
+        }
+        finally { release.Set(); }
+    }
+}

@@ -49,7 +49,7 @@ public sealed class WeaponStolenPage : NativePageBase
             node,
             $"{node.DisplayPath} · {node.Identity.Path[^1].Id.ToString("N")[..8]}"))
             .ToArray();
-        _target = new Picker
+        _target = NativeTheme.WithColors(new Picker
         {
             Title = "Weapon-tree node",
             ItemsSource = (System.Collections.IList)_options,
@@ -58,16 +58,16 @@ public sealed class WeaponStolenPage : NativePageBase
             AutomationId = $"weapon-stolen-target-{rootToken}",
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
-        };
+        }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
         body.Add(NativeTheme.FieldLabel("Selected item"));
         body.Add(_target);
 
-        _stolen = new Switch
+        _stolen = NativeTheme.WithColors(new Switch
         {
             AutomationId = $"weapon-stolen-toggle-{rootToken}",
             OnColor = NativeTheme.Signal
-        };
+        }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         SemanticProperties.SetDescription(_stolen, "Stolen");
         Grid row = new()
         {
