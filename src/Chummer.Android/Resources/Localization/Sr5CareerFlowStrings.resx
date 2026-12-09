@@ -4837,4 +4837,8 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Confirm only after the GM ends the encounter. Stop tracking this runner's initiative and return to ordinary checks. Keep all rolls, damage, effects and spent resources. A new initiative roll starts turn tracking again." xml:space="preserve"><value>Confirm only after the GM ends the encounter. Stop tracking this runner's initiative and return to ordinary checks. Keep all rolls, damage, effects and spent resources. A new initiative roll starts turn tracking again.</value></data>
   <data name="Turn tracking ended after GM confirmation" xml:space="preserve"><value>Turn tracking ended after GM confirmation</value></data>
   <data name="turn tracking inactive" xml:space="preserve"><value>turn tracking inactive</value></data>
+  <data name="Apply and verify once" xml:space="preserve"><value>Apply and verify once</value></data>
+  <data name="Verified saved advancement" xml:space="preserve"><value>Verified saved advancement</value></data>
+  <data name="Active skills" xml:space="preserve"><value>Active skills</value></data>
+  <data name="Another owner, workspace, revision, or skill-group action owns the checkpoint." xml:space="preserve"><value>Another owner, workspace, revision, or skill-group action owns the checkpoint.</value></data>
 </root>

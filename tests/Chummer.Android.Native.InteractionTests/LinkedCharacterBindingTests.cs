@@ -364,6 +364,7 @@ internal static class LinkedCharacterBindingTests
 
     private static void RecoveryKeepsReadableSurfaceAndScalableControls()
     {
+        using var resources = new ProductionApplicationResources();
         using var fixture = new Fixture(account: DispatchProxy.Create<IAndroidAccountLinkService, LinkedRecoveryUnlinkedAccountProxy>());
         var recovery = new LinkedCharacterRecoveryPage(fixture.Coordinator);
         foreach (string? status in new string?[] { null, "Recovery is unavailable. Keep local recovery files." })
@@ -377,10 +378,14 @@ internal static class LinkedCharacterBindingTests
             Require(Elements(recovery).OfType<Label>().All(label =>
                 label.TextColor == NativeTheme.Text && label.LineBreakMode == LineBreakMode.WordWrap),
                 "Recovery title, explanation or status lost its readable wrapped text style.");
-            Require(Elements(recovery).OfType<Button>().All(button =>
-                button.TextColor == NativeTheme.Ink && button.HeightRequest == -1
-                && button.MinimumHeightRequest >= 50 && button.LineBreakMode == LineBreakMode.WordWrap),
-                "Recovery controls clip enlarged or translated captions at a fixed height.");
+            foreach (var button in Elements(recovery).OfType<Button>())
+            {
+                Require(NativeTheme.Ink.Equals(button.TextColor),
+                    $"Recovery control {button.AutomationId} has unexpected text color {button.TextColor}.");
+                Require(button.HeightRequest == -1 && button.MinimumHeightRequest >= 50
+                    && button.LineBreakMode == LineBreakMode.WordWrap,
+                    $"Recovery control {button.AutomationId} must grow and wrap translated captions.");
+            }
         }
         Require(fixture.Requests.Count == 0 && fixture.LinkedJournal.ReadAll("local-single-user", true).Count == 0,
             "Rendering recovery changed a runner or wrote recovery history.");

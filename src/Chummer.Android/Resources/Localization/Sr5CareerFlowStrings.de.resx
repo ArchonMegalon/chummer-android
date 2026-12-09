@@ -4839,4 +4839,8 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Confirm only after the GM ends the encounter. Stop tracking this runner's initiative and return to ordinary checks. Keep all rolls, damage, effects and spent resources. A new initiative roll starts turn tracking again." xml:space="preserve"><value>Bestätige erst, wenn die Spielleitung die Begegnung beendet hat. Beende die Initiativeverfolgung dieses Runners und kehre zu normalen Proben zurück. Alle Würfe, Schäden, Effekte und verbrauchten Ressourcen bleiben erhalten. Ein neuer Initiativewurf startet die Verfolgung erneut.</value></data>
   <data name="Turn tracking ended after GM confirmation" xml:space="preserve"><value>Initiativeverfolgung nach Bestätigung des Begegnungsendes beendet</value></data>
   <data name="turn tracking inactive" xml:space="preserve"><value>Initiativeverfolgung inaktiv</value></data>
+  <data name="Apply and verify once" xml:space="preserve"><value>Einmal anwenden und prüfen</value></data>
+  <data name="Verified saved advancement" xml:space="preserve"><value>Geprüfte gespeicherte Steigerung</value></data>
+  <data name="Active skills" xml:space="preserve"><value>Aktionsfertigkeiten</value></data>
+  <data name="Another owner, workspace, revision, or skill-group action owns the checkpoint." xml:space="preserve"><value>Der Checkpoint gehört zu einem anderen Besitzer, Arbeitsbereich, Stand oder Fertigkeitsgruppen-Vorgang.</value></data>
 </root>

@@ -4838,4 +4838,8 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Confirm only after the GM ends the encounter. Stop tracking this runner's initiative and return to ordinary checks. Keep all rolls, damage, effects and spent resources. A new initiative roll starts turn tracking again." xml:space="preserve"><value>Confirma solo cuando el DJ termine el encuentro. Deja de seguir la iniciativa de este runner y vuelve a las pruebas normales. Se conservan las tiradas, el daño, los efectos y los recursos gastados. Una nueva tirada de iniciativa reanuda el seguimiento.</value></data>
   <data name="Turn tracking ended after GM confirmation" xml:space="preserve"><value>Seguimiento de iniciativa finalizado tras confirmar el fin del encuentro</value></data>
   <data name="turn tracking inactive" xml:space="preserve"><value>seguimiento de iniciativa inactivo</value></data>
+  <data name="Apply and verify once" xml:space="preserve"><value>Aplicar y verificar una vez</value></data>
+  <data name="Verified saved advancement" xml:space="preserve"><value>Mejora guardada verificada</value></data>
+  <data name="Active skills" xml:space="preserve"><value>Habilidades activas</value></data>
+  <data name="Another owner, workspace, revision, or skill-group action owns the checkpoint." xml:space="preserve"><value>El punto de recuperación pertenece a otro propietario, espacio de trabajo, revisión u operación de grupo de habilidades.</value></data>
 </root>

@@ -721,7 +721,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task ManualPublicationUsesRealSourceAndPreservesCanceledInputAsync()
     {
         var backend = new ManualProposalBackend();
-        var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(ManualSnapshot(41, 'f')), backend);
+        var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(ManualSnapshot(41)), backend);
         using var fixture = new PageFixture(staleCatalog: false, manualAuthority: source);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
@@ -743,7 +743,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task ManualPublicationDoesNotAcceptResultAfterDisposalAsync()
     {
         var backend = new ManualProposalBackend();
-        var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(ManualSnapshot(41, 'f')), backend);
+        var source = new Sr5AfterRunManualProposalSource(new ManualSnapshotSource(ManualSnapshot(41)), backend);
         var observed = new ObservedManualCatalog(source);
         using var fixture = new PageFixture(staleCatalog: false, manualAuthority: observed);
         observed.BeforePublish = fixture.Coordinator.Dispose;
