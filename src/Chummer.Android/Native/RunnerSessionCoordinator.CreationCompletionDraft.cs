@@ -454,4 +454,3 @@ public sealed partial class RunnerSessionCoordinator
     private static CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> DraftOutcomeUnknown()
         => new("outcome-unknown", null, [CompletionOutcomeUnknown]);
 }
-
