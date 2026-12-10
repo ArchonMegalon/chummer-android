@@ -103,7 +103,19 @@ internal sealed partial class Sr5RccConfigurationPanel(
         var drone = drones.FirstOrDefault(d => d.Id == _drone) ?? drones[0];
         _console = console.Id; _drone = drone.Id;
         PickerChoice("Owned RCC", "console", consoles.Select(c => $"{c.Name} · {c.Id:D}").ToArray(), consoles.ToList().IndexOf(console), i =>
-        { _console = consoles[i].Id; _running.Clear(); _weapons.Clear(); _otherPrograms = 0; SeedSavedRcc(); });
+        {
+                var next = consoles[i].Id;
+                if (_console == next) return;
+                _console = next;
+                _drone = null;
+                _sharing = _noise = string.Empty;
+                _connections.Clear();
+                _running.Clear();
+                _local.Clear();
+                _weapons.Clear();
+                _otherPrograms = 0;
+                SeedSavedRcc();
+            });
         PickerChoice("Owned drone", "drone", drones.Select(d => $"{d.Name} · {d.Id:D}").ToArray(), drones.ToList().IndexOf(drone), i =>
         { _drone = drones[i].Id; _local.Clear(); _weapons.Clear(); _otherPrograms = 0; });
         body.Add(NativeTheme.Body(Format("Device Rating: {0} · Program slots: {1}", console.DeviceRating?.ToString() ?? "?", console.ProgramSlots?.ToString() ?? "?")));

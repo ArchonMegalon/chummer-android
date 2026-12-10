@@ -69,7 +69,11 @@ internal sealed partial class Sr5RccConfigurationPanel
     private void SeedSavedRcc()
     {
         var states = flow?.State?.Snapshot?.Play?.RccConfiguration?.Configurations;
-        var saved = states?.FirstOrDefault(s => s.Selection.ConsoleId == _console) ?? states?.FirstOrDefault();
+        // Default only on the initial read. An explicitly chosen, unprepared RCC
+        // must stay selected so its first setup can be reviewed and confirmed.
+        var saved = _console is { } consoleId
+            ? states?.FirstOrDefault(s => s.Selection.ConsoleId == consoleId)
+            : states?.FirstOrDefault();
         if (saved is null) return;
         var s = saved.Selection; _console = s.ConsoleId; _drone = s.DroneId;
         _sharing = s.Sharing.ToString(); _noise = s.NoiseReduction.ToString();
