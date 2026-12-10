@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--rcc-independent-setups"])
+        {
+            await RccIndependentSetupTests.RunAsync();
+            return;
+        }
         if (args is ["--loaded-drone-attack", _, _, "stock" or "amended" or "empty", _])
         {
             await LoadedDroneAttackRuntimeTests.RunAsync(args[1], args[2], typeof(Program).Assembly, args[3], args[4]);
