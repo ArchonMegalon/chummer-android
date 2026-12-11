@@ -7,6 +7,11 @@ namespace Chummer.Android.Native;
 /// <summary>Presentation only: fixed identifiers select copy; source names and Core totals stay intact.</summary>
 internal static class Sr5LocalPlayDisplayText
 {
+    internal static string SkillPool(CharacterSheetSkillValue skill, string? sheetUnavailableReason)
+        => sheetUnavailableReason is null && skill.UnavailableReason is null && skill.DicePool is { } pool
+            ? Format("{0}: {1} dice", skill.Name, pool)
+            : Format("{0}: pool unavailable", skill.Name);
+
     internal static string Tracker(string id, string sourceLabel, object current, object? maximum)
         => Format("{0}: {1} / {2}", id switch
         {
