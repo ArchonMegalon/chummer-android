@@ -5155,9 +5155,6 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Active dose · partial Play support" xml:space="preserve">
     <value>Aktive Dosis · teilweise Spielunterstützung</value>
   </data>
-  <data name="The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table." xml:space="preserve">
-    <value>Das soziale Limit und die verfügbaren charismabasierten Würfelpools für Täuschen und Verhandeln berücksichtigen diese Dosis. Hohe Schmerztoleranz, Crash und Abhängigkeit klärt ihr am Spieltisch.</value>
-  </data>
   <data name="Social limit: {0}" xml:space="preserve">
     <value>Soziales Limit: {0}</value>
   </data>
@@ -5172,5 +5169,17 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   </data>
   <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
     <value>Dosisänderung gespeichert. Öffne Lokales Spiel erneut für aktuelle Pools und Limits.</value>
+  </data>
+  <data name="This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table." xml:space="preserve">
+    <value>Die Dosis wirkt auf das soziale Limit und die verfügbaren charismabasierten Würfelpools für Täuschen und Verhandeln. Prüfe vor dem Edge-Einsatz die gewählte Aktion. Crash und Abhängigkeit klärt ihr am Spieltisch.</value>
+  </data>
+  <data name="High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier." xml:space="preserve">
+    <value>Hohe Schmerztoleranz durch die Dosis: Stufe {0}. Der Wundmodifikator ist in den verfügbaren Würfelpools für Täuschen und Verhandeln eingerechnet.</value>
+  </data>
+  <data name="High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table." xml:space="preserve">
+    <value>Die Hohe Schmerztoleranz durch diese Dosis ist ungeklärt. Prüft die Wundmodifikatoren für Täuschen und Verhandeln am Spieltisch.</value>
+  </data>
+  <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
+    <value>Hohe Schmerztoleranz aus der Dosis nicht verfügbar: {0}</value>
   </data>
 </root>

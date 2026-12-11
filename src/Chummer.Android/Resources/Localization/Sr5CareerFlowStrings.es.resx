@@ -4959,9 +4959,6 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Active dose · partial Play support" xml:space="preserve">
     <value>Dosis activa · compatibilidad parcial en juego</value>
   </data>
-  <data name="The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table." xml:space="preserve">
-    <value>El límite social y las reservas disponibles de Engañar y Negociación basadas en Carisma incluyen esta dosis. Resolved en la mesa la alta tolerancia al dolor, el bajón y la adicción.</value>
-  </data>
   <data name="Social limit: {0}" xml:space="preserve">
     <value>Límite social: {0}</value>
   </data>
@@ -4976,5 +4973,17 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   </data>
   <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
     <value>Cambio de dosis guardado. Vuelve a abrir Juego local para ver las reservas y los límites actuales.</value>
+  </data>
+  <data name="This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table." xml:space="preserve">
+    <value>La dosis afecta al límite social y a las reservas disponibles de Engañar y Negociación basadas en Carisma. Comprueba la acción elegida antes de gastar Edge. Resolved el bajón y la adicción en la mesa.</value>
+  </data>
+  <data name="High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier." xml:space="preserve">
+    <value>Tolerancia al dolor por esta dosis: nivel {0}. Las reservas disponibles de Engañar y Negociación incluyen el modificador por heridas.</value>
+  </data>
+  <data name="High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table." xml:space="preserve">
+    <value>No se pudo confirmar la tolerancia al dolor de esta dosis. Comprobad en la mesa los modificadores por heridas para Engañar y Negociación.</value>
+  </data>
+  <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
+    <value>Tolerancia al dolor de la dosis no disponible: {0}</value>
   </data>
 </root>

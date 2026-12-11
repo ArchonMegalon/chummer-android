@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Chummer.Android</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DoseContractShape Condition="'$(DoseContractShape)' == ''">New</DoseContractShape>
+    <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(MSBuildProjectDirectory)/Contracts/$(DoseContractShape)</ChummerCoreEngineRoot>
+    <DefineConstants Condition="'$(DoseContractShape)' == 'New'">$(DefineConstants);TEST_NEW_CORE_CONTRACT</DefineConstants>
+  </PropertyGroup>
+  <Import Project="../../eng/DrugDosePlaySourceBinding.props" />
+  <ItemGroup>
+    <Compile Include="Program.cs;ContractShapes.cs;NativeShapes.cs" />
+    <Compile Include="Contracts/$(DoseContractShape)/Chummer.Contracts/Characters/CharacterSheetDerivedSection.cs" />
+    <Compile Include="../Chummer.Android.Native.InteractionTests/DrugDosePlayDisplayTests.cs" Link="DrugDosePlayDisplayTests.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5DrugDosePlayDisplay.cs" Link="Sr5DrugDosePlayDisplay.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5LocalPlayDisplayText.cs" Link="Sr5LocalPlayDisplayText.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5LocalPlayPanel.DrugDose.cs" Link="Sr5LocalPlayPanel.DrugDose.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Sr5CareerFlowStrings.cs" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/Sr5CareerFlowStrings*.resx" Link="Resources/Localization/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
