@@ -11,24 +11,56 @@ internal sealed partial class Sr5LocalPlayPanel
     private bool RenderRccRecoveryEntry()
     {
         if (!coordinator.SupportsBeforeRunGearEntry) return false;
-        ButtonAction("Open RCC setup or recover original outcome", "sr5-local-play-rcc-open", async () =>
+        ButtonAction(_reviewRccConfiguration ? "Refresh gear" : "Open RCC setup or recover original outcome", "sr5-local-play-rcc-open", async () =>
         {
+            var requested = Capture();
+            if (requested is null) return;
+            var gear = await coordinator.PrepareBeforeRunGearAsync(_appearanceLifetime?.Token ?? CancellationToken.None);
+            if (Capture() != requested || gear.Owner != requested.Owner
+                || gear.Selection.WorkspaceId.Value != requested.CharacterId
+                || gear.Selection.ContentRevision != requested.Revision || !coordinator.IsBeforeRunGearCurrent(gear)) return;
             _rccConfiguration?.Dispose(); _rccConfiguration = null;
-            _droneAttackGear = await coordinator.PrepareBeforeRunGearAsync(CancellationToken.None);
+            _droneAttackGear = gear;
             _reviewRccConfiguration = true;
         }, readOnly: true);
-        if (!_reviewRccConfiguration || _droneAttackGear is not { Catalog: not null, Retained: null, Blocker: null } frame) return false;
+        if (!_reviewRccConfiguration || _droneAttackGear is not { } frame) return false;
         var context = Capture();
         bool CurrentRcc() => context is not null && Capture() == context && ReferenceEquals(_droneAttackGear, frame)
             && coordinator.IsBeforeRunGearCurrent(frame);
-        _rccConfiguration ??= new(frame.Catalog,
-            (request, token) => coordinator.ReviewRccConfigurationAsync(frame, request, token), CurrentRcc, Render,
-            coordinator.CreateRccConfigurationFlow(frame, SessionRccConfigurationContext.ManualAllocation, CurrentRcc));
         ButtonAction("Back to local Play", "sr5-local-play-rcc-close", async () =>
         {
             _rccConfiguration?.Dispose(); _rccConfiguration = null; _reviewRccConfiguration = false;
             if (_presenter is not null) await _presenter.LoadAsync(CancellationToken.None);
         }, readOnly: true);
+        if (!CurrentRcc())
+        {
+            body.Add(NativeTheme.Body(PlayText("This runner has changed. Refresh gear before reviewing another change.")));
+            return true;
+        }
+        if (frame.Blocker is { } blocker)
+        {
+            body.Add(NativeTheme.Body(PlayText(blocker)));
+            return true;
+        }
+        if (frame.Retained is { } retained)
+        {
+            var (description, checkLabel) = Sr5BeforeRunGearRecoveryText.Describe(retained.Command);
+            body.Add(NativeTheme.Body(description));
+            if (openSavedGearReview is not null)
+                ButtonAction(checkLabel, "sr5-local-play-rcc-saved-gear",
+                    () => CurrentRcc() ? openSavedGearReview(frame) : Task.CompletedTask, readOnly: true);
+            else
+                body.Add(NativeTheme.Body(PlayText("Resolve the previous equipment change in Before Run, then reload.")));
+            return true;
+        }
+        if (frame.Catalog is null)
+        {
+            body.Add(NativeTheme.Body(PlayText("Gear could not be loaded. Try again.")));
+            return true;
+        }
+        _rccConfiguration ??= new(frame.Catalog,
+            (request, token) => coordinator.ReviewRccConfigurationAsync(frame, request, token), CurrentRcc, Render,
+            coordinator.CreateRccConfigurationFlow(frame, SessionRccConfigurationContext.ManualAllocation, CurrentRcc));
         _rccConfiguration.Render(body); return true;
     }
 

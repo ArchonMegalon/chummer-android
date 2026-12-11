@@ -71,7 +71,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
             _durablePlay = new Sr5LocalPlayPanel(coordinator, _body,
                 (title, message) => DisplayAlertAsync(title, message, Text("Confirm"), Text("Cancel")),
                 () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)),
-                openDrugDoseReview: OpenDrugDoseReviewAsync);
+                openDrugDoseReview: OpenDrugDoseReviewAsync,
+                openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)));
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
             new PreferencesSr5TableWizardCheckpointBackend(lane));
