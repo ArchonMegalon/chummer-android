@@ -5180,4 +5180,19 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
     <value>Dose High Pain Tolerance unavailable: {0}</value>
   </data>
+  <data name="Play found no record of this request. If the runner version still matches, choose “Send saved original request” to review it before sending." xml:space="preserve">
+    <value>Play found no record of this request. If the runner version still matches, choose “Send saved original request” to review it before sending.</value>
+  </data>
+  <data name="The request is saved. Its result is still unknown. Choose “Recover original local result” to check again." xml:space="preserve">
+    <value>The request is saved. Its result is still unknown. Choose “Recover original local result” to check again.</value>
+  </data>
+  <data name="Play could not verify the result. The request is still saved. Choose “Recover original local result” to check again." xml:space="preserve">
+    <value>Play could not verify the result. The request is still saved. Choose “Recover original local result” to check again.</value>
+  </data>
+  <data name="Play could not read the saved requests. Reload this runner to try again. No action was sent." xml:space="preserve">
+    <value>Play could not read the saved requests. Reload this runner to try again. No action was sent.</value>
+  </data>
+  <data name="The original result was recovered. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>The original result was recovered. Choose “Reload current local play” to continue.</value>
+  </data>
 </root>

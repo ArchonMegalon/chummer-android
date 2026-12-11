@@ -247,7 +247,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             label.AutomationId = "sr5-local-play-recovery-custody";
             body.Add(label);
         }
-        var message = NativeTheme.Body(Text(screen.Message), NativeTheme.Muted);
+        var message = NativeTheme.Body(
+            Sr5LocalPlayRecoveryText.ForMessage(screen.Message) ?? Text(screen.Message), NativeTheme.Muted);
         if (screen.ProjectionFailure is { } failure) message.AutomationId = failure.AutomationId;
         body.Add(NativeTheme.Card(message));
         if ((screen.CommittedActionSnapshot ?? accepted) is { } committed)

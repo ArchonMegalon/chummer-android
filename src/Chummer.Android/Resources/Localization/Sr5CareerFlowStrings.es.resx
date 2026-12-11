@@ -4986,4 +4986,214 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
     <value>Tolerancia al dolor de la dosis no disponible: {0}</value>
   </data>
+  <data name="Play found no record of this request. If the runner version still matches, choose “Send saved original request” to review it before sending." xml:space="preserve">
+    <value>No hay registro de esta solicitud. Si la versión del personaje sigue siendo la misma, elige «Enviar la solicitud guardada» para revisarla antes de enviarla.</value>
+  </data>
+  <data name="The request is saved. Its result is still unknown. Choose “Recover original local result” to check again." xml:space="preserve">
+    <value>La solicitud está guardada. Aún se desconoce el resultado. Elige «Consultar el resultado original» para volver a comprobarlo.</value>
+  </data>
+  <data name="Play could not verify the result. The request is still saved. Choose “Recover original local result” to check again." xml:space="preserve">
+    <value>No se pudo verificar el resultado. La solicitud sigue guardada. Elige «Consultar el resultado original» para volver a comprobarlo.</value>
+  </data>
+  <data name="Play could not read the saved requests. Reload this runner to try again. No action was sent." xml:space="preserve">
+    <value>No se pudieron leer las solicitudes guardadas. Vuelve a cargar el personaje. No se envió ninguna acción.</value>
+  </data>
+  <data name="The original result was recovered. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>Se recuperó el resultado original. Elige «Volver a cargar la partida actual» para continuar.</value>
+  </data>
+  <data name="A dose or game-time change needs recovery. Check its saved receipt before another change." xml:space="preserve">
+    <value>Hay un cambio de dosis o de hora de juego pendiente de recuperación. Consulta su comprobante antes de hacer otro cambio.</value>
+  </data>
+  <data name="Addiction timing, test and consequences require table resolution; rating/threshold are recipe facts only." xml:space="preserve">
+    <value>La mesa debe decidir cuándo se comprueba la adicción, qué prueba se hace y cuáles son sus consecuencias. La receta solo indica el índice y el umbral.</value>
+  </data>
+  <data name="Advance game time?" xml:space="preserve">
+    <value>¿Avanzar el tiempo de juego?</value>
+  </data>
+  <data name="Agreed active duration (seconds)" xml:space="preserve">
+    <value>Duración acordada del efecto (segundos)</value>
+  </data>
+  <data name="Agreed delivery" xml:space="preserve">
+    <value>Vía de administración acordada</value>
+  </data>
+  <data name="Another Career change needs recovery first." xml:space="preserve">
+    <value>Primero hay que recuperar otro cambio de Carrera.</value>
+  </data>
+  <data name="Automatic custom-drug duration, delivery and aftermath rules are unavailable. For Standard/Tank only, explicitly confirm a campaign duration and Injection delivery ruling, and acknowledge that crash/addiction remain outstanding. This records a table ruling, not complete published SR5 rules. Overlapping use and re-dose while aftermath is outstanding are unsupported." xml:space="preserve">
+    <value>La duración, la vía de administración y los efectos posteriores de las drogas personalizadas se resuelven en la mesa. Solo para Standard/Tank, confirma la duración acordada en la campaña y la administración por inyección. El bajón y la adicción quedan pendientes. El registro recoge esta decisión de la campaña. Las reglas publicadas de SR5 solo se aplican aquí de forma parcial. Mientras haya efectos posteriores pendientes, no se puede combinar el consumo ni tomar otra dosis.</value>
+  </data>
+  <data name="Automatic duration, delivery and aftermath rules are unavailable. Enter an agreed campaign ruling for Core to review. Crash and addiction remain outstanding; stacking and re-dose are unsupported." xml:space="preserve">
+    <value>Las reglas automáticas de duración, vía de administración y efectos posteriores no están disponibles. Introduce la decisión de la mesa para que Core la revise. El bajón y la adicción quedan pendientes. No se pueden acumular los efectos ni tomar otra dosis.</value>
+  </data>
+  <data name="Campaign clock name" xml:space="preserve">
+    <value>Nombre del reloj de la campaña</value>
+  </data>
+  <data name="Campaign ruling reference" xml:space="preserve">
+    <value>Referencia de la decisión de la mesa</value>
+  </data>
+  <data name="Check the original dose change before reviewing another." xml:space="preserve">
+    <value>Comprueba el cambio de dosis original antes de revisar otro.</value>
+  </data>
+  <data name="Choose agreed delivery" xml:space="preserve">
+    <value>Elige la vía de administración acordada</value>
+  </data>
+  <data name="Complete the campaign time, positive duration, delivery, ruling reference and both acknowledgements." xml:space="preserve">
+    <value>Indica la hora de la campaña, una duración mayor que cero, la vía de administración y la referencia de la decisión de la mesa. Marca ambas confirmaciones.</value>
+  </data>
+  <data name="Confirm dose use" xml:space="preserve">
+    <value>Confirmar el consumo de la dosis</value>
+  </data>
+  <data name="Confirm dose use?" xml:space="preserve">
+    <value>¿Confirmar el consumo de la dosis?</value>
+  </data>
+  <data name="Confirm game time" xml:space="preserve">
+    <value>Confirmar la hora de juego</value>
+  </data>
+  <data name="Consume the reviewed dose and save this campaign ruling with outstanding aftermath?" xml:space="preserve">
+    <value>¿Consumir la dosis revisada y guardar la decisión de la mesa con los efectos posteriores pendientes?</value>
+  </data>
+  <data name="Core could not prepare this change. Reload and review again." xml:space="preserve">
+    <value>Core no pudo preparar el cambio. Vuelve a cargar los datos y revísalo de nuevo.</value>
+  </data>
+  <data name="Core found no saved receipt. Retry the same reviewed command without creating another operation?" xml:space="preserve">
+    <value>Core no encontró ningún comprobante guardado. ¿Reintentar el mismo cambio revisado sin crear otra operación?</value>
+  </data>
+  <data name="Core preview contributions are for review only. They are not included in sheet totals or Play dice pools." xml:space="preserve">
+    <value>Las contribuciones que muestra Core son una vista previa. Los totales de la ficha y las reservas de dados de Juego aún no las incluyen.</value>
+  </data>
+  <data name="Crash/comedown policy unresolved; zero additional component damage is not a no-crash rule." xml:space="preserve">
+    <value>La mesa aún debe resolver el bajón. Aunque este componente no añada daño, la dosis puede provocar un bajón.</value>
+  </data>
+  <data name="Current campaign time (seconds)" xml:space="preserve">
+    <value>Hora actual de la campaña (segundos)</value>
+  </data>
+  <data name="Delivery: {0} · Campaign ruling: {1}" xml:space="preserve">
+    <value>Vía de administración: {0} · Decisión de la mesa: {1}</value>
+  </data>
+  <data name="Dose change intent is too large." xml:space="preserve">
+    <value>La solicitud de cambio de dosis es demasiado grande para guardarla.</value>
+  </data>
+  <data name="Dose change saved. Reopen the original runner and account to refresh." xml:space="preserve">
+    <value>Cambio de dosis guardado. Vuelve a abrir el personaje con la cuenta original para actualizar los datos.</value>
+  </data>
+  <data name="Dose change saved. The authoritative runner has been refreshed." xml:space="preserve">
+    <value>Cambio de dosis guardado. Se han actualizado los datos del personaje.</value>
+  </data>
+  <data name="Enter a campaign time later than the saved game clock." xml:space="preserve">
+    <value>Introduce una hora de campaña posterior a la que marca el reloj guardado.</value>
+  </data>
+  <data name="Explicit campaign ruling" xml:space="preserve">
+    <value>Decisión expresa de la mesa</value>
+  </data>
+  <data name="Game clock {0}: use at {1}s · starts at {2}s · expires at {3}s" xml:space="preserve">
+    <value>Reloj {0}: consumo a los {1} s · inicio a los {2} s · fin a los {3} s</value>
+  </data>
+  <data name="Game clock {0}: {1}s → {2}s. Core will update saved dose phases." xml:space="preserve">
+    <value>Reloj {0}: {1} s → {2} s. Core actualizará las fases guardadas de las dosis.</value>
+  </data>
+  <data name="I acknowledge that crash and addiction still require table resolution." xml:space="preserve">
+    <value>Entiendo que la mesa aún debe resolver el bajón y la adicción.</value>
+  </data>
+  <data name="I confirm this explicit campaign ruling." xml:space="preserve">
+    <value>Confirmo esta decisión de la mesa.</value>
+  </data>
+  <data name="Initiative: {0} · Initiative dice: {1}" xml:space="preserve">
+    <value>Iniciativa: {0} · Dados de iniciativa: {1}</value>
+  </data>
+  <data name="Injection" xml:space="preserve">
+    <value>Inyección</value>
+  </data>
+  <data name="Invalid dose change journal." xml:space="preserve">
+    <value>El registro de cambios de dosis no es válido.</value>
+  </data>
+  <data name="New campaign time (seconds)" xml:space="preserve">
+    <value>Nueva hora de la campaña (segundos)</value>
+  </data>
+  <data name="Only the confirmed campaign time advances. Phone time never advances saved effects. Outstanding aftermath stays unresolved." xml:space="preserve">
+    <value>Solo avanza la hora de la campaña que confirmes. El reloj del teléfono no modifica los efectos guardados. Los efectos posteriores siguen pendientes.</value>
+  </data>
+  <data name="Original operation: {0}" xml:space="preserve">
+    <value>Operación original: {0}</value>
+  </data>
+  <data name="Preview dose use" xml:space="preserve">
+    <value>Ver una vista previa del consumo</value>
+  </data>
+  <data name="Recipe addiction rating: {0} · threshold: {1} · additional crash damage: {2}" xml:space="preserve">
+    <value>Índice de adicción de la receta: {0} · Umbral: {1} · Daño adicional por el bajón: {2}</value>
+  </data>
+  <data name="Reload the original dose change." xml:space="preserve">
+    <value>Vuelve a cargar el cambio de dosis original.</value>
+  </data>
+  <data name="Reload the original saved runner before reviewing." xml:space="preserve">
+    <value>Vuelve a cargar el personaje guardado original antes de revisar el cambio.</value>
+  </data>
+  <data name="Reload the saved game clock before reviewing time." xml:space="preserve">
+    <value>Vuelve a cargar el reloj de juego guardado antes de revisar la hora.</value>
+  </data>
+  <data name="Reopen and review the current dose change." xml:space="preserve">
+    <value>Vuelve a abrir y revisar el cambio de dosis actual.</value>
+  </data>
+  <data name="Resolve outstanding aftermath and overlapping use before another dose; campaign time cannot move backwards or change clocks." xml:space="preserve">
+    <value>Resuelve los efectos posteriores y cualquier consumo simultáneo antes de tomar otra dosis. Usa el mismo reloj de campaña y una hora igual o posterior a la guardada.</value>
+  </data>
+  <data name="Resolve the dose change in its original runner and account." xml:space="preserve">
+    <value>Resuelve el cambio de dosis con el personaje y la cuenta originales.</value>
+  </data>
+  <data name="Retry original change" xml:space="preserve">
+    <value>Reintentar el cambio original</value>
+  </data>
+  <data name="Retry original change?" xml:space="preserve">
+    <value>¿Reintentar el cambio original?</value>
+  </data>
+  <data name="Review game time" xml:space="preserve">
+    <value>Revisar la hora de juego</value>
+  </data>
+  <data name="Review saved doses, confirm supported use and advance campaign time." xml:space="preserve">
+    <value>Revisa las dosis guardadas, confirma un consumo admitido y avanza el tiempo de la campaña.</value>
+  </data>
+  <data name="Review the dose change again before confirming." xml:space="preserve">
+    <value>Vuelve a revisar el cambio de dosis antes de confirmarlo.</value>
+  </data>
+  <data name="Save this reviewed game time for this runner?" xml:space="preserve">
+    <value>¿Guardar para este personaje la hora de juego que acabas de revisar?</value>
+  </data>
+  <data name="Saved game clock: {0} · {1}s" xml:space="preserve">
+    <value>Reloj de juego guardado: {0} · {1} s</value>
+  </data>
+  <data name="Settings profile: {0}" xml:space="preserve">
+    <value>Perfil de configuración: {0}</value>
+  </data>
+  <data name="Speed modifier: {0} · Duration modifier: {1} · Crash damage: {2}" xml:space="preserve">
+    <value>Modificador de velocidad: {0} · Modificador de duración: {1} · Daño por el bajón: {2}</value>
+  </data>
+  <data name="Stacking and re-dose are unsupported. No further use is admitted while obligations remain outstanding." xml:space="preserve">
+    <value>No se pueden acumular los efectos ni tomar otra dosis. Resuelve primero los efectos pendientes.</value>
+  </data>
+  <data name="The change was rejected. Reload and review the current runner." xml:space="preserve">
+    <value>Se rechazó el cambio. Vuelve a cargar y revisar el personaje actual.</value>
+  </data>
+  <data name="The dose change could not be completed. Reload saved doses and check the original change before another attempt." xml:space="preserve">
+    <value>No se pudo completar el cambio de dosis. Vuelve a cargar las dosis guardadas y comprueba el cambio original antes de volver a intentarlo.</value>
+  </data>
+  <data name="The explicit campaign time or duration is outside the supported clock range." xml:space="preserve">
+    <value>La hora o la duración indicada está fuera del intervalo que admite el reloj de campaña.</value>
+  </data>
+  <data name="The original dose change is no longer current." xml:space="preserve">
+    <value>El cambio de dosis original ya no está vigente.</value>
+  </data>
+  <data name="The runner changed. Reload and review again." xml:space="preserve">
+    <value>El personaje ha cambiado. Vuelve a cargar los datos y revísalos de nuevo.</value>
+  </data>
+  <data name="The saved dose clock could not be verified. Reload the runner." xml:space="preserve">
+    <value>No se pudo verificar el reloj guardado de las dosis. Vuelve a cargar el personaje.</value>
+  </data>
+  <data name="The selected runner changed." xml:space="preserve">
+    <value>Ha cambiado el personaje seleccionado.</value>
+  </data>
+  <data name="This recipe, grade or effect is not supported by the reviewed Standard/Tank table-ruling profile." xml:space="preserve">
+    <value>La decisión de la mesa para Standard/Tank que se ha revisado no cubre esta receta, grado o efecto.</value>
+  </data>
+  <data name="Use {0} dose(s). Stock: {1} → {2}. No Nuyen purchase." xml:space="preserve">
+    <value>Consumir {0} dosis. Existencias: {1} → {2}. Sin coste en nuyen.</value>
+  </data>
 </root>
