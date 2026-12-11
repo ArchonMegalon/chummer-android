@@ -171,6 +171,41 @@ public sealed partial class RunnerSessionCoordinator
             && value.TryGetValue<bool>(out _);
     }
 
+    // The saved-dose page uses the same owner-bound display observation and exact
+    // persisted revision fences as the other before-run reads. Read the actual
+    // sheet: stock and recipe previews cannot describe a saved active use.
+    internal Task<System.Text.Json.Nodes.JsonNode?> LoadBeforeRunSavedDoseSheetAsync(
+        CareerSocialEntry entry, Func<bool> isPageCurrent, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!isPageCurrent() || !IsDrugDoseCurrent(entry))
+            return Task.FromResult<System.Text.Json.Nodes.JsonNode?>(null);
+        return _client is IOwnerBoundWorkspaceDisplayObservationClient display
+            ? display.ObserveWorkspaceDisplayAsync(entry.Owner, entry.Runner.WorkspaceId,
+                current => ReadBeforeRunSavedDoseSheetAsync(entry, isPageCurrent, current), token)
+            : ReadBeforeRunSavedDoseSheetAsync(entry, isPageCurrent, token);
+    }
+
+    private async Task<System.Text.Json.Nodes.JsonNode?> ReadBeforeRunSavedDoseSheetAsync(
+        CareerSocialEntry entry, Func<bool> isPageCurrent, CancellationToken token)
+    {
+        bool IsCurrent() => !token.IsCancellationRequested && isPageCurrent() && IsDrugDoseCurrent(entry);
+        token.ThrowIfCancellationRequested();
+        if (!IsCurrent() || _client is not IOwnerBoundWorkspaceProjectionClient client) return null;
+        var before = await TryRefreshWorkspaceAuthorityAsync(
+            entry.Runner.WorkspaceId, expectedPayloadSha256: null, token,
+            allowReadOnlyProductCapture: true, expectedOwner: entry.Owner);
+        if (before is null || !before.Matches(State) || !IsCurrent()) return null;
+        var payload = await client.GetSectionAsync(entry.Owner, entry.Runner.WorkspaceId, "sheetderived", token);
+        token.ThrowIfCancellationRequested();
+        if (!IsCurrent()) return null;
+        var after = await TryRefreshWorkspaceAuthorityAsync(
+            entry.Runner.WorkspaceId, expectedPayloadSha256: null, token,
+            allowReadOnlyProductCapture: true, expectedOwner: entry.Owner);
+        token.ThrowIfCancellationRequested();
+        return before == after && before.Matches(State) && IsCurrent() ? payload : null;
+    }
+
     // Payment uses the dedicated CareerLifestylePayment partial and Core's typed
     // atomic command/receipt API. This list never grants generic XML edit authority.
 }

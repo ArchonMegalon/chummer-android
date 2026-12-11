@@ -4887,4 +4887,43 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Loading…" xml:space="preserve">
     <value>Cargando…</value>
   </data>
+  <data name="Play · Saved doses" xml:space="preserve">
+    <value>Juego · Dosis guardadas</value>
+  </data>
+  <data name="Saved doses" xml:space="preserve">
+    <value>Dosis guardadas</value>
+  </data>
+  <data name="Saved dose uses" xml:space="preserve">
+    <value>Usos de dosis guardados</value>
+  </data>
+  <data name="Source stock recipes" xml:space="preserve">
+    <value>Recetas de las existencias</value>
+  </data>
+  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
+    <value>Elige existencias para consultar su receta. Los usos guardados se muestran por separado.</value>
+  </data>
+  <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
+    <value>Consulta el estado de las dosis guardadas y las recetas de las existencias.</value>
+  </data>
+  <data name="Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools." xml:space="preserve">
+    <value>El estado sigue el reloj de juego guardado en Core. Las contribuciones activas solo se muestran para consulta y no se incluyen en los totales de la ficha ni en las reservas de dados del juego.</value>
+  </data>
+  <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
+    <value>No se pudo cargar el estado de las dosis guardadas. Recarga las dosis guardadas e inténtalo de nuevo.</value>
+  </data>
+  <data name="No saved dose uses." xml:space="preserve">
+    <value>No hay usos de dosis guardados.</value>
+  </data>
+  <data name="Saved dose {0}" xml:space="preserve">
+    <value>Dosis guardada {0}</value>
+  </data>
+  <data name="Scheduled" xml:space="preserve">
+    <value>Programada</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>Activa</value>
+  </data>
+  <data name="Expired" xml:space="preserve">
+    <value>Caducada</value>
+  </data>
 </root>

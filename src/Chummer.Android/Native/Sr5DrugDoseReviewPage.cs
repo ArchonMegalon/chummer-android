@@ -18,7 +18,7 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
     internal Sr5DrugDoseReviewPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
         _entry = entry;
-        Title = Text("Play · Review a dose");
+        Title = Text("Play · Saved doses");
         AutomationId = "sr5-play-drug-dose-page";
         Content = new ScrollView { Content = _body };
     }
@@ -55,13 +55,13 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
         var entry = _entry;
         try
         {
-            var frame = await Coordinator.LoadDrugDoseAsync(entry, token);
+            var frame = await Coordinator.LoadDrugDoseAsync(entry, () => Current(), token);
             token.ThrowIfCancellationRequested();
-            if (Coordinator.IsDrugDoseCurrent(entry)) _frame = frame;
+            if (Current() && _entry == entry) _frame = frame;
         }
         catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
         {
-            _notice = "Saved doses could not be loaded. Try again.";
+            if (Current() && _entry == entry) _notice = "Saved doses could not be loaded. Try again.";
         }
     }
 
@@ -81,7 +81,7 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
     {
         ++_render;
         _body.Clear();
-        _body.Add(NativeTheme.Title(Text("Review a saved dose")));
+        _body.Add(NativeTheme.Title(Text("Saved doses")));
         if (!Coordinator.IsDrugDoseCurrent(_entry, false))
         {
             _frame = null;
@@ -129,12 +129,14 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             });
             return;
         }
+        RenderSavedUses(frame);
+        _body.Add(NativeTheme.Eyebrow(Text("Source stock recipes")));
         if (frame.Blocker is not null) _body.Add(NativeTheme.Body(Text(frame.Blocker), NativeTheme.Muted));
         var rows = frame.Catalog?.Rows ?? [];
         if (frame.Blocker is null)
             _body.Add(NativeTheme.Body(rows.Count == 0
                 ? Text("No saved custom-drug stacks are available in this inventory projection.")
-                : Text("Choose a saved dose to see its ingredients and recorded effects."), NativeTheme.Muted));
+                : Text("Choose stock to inspect its recipe. Saved uses are shown separately."), NativeTheme.Muted));
         foreach (var row in rows)
         {
             var stack = row;
@@ -146,6 +148,30 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             }, frame.Blocker is null && Sr5DrugDoseReviewContract.CanChoose(stack));
         }
         AddReloadButton();
+    }
+
+    private void RenderSavedUses(Sr5DrugDoseFrame frame)
+    {
+        if (!Sr5DrugDoseReviewContract.SavedStatusAvailable) return;
+        _body.Add(NativeTheme.Eyebrow(Text("Saved dose uses")));
+        _body.Add(NativeTheme.Body(Text("Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools."), NativeTheme.Muted));
+        if (frame.SavedUsesBlocker is not null)
+        {
+            var failure = NativeTheme.Body(Text(frame.SavedUsesBlocker), NativeTheme.Muted);
+            failure.AutomationId = "sr5-play-drug-dose-status-retry";
+            _body.Add(failure);
+            return;
+        }
+        if (frame.SavedUses.Count == 0)
+            _body.Add(NativeTheme.Body(Text("No saved dose uses."), NativeTheme.Muted));
+        for (int index = 0; index < frame.SavedUses.Count; index++)
+        {
+            var dose = frame.SavedUses[index];
+            var status = NativeTheme.Body($"{dose.Name ?? Format("Saved dose {0}", index + 1)} · {Text(dose.Phase)}");
+            status.AutomationId = $"sr5-play-drug-dose-status-{index}";
+            _body.Add(status);
+            foreach (var contribution in dose.Contributions) _body.Add(NativeTheme.Body(contribution));
+        }
     }
 
     private void AddReloadButton() => AddButton("Reload saved doses", "sr5-play-drug-dose-reload",

@@ -5,7 +5,7 @@ internal sealed partial class Sr5LocalPlayPanel
     private void RenderDrugDoseEntry()
     {
         var entry = coordinator.CaptureCareerSocialEntry();
-        var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Review a saved dose"));
+        var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Saved doses"));
         button.Clicked += async (_, _) =>
         {
             if (!_visible || _working || entry is null || !coordinator.IsDrugDoseCurrent(entry)
@@ -19,6 +19,6 @@ internal sealed partial class Sr5LocalPlayPanel
         button.IsEnabled = _visible && !_working && entry is not null
             && coordinator.IsDrugDoseCurrent(entry) && openDrugDoseReview is not null;
         body.Add(button);
-        body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("View the ingredients and effects recorded for a saved dose. Private annotations do not consume doses or change rules."), NativeTheme.Muted));
+        body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Review saved dose status and inspect source stock recipes."), NativeTheme.Muted));
     }
 }
