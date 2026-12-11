@@ -20,6 +20,36 @@ Dictionary<string, string> german = ReadResource(
 Dictionary<string, string> spanish = ReadResource(
     Path.Combine(localization, "Sr5CareerFlowStrings.es.resx"));
 
+// Only a confirmed absence can offer sending the saved request. An uncertain outcome offers inspection.
+foreach (var (culture, send, inspect, reload) in new[]
+{
+    ("en-GB", "Send saved original request", "Recover original local result", "Reload current local play"),
+    ("de-AT", "Gespeicherte Anfrage senden", "Ursprüngliches Ergebnis prüfen", "Aktuellen Spielstand neu laden"),
+    ("es-MX", "Enviar la solicitud guardada", "Consultar el resultado original", "Volver a cargar la partida actual")
+})
+{
+    var locale = CultureInfo.GetCultureInfo(culture);
+    foreach (var (status, action) in new[]
+    {
+        ("Core has no prepared operation for this ID. Only the exact saved request may be explicitly sent while its version is current.", send),
+        ("Core has no prepared operation for this ID. You may explicitly send the saved original request if its runner version is still current.", send),
+        ("The original request is prepared but its outcome is uncertain. Retain it for inspection; it cannot be replayed.", inspect),
+        ("Original mechanical custody could not be verified. Keep this request and inspect again.", inspect),
+        ("Local play could not read its saved requests. Reload this runner to try again. No action was sent.", null),
+        ("Original local action recovered. Reload current play to continue.", reload),
+    })
+    {
+        string? message = Sr5LocalPlayRecoveryText.ForMessage(status, locale);
+        Assert(!string.IsNullOrWhiteSpace(message) && message != status, $"{culture}: missing recovery message");
+        if (action is not null)
+            Assert(message!.Contains(action, StringComparison.Ordinal), $"{culture}: recovery points to the wrong action");
+        if (action != send)
+            Assert(!message!.Contains(send, StringComparison.Ordinal), $"{culture}: recovery incorrectly offers a resend");
+    }
+    Assert(Sr5LocalPlayRecoveryText.ForMessage("Unrecognized result", locale) is null,
+        $"{culture}: unrelated results must use the existing presentation path");
+}
+
 // Resource generation treats keys case-insensitively. Check both the stand-alone
 // statuses in the RCC review and the lowercase forms used inside sentences.
 foreach (var (culture, none, inlineNone, unavailable, inlineUnavailable) in new[]
