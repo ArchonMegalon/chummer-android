@@ -35,6 +35,9 @@
     <AndroidKeyStore Condition="'$(AndroidSigningKeyStore)' != ''">true</AndroidKeyStore>
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(ChummerPresentationRoot)/../chummer-core-engine</ChummerCoreEngineRoot>
+    <!-- Consume the actual Core review contract only when selected Core supplies it.
+         Lifecycle storage alone does not grant pharmacology/review authority. -->
+    <DefineConstants Condition="Exists('$(ChummerCoreEngineRoot)/Chummer.Contracts/Workspaces/WorkspaceDrugDoseContracts.cs') and Exists('$(ChummerCoreEngineRoot)/Chummer.Contracts/Workspaces/WorkspaceDrugDoseLifecycleContracts.cs')">$(DefineConstants);CHUMMER_CORE_DRUG_DOSE_REVIEW</DefineConstants>
     <ChummerPlayReviewEnabled Condition="'$(ChummerPlayReviewEnabled)' == ''">true</ChummerPlayReviewEnabled>
     <DefineConstants Condition="'$(ChummerPlayReviewEnabled)' == 'true'">$(DefineConstants);CHUMMER_PLAY_REVIEW_ENABLED</DefineConstants>
     <ChummerApi36ProofInstrumentation Condition="'$(ChummerApi36ProofInstrumentation)' == ''">false</ChummerApi36ProofInstrumentation>

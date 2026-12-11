@@ -4841,4 +4841,49 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Verified saved advancement" xml:space="preserve"><value>Verified saved advancement</value></data>
   <data name="Active skills" xml:space="preserve"><value>Active skills</value></data>
   <data name="Another owner, workspace, revision, or skill-group action owns the checkpoint." xml:space="preserve"><value>Another owner, workspace, revision, or skill-group action owns the checkpoint.</value></data>
+  <data name="Play · Review a dose" xml:space="preserve">
+    <value>Play · Review a dose</value>
+  </data>
+  <data name="Review saved dose" xml:space="preserve">
+    <value>Review saved dose</value>
+  </data>
+  <data name="Review a saved dose" xml:space="preserve">
+    <value>Review a saved dose</value>
+  </data>
+  <data name="Saved doses could not be loaded. Try again." xml:space="preserve">
+    <value>Saved doses could not be loaded. Try again.</value>
+  </data>
+  <data name="This runner has a newer save. Reload its saved doses." xml:space="preserve">
+    <value>This runner has a newer save. Reload its saved doses.</value>
+  </data>
+  <data name="Reload saved doses" xml:space="preserve">
+    <value>Reload saved doses</value>
+  </data>
+  <data name="Reopen the original saved SR5 runner and account to review its doses." xml:space="preserve">
+    <value>Reopen the original saved SR5 runner and account to review its doses.</value>
+  </data>
+  <data name="Choose a saved dose to see its ingredients and recorded effects." xml:space="preserve">
+    <value>Choose a saved dose to see its ingredients and recorded effects.</value>
+  </data>
+  <data name="Back to saved doses" xml:space="preserve">
+    <value>Back to saved doses</value>
+  </data>
+  <data name="The recipe could not be loaded. Reload saved doses and try again." xml:space="preserve">
+    <value>The recipe could not be loaded. Reload saved doses and try again.</value>
+  </data>
+  <data name="No saved custom-drug stacks are available in this inventory projection." xml:space="preserve">
+    <value>No saved custom-drug stacks are available in this inventory projection.</value>
+  </data>
+  <data name="Review stack" xml:space="preserve">
+    <value>Review stack</value>
+  </data>
+  <data name="{0} saved doses" xml:space="preserve">
+    <value>{0} saved doses</value>
+  </data>
+  <data name="Saved stock: {0} doses" xml:space="preserve">
+    <value>Saved stock: {0} doses</value>
+  </data>
+  <data name="Loading…" xml:space="preserve">
+    <value>Loading…</value>
+  </data>
 </root>

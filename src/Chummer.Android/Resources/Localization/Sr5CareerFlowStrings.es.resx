@@ -4842,4 +4842,49 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Verified saved advancement" xml:space="preserve"><value>Mejora guardada verificada</value></data>
   <data name="Active skills" xml:space="preserve"><value>Habilidades activas</value></data>
   <data name="Another owner, workspace, revision, or skill-group action owns the checkpoint." xml:space="preserve"><value>El punto de recuperación pertenece a otro propietario, espacio de trabajo, revisión u operación de grupo de habilidades.</value></data>
+  <data name="Play · Review a dose" xml:space="preserve">
+    <value>Juego · Revisar una dosis</value>
+  </data>
+  <data name="Review saved dose" xml:space="preserve">
+    <value>Revisar dosis guardada</value>
+  </data>
+  <data name="Review a saved dose" xml:space="preserve">
+    <value>Revisar una dosis guardada</value>
+  </data>
+  <data name="Saved doses could not be loaded. Try again." xml:space="preserve">
+    <value>No se han podido cargar las dosis guardadas. Inténtalo de nuevo.</value>
+  </data>
+  <data name="This runner has a newer save. Reload its saved doses." xml:space="preserve">
+    <value>Hay una versión guardada más reciente de este runner. Vuelve a cargar sus dosis.</value>
+  </data>
+  <data name="Reload saved doses" xml:space="preserve">
+    <value>Volver a cargar las dosis</value>
+  </data>
+  <data name="Reopen the original saved SR5 runner and account to review its doses." xml:space="preserve">
+    <value>Abre el runner de SR5 original con la misma cuenta para revisar sus dosis.</value>
+  </data>
+  <data name="Choose a saved dose to see its ingredients and recorded effects." xml:space="preserve">
+    <value>Elige una dosis guardada para ver sus ingredientes y efectos registrados.</value>
+  </data>
+  <data name="Back to saved doses" xml:space="preserve">
+    <value>Volver a las dosis guardadas</value>
+  </data>
+  <data name="The recipe could not be loaded. Reload saved doses and try again." xml:space="preserve">
+    <value>No se ha podido cargar la fórmula. Vuelve a cargar las dosis guardadas e inténtalo de nuevo.</value>
+  </data>
+  <data name="No saved custom-drug stacks are available in this inventory projection." xml:space="preserve">
+    <value>Este inventario no contiene existencias guardadas de drogas personalizadas.</value>
+  </data>
+  <data name="Review stack" xml:space="preserve">
+    <value>Revisar existencias</value>
+  </data>
+  <data name="{0} saved doses" xml:space="preserve">
+    <value>{0} dosis guardadas</value>
+  </data>
+  <data name="Saved stock: {0} doses" xml:space="preserve">
+    <value>Existencias guardadas: {0} dosis</value>
+  </data>
+  <data name="Loading…" xml:space="preserve">
+    <value>Cargando…</value>
+  </data>
 </root>
