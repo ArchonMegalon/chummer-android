@@ -12,11 +12,11 @@ var sheet = new CharacterSheetDerivedSection([], [con], null, 9, 5, 4, 8, 6m, nu
 var active = new SessionPlayProjection("operation", "cursor", sheet, null, [], [],
     [new("drug-dose-play-pools", "consumables", "Core-owned message")]);
 var panel = new Sr5LocalPlayPanel();
-const string missing = "Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed.";
+const string missing = "High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table.";
 const string refused = "Active dose High Pain Tolerance: existing rating 2 plus requested rating 2 exceeds selected limit 3; partial grants are not admitted.";
 
 Check(Support(active).Tolerance == missing, "A new/legacy runtime without a receipt must explain missing accepted authority.");
-Check(Support(active).Explanation.Contains("Core decides action and Edge eligibility.", StringComparison.Ordinal)
+Check(Support(active).Explanation.Contains("Check the selected action before spending Edge.", StringComparison.Ordinal)
     && Support(active).Explanation.Contains("Resolve crash and addiction at the table.", StringComparison.Ordinal),
     "The retained scope, Core action eligibility and separate aftermath must stay visible.");
 var unknown = active with { Derived = sheet with { SocialLimit = null,
@@ -35,7 +35,7 @@ Check(Support(active with { Diagnostics = [.. active.Diagnostics,
 var evidence = new CharacterSheetDrugDoseTolerance(2, 1, 2, 3, new string('a', 64), new(), null);
 var accepted = active with { Derived = sheet with { DrugDoseSocialTolerance = evidence } };
 #if CHUMMER_CORE_DRUG_DOSE_SOCIAL_TOLERANCE
-Check(Support(accepted).Tolerance == "Core accepted dose High Pain Tolerance: rating 2. Core supplies wound adjustments for available Con/Negotiation pools.",
+Check(Support(accepted).Tolerance == "High Pain Tolerance from this dose: rating 2. The available Con and Negotiation pools include the wound modifier.",
     "Only a source-bound accepted receipt may substantiate the wound explanation.");
 Check(Support(accepted with { Diagnostics = [.. active.Diagnostics,
     new("drug-dose-tolerance-unavailable", "consumables", refused)] }).Tolerance!.EndsWith(refused, StringComparison.Ordinal),
@@ -68,7 +68,7 @@ foreach (string locale in new[] { "en-US", "de-AT", "es-MX" })
     var tolerance = labels.Single(l => l.AutomationId == "sr5-local-play-drug-dose-tolerance").Text;
     Check(tolerance == Support(accepted).Tolerance && tolerance.Contains('2'), "The native row must render Core's accepted rating.");
     if (locale != "en-US")
-        Check(!tolerance.StartsWith("Core accepted", StringComparison.Ordinal), "The accepted rating template must be localized.");
+        Check(!tolerance.StartsWith("High Pain Tolerance from this dose", StringComparison.Ordinal), "The accepted rating template must be localized.");
 }
 Console.WriteLine("PASS: Core #192 receipt presentation, selected rating, missing/refused evidence and native tolerance selector.");
 #else

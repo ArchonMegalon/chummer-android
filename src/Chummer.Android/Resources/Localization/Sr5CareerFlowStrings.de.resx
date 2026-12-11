@@ -5170,14 +5170,14 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
     <value>Dosisänderung gespeichert. Öffne Lokales Spiel erneut für aktuelle Pools und Limits.</value>
   </data>
-  <data name="Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table." xml:space="preserve">
-    <value>Unterstützter Dosisumfang: Soziales Limit und verfügbare, auf Charisma basierende Täuschen-/Verhandeln-Pools. Core entscheidet über Aktionen und Edge-Einsatz. Crash und Abhängigkeit werden am Tisch geklärt.</value>
+  <data name="This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table." xml:space="preserve">
+    <value>Die Dosis wirkt auf das soziale Limit und die verfügbaren charismabasierten Würfelpools für Täuschen und Verhandeln. Prüfe vor dem Edge-Einsatz die gewählte Aktion. Crash und Abhängigkeit klärt ihr am Spieltisch.</value>
   </data>
-  <data name="Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools." xml:space="preserve">
-    <value>Core hat Hohe Schmerztoleranz aus der Dosis mit Stufe {0} bestätigt. Core liefert Wundmodifikatoren für verfügbare Täuschen-/Verhandeln-Pools.</value>
+  <data name="High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier." xml:space="preserve">
+    <value>Hohe Schmerztoleranz durch die Dosis: Stufe {0}. Der Wundmodifikator ist in den verfügbaren Würfelpools für Täuschen und Verhandeln eingerechnet.</value>
   </data>
-  <data name="Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed." xml:space="preserve">
-    <value>Core hat keine Hohe Schmerztoleranz aus der Dosis bestätigt. Wundmodifikatoren für Täuschen-/Verhandeln-Pools sind nicht bestätigt.</value>
+  <data name="High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table." xml:space="preserve">
+    <value>Die Hohe Schmerztoleranz durch diese Dosis ist ungeklärt. Prüft die Wundmodifikatoren für Täuschen und Verhandeln am Spieltisch.</value>
   </data>
   <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
     <value>Hohe Schmerztoleranz aus der Dosis nicht verfügbar: {0}</value>

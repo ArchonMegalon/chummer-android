@@ -5168,14 +5168,14 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
     <value>Dose change saved. Reopen Local play for current pools and limits.</value>
   </data>
-  <data name="Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table." xml:space="preserve">
-    <value>Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table.</value>
+  <data name="This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table." xml:space="preserve">
+    <value>This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table.</value>
   </data>
-  <data name="Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools." xml:space="preserve">
-    <value>Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools.</value>
+  <data name="High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier." xml:space="preserve">
+    <value>High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier.</value>
   </data>
-  <data name="Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed." xml:space="preserve">
-    <value>Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed.</value>
+  <data name="High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table." xml:space="preserve">
+    <value>High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table.</value>
   </data>
   <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
     <value>Dose High Pain Tolerance unavailable: {0}</value>

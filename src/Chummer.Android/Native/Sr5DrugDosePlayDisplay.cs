@@ -30,7 +30,7 @@ internal static class Sr5DrugDosePlayDisplay
         if (!applied)
             return new("Dose review only", "The dice pools below are unchanged by this dose.");
         return new("Active dose · partial Play support",
-            "Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table.",
+            "This dose affects the Social limit and available Charisma-based Con and Negotiation pools. Check the selected action before spending Edge. Resolve crash and addiction at the table.",
             Format("Social limit: {0}", play.Derived.SocialLimit?.ToString() ?? Text("unavailable")),
             Tolerance(play));
     }
@@ -45,12 +45,12 @@ internal static class Sr5DrugDosePlayDisplay
         var tolerance = play.Derived.DrugDoseSocialTolerance;
         if (reason is null && tolerance is { AcceptedRating: >= 0, Condition: not null, UnavailableReason: null,
                 SourceDigest: { Length: > 0 } })
-            return Format("Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools.",
+            return Format("High Pain Tolerance from this dose: rating {0}. The available Con and Negotiation pools include the wound modifier.",
                 tolerance.AcceptedRating);
         reason = tolerance?.UnavailableReason ?? reason;
 #endif
         return string.IsNullOrWhiteSpace(reason)
-            ? Text("Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed.")
+            ? Text("High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table.")
             : Format("Dose High Pain Tolerance unavailable: {0}", reason);
     }
 }
