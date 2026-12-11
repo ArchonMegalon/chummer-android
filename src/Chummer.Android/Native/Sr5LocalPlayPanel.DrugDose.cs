@@ -35,6 +35,12 @@ internal sealed partial class Sr5LocalPlayPanel
         heading.AutomationId = "sr5-local-play-drug-dose-support";
         body.Add(heading);
         body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text(support.Explanation), NativeTheme.Muted));
+        if (support.Tolerance is { } tolerance)
+        {
+            var value = NativeTheme.Body(tolerance, NativeTheme.Muted);
+            value.AutomationId = "sr5-local-play-drug-dose-tolerance";
+            body.Add(value);
+        }
         if (support.SocialLimit is { } limit)
         {
             var value = NativeTheme.Body(limit);

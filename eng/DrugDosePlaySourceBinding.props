@@ -1,0 +1,11 @@
+<Project>
+  <!-- The member was added to an existing file in Core #192. File existence
+       alone would break compilation with older selected Core contracts.
+       Package-only/absent source selection deliberately retains legacy copy. -->
+  <PropertyGroup>
+    <_DrugDoseDerivedSource>$(ChummerCoreEngineRoot)/Chummer.Contracts/Characters/CharacterSheetDerivedSection.cs</_DrugDoseDerivedSource>
+    <_DrugDoseHasTolerance>false</_DrugDoseHasTolerance>
+    <_DrugDoseHasTolerance Condition="Exists('$(_DrugDoseDerivedSource)')">$([System.IO.File]::ReadAllText('$(_DrugDoseDerivedSource)').Contains('CharacterSheetDrugDoseTolerance? DrugDoseSocialTolerance'))</_DrugDoseHasTolerance>
+    <DefineConstants Condition="'$(_DrugDoseHasTolerance)' == 'true'">$(DefineConstants);CHUMMER_CORE_DRUG_DOSE_SOCIAL_TOLERANCE</DefineConstants>
+  </PropertyGroup>
+</Project>

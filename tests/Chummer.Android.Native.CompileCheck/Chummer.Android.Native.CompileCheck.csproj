@@ -14,6 +14,7 @@
     <ChummerNativeProofCaptureTests Condition="'$(ChummerNativeProofCaptureTests)' == ''">false</ChummerNativeProofCaptureTests>
     <DefineConstants Condition="'$(ChummerNativeProofCaptureTests)' == 'true'">$(DefineConstants);CHUMMER_API36_PROOF_INSTRUMENTATION</DefineConstants>
   </PropertyGroup>
+  <Import Project="../../eng/DrugDosePlaySourceBinding.props" />
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />

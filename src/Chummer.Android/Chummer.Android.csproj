@@ -45,6 +45,7 @@
     <DefineConstants Condition="'$(ChummerApi36ProofInstrumentation)' == 'true'">$(DefineConstants);CHUMMER_API36_PROOF_INSTRUMENTATION</DefineConstants>
   </PropertyGroup>
 
+  <Import Project="../../eng/DrugDosePlaySourceBinding.props" />
   <ItemGroup>
     <AndroidEnvironment Include="Platforms/Android/RuntimeEnvironment.txt" />
     <!-- Public issuer pin: read directly from the signed assembly, never writable content.

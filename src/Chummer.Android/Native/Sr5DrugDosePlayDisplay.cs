@@ -4,7 +4,8 @@ using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
 
-internal sealed record Sr5DrugDosePlaySupport(string Heading, string Explanation, string? SocialLimit = null);
+internal sealed record Sr5DrugDosePlaySupport(string Heading, string Explanation, string? SocialLimit = null,
+    string? Tolerance = null);
 
 // Presentation only: never convert recipe contributions into dice or limits.
 internal static class Sr5DrugDosePlayDisplay
@@ -29,7 +30,27 @@ internal static class Sr5DrugDosePlayDisplay
         if (!applied)
             return new("Dose review only", "The dice pools below are unchanged by this dose.");
         return new("Active dose · partial Play support",
-            "The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table.",
-            Format("Social limit: {0}", play.Derived.SocialLimit?.ToString() ?? Text("unavailable")));
+            "Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table.",
+            Format("Social limit: {0}", play.Derived.SocialLimit?.ToString() ?? Text("unavailable")),
+            Tolerance(play));
+    }
+
+    private static string Tolerance(SessionPlayProjection play)
+    {
+        string? reason = play.Diagnostics.FirstOrDefault(d => d.Capability == "consumables"
+            && d.Code == "drug-dose-tolerance-unavailable")?.Message;
+#if CHUMMER_CORE_DRUG_DOSE_SOCIAL_TOLERANCE
+        // Core #192 supplies action-scoped evidence. Never inspect recipe names,
+        // quality flags or damage tracks to infer a grant or recalculate wounds.
+        var tolerance = play.Derived.DrugDoseSocialTolerance;
+        if (reason is null && tolerance is { AcceptedRating: >= 0, Condition: not null, UnavailableReason: null,
+                SourceDigest: { Length: > 0 } })
+            return Format("Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools.",
+                tolerance.AcceptedRating);
+        reason = tolerance?.UnavailableReason ?? reason;
+#endif
+        return string.IsNullOrWhiteSpace(reason)
+            ? Text("Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed.")
+            : Format("Dose High Pain Tolerance unavailable: {0}", reason);
     }
 }

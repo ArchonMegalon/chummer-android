@@ -5153,9 +5153,6 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Active dose · partial Play support" xml:space="preserve">
     <value>Active dose · partial Play support</value>
   </data>
-  <data name="The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table." xml:space="preserve">
-    <value>The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table.</value>
-  </data>
   <data name="Social limit: {0}" xml:space="preserve">
     <value>Social limit: {0}</value>
   </data>
@@ -5170,5 +5167,17 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   </data>
   <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
     <value>Dose change saved. Reopen Local play for current pools and limits.</value>
+  </data>
+  <data name="Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table." xml:space="preserve">
+    <value>Supported dose scope: Social limit and available Charisma-based Con/Negotiation pools. Core decides action and Edge eligibility. Resolve crash and addiction at the table.</value>
+  </data>
+  <data name="Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools." xml:space="preserve">
+    <value>Core accepted dose High Pain Tolerance: rating {0}. Core supplies wound adjustments for available Con/Negotiation pools.</value>
+  </data>
+  <data name="Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed." xml:space="preserve">
+    <value>Core supplied no accepted dose High Pain Tolerance. Wound-adjusted Con/Negotiation pools are not confirmed.</value>
+  </data>
+  <data name="Dose High Pain Tolerance unavailable: {0}" xml:space="preserve">
+    <value>Dose High Pain Tolerance unavailable: {0}</value>
   </data>
 </root>
