@@ -538,10 +538,13 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         OwnerBoundCharacterCreationContactsRebaseService? contactsRebaseService = null,
         IWorkspaceService? runContactWorkspaces = null,
         Sr5RunContactsJournal? runContactsJournal = null,
-        Chummer.Application.Session.ISessionDroneManeuverReader? droneManeuverReader = null)
+        Chummer.Application.Session.ISessionDroneManeuverReader? droneManeuverReader = null,
+        Sr5DrugDoseJournal? drugDoseJournal = null)
     {
         _runContactWorkspaces = runContactWorkspaces as IWorkspaceWizardMutationCapability;
         _runContactsJournal = runContactsJournal;
+        _drugDoseJournal = drugDoseJournal;
+        _drugDoseWorkspaces = runContactWorkspaces;
         _contactsRebaseService = contactsRebaseService;
         _careerSpecialization = careerSpecialization;
         _specializationJournal = specializationJournal;

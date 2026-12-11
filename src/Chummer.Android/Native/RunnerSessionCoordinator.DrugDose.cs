@@ -27,6 +27,27 @@ public sealed partial class RunnerSessionCoordinator
         => WithWorkspaceActivationGateAsync<Sr5DrugDoseFrame?>(async () =>
         {
             if (!isPageCurrent() || !IsDrugDoseCurrent(entry)) return null;
+            if (SupportsDrugDoseMutation)
+            {
+                var pending = await Task.Run(() => _drugDoseJournal!.Inspect(entry.Owner, entry.Runner.WorkspaceId), token);
+                token.ThrowIfCancellationRequested();
+                if (!isPageCurrent() || !IsDrugDoseCurrent(entry)) return null;
+                if (pending is not null) return new Sr5DrugDoseFrame(entry, null, null) { Pending = pending };
+            }
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+            WorkspaceDrugDoseTime? clock = null;
+            string? clockBlocker = null;
+            if (SupportsDrugDoseMutation)
+            {
+                try
+                {
+                    var saved = await ReadDrugDoseSavedAsync(entry, token);
+                    clock = Chummer.Application.Workspaces.WorkspaceDrugDoseLifecycle.Read(saved, entry.Owner.Owner)?.Time;
+                }
+                catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
+                { clockBlocker = "The saved dose clock could not be verified. Reload the runner."; }
+            }
+#endif
             IReadOnlyList<Sr5SavedDrugDoseStatus> savedUses = [];
             string? savedUsesBlocker = null;
             if (Sr5DrugDoseReviewContract.SavedStatusAvailable)
@@ -69,16 +90,28 @@ public sealed partial class RunnerSessionCoordinator
             }, token);
             token.ThrowIfCancellationRequested();
             return isPageCurrent() && IsDrugDoseCurrent(entry)
-                ? frame with { SavedUses = savedUses, SavedUsesBlocker = savedUsesBlocker } : null;
+                ? frame with { SavedUses = savedUses, SavedUsesBlocker = savedUsesBlocker
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+                    , Clock = clock, ClockBlocker = clockBlocker
+#endif
+                } : null;
         }, token);
 
     internal async Task<Sr5DrugDoseReview> ReviewDrugDoseAsync(Sr5DrugDoseFrame frame,
-        CharacterCareerCustomDrugPurchaseCatalogRow stack, CancellationToken token)
+        CharacterCareerCustomDrugPurchaseCatalogRow stack, CancellationToken token
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+        , WorkspaceDrugDoseTime? time = null, WorkspaceDrugDoseTableRuling? ruling = null
+#endif
+        )
     {
         if (frame.Blocker is not null || !IsDrugDoseCurrent(frame.Entry)
             || frame.Catalog?.Rows.Any(row => ReferenceEquals(row, stack)) != true || !Sr5DrugDoseReviewContract.CanChoose(stack))
             throw new InvalidOperationException("Reload the saved inventory and choose one stack.");
-        var request = Sr5DrugDoseReviewContract.Request(frame.Entry.Runner.WorkspaceId, frame.Entry.Runner.ContentRevision, stack.TargetDrugId)
+        var request = Sr5DrugDoseReviewContract.Request(frame.Entry.Runner.WorkspaceId, frame.Entry.Runner.ContentRevision, stack.TargetDrugId
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+            , time, ruling
+#endif
+            )
             ?? throw new InvalidOperationException(Sr5DrugDoseReviewContract.Unavailable);
         var result = await Task.Run(() => WithDrugDoseOwner(frame.Entry, true, lease =>
         {
