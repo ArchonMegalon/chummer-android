@@ -8,7 +8,8 @@ namespace Chummer.Android.Native;
 
 /// <summary>Owned Playtime renderer, embedded in the existing Table page. Back remains available during dispatch.</summary>
 internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordinator, VerticalStackLayout body,
-    Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null)
+    Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
+    Func<Task>? openDrugDoseReview = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;
@@ -91,6 +92,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 _presenter = null;
                 body.Clear();
                 body.Add(NativeTheme.Title(Text("Local play")));
+                RenderDrugDoseEntry();
                 body.Add(new ActivityIndicator { IsRunning = true });
                 body.Add(NativeTheme.Body(Text("Loading saved runner…"), NativeTheme.Muted));
                 var initialEdge = await coordinator.ReadInitialPlayEdgeAsync(initialContext, ct);
@@ -205,6 +207,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         _armorResistanceLabel = null;
         body.Clear();
         body.Add(NativeTheme.Title(Text("Local play")));
+        RenderDrugDoseEntry();
         if (Capture() is null)
         {
             body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.LocalPlayContextUnavailableBlock), NativeTheme.Danger));

@@ -70,7 +70,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
         if (lane == Sr5TableWizardLane.Playtime)
             _durablePlay = new Sr5LocalPlayPanel(coordinator, _body,
                 (title, message) => DisplayAlertAsync(title, message, Text("Confirm"), Text("Cancel")),
-                () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)));
+                () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)),
+                openDrugDoseReview: OpenDrugDoseReviewAsync);
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
             new PreferencesSr5TableWizardCheckpointBackend(lane));
@@ -82,6 +83,12 @@ public sealed class Sr5TableWizardPage : NativePageBase
             : Sr5CareerWizardRoutes.Playtime;
         Content = new ScrollView { Content = _body };
     }
+
+    private Task OpenDrugDoseReviewAsync() => RunAsync(async () =>
+    {
+        if (Coordinator.CaptureCareerSocialEntry() is not { } entry) return;
+        await Navigation.PushAsync(new Sr5DrugDoseReviewPage(Coordinator, entry));
+    });
 
     protected override void OnAppearing()
     {
