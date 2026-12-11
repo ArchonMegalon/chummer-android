@@ -5197,4 +5197,152 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="The original result was recovered. Choose “Reload current local play” to continue." xml:space="preserve">
     <value>Das ursprüngliche Ergebnis wurde wiederhergestellt. Wähle „Aktuellen Spielstand neu laden“, um weiterzuspielen.</value>
   </data>
+  <data name="{0} · Copy {1} of {2}" xml:space="preserve">
+    <value>{0} · Exemplar {1} von {2}</value>
+  </data>
+  <data name="{0} · Rating {1}" xml:space="preserve">
+    <value>{0} · Stufe {1}</value>
+  </data>
+  <data name="Attack readiness: {0}" xml:space="preserve">
+    <value>Angriffsbereitschaft: {0}</value>
+  </data>
+  <data name="Autonomous attack preview: {0} Pilot + {1} Targeting with range modifier = {2} dice [Accuracy {3}]." xml:space="preserve">
+    <value>Vorschau des autonomen Angriffs: Pilot {0} + Zielerfassung {1} mit Reichweitenmodifikator = {2} Würfel [Präzision {3}].</value>
+  </data>
+  <data name="Autonomous drone" xml:space="preserve">
+    <value>Autonome Drohne</value>
+  </data>
+  <data name="Autosoft source: {0}" xml:space="preserve">
+    <value>Autosoft-Quelle: {0}</value>
+  </data>
+  <data name="Cancel Maneuvering review" xml:space="preserve">
+    <value>Manövrieren-Prüfung abbrechen</value>
+  </data>
+  <data name="Choose terrain" xml:space="preserve">
+    <value>Gelände wählen</value>
+  </data>
+  <data name="Choose threshold" xml:space="preserve">
+    <value>Schwellenwert wählen</value>
+  </data>
+  <data name="Confirm one Maneuvering test using only this saved RCC sharing roster, with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Bestätige eine einzelne Manövrieren-Probe nur mit dieser gespeicherten RCC-Sharing-Liste, wobei alle lokalen Drohnenprogramme gestoppt sind. Installierte Ausrüstung bleibt ausgerüstet.</value>
+  </data>
+  <data name="Confirm one Maneuvering test using this local copy alone, with all other programs stopped and no RCC sharing." xml:space="preserve">
+    <value>Bestätige eine einzelne Manövrieren-Probe nur mit dieser lokalen Kopie, wobei alle anderen Programme gestoppt sind und RCC-Sharing nicht genutzt wird.</value>
+  </data>
+  <data name="Confirm scene" xml:space="preserve">
+    <value>Szene bestätigen</value>
+  </data>
+  <data name="Confirm use of the saved RCC sharing roster with all local drone programs stopped. Installed gear stays equipped." xml:space="preserve">
+    <value>Bestätige die Nutzung der gespeicherten RCC-Sharing-Liste, wobei alle lokalen Drohnenprogramme gestoppt sind. Installierte Ausrüstung bleibt ausgerüstet.</value>
+  </data>
+  <data name="Drone action" xml:space="preserve">
+    <value>Drohnenaktion</value>
+  </data>
+  <data name="Drone-local Maneuvering" xml:space="preserve">
+    <value>Manövrieren auf der Drohne</value>
+  </data>
+  <data name="Drone: {0} · {1:D}&#10;Drone source: {2:D}" xml:space="preserve">
+    <value>Drohne: {0} · {1:D}
+Drohnenquelle: {2:D}</value>
+  </data>
+  <data name="GM base threshold" xml:space="preserve">
+    <value>SL-Basisschwellenwert</value>
+  </data>
+  <data name="GM base threshold {0} · Terrain {1}" xml:space="preserve">
+    <value>SL-Basisschwellenwert {0} · Gelände {1}</value>
+  </data>
+  <data name="Light (+1)" xml:space="preserve">
+    <value>Leicht (+1)</value>
+  </data>
+  <data name="Locally installed Maneuvering" xml:space="preserve">
+    <value>Lokal installiertes Manövrieren</value>
+  </data>
+  <data name="Maneuvering" xml:space="preserve">
+    <value>Manövrieren</value>
+  </data>
+  <data name="Maneuvering running on saved RCC" xml:space="preserve">
+    <value>Laufendes Manövrieren auf gespeichertem RCC</value>
+  </data>
+  <data name="Maneuvering unavailable." xml:space="preserve">
+    <value>Manövrieren nicht verfügbar.</value>
+  </data>
+  <data name="No current saved RCC setup is available for this drone. Prepare its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>Für diese Drohne ist keine aktuelle gespeicherte RCC-Konfiguration verfügbar. Bereite die Gerätekonfiguration unter „Vor dem Run“ vor und lade dann das Spiel und die Drohnenausrüstung neu.</value>
+  </data>
+  <data name="No Maneuvering copy is assigned to this drone. Review its loadout in Before Run." xml:space="preserve">
+    <value>Dieser Drohne ist keine Manövrieren-Kopie zugewiesen. Prüfe ihre Ausrüstung unter „Vor dem Run“.</value>
+  </data>
+  <data name="No Maneuvering copy is running in this saved RCC setup. Review its device setup in Before Run, then reload Play and drone equipment." xml:space="preserve">
+    <value>In dieser gespeicherten RCC-Konfiguration läuft keine Manövrieren-Kopie. Prüfe die Gerätekonfiguration unter „Vor dem Run“ und lade dann das Spiel und die Drohnenausrüstung neu.</value>
+  </data>
+  <data name="Open (+0)" xml:space="preserve">
+    <value>Offen (+0)</value>
+  </data>
+  <data name="Ordinary autonomous Maneuvering: Pilot + model-matched Maneuvering [Handling], against the GM threshold plus terrain. Outside initiative only." xml:space="preserve">
+    <value>Gewöhnliches autonomes Manövrieren: Pilot + zum Modell passende Manövrieren-Autosoft [Handling] gegen den SL-Schwellenwert plus Gelände. Nur außerhalb der Initiative.</value>
+  </data>
+  <data name="Outside initiative; aware autonomous Pilot; understood command; clear conditions; no control override" xml:space="preserve">
+    <value>Außerhalb der Initiative; aufmerksamer autonomer Pilot; Befehl verstanden; klare Bedingungen; keine übergeordnete Steuerung</value>
+  </data>
+  <data name="Pilot {0} + Maneuvering {1} = {2} dice [Handling {3}] · Threshold {4}" xml:space="preserve">
+    <value>Pilot {0} + Manövrieren {1} = {2} Würfel [Handling {3}] · Schwellenwert {4}</value>
+  </data>
+  <data name="Program: {0} · {1} · Rating {2} · {3:D}&#10;Program source: {4:D}" xml:space="preserve">
+    <value>Programm: {0} · {1} · Stufe {2} · {3:D}
+Programmquelle: {4:D}</value>
+  </data>
+  <data name="RCC: {0} · {1:D}&#10;RCC source: {2:D}" xml:space="preserve">
+    <value>RCC: {0} · {1:D}
+RCC-Quelle: {2:D}</value>
+  </data>
+  <data name="Read drone equipment" xml:space="preserve">
+    <value>Drohnenausrüstung einlesen</value>
+  </data>
+  <data name="Ready for an attack test." xml:space="preserve">
+    <value>Bereit für eine Angriffsprobe.</value>
+  </data>
+  <data name="Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time." xml:space="preserve">
+    <value>Rezeptdaten aus Core. Diese Werte werden nicht als Boni angewandt. Modifikatoren für Geschwindigkeit und Dauer sind keine Zeitpunkte für Wirkungseintritt oder Wirkungsende.</value>
+  </data>
+  <data name="Restricted (+2)" xml:space="preserve">
+    <value>Eingeschränkt (+2)</value>
+  </data>
+  <data name="Review Maneuvering test" xml:space="preserve">
+    <value>Manövrieren-Probe prüfen</value>
+  </data>
+  <data name="Review this stack" xml:space="preserve">
+    <value>Diesen Vorrat prüfen</value>
+  </data>
+  <data name="Roll once and record Maneuvering" xml:space="preserve">
+    <value>Einmal würfeln und Manövrieren aufzeichnen</value>
+  </data>
+  <data name="Run this local Maneuvering alone; stop all others; no RCC sharing" xml:space="preserve">
+    <value>Nur dieses lokale Manövrieren ausführen; alle anderen Programme stoppen; kein RCC-Sharing</value>
+  </data>
+  <data name="Saved RCC" xml:space="preserve">
+    <value>Gespeicherte Riggerkonsole</value>
+  </data>
+  <data name="Saved RCC setup: Sharing {0} · Noise reduction {1} · Local programs running {2}&#10;Setup {3}" xml:space="preserve">
+    <value>Gespeicherte RCC-Konfiguration: Sharing {0} · Rauschunterdrückung {1} · Laufende lokale Programme {2}
+Konfiguration {3}</value>
+  </data>
+  <data name="Saved RCC sharing" xml:space="preserve">
+    <value>Gespeichertes RCC-Sharing</value>
+  </data>
+  <data name="Scene and control" xml:space="preserve">
+    <value>Szene und Steuerung</value>
+  </data>
+  <data name="Terrain" xml:space="preserve">
+    <value>Gelände</value>
+  </data>
+  <data name="The saved RCC setup still runs local drone programs. Stop them in Before Run and save the device setup before reviewing shared Maneuvering. Equipped copies stay installed." xml:space="preserve">
+    <value>In der gespeicherten RCC-Konfiguration laufen noch lokale Drohnenprogramme. Stoppe sie unter „Vor dem Run“ und speichere die Gerätekonfiguration, bevor du geteiltes Manövrieren prüfst. Ausgerüstete Kopien bleiben installiert.</value>
+  </data>
+  <data name="Tight (+4)" xml:space="preserve">
+    <value>Eng (+4)</value>
+  </data>
+  <data name="Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped" xml:space="preserve">
+    <value>Diese gespeicherte RCC-Sharing-Liste verwenden; alle lokalen Drohnenprogramme gestoppt; installierte Ausrüstung ausgerüstet lassen</value>
+  </data>
 </root>
