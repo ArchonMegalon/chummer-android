@@ -85,9 +85,9 @@ public sealed class Sr5TableWizardPage : NativePageBase
         Content = new ScrollView { Content = _body };
     }
 
-    private Task OpenDrugDoseReviewAsync() => RunAsync(async () =>
+    private Task OpenDrugDoseReviewAsync(CareerSocialEntry entry) => RunAsync(async () =>
     {
-        if (Coordinator.CaptureCareerSocialEntry() is not { } entry) return;
+        if (!Coordinator.IsDrugDoseCurrent(entry)) return;
         await Navigation.PushAsync(new Sr5DrugDoseReviewPage(Coordinator, entry));
     });
 

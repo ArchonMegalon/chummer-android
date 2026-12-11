@@ -11,6 +11,29 @@ var con = new CharacterSheetSkillValue("con", "Con", "CHA", 3, 29, null)
 var sheet = new CharacterSheetDerivedSection([], [con], null, 9, 5, 4, 8, 6m, null);
 var active = new SessionPlayProjection("operation", "cursor", sheet, null, [], [],
     [new("drug-dose-play-pools", "consumables", "Core-owned message")]);
+var owner = new CoordinatorShape { Current = new("runner-A") };
+var attempts = new List<CareerSocialEntry>();
+var entryPanel = new Sr5LocalPlayPanel(owner, entry =>
+{
+    attempts.Add(entry);
+    return Task.CompletedTask; // The page can decline navigation when another action owns its gate.
+});
+var savedDoses = entryPanel.RenderEntryForCheck();
+savedDoses.Click();
+Check(savedDoses.IsEnabled, "An unaccepted navigation must leave Saved doses available.");
+savedDoses.Click();
+Check(attempts.Count == 2 && attempts.All(entry => entry == owner.Current),
+    "Retry must hand off the runner originally displayed.");
+var replacement = entryPanel.RenderEntryForCheck();
+savedDoses.Click();
+Check(attempts.Count == 2, "A removed button must not open another review.");
+owner.Current = new("runner-B");
+replacement.Click();
+Check(attempts.Count == 2, "A previous runner's button must not open the current runner.");
+var currentDoseButton = entryPanel.RenderEntryForCheck();
+currentDoseButton.Click();
+Check(attempts.Count == 3 && attempts[^1] == owner.Current, "The new runner must open its own dose review.");
+
 var panel = new Sr5LocalPlayPanel();
 const string missing = "High Pain Tolerance from this dose could not be verified. Check wound modifiers for Con and Negotiation at the table.";
 const string refused = "Active dose High Pain Tolerance: existing rating 2 plus requested rating 2 exceeds selected limit 3; partial grants are not admitted.";
