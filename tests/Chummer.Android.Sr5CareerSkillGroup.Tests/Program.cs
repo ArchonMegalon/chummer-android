@@ -13,8 +13,13 @@ internal static class Program
     private static readonly DateTime ExpenseDate =
         new(2081, 6, 3, 19, 30, 0, DateTimeKind.Unspecified);
 
-    private static async Task Main()
+    private static async Task Main(string[] args)
     {
+        if (args is ["--reopen", var directory])
+        {
+            await AmendedSettingsRouteTests.ReopenAsync(directory);
+            return;
+        }
         Console.WriteLine("1 exact draft");
         ExactDraftBindsTypedIdentityQuotePlanAndDigests();
         Console.WriteLine("2 blockers");
@@ -30,7 +35,8 @@ internal static class Program
         Console.WriteLine("7 CAS and shared mutation owner");
         CheckpointCasRejectsForgedResolutionAndWrongOwner();
         SharedMutationOwnerBlocksCrossLaneApply();
-        Console.WriteLine("SR5 Career SkillGroup authority tests passed: 8");
+        await AmendedSettingsRouteTests.RunAsync();
+        Console.WriteLine("SR5 Career SkillGroup authority tests passed: 8 plus amended settings route");
     }
 
     private static void ExactDraftBindsTypedIdentityQuotePlanAndDigests()
@@ -283,12 +289,12 @@ internal static class Program
         CharacterCareerSkillGroupAdvanceCommand? firstCommand = null;
         presenter.AdvanceHandler = command =>
         {
-            if (presenter.AdvanceCalls == 1)
-            {
-                firstCommand = command;
-                presenter.PublishApplied(draft);
-                throw new InvalidOperationException("simulated transport loss after durable save");
-            }
+            firstCommand = command;
+            presenter.PublishApplied(draft);
+            throw new InvalidOperationException("simulated transport loss after durable save");
+        };
+        presenter.LookupHandler = command =>
+        {
             Require(command == firstCommand,
                 "Restart recovery must submit the byte-equivalent typed command and transaction identity.");
             return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(
@@ -304,8 +310,8 @@ internal static class Program
         Sr5CareerSkillGroupRecoveryResolution recovered = await restarted.ResolveAsync(applying, store);
         Require(recovered.Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified,
             recovered.Message);
-        Require(presenter.AdvanceCalls == 2,
-            "Restart resolution must use the Core service's idempotent transaction lookup exactly once.");
+        Require(presenter.AdvanceCalls == 1 && presenter.LookupCalls == 1,
+            "Restart resolution must look up the exact transaction once without redispatching advancement.");
         Require(store.TryRecordAuthoritativeResolution(
             Sr5CareerSkillGroupCheckpointCas.From(applying),
             recovered,
@@ -718,7 +724,10 @@ internal static class Program
         public required CareerSkillGroupAdvanceEditorState Editor { get; set; }
         public Func<CharacterCareerSkillGroupAdvanceCommand,
             Task<CharacterCareerSkillGroupAdvanceResult?>>? AdvanceHandler { get; set; }
+        public Func<CharacterCareerSkillGroupAdvanceCommand,
+            Task<CharacterCareerSkillGroupAdvanceResult?>>? LookupHandler { get; set; }
         public int AdvanceCalls { get; private set; }
+        public int LookupCalls { get; private set; }
         public Sr5CareerRunnerBinding Binding => BindingValue;
 
         public static FakePresenter Before(Sr5CareerSkillGroupDraft draft)
@@ -745,6 +754,14 @@ internal static class Program
         {
             AdvanceCalls++;
             return AdvanceHandler?.Invoke(command)
+                ?? Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+        }
+
+        public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(
+            CharacterCareerSkillGroupAdvanceCommand command, CancellationToken cancellationToken)
+        {
+            LookupCalls++;
+            return LookupHandler?.Invoke(command)
                 ?? Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
         }
 

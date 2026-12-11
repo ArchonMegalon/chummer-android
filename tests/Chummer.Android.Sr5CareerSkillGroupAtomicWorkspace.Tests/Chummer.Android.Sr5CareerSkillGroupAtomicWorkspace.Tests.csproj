@@ -22,6 +22,9 @@
              Link="Core/ICharacterCareerSkillGroupAdvanceWorkspace.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCareerSkillGroupAdvanceService.cs"
              Link="Core/ICharacterCareerSkillGroupAdvanceService.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCareerSkillGroupCurrentCapability.cs"
+             Link="Core/ICharacterCareerSkillGroupCurrentCapability.cs" />
+    <Compile Include="SkillGroupOwnerCompileStubs.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/CharacterCareerSkillGroupAdvanceService.cs"
              Link="Core/CharacterCareerSkillGroupAdvanceService.cs" />
   </ItemGroup>
