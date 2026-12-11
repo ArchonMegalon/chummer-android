@@ -161,7 +161,7 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
     {
         if (!Sr5DrugDoseReviewContract.SavedStatusAvailable) return;
         _body.Add(NativeTheme.Eyebrow(Text("Saved dose uses")));
-        _body.Add(NativeTheme.Body(Text("Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools."), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(Text("For current dice pools and limits, open Local play."), NativeTheme.Muted));
         if (frame.SavedUsesBlocker is not null)
         {
             var failure = NativeTheme.Body(Text(frame.SavedUsesBlocker), NativeTheme.Muted);
@@ -177,6 +177,7 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             var status = NativeTheme.Body($"{dose.Name ?? Format("Saved dose {0}", index + 1)} · {Text(dose.Phase)}");
             status.AutomationId = $"sr5-play-drug-dose-status-{index}";
             _body.Add(status);
+            _body.Add(NativeTheme.Body(Text(Sr5DrugDosePlayDisplay.PhaseExplanation(dose.Phase)), NativeTheme.Muted));
             foreach (var contribution in dose.Contributions) _body.Add(NativeTheme.Body(contribution));
             foreach (var obligation in dose.Obligations) _body.Add(NativeTheme.Body(Text(obligation), NativeTheme.Muted));
         }

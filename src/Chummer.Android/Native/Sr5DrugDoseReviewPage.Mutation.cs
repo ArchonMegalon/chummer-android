@@ -79,7 +79,9 @@ public sealed partial class Sr5DrugDoseReviewPage
             timing.AutomationId = "sr5-play-drug-dose-time-preview";
             _body.Add(timing);
             _body.Add(NativeTheme.Body(Format("Delivery: {0} · Campaign ruling: {1}", plan.Delivery, plan.TableEvidence?.Ruling.RulingReference ?? "")));
-            _body.Add(NativeTheme.Body(Text("Core preview contributions are for review only. They are not included in sheet totals or Play dice pools."), NativeTheme.Muted));
+            var scope = NativeTheme.Body(Text("Confirm to use this dose. When it becomes active, open Local play to check your dice pools and limits."), NativeTheme.Muted);
+            scope.AutomationId = "sr5-play-drug-dose-preview-scope";
+            _body.Add(scope);
             foreach (var effect in plan.Contributions)
                 _body.Add(NativeTheme.Body($"{effect.Target}: {effect.Delta.ToString("+0.############################;-0.############################;0", CultureInfo.CurrentCulture)}"));
             foreach (var line in Sr5DrugDoseReviewContract.Evidence(review)) _body.Add(NativeTheme.Body(line));

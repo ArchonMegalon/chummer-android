@@ -12,6 +12,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunSavedDrugDosePageAsync(string contentRoot)
     {
+        DrugDosePlayDisplayTests.Run();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -77,6 +78,11 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!labels.Any(x => x.Contains("inactive-must-not-show") || x.Contains(SavedDoseProjectionProbe.OperationId)),
                         "Inactive contributions and operation IDs must not become displayed effects or dose names.");
                     Require(labels.Contains("Source stock recipes"), "Stock inspection must remain separate.");
+                    foreach (string phase in new[] { "Scheduled", "Active", "Expired" })
+                        Require(labels.Contains(Sr5DrugDosePlayDisplay.PhaseExplanation(phase)),
+                            "Each saved phase must explain its current scope without claiming applied Play totals.");
+                    Require(labels.Contains("For current dice pools and limits, open Local play."),
+                        "Saved status must point to the separately authoritative Play sheet.");
 
                     probe.Fail = true;
                     await Click(Find(page, "sr5-play-drug-dose-reload"));

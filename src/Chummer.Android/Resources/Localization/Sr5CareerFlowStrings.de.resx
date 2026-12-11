@@ -5122,4 +5122,55 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Reopen and review the current dose change." xml:space="preserve">
     <value>Öffne die aktuelle Dosisänderung erneut und prüfe sie.</value>
   </data>
+  <data name="Confirm to use this dose. When it becomes active, open Local play to check your dice pools and limits." xml:space="preserve">
+    <value>Bestätige die Einnahme. Sobald die Dosis wirkt, findest du deine Würfelpools und Limits unter „Lokales Spiel“.</value>
+  </data>
+  <data name="For current dice pools and limits, open Local play." xml:space="preserve">
+    <value>Deine aktuellen Würfelpools und Limits findest du unter „Lokales Spiel“.</value>
+  </data>
+  <data name="Scheduled: this dose has no active contributions yet." xml:space="preserve">
+    <value>Geplant: Diese Dosis hat noch keine aktiven Beiträge.</value>
+  </data>
+  <data name="Active at the saved game clock. These are reviewed contributions; check Local play for applied totals." xml:space="preserve">
+    <value>Aktiv zur gespeicherten Spielzeit. Dies sind geprüfte Beiträge; prüfe die angewendeten Gesamtwerte in Lokales Spiel.</value>
+  </data>
+  <data name="Expired: this dose has no active contributions. Outstanding aftermath still needs table resolution." xml:space="preserve">
+    <value>Abgelaufen: Diese Dosis hat keine aktiven Beiträge. Offene Nachwirkungen müssen weiterhin am Spieltisch geklärt werden.</value>
+  </data>
+  <data name="Dose status is unavailable. Reload saved doses." xml:space="preserve">
+    <value>Dosisstatus nicht verfügbar. Lade gespeicherte Dosen neu.</value>
+  </data>
+  <data name="Dose totals unavailable" xml:space="preserve">
+    <value>Dosisgesamtwerte nicht verfügbar</value>
+  </data>
+  <data name="Core could not supply current dose totals. Reviewed contributions are not dice-pool bonuses." xml:space="preserve">
+    <value>Core konnte keine aktuellen Dosisgesamtwerte liefern. Geprüfte Beiträge sind keine Würfelpoolboni.</value>
+  </data>
+  <data name="Dose review only" xml:space="preserve">
+    <value>Nur Dosisprüfung</value>
+  </data>
+  <data name="The dice pools below are unchanged by this dose." xml:space="preserve">
+    <value>Diese Dosis verändert die unten angezeigten Würfelpools nicht.</value>
+  </data>
+  <data name="Active dose · partial Play support" xml:space="preserve">
+    <value>Aktive Dosis · teilweise Spielunterstützung</value>
+  </data>
+  <data name="The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table." xml:space="preserve">
+    <value>Das soziale Limit und die verfügbaren charismabasierten Würfelpools für Täuschen und Verhandeln berücksichtigen diese Dosis. Hohe Schmerztoleranz, Crash und Abhängigkeit klärt ihr am Spieltisch.</value>
+  </data>
+  <data name="Social limit: {0}" xml:space="preserve">
+    <value>Soziales Limit: {0}</value>
+  </data>
+  <data name="{0}: {1} dice" xml:space="preserve">
+    <value>{0}: {1} Würfel</value>
+  </data>
+  <data name="{0}: pool unavailable" xml:space="preserve">
+    <value>{0}: Pool nicht verfügbar</value>
+  </data>
+  <data name="Active dose: wounded Con/Negotiation needs High Pain Tolerance resolution at the table." xml:space="preserve">
+    <value>Aktive Dosis: Für Täuschen/Verhandeln mit Verletzungsabzügen muss Hohe Schmerztoleranz am Spieltisch geklärt werden.</value>
+  </data>
+  <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
+    <value>Dosisänderung gespeichert. Öffne Lokales Spiel erneut für aktuelle Pools und Limits.</value>
+  </data>
 </root>

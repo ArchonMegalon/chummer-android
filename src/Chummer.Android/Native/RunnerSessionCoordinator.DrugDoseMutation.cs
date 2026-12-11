@@ -184,7 +184,7 @@ public sealed partial class RunnerSessionCoordinator
             { await SyncShellAsync(token); NotifyChanged(); refreshed = true; }
         }
         return new(true, applied, false, applied
-            ? refreshed ? "Dose change saved. The authoritative runner has been refreshed."
+            ? refreshed ? "Dose change saved. Reopen Local play for current pools and limits."
                 : "Dose change saved. Reopen the original runner and account to refresh."
             : result.Error ?? "The change was rejected. Reload and review the current runner.");
     }

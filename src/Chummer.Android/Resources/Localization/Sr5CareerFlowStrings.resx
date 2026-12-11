@@ -5120,4 +5120,55 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Reopen and review the current dose change." xml:space="preserve">
     <value>Reopen and review the current dose change.</value>
   </data>
+  <data name="Confirm to use this dose. When it becomes active, open Local play to check your dice pools and limits." xml:space="preserve">
+    <value>Confirm to use this dose. When it becomes active, open Local play to check your dice pools and limits.</value>
+  </data>
+  <data name="For current dice pools and limits, open Local play." xml:space="preserve">
+    <value>For current dice pools and limits, open Local play.</value>
+  </data>
+  <data name="Scheduled: this dose has no active contributions yet." xml:space="preserve">
+    <value>Scheduled: this dose has no active contributions yet.</value>
+  </data>
+  <data name="Active at the saved game clock. These are reviewed contributions; check Local play for applied totals." xml:space="preserve">
+    <value>Active at the saved game clock. These are reviewed contributions; check Local play for applied totals.</value>
+  </data>
+  <data name="Expired: this dose has no active contributions. Outstanding aftermath still needs table resolution." xml:space="preserve">
+    <value>Expired: this dose has no active contributions. Outstanding aftermath still needs table resolution.</value>
+  </data>
+  <data name="Dose status is unavailable. Reload saved doses." xml:space="preserve">
+    <value>Dose status is unavailable. Reload saved doses.</value>
+  </data>
+  <data name="Dose totals unavailable" xml:space="preserve">
+    <value>Dose totals unavailable</value>
+  </data>
+  <data name="Core could not supply current dose totals. Reviewed contributions are not dice-pool bonuses." xml:space="preserve">
+    <value>Core could not supply current dose totals. Reviewed contributions are not dice-pool bonuses.</value>
+  </data>
+  <data name="Dose review only" xml:space="preserve">
+    <value>Dose review only</value>
+  </data>
+  <data name="The dice pools below are unchanged by this dose." xml:space="preserve">
+    <value>The dice pools below are unchanged by this dose.</value>
+  </data>
+  <data name="Active dose · partial Play support" xml:space="preserve">
+    <value>Active dose · partial Play support</value>
+  </data>
+  <data name="The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table." xml:space="preserve">
+    <value>The Social limit and available Charisma-based Con and Negotiation pools include this dose. Resolve High Pain Tolerance, crash and addiction at the table.</value>
+  </data>
+  <data name="Social limit: {0}" xml:space="preserve">
+    <value>Social limit: {0}</value>
+  </data>
+  <data name="{0}: {1} dice" xml:space="preserve">
+    <value>{0}: {1} dice</value>
+  </data>
+  <data name="{0}: pool unavailable" xml:space="preserve">
+    <value>{0}: pool unavailable</value>
+  </data>
+  <data name="Active dose: wounded Con/Negotiation needs High Pain Tolerance resolution at the table." xml:space="preserve">
+    <value>Active dose: wounded Con/Negotiation needs High Pain Tolerance resolution at the table.</value>
+  </data>
+  <data name="Dose change saved. Reopen Local play for current pools and limits." xml:space="preserve">
+    <value>Dose change saved. Reopen Local play for current pools and limits.</value>
+  </data>
 </root>

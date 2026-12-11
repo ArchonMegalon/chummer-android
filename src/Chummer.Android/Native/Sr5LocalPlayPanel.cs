@@ -315,6 +315,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         if (frame.Snapshot.Play is { } play)
         {
             var d = play.Derived;
+            RenderDrugDosePlaySupport(play);
             body.Add(NativeTheme.Body(Sr5LocalPlayDisplayText.Initiative(play.InitiativeMode ?? CharacterInitiativeMode.Physical, play.InitiativeScore, d.DefensePool)));
             var resistance = NativeTheme.Body(ArmorResistanceText(frame.Context));
             _armorResistanceLabel = resistance;
@@ -329,8 +330,10 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             if (canAct5412) RenderInitiative(presenter, frame);
             foreach (var skill in d.Skills)
             {
-                body.Add(NativeTheme.Body($"{skill.Name}: {skill.DicePool?.ToString() ?? "unavailable"}"));
-                if (skill.DicePool is not null && skill.UnavailableReason is null)
+                body.Add(NativeTheme.Body(Sr5LocalPlayDisplayText.SkillPool(skill, d.UnavailableReason)));
+                if (skill.UnavailableReason is { } reason)
+                    body.Add(NativeTheme.Body(Text(reason), NativeTheme.Muted));
+                if (d.UnavailableReason is null && skill.DicePool is not null && skill.UnavailableReason is null)
                     foreach (var specialization in skill.Specializations)
                         body.Add(NativeTheme.Body($"{skill.Name} · {specialization.Name}: {specialization.DicePool} ({Text("when specialization applies")})"));
             }
