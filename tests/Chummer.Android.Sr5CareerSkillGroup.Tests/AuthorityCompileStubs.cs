@@ -1,10 +1,5 @@
 using Chummer.Contracts.Characters;
 
-namespace Chummer.Contracts.Workspaces
-{
-    public readonly record struct CharacterWorkspaceId(string Value);
-}
-
 namespace Chummer.Presentation.Overview
 {
     using Chummer.Contracts.Workspaces;
@@ -105,24 +100,22 @@ namespace Chummer.Android.Native
         public RunnerSessionProfileStub? Profile { get; init; }
         public RunnerSessionRulesStub? Rules { get; init; }
         public CharacterWorkspaceId? WorkspaceId { get; init; }
-        public long ContentRevision { get; init; }
-        public long SavedRevision { get; init; }
-        public bool IsDirty { get; init; }
+        public long ContentRevision { get; set; }
+        public long SavedRevision { get; set; }
+        public bool IsDirty { get; set; }
         public string? Error { get; init; }
+        public object? ConflictState { get; set; }
+        public Chummer.Application.Owners.OwnerContextStamp? DisplayOwnerContext { get; set; }
+        public RunnerSessionOwnerStub Session { get; set; } = new();
     }
 
-    public sealed class RunnerSessionCoordinator
+    public sealed class RunnerSessionOwnerStub
     {
-        public RunnerSessionStateStub State { get; } = new();
-
-        public Task<Chummer.Presentation.Overview.CareerSkillGroupAdvanceEditorState?>
-            PrepareCareerSkillGroupAdvanceAsync(CancellationToken cancellationToken)
-            => Task.FromResult<Chummer.Presentation.Overview.CareerSkillGroupAdvanceEditorState?>(null);
-
-        public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceCareerSkillGroupAsync(
-            CharacterCareerSkillGroupAdvanceCommand command,
-            CancellationToken cancellationToken)
-            => Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+        public Chummer.Application.Owners.OwnerContextStamp? OwnerContext { get; set; }
     }
 
+    public sealed class PreferencesSr5CareerCheckpointOwnerAuthority : ISr5CareerCheckpointOwnerAuthority
+    {
+        public Guid CurrentOwnerId => Guid.Parse("11111111-1111-1111-1111-111111111111");
+    }
 }

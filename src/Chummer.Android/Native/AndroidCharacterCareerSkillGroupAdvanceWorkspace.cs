@@ -474,7 +474,7 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
         ICharacterSourceDataContext sourceContext = _sourceData.TryCreateContext(rawXml)
             ?? throw new WorkspaceAuthorityUnavailableException(
                 "exact_skill_source_profile_unavailable");
-        XElement settings = ResolveExactSettings(root, _settingsCatalog.ReadCatalogJson(),
+        XElement settings = ResolveExactSettings(root, _settingsCatalog,
             sourceContext, out string settingsAuthority);
         CharacterCareerSkillGroupAdvanceSettings rules = new(
             ReadRequiredNonNegativeInt(settings, "karmacost", "karmanewskillgroup"),
@@ -1031,13 +1031,21 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
             : throw new InvalidOperationException($"missing_or_duplicate_{name}");
     }
 
-    private static XElement ResolveExactSettings(XElement root, string catalogJson,
+    private static XElement ResolveExactSettings(XElement root, IAndroidCareerSkillGroupSettingsCatalog catalogSource,
         ICharacterSourceDataContext sourceContext, out string authority)
     {
+        // A retained/effective character profile outranks the device's editable catalog,
+        // including an older catalog row with the same id. Keep its authority in the
+        // quote digest so confirmation cannot silently cross a rule-source change.
+        if (sourceContext.TryResolveCareerSettingsProfile(out string sourceXml, out authority))
+        {
+            return ValidateSourceSettings(root, sourceXml, authority);
+        }
         authority = string.Empty;
+        string catalogJson = catalogSource.ReadCatalogJson();
         if (string.IsNullOrWhiteSpace(catalogJson))
         {
-            return ResolveSourceSettings(root, sourceContext, out authority);
+            throw new WorkspaceAuthorityUnavailableException("exact_character_settings_profile_unavailable");
         }
         string settingsId = ReadRequiredText(root, "settings");
         using JsonDocument catalog = JsonDocument.Parse(catalogJson);
@@ -1069,7 +1077,7 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
         }
         if (matches == 0)
         {
-            return ResolveSourceSettings(root, sourceContext, out authority);
+            throw new WorkspaceAuthorityUnavailableException("exact_character_settings_profile_unavailable");
         }
         if (matches != 1 || string.IsNullOrWhiteSpace(settingsXml))
         {
@@ -1081,11 +1089,9 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
             : throw new InvalidOperationException("character_settings_root_invalid");
     }
 
-    private static XElement ResolveSourceSettings(XElement root,
-        ICharacterSourceDataContext sourceContext, out string authority)
+    private static XElement ValidateSourceSettings(XElement root, string xml, string authority)
     {
-        if (!sourceContext.TryResolveCareerSettingsProfile(out string xml, out authority)
-            || string.IsNullOrWhiteSpace(authority))
+        if (string.IsNullOrWhiteSpace(authority))
             throw new WorkspaceAuthorityUnavailableException("exact_character_settings_profile_unavailable");
         XElement settings = XElement.Parse(xml, LoadOptions.PreserveWhitespace);
         XElement[] ids = settings.Elements("id").Take(2).ToArray();

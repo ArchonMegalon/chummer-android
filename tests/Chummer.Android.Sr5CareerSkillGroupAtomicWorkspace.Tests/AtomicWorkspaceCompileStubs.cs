@@ -21,6 +21,7 @@ namespace Chummer.Contracts.Workspaces
         string RulesetId,
         string Payload);
 
+    [method: System.Text.Json.Serialization.JsonConstructor]
     public sealed record WorkspaceDocument(
         WorkspaceDocumentState State,
         WorkspaceDocumentFormat Format = WorkspaceDocumentFormat.NativeXml)
@@ -74,6 +75,13 @@ namespace Chummer.Application.Workspaces
     public interface IWorkspaceStore
     {
         WorkspaceStoreReadResult Get(CharacterWorkspaceId id);
+        WorkspaceStoreReadResult Get(Chummer.Contracts.Owners.OwnerScope owner, CharacterWorkspaceId id)
+            => throw new InvalidOperationException("An owner-scoped store is required.");
+
+        WorkspaceStoreMutationResult ReplaceWorkspaceDocumentAndCheckpoint(
+            Chummer.Contracts.Owners.OwnerScope owner, CharacterWorkspaceId id,
+            long expectedContentRevision, WorkspaceDocument document)
+            => throw new InvalidOperationException("An owner-scoped store is required.");
 
         WorkspaceStoreMutationResult ReplaceWorkspaceDocumentAndCheckpoint(
             CharacterWorkspaceId id,

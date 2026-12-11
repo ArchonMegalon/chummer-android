@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
@@ -34,6 +35,9 @@ internal static class Program
         Missing_settings_authority_fails_closed();
         Free_module_grants_survive_atomic_purchase_and_restart();
         Source_profile_mismatch_and_changed_authority_fail_closed();
+        Retained_settings_override_device_profiles_and_survive_reopen();
+        Device_profile_cannot_hide_changed_or_invalid_source_authority();
+        Current_capability_never_consults_the_legacy_device_catalog();
         Console.WriteLine("SR5 Career skill-group atomic workspace tests passed.");
         return 0;
     }
@@ -256,6 +260,131 @@ internal static class Program
     }
 
     private static string SourceSettings() => "<settings><id>profile-sr5</id><karmacost><karmanewskillgroup>5</karmanewskillgroup><karmaimproveskillgroup>5</karmaimproveskillgroup></karmacost><maxskillrating>12</maxskillrating><usepointsonbrokengroups>0</usepointsonbrokengroups></settings>";
+
+    private static void Retained_settings_override_device_profiles_and_survive_reopen()
+    {
+        string retained = SourceSettings().Replace(">5<", ">7<", StringComparison.Ordinal);
+        // The device has both a different default and an older copy of the runner's profile.
+        string catalogJson = JsonSerializer.Serialize(new
+        {
+            ActiveProfileId = "device-default",
+            Profiles = new[]
+            {
+                new { Id = "device-default", Xml = SourceSettings().Replace("profile-sr5", "device-default") },
+                new { Id = "profile-sr5", Xml = SourceSettings() }
+            }
+        });
+        TestWorkspaceStore store = Store();
+        var source = new SkillSourceResolver(retained);
+        CharacterCareerSkillGroupAdvanceService Open(TestWorkspaceStore saved) => new(
+            new AndroidCharacterCareerSkillGroupAdvanceWorkspace(saved, source, new SettingsCatalog(catalogJson)));
+        var service = Open(store);
+        var quote = service.Quote(new(WorkspaceId, GroupIdentity)).Binding!.Quote;
+        Check(quote.KarmaCost == 14, "Retained multiplier 7 must price rank 1 to 2 at 14, not the device profile's 10.");
+        var command = Command(service);
+        var applied = service.Advance(command);
+        Check(applied.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Applied
+            && applied.ReviewedQuote!.KarmaCost == 14 && applied.Receipt!.CharacterKarmaAfter == 26,
+            "Confirmation must persist the retained Core price.");
+        string savedXml = store.Current.Document.Content;
+        var reopenedStore = new TestWorkspaceStore(store.Current with
+        {
+            Document = new WorkspaceDocument(savedXml, "sr5")
+        });
+        var replay = Open(reopenedStore).Advance(command);
+        Check(replay.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed
+            && replay.Receipt == applied.Receipt && reopenedStore.AtomicReplaceCount == 0
+            && reopenedStore.Current.Document.Content == savedXml,
+            "Reopening the saved XML must recover the retained receipt without another charge.");
+        var next = Open(reopenedStore).Quote(new(WorkspaceId, GroupIdentity)).Binding!.Quote;
+        Check(next.GroupRating == 2 && next.AvailableKarma == 26 && next.KarmaCost == 21,
+            "The reopened editor must retain multiplier 7 for the next advancement.");
+        // Counterexample: without a retained settings profile the exact catalog row remains usable.
+        var deviceOnly = new CharacterCareerSkillGroupAdvanceService(new AndroidCharacterCareerSkillGroupAdvanceWorkspace(
+            Store(), new SkillSourceResolver(), new SettingsCatalog(catalogJson)));
+        Check(deviceOnly.Quote(new(WorkspaceId, GroupIdentity)).Binding!.Quote.KarmaCost == 10,
+            "The counterexample must actually differ from the retained price.");
+    }
+
+    private static void Device_profile_cannot_hide_changed_or_invalid_source_authority()
+    {
+        TestWorkspaceStore store = Store();
+        var source = new SkillSourceResolver(SourceSettings());
+        var service = new CharacterCareerSkillGroupAdvanceService(new AndroidCharacterCareerSkillGroupAdvanceWorkspace(
+            store, source, new SettingsCatalog(SettingsCatalogJson())));
+        var command = Command(service);
+        source.Authority = "changed-retained-authority";
+        Check(service.Advance(command).Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Conflict
+            && store.AtomicReplaceCount == 0,
+            "A matching device profile must not hide source-authority drift at confirmation.");
+        foreach (var invalid in new[]
+        {
+            new SkillSourceResolver(SourceSettings().Replace("profile-sr5", "another-runner")),
+            new SkillSourceResolver(SourceSettings()) { Authority = string.Empty }
+        })
+        {
+            var unavailable = new CharacterCareerSkillGroupAdvanceService(new AndroidCharacterCareerSkillGroupAdvanceWorkspace(
+                store, invalid, new SettingsCatalog(SettingsCatalogJson())));
+            Check(unavailable.Quote(new(WorkspaceId, GroupIdentity)).Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Unavailable,
+                "Invalid returned source authority must never fall back to a device profile.");
+        }
+    }
+
+    private static void Current_capability_never_consults_the_legacy_device_catalog()
+    {
+        // This verifies Android dispatch, not Core's retained-environment admission.
+        var saved = Store();
+        var owners = new AndroidAccountOwnerContextAccessor();
+        var capability = new CurrentCapabilityStore(new AndroidCharacterCareerSkillGroupAdvanceWorkspace(saved,
+            new SkillSourceResolver(SourceSettings().Replace(">5<", ">7<")), new SettingsCatalog(string.Empty)));
+        var catalog = new RefuseCatalog();
+        var service = new CharacterCareerSkillGroupAdvanceService(new AndroidCharacterCareerSkillGroupAdvanceWorkspace(
+            capability, new SkillSourceResolver(), catalog, owners));
+        var command = Command(service);
+        Check(service.Advance(command).Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Applied
+            && saved.AtomicReplaceCount == 1 && capability.Commits == 1,
+            "The current capability must own quote and commit without any device-catalog fallback.");
+        Check(service.Lookup(command).Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed,
+            "Recovery must use the current capability's exact receipt lookup.");
+        capability.Unavailable = true;
+        Check(service.Quote(new(WorkspaceId, GroupIdentity)).Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Unavailable
+            && saved.AtomicReplaceCount == 1 && catalog.Reads == 0,
+            "A non-legacy current-capability refusal must not enter the legacy catalog or mutation path.");
+    }
+
+    private sealed class RefuseCatalog : IAndroidCareerSkillGroupSettingsCatalog
+    {
+        public int Reads { get; private set; }
+        public string ReadCatalogJson() { Reads++; throw new InvalidOperationException("Current capability reached device catalog."); }
+    }
+
+    private sealed class CurrentCapabilityStore(ICharacterCareerSkillGroupAdvanceWorkspace current)
+        : IWorkspaceStore, ICharacterCareerSkillGroupCurrentCapability
+    {
+        public bool Unavailable { get; set; }
+        public int Commits { get; private set; }
+        private static void RequireOwner(IOwnerContextAccessor owners, OwnerContextStamp stamp, IOwnerContextLease lease)
+            => Check(owners is IOwnerContextLeaseAccessor accessor && accessor.Capture() == stamp && lease.Stamp == stamp,
+                "The current capability must receive the exact live owner lease.");
+        public CharacterCareerSkillGroupWorkspaceReadResult ReadCurrentSkillGroup(IOwnerContextAccessor owners,
+            OwnerContextStamp stamp, IOwnerContextLease lease, CharacterWorkspaceId id,
+            CharacterCareerSkillGroupIdentity identity, CancellationToken token = default)
+        {
+            RequireOwner(owners, stamp, lease);
+            return Unavailable ? new(CharacterCareerSkillGroupWorkspaceOutcome.Unavailable, Error: "skill_group_current_unavailable") : current.Read(id, identity);
+        }
+        public CharacterCareerSkillGroupWorkspaceLookupResult LookupCurrentSkillGroup(IOwnerContextAccessor owners,
+            OwnerContextStamp stamp, IOwnerContextLease lease, CharacterWorkspaceId id, Guid operation,
+            string digest, CancellationToken token = default)
+        { RequireOwner(owners, stamp, lease); return current.Lookup(id, operation, digest); }
+        public CharacterCareerSkillGroupWorkspaceCommitResult CommitCurrentSkillGroup(IOwnerContextAccessor owners,
+            OwnerContextStamp stamp, IOwnerContextLease lease, CharacterCareerSkillGroupWorkspaceCommitRequest request,
+            CancellationToken token = default)
+        { RequireOwner(owners, stamp, lease); Commits++; return current.Commit(request); }
+        public WorkspaceStoreReadResult Get(CharacterWorkspaceId id) => throw new InvalidOperationException("Current route reached legacy read.");
+        public WorkspaceStoreMutationResult ReplaceWorkspaceDocumentAndCheckpoint(CharacterWorkspaceId id, long revision, WorkspaceDocument document)
+            => throw new InvalidOperationException("Current route reached legacy write.");
+    }
 
     private static CharacterCareerSkillGroupAdvanceCommand Command(
         CharacterCareerSkillGroupAdvanceService service)

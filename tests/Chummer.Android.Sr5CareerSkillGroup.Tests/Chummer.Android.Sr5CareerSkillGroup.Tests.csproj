@@ -10,6 +10,18 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
+    <Compile Include="AmendedSettingsRouteTests.cs" />
+    <Compile Include="../Chummer.Android.Sr5CareerSkillGroupAtomicWorkspace.Tests/AtomicWorkspaceCompileStubs.cs" Link="Host/AtomicWorkspaceCompileStubs.cs" />
+    <Compile Include="../Chummer.Android.Sr5CareerSkillGroupAtomicWorkspace.Tests/SkillGroupOwnerCompileStubs.cs" Link="Host/SkillGroupOwnerCompileStubs.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerSkillRatingRules.cs" Link="Core/CharacterCareerSkillRatingRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCareerSkillGroupAdvanceWorkspace.cs" Link="Core/ICharacterCareerSkillGroupAdvanceWorkspace.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCareerSkillGroupAdvanceService.cs" Link="Core/ICharacterCareerSkillGroupAdvanceService.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCareerSkillGroupCurrentCapability.cs" Link="Core/ICharacterCareerSkillGroupCurrentCapability.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/CharacterCareerSkillGroupAdvanceService.cs" Link="Core/CharacterCareerSkillGroupAdvanceService.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/AndroidCharacterCareerSkillGroupAdvanceWorkspace.cs" Link="Native/AndroidCharacterCareerSkillGroupAdvanceWorkspace.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/PreferencesAndroidCareerSkillGroupSettingsCatalog.cs" Link="Native/PreferencesAndroidCareerSkillGroupSettingsCatalog.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/RunnerSessionCoordinator.SkillGroupsCurrent6494.cs" Link="Native/RunnerSessionCoordinator.SkillGroupsCurrent6494.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSkillGroupOwnerAuthority.cs" Link="Native/Sr5CareerSkillGroupOwnerAuthority.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerActiveSkillAdvanceRules.cs" Link="Core/CharacterCareerActiveSkillAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerAttributeAdvanceRules.cs" Link="Core/CharacterCareerAttributeAdvanceRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCareerKnowledgeSkillAdvanceRules.cs" Link="Core/CharacterCareerKnowledgeSkillAdvanceRules.cs" />
