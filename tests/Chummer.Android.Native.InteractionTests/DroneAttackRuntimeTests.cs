@@ -40,10 +40,9 @@ internal static partial class AfterRunAuthorityHarness
                     if(pass==0) {payload=before.Document.Content;revision=before.ContentRevision;}
                     Require(payload==before.Document.Content && revision==before.ContentRevision,"Saved input changed across reopen.");
                     var body=new VerticalStackLayout();
-                    var type=typeof(PlayPage).Assembly.GetType("Chummer.Android.Native.Sr5LocalPlayPanel",true)!;
-                    var panel=Activator.CreateInstance(type,[runtime.Coordinator,body,(Func<string,string,Task<bool>>)((_,_)=>Task.FromResult(true)),null])!;
-                    await (Task)type.GetMethod("AppearAsync")!.Invoke(panel,[CancellationToken.None])!;
-                    void Render()=>type.GetMethod("Render")!.Invoke(panel,null);
+                    var panel = new Sr5LocalPlayPanel(runtime.Coordinator, body, (_, _) => Task.FromResult(true));
+                    await panel.AppearAsync(CancellationToken.None, openAllActions: true);
+                    void Render() => panel.Render();
                     Render();
                     string Labels()=>string.Join(" | ",body.Children.OfType<Label>().Select(l=>l.Text));
                     Button Button(string id)=>body.Children.OfType<Button>().SingleOrDefault(b=>b.AutomationId=="sr5-local-play-"+id)
@@ -82,11 +81,12 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     else
                     {
-                        type.GetMethod("Disappear")!.Invoke(panel,null);await Click(roll);
+                        panel.Disappear();
+                        await Click(roll);
                         Require(proxy.ApplyCount==0,"Detached roll ran after disappearance.");
                     }
                     RequireSameRewardDocument(before,new FileWorkspaceStore(directory).Get(new(workspace!)).Value!);
-                    type.GetMethod("Disappear")!.Invoke(panel,null);
+                    panel.Disappear();
                     Console.WriteLine("PASS drone managed page "+(pass==0?"preview/roll/lost-response/recover/no-repeat":"fresh-runtime retained result/detached controls")+"; source and ammunition unchanged");
                 }
             }
