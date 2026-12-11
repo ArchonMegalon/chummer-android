@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
@@ -7,12 +10,76 @@ namespace Chummer.Android.Native;
 
 // UI state only. The saved catalog selects an identity; only Core can review it.
 internal sealed record Sr5DrugDoseFrame(CareerSocialEntry Entry,
-    CharacterCareerCustomDrugPurchaseCatalog? Catalog, string? Blocker);
+    CharacterCareerCustomDrugPurchaseCatalog? Catalog, string? Blocker)
+{
+    internal IReadOnlyList<Sr5SavedDrugDoseStatus> SavedUses { get; init; } = [];
+    internal string? SavedUsesBlocker { get; init; }
+}
+internal sealed record Sr5SavedDrugDoseStatus(string? Name, string Phase, IReadOnlyList<string> Contributions);
 internal sealed record Sr5DrugDoseReview(Sr5DrugDoseFrame Frame,
     CharacterCareerCustomDrugPurchaseCatalogRow Stack, WorkspaceWizardRequest Request, WorkspaceWizardResult Result);
 
 internal static class Sr5DrugDoseReviewContract
 {
+    // The earlier recipe review and lifecycle contracts also exist in Core versions
+    // without the owner-bound sheet projection. Require that exact read capability.
+    internal static bool SavedStatusAvailable
+    {
+        get
+        {
+#if CHUMMER_CORE_DRUG_DOSE_REVIEW
+            var property = typeof(CharacterSheetDerivedSection).GetProperty("DrugDoseReview");
+            return property?.GetMethod is { IsPublic: true, IsStatic: false }
+                && property.PropertyType == typeof(IReadOnlyList<WorkspaceDrugDoseProjection>);
+#else
+            return false;
+#endif
+        }
+    }
+
+    internal static IReadOnlyList<Sr5SavedDrugDoseStatus> SavedStatuses(JsonNode payload)
+    {
+#if CHUMMER_CORE_DRUG_DOSE_REVIEW
+        if (!SavedStatusAvailable) return [];
+        if (payload is not JsonObject sheet) throw new JsonException("Missing saved sheet.");
+        // Core omits this optional field for characters without saved lifecycle state.
+        if (sheet["drugDoseReview"] is null) return [];
+        if (sheet["drugDoseReview"] is not JsonArray uses) throw new JsonException("Invalid saved dose projection.");
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        json.Converters.Add(new JsonStringEnumConverter<WorkspaceDrugDosePhase>());
+        return uses.Select(item =>
+        {
+            if (item is not JsonObject fields || fields["phase"] is null
+                || fields["contributions"] is not JsonArray contributionsPayload
+                || contributionsPayload.Any(effect => effect is not JsonObject contribution
+                    || contribution["target"] is null || contribution["delta"] is null))
+                throw new JsonException("Incomplete saved dose projection.");
+            var dose = fields.Deserialize<WorkspaceDrugDoseProjection>(json)
+                ?? throw new JsonException("Missing saved dose projection.");
+            var phase = dose.Phase switch
+            {
+                WorkspaceDrugDosePhase.Pending => "Scheduled",
+                WorkspaceDrugDosePhase.Active => "Active",
+                WorkspaceDrugDosePhase.Expired => "Expired",
+                _ => throw new JsonException("Unknown saved dose phase.")
+            };
+            if (dose.ApplicationId == Guid.Empty || dose.Contributions is null
+                || dose.Contributions.Any(effect => effect is null || string.IsNullOrWhiteSpace(effect.Target)))
+                throw new JsonException("Invalid saved dose contributions.");
+            // Only Core's active projection is shown. Never infer effects from stock,
+            // recipe evidence, timestamps, or an application/operation identifier.
+            var contributions = dose.Phase == WorkspaceDrugDosePhase.Active
+                ? dose.Contributions.Select(effect => $"{effect.Target}: {effect.Delta.ToString("+0.############################;-0.############################;0", CultureInfo.CurrentCulture)}").ToArray()
+                : [];
+            string? Name(string key) => fields[key] is JsonValue value && value.TryGetValue<string>(out var name)
+                && !string.IsNullOrWhiteSpace(name) && !Guid.TryParse(name, out _) ? name : null;
+            return new Sr5SavedDrugDoseStatus(Name("displayName") ?? Name("name"), phase, contributions);
+        }).ToArray();
+#else
+        return [];
+#endif
+    }
+
     internal const string Unavailable = "Dose review is unavailable in this Core version. No dose was consumed. Restore a Core version with a supported dose review, then reopen the saved runner.";
     internal static bool Available
     {

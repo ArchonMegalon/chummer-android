@@ -4888,4 +4888,43 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Loading…" xml:space="preserve">
     <value>Wird geladen…</value>
   </data>
+  <data name="Play · Saved doses" xml:space="preserve">
+    <value>Spiel · Gespeicherte Dosen</value>
+  </data>
+  <data name="Saved doses" xml:space="preserve">
+    <value>Gespeicherte Dosen</value>
+  </data>
+  <data name="Saved dose uses" xml:space="preserve">
+    <value>Gespeicherte Anwendungen</value>
+  </data>
+  <data name="Source stock recipes" xml:space="preserve">
+    <value>Rezepte des Vorrats</value>
+  </data>
+  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
+    <value>Wähle einen Vorrat, um sein Rezept zu prüfen. Gespeicherte Anwendungen werden separat angezeigt.</value>
+  </data>
+  <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
+    <value>Prüfe den gespeicherten Dosisstatus und die Rezepte des Vorrats.</value>
+  </data>
+  <data name="Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools." xml:space="preserve">
+    <value>Der Status folgt der in Core gespeicherten Spielzeit. Aktive Beiträge dienen nur zur Prüfung und fließen nicht in Bogenwerte oder Würfelpools im Spiel ein.</value>
+  </data>
+  <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
+    <value>Der gespeicherte Dosisstatus konnte nicht geladen werden. Lade die gespeicherten Dosen neu und versuche es erneut.</value>
+  </data>
+  <data name="No saved dose uses." xml:space="preserve">
+    <value>Keine gespeicherten Anwendungen.</value>
+  </data>
+  <data name="Saved dose {0}" xml:space="preserve">
+    <value>Gespeicherte Dosis {0}</value>
+  </data>
+  <data name="Scheduled" xml:space="preserve">
+    <value>Geplant</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>Aktiv</value>
+  </data>
+  <data name="Expired" xml:space="preserve">
+    <value>Abgelaufen</value>
+  </data>
 </root>

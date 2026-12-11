@@ -22,27 +22,54 @@ public sealed partial class RunnerSessionCoordinator
         }
     }
 
-    internal Task<Sr5DrugDoseFrame?> LoadDrugDoseAsync(CareerSocialEntry entry, CancellationToken token)
+    internal Task<Sr5DrugDoseFrame?> LoadDrugDoseAsync(CareerSocialEntry entry, Func<bool> isPageCurrent,
+        CancellationToken token)
         => WithWorkspaceActivationGateAsync<Sr5DrugDoseFrame?>(async () =>
         {
-            if (!IsDrugDoseCurrent(entry)) return null;
+            if (!isPageCurrent() || !IsDrugDoseCurrent(entry)) return null;
+            IReadOnlyList<Sr5SavedDrugDoseStatus> savedUses = [];
+            string? savedUsesBlocker = null;
+            if (Sr5DrugDoseReviewContract.SavedStatusAvailable)
+            {
+                try
+                {
+                    var sheet = await LoadBeforeRunSavedDoseSheetAsync(entry, isPageCurrent, token);
+                    token.ThrowIfCancellationRequested();
+                    if (!isPageCurrent() || !IsDrugDoseCurrent(entry)) return null;
+                    if (sheet is null) throw new InvalidOperationException("Saved sheet unavailable.");
+                    savedUses = Sr5DrugDoseReviewContract.SavedStatuses(sheet);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
+                {
+                    savedUsesBlocker = "Saved dose status could not be loaded. Reload saved doses and try again.";
+                }
+            }
             var frame = await Task.Run<Sr5DrugDoseFrame>(() =>
             {
-                if (_careerCustomDrugPurchases is null)
-                    return new(entry, null, "The saved dose inventory is unavailable. Reopen the runner with its retained rules.");
-                var read = WithCustomDrugPurchaseOwner(entry, true, service => service.QueryCatalog(entry.Owner.Owner,
-                    new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision)));
-                var catalog = read.Catalog;
-                if (read.Outcome != CharacterCareerCustomDrugPurchaseOutcome.Available
-                    || catalog is null || catalog.Snapshot.OwnerId != entry.Owner.Owner.NormalizedValue
-                    || catalog.Snapshot.WorkspaceId != entry.Runner.WorkspaceId
-                    || catalog.Snapshot.WorkspaceRevision != entry.Runner.ContentRevision)
+                try
+                {
+                    if (_careerCustomDrugPurchases is null)
+                        return new(entry, null, "The saved dose inventory is unavailable. Reopen the runner with its retained rules.");
+                    var read = WithCustomDrugPurchaseOwner(entry, true, service => service.QueryCatalog(entry.Owner.Owner,
+                        new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision)));
+                    var catalog = read.Catalog;
+                    if (read.Outcome != CharacterCareerCustomDrugPurchaseOutcome.Available
+                        || catalog is null || catalog.Snapshot.OwnerId != entry.Owner.Owner.NormalizedValue
+                        || catalog.Snapshot.WorkspaceId != entry.Runner.WorkspaceId
+                        || catalog.Snapshot.WorkspaceRevision != entry.Runner.ContentRevision)
+                        return new(entry, null, "The saved dose inventory could not be read. Restore its recipe and retained rules, then reopen the runner.");
+                    return new(entry, catalog, Sr5DrugDoseReviewContract.Available && _runContactWorkspaces is not null
+                        ? null : Sr5DrugDoseReviewContract.Unavailable);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
+                {
+                    // A missing stock recipe must not hide an independently read saved use.
                     return new(entry, null, "The saved dose inventory could not be read. Restore its recipe and retained rules, then reopen the runner.");
-                return new(entry, catalog, Sr5DrugDoseReviewContract.Available && _runContactWorkspaces is not null
-                    ? null : Sr5DrugDoseReviewContract.Unavailable);
+                }
             }, token);
             token.ThrowIfCancellationRequested();
-            return IsDrugDoseCurrent(entry) ? frame : null;
+            return isPageCurrent() && IsDrugDoseCurrent(entry)
+                ? frame with { SavedUses = savedUses, SavedUsesBlocker = savedUsesBlocker } : null;
         }, token);
 
     internal async Task<Sr5DrugDoseReview> ReviewDrugDoseAsync(Sr5DrugDoseFrame frame,

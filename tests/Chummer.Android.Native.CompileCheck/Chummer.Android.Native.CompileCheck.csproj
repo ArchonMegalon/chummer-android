@@ -8,6 +8,8 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
+    <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">$(ChummerPresentationRoot)/../chummer-core-engine</ChummerCoreEngineRoot>
+    <DefineConstants Condition="Exists('$(ChummerCoreEngineRoot)/Chummer.Contracts/Workspaces/WorkspaceDrugDoseContracts.cs') and Exists('$(ChummerCoreEngineRoot)/Chummer.Contracts/Workspaces/WorkspaceDrugDoseLifecycleContracts.cs')">$(DefineConstants);CHUMMER_CORE_DRUG_DOSE_REVIEW</DefineConstants>
     <ChummerNativeProofCaptureTests Condition="'$(ChummerNativeProofCaptureTests)' == ''">false</ChummerNativeProofCaptureTests>
     <DefineConstants Condition="'$(ChummerNativeProofCaptureTests)' == 'true'">$(DefineConstants);CHUMMER_API36_PROOF_INSTRUMENTATION</DefineConstants>
   </PropertyGroup>

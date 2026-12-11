@@ -4886,4 +4886,43 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Loading…" xml:space="preserve">
     <value>Loading…</value>
   </data>
+  <data name="Play · Saved doses" xml:space="preserve">
+    <value>Play · Saved doses</value>
+  </data>
+  <data name="Saved doses" xml:space="preserve">
+    <value>Saved doses</value>
+  </data>
+  <data name="Saved dose uses" xml:space="preserve">
+    <value>Saved dose uses</value>
+  </data>
+  <data name="Source stock recipes" xml:space="preserve">
+    <value>Source stock recipes</value>
+  </data>
+  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
+    <value>Choose stock to inspect its recipe. Saved uses are shown separately.</value>
+  </data>
+  <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
+    <value>Review saved dose status and inspect source stock recipes.</value>
+  </data>
+  <data name="Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools." xml:space="preserve">
+    <value>Status follows the saved game clock in Core. Active contributions are for review only and are not included in sheet totals or Play dice pools.</value>
+  </data>
+  <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
+    <value>Saved dose status could not be loaded. Reload saved doses and try again.</value>
+  </data>
+  <data name="No saved dose uses." xml:space="preserve">
+    <value>No saved dose uses.</value>
+  </data>
+  <data name="Saved dose {0}" xml:space="preserve">
+    <value>Saved dose {0}</value>
+  </data>
+  <data name="Scheduled" xml:space="preserve">
+    <value>Scheduled</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>Active</value>
+  </data>
+  <data name="Expired" xml:space="preserve">
+    <value>Expired</value>
+  </data>
 </root>

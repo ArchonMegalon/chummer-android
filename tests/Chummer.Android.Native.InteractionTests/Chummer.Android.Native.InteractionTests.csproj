@@ -25,6 +25,7 @@
     <Compile Include="HomeSavedRosterLayoutTests.cs" />
     <Compile Include="LoadoutRevisionRefresh10819Tests.cs" />
     <Compile Include="SavedOwnedRuntimeFixture.cs" />
+    <Compile Include="SavedDrugDosePageTests.cs" />
     <Compile Include="BeforeRunGearRecoveryTests.cs" />
     <Compile Include="BeforeRunGearCopyTests.cs" />
     <Compile Include="OwnedWeaponSwapRuntimeTests.cs" />
