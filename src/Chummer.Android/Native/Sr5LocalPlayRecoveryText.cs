@@ -10,6 +10,10 @@ internal static class Sr5LocalPlayRecoveryText
         culture ??= CultureInfo.CurrentUICulture;
         return message switch
         {
+            "The original indirect cast was not applied. It made no changes. Choose Reload current local play to continue."
+                => Text("The original indirect cast was not applied. It made no changes. Choose “Reload current local play” to continue.", culture),
+            "The original local action was not applied. It made no changes. Choose Reload current local play to continue."
+                => Text("The original local action was not applied. It made no changes. Choose “Reload current local play” to continue.", culture),
             "Core has no prepared operation for this ID. Only the exact saved request may be explicitly sent while its version is current."
                 or "Core has no prepared operation for this ID. You may explicitly send the saved original request if its runner version is still current."
                 => Text("Play found no record of this request. If the runner version still matches, choose “Send saved original request” to review it before sending.", culture),

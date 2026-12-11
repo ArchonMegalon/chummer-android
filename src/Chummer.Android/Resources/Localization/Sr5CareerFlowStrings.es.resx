@@ -5344,4 +5344,10 @@ Configuración {3}</value>
   <data name="Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped" xml:space="preserve">
     <value>Usar esta lista guardada de programas compartidos del RCC; todos los programas locales del dron detenidos; mantener equipado el material instalado</value>
   </data>
+  <data name="The original indirect cast was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>El lanzamiento indirecto original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.</value>
+  </data>
+  <data name="The original local action was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>La acción local original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.</value>
+  </data>
 </root>

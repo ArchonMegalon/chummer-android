@@ -50,6 +50,61 @@ foreach (var (culture, send, inspect, reload) in new[]
         $"{culture}: unrelated results must use the existing presentation path");
 }
 
+// Exercise the exact shared-presenter notices through the native display mapper
+// and production resources, including the CurrentUICulture overload used on phones.
+foreach (var (culture, reload, indirect, action) in new[]
+{
+    ("en-GB", "Reload current local play",
+        "The original indirect cast was not applied. It made no changes. Choose “Reload current local play” to continue.",
+        "The original local action was not applied. It made no changes. Choose “Reload current local play” to continue."),
+    ("de-AT", "Aktuellen Spielstand neu laden",
+        "Der ursprüngliche indirekte Zauber wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren.",
+        "Die ursprüngliche lokale Aktion wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren."),
+    ("es-MX", "Volver a cargar la partida actual",
+        "El lanzamiento indirecto original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.",
+        "La acción local original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.")
+})
+{
+    var locale = CultureInfo.GetCultureInfo(culture);
+    var prior = CultureInfo.CurrentUICulture;
+    try
+    {
+        CultureInfo.CurrentUICulture = locale;
+        foreach (var (source, expected) in new[]
+        {
+            ("The original indirect cast was not applied. It made no changes. Choose Reload current local play to continue.", indirect),
+            ("The original local action was not applied. It made no changes. Choose Reload current local play to continue.", action)
+        })
+        {
+            Assert(Sr5LocalPlayRecoveryText.ForMessage(source) == expected, $"{culture}: incomplete no-effect feedback");
+            Assert(Sr5LocalPlayRecoveryText.ForMessage(source, locale) == expected, $"{culture}: explicit locale mismatch");
+            Assert(expected.Contains(Sr5CareerFlowStrings.Text("Reload current local play"), StringComparison.Ordinal)
+                && Sr5CareerFlowStrings.Text("Reload current local play") == reload, $"{culture}: no-effect feedback must name the visible Reload action");
+            string key = source.Replace("Choose Reload current local play", "Choose “Reload current local play”", StringComparison.Ordinal);
+            Assert(neutral.GetValueOrDefault(key) == key && german.ContainsKey(key) && spanish.ContainsKey(key),
+                "No-effect feedback must use the production resource catalogs");
+            Assert(Sr5LocalPlayRecoveryText.ForMessage(source, CultureInfo.GetCultureInfo("fr-FR")) == key,
+                "Unsupported locales must retain complete English no-effect feedback");
+            Assert(Sr5LocalPlayRecoveryText.ForMessage("Unverified: " + source, locale) is null
+                && Sr5LocalPlayRecoveryText.ForMessage(source + " ", locale) is null,
+                "Only exact verified presenter notices may select no-effect feedback");
+        }
+        string uncertain = Sr5LocalPlayRecoveryText.ForMessage(
+            "The original request is prepared but its outcome is uncertain. Retain it for inspection; it cannot be replayed.")!;
+        Assert(uncertain.Contains(Sr5CareerFlowStrings.Text("Recover original local result"), StringComparison.Ordinal)
+            && !uncertain.Contains(reload, StringComparison.Ordinal) && uncertain != indirect && uncertain != action,
+            $"{culture}: an unknown result must still offer inspection rather than no-effect feedback");
+        Assert(Sr5LocalPlayRecoveryText.ForMessage("local-operation-not-applied") is null,
+            "A failure code alone must not select verified no-effect feedback");
+    }
+    finally { CultureInfo.CurrentUICulture = prior; }
+}
+if (args is ["--play-no-effect"])
+{
+    Console.WriteLine("PASS native Play recovery mapper: exact no-effect notices, full en/de/es resources, Reload labels, unknown results and English fallback.");
+    return;
+}
+
 // Resource generation treats keys case-insensitively. Check both the stand-alone
 // statuses in the RCC review and the lowercase forms used inside sentences.
 foreach (var (culture, none, inlineNone, unavailable, inlineUnavailable) in new[]
