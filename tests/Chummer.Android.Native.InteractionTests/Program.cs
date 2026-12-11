@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--local-play-no-effect", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalPlayNoEffectAsync(args[1]);
+            return;
+        }
         if (args is ["--rcc-play-entry", _])
         {
             await AfterRunAuthorityHarness.RunRccPlayEntryAsync(args[1]);

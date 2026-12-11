@@ -5343,4 +5343,10 @@ Setup {3}</value>
   <data name="Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped" xml:space="preserve">
     <value>Use this saved RCC sharing roster; all local drone programs stopped; keep installed gear equipped</value>
   </data>
+  <data name="The original indirect cast was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>The original indirect cast was not applied. It made no changes. Choose “Reload current local play” to continue.</value>
+  </data>
+  <data name="The original local action was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
+    <value>The original local action was not applied. It made no changes. Choose “Reload current local play” to continue.</value>
+  </data>
 </root>
