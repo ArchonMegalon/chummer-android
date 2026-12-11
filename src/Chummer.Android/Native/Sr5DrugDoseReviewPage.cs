@@ -3,7 +3,7 @@ using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
 
-public sealed class Sr5DrugDoseReviewPage : NativePageBase
+public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
 {
     private CareerSocialEntry _entry;
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
@@ -41,6 +41,7 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
 
     private async Task LoadAsync(CancellationToken token)
     {
+        ClearMutationReview();
         _review = null;
         _frame = null;
         _notice = null;
@@ -70,6 +71,7 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
         ++_appearance;
         _lifetime?.Cancel();
         _busy = false;
+        ClearMutationReview();
         _frame = null;
         _review = null;
         _notice = null;
@@ -111,6 +113,8 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             AddReloadButton();
             return;
         }
+        if (RenderPending(frame)) return;
+        if (RenderMutationReview()) return;
         if (_review is { } review)
         {
             _body.Add(NativeTheme.Eyebrow($"{review.Stack.Name} · {review.Stack.GradeName}"));
@@ -122,14 +126,17 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             var note = NativeTheme.Body(Text(Sr5DrugDoseReviewContract.Refusal(review)), NativeTheme.Muted);
             note.AutomationId = "sr5-play-drug-dose-refusal";
             _body.Add(note);
+            RenderDoseChoices(review);
             AddButton("Back to saved doses", "sr5-play-drug-dose-back", (_, _) =>
             {
+                ClearMutationReview();
                 _review = null;
                 return Task.CompletedTask;
             });
             return;
         }
         RenderSavedUses(frame);
+        RenderGameTime(frame);
         _body.Add(NativeTheme.Eyebrow(Text("Source stock recipes")));
         if (frame.Blocker is not null) _body.Add(NativeTheme.Body(Text(frame.Blocker), NativeTheme.Muted));
         var rows = frame.Catalog?.Rows ?? [];
@@ -144,7 +151,7 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             AddButton("Review this stack", $"sr5-play-drug-dose-select-{stack.TargetDrugId:N}", async (token, current) =>
             {
                 var offered = await Coordinator.ReviewDrugDoseAsync(frame, stack, token);
-                if (current()) _review = offered;
+                if (current()) { ResetDoseChoices(); _review = offered; }
             }, frame.Blocker is null && Sr5DrugDoseReviewContract.CanChoose(stack));
         }
         AddReloadButton();
@@ -171,11 +178,16 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             status.AutomationId = $"sr5-play-drug-dose-status-{index}";
             _body.Add(status);
             foreach (var contribution in dose.Contributions) _body.Add(NativeTheme.Body(contribution));
+            foreach (var obligation in dose.Obligations) _body.Add(NativeTheme.Body(Text(obligation), NativeTheme.Muted));
         }
     }
 
     private void AddReloadButton() => AddButton("Reload saved doses", "sr5-play-drug-dose-reload",
-        (token, _) => LoadAsync(token), requireRevision: false);
+        async (token, _) =>
+        {
+            await Coordinator.ReloadDrugDoseRunnerAsync(_entry, token);
+            await LoadAsync(token);
+        }, requireRevision: false);
 
     private void AddButton(string label, string id, Func<CancellationToken, Func<bool>, Task> action,
         bool enabled = true, bool requireRevision = true)
@@ -199,8 +211,18 @@ public sealed class Sr5DrugDoseReviewPage : NativePageBase
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 if (!StillHere()) return;
-                _review = null;
-                _notice = "The recipe could not be loaded. Reload saved doses and try again.";
+                ClearMutationReview();
+                _notice = Coordinator.SupportsDrugDoseMutation
+                    ? error is InvalidOperationException ? error.Message
+                        : "The dose change could not be completed. Reload saved doses and check the original change before another attempt."
+                    : "The recipe could not be loaded. Reload saved doses and try again.";
+                if (Coordinator.SupportsDrugDoseMutation)
+                {
+                    var message = _notice;
+                    try { await LoadAsync(token); }
+                    catch (Exception recoveryError) when (recoveryError is not OutOfMemoryException && !token.IsCancellationRequested) { }
+                    _notice = message;
+                }
             }
             finally
             {

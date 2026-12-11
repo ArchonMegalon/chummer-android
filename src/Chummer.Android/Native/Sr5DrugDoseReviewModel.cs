@@ -14,12 +14,20 @@ internal sealed record Sr5DrugDoseFrame(CareerSocialEntry Entry,
 {
     internal IReadOnlyList<Sr5SavedDrugDoseStatus> SavedUses { get; init; } = [];
     internal string? SavedUsesBlocker { get; init; }
+    internal Sr5DrugDosePending? Pending { get; init; }
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+    internal WorkspaceDrugDoseTime? Clock { get; init; }
+    internal string? ClockBlocker { get; init; }
+#endif
 }
-internal sealed record Sr5SavedDrugDoseStatus(string? Name, string Phase, IReadOnlyList<string> Contributions);
+internal sealed record Sr5SavedDrugDoseStatus(string? Name, string Phase, IReadOnlyList<string> Contributions)
+{
+    internal IReadOnlyList<string> Obligations { get; init; } = [];
+}
 internal sealed record Sr5DrugDoseReview(Sr5DrugDoseFrame Frame,
     CharacterCareerCustomDrugPurchaseCatalogRow Stack, WorkspaceWizardRequest Request, WorkspaceWizardResult Result);
 
-internal static class Sr5DrugDoseReviewContract
+internal static partial class Sr5DrugDoseReviewContract
 {
     // The earlier recipe review and lifecycle contracts also exist in Core versions
     // without the owner-bound sheet projection. Require that exact read capability.
@@ -73,7 +81,12 @@ internal static class Sr5DrugDoseReviewContract
                 : [];
             string? Name(string key) => fields[key] is JsonValue value && value.TryGetValue<string>(out var name)
                 && !string.IsNullOrWhiteSpace(name) && !Guid.TryParse(name, out _) ? name : null;
-            return new Sr5SavedDrugDoseStatus(Name("displayName") ?? Name("name"), phase, contributions);
+            return new Sr5SavedDrugDoseStatus(Name("displayName") ?? Name("name"), phase, contributions)
+            {
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+                Obligations = dose.TableEvidence?.OutstandingObligations ?? []
+#endif
+            };
         }).ToArray();
 #else
         return [];
@@ -98,10 +111,18 @@ internal static class Sr5DrugDoseReviewContract
     internal static bool CanChoose(CharacterCareerCustomDrugPurchaseCatalogRow row)
         => row.TargetDrugId != Guid.Empty && row.CurrentQuantity >= 1m;
 
-    internal static WorkspaceWizardRequest? Request(CharacterWorkspaceId workspace, long revision, Guid target)
+    internal static WorkspaceWizardRequest? Request(CharacterWorkspaceId workspace, long revision, Guid target
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+        , WorkspaceDrugDoseTime? time = null, WorkspaceDrugDoseTableRuling? ruling = null
+#endif
+        )
     {
 #if CHUMMER_CORE_DRUG_DOSE_REVIEW
-        var action = new WorkspaceDrugDoseInspect(target);
+        var action = new WorkspaceDrugDoseInspect(target
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+            , time, ruling
+#endif
+            );
         return new(workspace, revision, WorkspaceWizardTransaction.OperationIdentity(workspace, revision, action), action);
 #else
         return null;
@@ -153,11 +174,11 @@ internal static class Sr5DrugDoseReviewContract
         lines.AddRange(effects.Attributes.Select(effect => $"{effect.Attribute}: {Number(effect.Value)}"));
         lines.AddRange(effects.Limits.Select(effect => $"{effect.Limit}: {Number(effect.Value)}"));
         lines.AddRange(effects.Qualities.Select(effect => $"{effect.Name}: {effect.Rating}"));
-        lines.Add($"Initiative: {Number(effects.Initiative)} · Initiative dice: {Number(effects.InitiativeDice)}");
-        lines.Add($"Speed modifier: {Number(effects.Speed)} · Duration modifier: {Number(effects.Duration)} · Crash damage: {effects.CrashDamage}");
+        lines.Add(Sr5CareerFlowStrings.Format("Initiative: {0} · Initiative dice: {1}", Number(effects.Initiative), Number(effects.InitiativeDice)));
+        lines.Add(Sr5CareerFlowStrings.Format("Speed modifier: {0} · Duration modifier: {1} · Crash damage: {2}", Number(effects.Speed), Number(effects.Duration), effects.CrashDamage));
         lines.AddRange(effects.Information);
         lines.AddRange(dose.Components.Select(component => $"{component.Name} · {component.SourceBook} {component.Page}"));
-        lines.Add($"Settings profile: {dose.SettingsProfileId}");
+        lines.Add(Sr5CareerFlowStrings.Format("Settings profile: {0}", dose.SettingsProfileId));
         return lines;
 #else
         return [];

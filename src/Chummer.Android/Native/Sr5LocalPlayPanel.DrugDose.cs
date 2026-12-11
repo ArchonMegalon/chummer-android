@@ -19,6 +19,8 @@ internal sealed partial class Sr5LocalPlayPanel
         button.IsEnabled = _visible && !_working && entry is not null
             && coordinator.IsDrugDoseCurrent(entry) && openDrugDoseReview is not null;
         body.Add(button);
-        body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Review saved dose status and inspect source stock recipes."), NativeTheme.Muted));
+        body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text(coordinator.SupportsDrugDoseMutation
+            ? "Review saved doses, confirm supported use and advance campaign time."
+            : "Review saved dose status and inspect source stock recipes."), NativeTheme.Muted));
     }
 }

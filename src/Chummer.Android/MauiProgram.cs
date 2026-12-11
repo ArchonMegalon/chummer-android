@@ -399,6 +399,7 @@ public static class MauiProgram
         services.AddSingleton<Chummer.Application.Session.ISessionDroneManeuverReader, Chummer.Infrastructure.Workspaces.WorkspaceDroneManeuverReader>();
         services.AddSingleton<RunnerSessionCoordinator>();
         services.AddSingleton(new Sr5RunContactsJournal(Path.Combine(statePath, "run-contact-plan")));
+        services.AddSingleton(new Sr5DrugDoseJournal(Path.Combine(statePath, "play-drug-dose")));
         services.AddTransient<HomePage>();
         services.AddTransient<ShadowArchivePage>();
         services.AddTransient<RunnersPage>();
