@@ -9,7 +9,7 @@ namespace Chummer.Android.Native;
 /// <summary>Owned Playtime renderer, embedded in the existing Table page. Back remains available during dispatch.</summary>
 internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordinator, VerticalStackLayout body,
     Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
-    Func<Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null)
+    Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;

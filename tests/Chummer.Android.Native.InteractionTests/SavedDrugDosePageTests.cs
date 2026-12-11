@@ -41,7 +41,18 @@ internal static partial class AfterRunAuthorityHarness
                 Button Find(Page page, string id) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == id);
                 string[] Labels(Page page) => IssuedElements(page).OfType<Label>().Select(x => x.Text ?? "").ToArray();
                 await Appear(parent);
-                await Click(Find(parent, "sr5-local-play-drug-dose"));
+                var doseEntry = Find(parent, "sr5-local-play-drug-dose");
+                var actionGate = (NativePageActionGate)typeof(NativePageBase)
+                    .GetField("_actionGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(parent)!;
+                Require(actionGate.TryClaim(), "The test must hold the real page action gate.");
+                try
+                {
+                    await Click(doseEntry);
+                    Require(navigation.CurrentPage == parent && doseEntry.IsEnabled,
+                        "A busy page must keep Saved Doses available for a later tap.");
+                }
+                finally { actionGate.Release(); }
+                await Click(doseEntry);
                 Require(navigation.CurrentPage is Sr5DrugDoseReviewPage, "Normal Play entry must open Saved Doses.");
                 IssuedPageLifecycle(parent, "OnDisappearing");
                 var page = (Sr5DrugDoseReviewPage)navigation.CurrentPage;
