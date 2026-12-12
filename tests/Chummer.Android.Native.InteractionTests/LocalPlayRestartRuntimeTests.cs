@@ -35,7 +35,7 @@ internal static partial class AfterRunAuthorityHarness
                 typeof(Sr5LocalPlayPresenter).Assembly, typeof(FileSessionLedgerStore).Assembly }
             .ToDictionary(a => a.GetName().Name!, a => new { a.Location,
                 sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(a.Location))) })));
-        foreach (string phase in new[] { "commit-and-exit", "unavailable", "recover", "cold-read" })
+        foreach (string phase in new[] { "commit-and-exit", "unavailable", "recover", "cold-read", "cold-render", "cold-owner-change" })
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!)
             { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -61,9 +61,9 @@ internal static partial class AfterRunAuthorityHarness
                 $"Restart phase {phase} failed ({child.ExitCode}); see {Path.Combine(output, phase + ".log")}.");
             Console.WriteLine($"PASS restart phase {phase}: process={child.Id}, exit={child.ExitCode}");
         }
-        Console.WriteLine("LOCAL_PLAY_RESTART_SUMMARY total=3 passed=3 failed=0: unavailable retains custody; original recovery exactly once; cold runner usable. Managed Linux MAUI; no native Android/device evidence.");
+        Console.WriteLine("LOCAL_PLAY_RESTART_SUMMARY total=5 passed=5 failed=0: unavailable retains custody; original recovery exactly once; cold runner usable; saved injuries follow Play admission and current owner. Managed Linux MAUI; no native Android/device evidence.");
         File.WriteAllText(Path.Combine(output, "summary.json"), JsonSerializer.Serialize(new
-        { total = 3, passed = 3, failed = 0, processes = 4, nativeDeviceTests = 0, boundary = "managed MAUI with durable local Core storage" }));
+        { total = 5, passed = 5, failed = 0, processes = 6, nativeDeviceTests = 0, boundary = "managed MAUI with durable local Core storage" }));
     }
 
     public static async Task RunLocalPlayRestartPhaseAsync(string contentRoot, string output, string phase)
@@ -73,6 +73,11 @@ internal static partial class AfterRunAuthorityHarness
         {
             void Progress(string message) => File.AppendAllText(Path.Combine(output, phase + "-progress.log"),
                 DateTimeOffset.UtcNow.ToString("O") + " " + message + Environment.NewLine);
+            File.WriteAllText(Path.Combine(output, phase + "-binaries.json"), JsonSerializer.Serialize(new[]
+                { typeof(AfterRunAuthorityHarness).Assembly, typeof(Sr5TableWizardPage).Assembly,
+                    typeof(FileSessionLedgerStore).Assembly }
+                .ToDictionary(a => a.GetName().Name!, a => new { a.Location,
+                    sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(a.Location))) })));
             CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             using var application = new LoadedDroneApplication();
             ProductionApplicationResources.Apply(Application.Current!);
@@ -159,6 +164,43 @@ internal static partial class AfterRunAuthorityHarness
             }
             AttachAlerts(root);
             navigation.Pushed += (_, args) => AttachAlerts(args.Page);
+            if (phase is "cold-render" or "cold-owner-change")
+                observer.BeforeProjection = async () =>
+                {
+                    var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Require(root.Dispatcher.Dispatch(() =>
+                    {
+                        try
+                        {
+                            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                            var current = (Sr5TableWizardPage)navigation.CurrentPage;
+                            var currentPanel = (Sr5LocalPlayPanel)typeof(Sr5TableWizardPage)
+                                .GetField("_durablePlay", flags)!.GetValue(current)!;
+                            currentPanel.Render(); // A normal refresh may arrive before Core projection starts.
+                            var injuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", flags)!.GetValue(current)!;
+                            Require(!currentPanel.CanRefreshSavedDamage && !currentPanel.CanReviewSavedDamage,
+                                "Opening Play admitted an auxiliary injury read or correction.");
+                            // A canceled prior reader's cleanup also calls Refresh directly.
+                            // The page lifetime must fence this path, not only panel rendering.
+                            ((Sr5AfterRunInjuriesView)injuries).Refresh();
+                            var readToken = (CancellationToken)injuries.GetType().GetField("_readLifetime", flags)!.GetValue(injuries)!;
+                            var pageToken = (CancellationToken)typeof(Sr5TableWizardPage)
+                                .GetField("_playDamageLifetime", flags)!.GetValue(current)!;
+                            Progress("Opening render read check: sameLifetime=" + (readToken == pageToken)
+                                + "; pageCanceled=" + pageToken.IsCancellationRequested);
+                            Require(readToken != pageToken,
+                                "Opening Play started a competing saved-injury Core read.");
+                            Progress("Opening render deferred the saved-injury read");
+                            rendered.SetResult();
+                        }
+                        catch (Exception error)
+                        {
+                            Progress("Opening render check failed: " + error);
+                            rendered.SetException(error);
+                        }
+                    }), "The opening refresh could not reach the UI dispatcher.");
+                    await rendered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                };
             async Task Appear(NativePageBase page)
             {
                 Progress("Joining attached appearance: " + page.GetType().Name);
@@ -265,7 +307,7 @@ internal static partial class AfterRunAuthorityHarness
 
                 Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-initial-edge-spend"),
                     "Restart hid the original request behind Initial Edge.");
-                if (phase != "cold-read")
+                if (phase is not ("cold-read" or "cold-render" or "cold-owner-change"))
                 {
                     var pending = journal.ReadPending(owner.Owner.NormalizedValue, workspace);
                     Require(pending?.RequestJson == original.RequestJson && Presenter().Screen.Pending?.RequestJson == original.RequestJson,
@@ -321,7 +363,84 @@ internal static partial class AfterRunAuthorityHarness
                     && operations.Last().Result!.Snapshot!.Trackers.Single(t => t.Definition.TrackerId == "edge").CurrentValue
                         == original.Operation.Result!.Snapshot!.Trackers.Single(t => t.Definition.TrackerId == "edge").CurrentValue,
                     "Recovery or subsequent use spent Edge again.");
-                Require(Saved() == original.SavedDocument, "Recovery or subsequent Play changed canonical saved runner bytes.");
+                // The optional saved-injury reader can still be returning. Use
+                // the same scheduled, exact-owner read boundary as the host;
+                // a synchronous UI probe must not treat a busy lease as drift.
+                string savedAfter = await account.Owner.RunReadAsync(owner, Saved, default);
+                Require(savedAfter == original.SavedDocument, "Recovery or subsequent Play changed canonical saved runner bytes.");
+                if (phase is "cold-render" or "cold-owner-change")
+                {
+                    var injuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", fields)!.GetValue(play)!;
+                    var readToken = (CancellationToken)injuries.GetType().GetField("_readLifetime", fields)!.GetValue(injuries)!;
+                    var pageToken = (CancellationToken)typeof(Sr5TableWizardPage)
+                        .GetField("_playDamageLifetime", fields)!.GetValue(play)!;
+                    Require(readToken == pageToken,
+                        "Saved injuries were never refreshed after Play admission completed.");
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    // The view deliberately requires a user retry after an unavailable
+                    // observation; it must never substitute healthy zeroes or retry a mutation.
+                    var retry = IssuedElements(play).OfType<Button>().SingleOrDefault(b =>
+                        b.AutomationId == "sr5-after-run-injuries-retry");
+                    if (retry is not null)
+                    {
+                        Require(IssuedElements(play).OfType<Label>().Count(l =>
+                            l.Text?.Contains("No healthy state is assumed.") == true) == 2,
+                            "An unavailable injury read invented a healthy saved track.");
+                        await Click(play, retry);
+                    }
+                    var entry = runtime.Coordinator.CaptureCareerSocialEntry()!;
+                    var section = await runtime.Coordinator.LoadBeforeRunConditionMonitorAsync(entry,
+                        () => runtime.Coordinator.IsCareerSocialEntryCurrent(entry), default);
+                    var monitor = section is null ? null : ConditionMonitorEditorProjector.TryProject(
+                        "conditionmonitor", JsonSerializer.SerializeToNode(section));
+                    Require(monitor is { CareerEditable: true }, "Core did not supply the saved injury tracks.");
+                    SaveEvidence("injuries", new { section, displayed = IssuedElements(play).OfType<Label>()
+                        .Where(l => l.AutomationId?.StartsWith("sr5-after-run-injuries-") == true)
+                        .Select(l => new { l.AutomationId, l.Text }).ToArray(),
+                        loading = injuries.GetType().GetField("_loading", fields)!.GetValue(injuries),
+                        retriedThroughControl = retry is not null,
+                        retry = injuries.GetType().GetField("_retry", fields)!.GetValue(injuries) });
+                    foreach (var track in monitor!.Tracks)
+                    {
+                        string token = Sr5PlaytimeDamageWizardPage.Token(track.Track);
+                        var label = IssuedElements(play).OfType<Label>().Single(l =>
+                            l.AutomationId == "sr5-after-run-injuries-" + token);
+                        Require(label.Text.Contains($": {track.Filled} filled boxes / {track.EditableMaximum} maximum"),
+                            "Play did not display Core's authoritative saved " + token + " injuries: " + label.Text);
+                        Require(!Find(play, "sr5-table-playtime-damage-" + token).IsEnabled,
+                            "Existing Play history allowed a conflicting saved damage correction.");
+                    }
+                    Require(observer.Requests.Count == 0
+                        && await account.Owner.RunReadAsync(owner, Saved, default) == original.SavedDocument
+                        && JsonSerializer.Serialize(Operations()) == JsonSerializer.Serialize(operations),
+                        "Reviewing saved injuries changed the runner or session ledger.");
+                }
+                if (phase == "cold-owner-change")
+                {
+                    var admittedPresenter = Presenter();
+                    var admittedFrame = admittedPresenter.Screen.Frame!;
+                    string ledgerBefore = JsonSerializer.Serialize(Operations());
+                    observer.BeforeProjection = null;
+                    await account.LinkAsync("cold-entry-owner-b", "cold-entry-grant-b");
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-table-playtime-injuries"),
+                        "Changing account retained the previous runner's saved injuries.");
+                    Require(account.Owner.Capture() != owner && !admittedPresenter.IsCurrent(admittedFrame),
+                        "Changing the real account owner retained the old Play frame.");
+                    bool leased = account.Owner.TryAcquire(owner, out var staleLease);
+                    staleLease?.Dispose();
+                    Require(!leased, "The old Play owner acquired a lease after account change.");
+                    bool rejected = false;
+                    try { await observer.Inner.GetLocalCharacterProjectionAsync(owner, workspace, default); }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Require(rejected, "The session consumer accepted a projection for the previous owner.");
+                    await admittedPresenter.LoadAsync(default);
+                    Require(admittedPresenter.Screen.Frame is null && observer.Requests.Count == 0
+                        && JsonSerializer.Serialize(Operations()) == ledgerBefore,
+                        "Owner change retained a frame or modified the original session ledger.");
+                    SaveEvidence("owner-change", new { rejected, staleLeaseRejected = !leased,
+                        frameRejected = true, applies = observer.Requests.Count, ledgerUnchanged = true });
+                }
                 SaveEvidence("ledger", operations);
                 SaveEvidence("readbacks", observer.Recoveries);
                 SaveEvidence("screen", Presenter().Screen);
@@ -350,12 +469,15 @@ public class RestartPlaySessionObserver : DispatchProxy
     public bool ReadbackUnavailable;
     public Action<SessionApiResult<SessionOverlaySnapshot>>? AfterCommit;
     public Action<string>? Trace;
+    public Func<Task>? BeforeProjection;
     public List<SessionPatchRequest> Requests = [];
     public List<RestartPlayReadback> Recoveries = [];
     public List<SessionApiResult<SessionPlayOperationResult>> Results = [];
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         Trace?.Invoke("Session client: " + method!.Name);
+        if (method!.Name == "GetLocalCharacterProjectionAsync" && BeforeProjection is not null)
+            return ObserveProjection(method, args);
         if (method!.Name == "RecoverCharacterOperationAsync")
         {
             Recoveries.Add(new((OwnerContextStamp)args![0]!, (string)args[1]!, (string)args[2]!));
@@ -369,6 +491,11 @@ public class RestartPlaySessionObserver : DispatchProxy
             return ObserveApply((Task<SessionApiResult<SessionOverlaySnapshot>>)method.Invoke(Inner, args)!);
         }
         return method.Invoke(Inner, args);
+    }
+    private async Task<SessionApiResult<SessionDashboardProjection>> ObserveProjection(MethodInfo method, object?[]? args)
+    {
+        await BeforeProjection!();
+        return await (Task<SessionApiResult<SessionDashboardProjection>>)method.Invoke(Inner, args)!;
     }
     private async Task<SessionApiResult<SessionOverlaySnapshot>> ObserveApply(Task<SessionApiResult<SessionOverlaySnapshot>> task)
     {
