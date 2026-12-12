@@ -191,6 +191,17 @@ internal static class Program
             await AfterRunAuthorityHarness.RunBeforeRunPurchaseEntryAsync(args[1]);
             return;
         }
+if (args is ["--saved-drug-dose-retry-contract"])
+{
+    AfterRunAuthorityHarness.RunSavedDrugDoseRetryContract();
+    return;
+}
+if (args is ["--saved-drug-dose-retry-content-root", _])
+{
+    AfterRunAuthorityHarness.RunSavedDrugDoseRetryContract();
+    await AfterRunAuthorityHarness.RunSavedDrugDoseRetryPageAsync(args[1]);
+    return;
+}
 if (args.Length == 2 && args[0] == "--saved-drug-dose-content-root")
 {
     await AfterRunAuthorityHarness.RunSavedDrugDosePageAsync(args[1]);

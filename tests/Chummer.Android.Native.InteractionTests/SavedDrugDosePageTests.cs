@@ -6,6 +6,8 @@ using Chummer.Android.Native;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation;
+using Chummer.Presentation.Overview;
+using Chummer.Presentation.Shell;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
