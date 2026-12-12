@@ -572,12 +572,29 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class LoadoutGear10819 : ICharacterCareerGearEquipmentService, IDisposable
     {
         public ICharacterCareerGearEquipmentService Inner = null!;
-        public int Reads, Commits;
+        public int Reads, Previews, Commits, Lookups;
         public CharacterCareerGearEquipmentCommand? LastCommand;
         public CharacterCareerGearEquipmentResult? LastResult;
         public string LastRead = "";
         public bool HideLookup, LoseCommitReply, FailNextRead, ReverseNodes;
         private LoadoutReadGate10819? _next;
+        private LoadoutReadGate10819? _nextPreview, _nextCommit, _nextLookup;
+        public LoadoutReadGate10819 HoldNextPreview() => Hold(ref _nextPreview);
+        public LoadoutReadGate10819 HoldNextCommit() => Hold(ref _nextCommit);
+        public LoadoutReadGate10819 HoldNextLookup() => Hold(ref _nextLookup);
+        private static LoadoutReadGate10819 Hold(ref LoadoutReadGate10819? next)
+        {
+            var gate = new LoadoutReadGate10819();
+            Require(Interlocked.CompareExchange(ref next, gate, null) is null, "SETUP: overlapping held action.");
+            return gate;
+        }
+        private static void WaitForAction(ref LoadoutReadGate10819? next)
+        {
+            var gate = Interlocked.Exchange(ref next, null);
+            if (gate is null) return;
+            gate.Entered.TrySetResult();
+            if (!gate.Release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Held test action was not released.");
+        }
         public LoadoutReadGate10819 HoldNextRead()
         {
             var gate = new LoadoutReadGate10819();
@@ -603,11 +620,16 @@ internal static partial class AfterRunAuthorityHarness
         }
         public CharacterCareerGearEquipmentPreviewResult Preview(OwnerContextStamp owner,
             CharacterCareerGearEquipmentBinding binding, CharacterCareerGearEquipmentRequest request)
-            => Inner.Preview(owner, binding, request);
+        {
+            Interlocked.Increment(ref Previews);
+            WaitForAction(ref _nextPreview);
+            return Inner.Preview(owner, binding, request);
+        }
         public CharacterCareerGearEquipmentResult Commit(OwnerContextStamp owner, CharacterCareerGearEquipmentCommand command,
             CancellationToken token = default)
         {
             Interlocked.Increment(ref Commits);
+            WaitForAction(ref _nextCommit);
             LastCommand = command;
             LastResult = null;
             var result = Inner.Commit(owner, command, token);
@@ -620,8 +642,18 @@ internal static partial class AfterRunAuthorityHarness
             => Inner.CancelUnadmittedOriginal(owner, command, token);
         public CharacterCareerGearEquipmentResult Lookup(OwnerContextStamp owner, string originalOwnerId, bool trustedLocalOwner,
             CharacterWorkspaceId workspace, Guid operationId, string commandDigest, string incarnationId, string slotGeneration)
-            => HideLookup ? new(CharacterCareerGearEquipmentOutcome.Unavailable)
+        {
+            Interlocked.Increment(ref Lookups);
+            WaitForAction(ref _nextLookup);
+            return HideLookup ? new(CharacterCareerGearEquipmentOutcome.Unavailable)
                 : Inner.Lookup(owner, originalOwnerId, trustedLocalOwner, workspace, operationId, commandDigest, incarnationId, slotGeneration);
-        public void Dispose() => Interlocked.Exchange(ref _next, null)?.Release.Set();
+        }
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _next, null)?.Release.Set();
+            Interlocked.Exchange(ref _nextPreview, null)?.Release.Set();
+            Interlocked.Exchange(ref _nextCommit, null)?.Release.Set();
+            Interlocked.Exchange(ref _nextLookup, null)?.Release.Set();
+        }
     }
 }
