@@ -28,6 +28,7 @@
     <Compile Include="LoadoutRevisionRefresh10819Tests.cs" />
     <Compile Include="SavedOwnedRuntimeFixture.cs" />
     <Compile Include="SavedDrugDosePageTests.cs" />
+    <Compile Include="SavedHealingOutcomeTests.cs" />
     <Compile Include="SavedDrugDoseRetryTests.cs" />
     <Compile Include="DrugDosePlayDisplayTests.cs" />
     <Compile Include="BeforeRunGearRecoveryTests.cs" />

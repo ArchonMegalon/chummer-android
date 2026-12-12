@@ -1945,6 +1945,9 @@ Quelle: {4}</value>
   <data name="Review unavailable. No healing was authorized." xml:space="preserve">
     <value>Prüfung nicht verfügbar. Es wurde keine Heilung freigegeben.</value>
   </data>
+  <data name="Reload saved recovery to check which actions are available." xml:space="preserve">
+    <value>Lade die gespeicherte Genesung erneut, um die verfügbaren Aktionen zu prüfen.</value>
+  </data>
   <data name="Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority." xml:space="preserve">
     <value>Speichere und öffne einen SR5-Karriere-Runner erneut, um die Genesung zu laden. Fehlende Abhängigkeiten erteilen keine Heilungsbefugnis.</value>
   </data>
