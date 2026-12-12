@@ -5367,4 +5367,8 @@ Setup {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karma purchase</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Connection {2} · Loyalty {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Remove contact {0}: {1}</value></data>
+  <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Reviewing the autosoft allocation…</value></data>
+  <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Recording the confirmed autosoft change…</value></data>
+  <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Checking the earlier saved autosoft result…</value></data>
+  <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Reviewing saved RCC autosoft applicability…</value></data>
 </root>

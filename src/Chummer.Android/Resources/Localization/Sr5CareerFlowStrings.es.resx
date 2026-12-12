@@ -5368,4 +5368,8 @@ Configuración {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Compra con Karma</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Conexión {2} · Lealtad {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Eliminar contacto {0}: {1}</value></data>
+  <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Revisando la asignación del autosoft…</value></data>
+  <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Guardando el cambio de autosoft confirmado…</value></data>
+  <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Comprobando el resultado de autosoft guardado anteriormente…</value></data>
+  <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Revisando la compatibilidad del autosoft guardado en la RCC…</value></data>
 </root>

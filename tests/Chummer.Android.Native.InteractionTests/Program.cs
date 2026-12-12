@@ -123,6 +123,16 @@ internal static class Program
             await AfterRunAuthorityHarness.RunOwnedWeaponSwap10858Async(swapContentRoot, File.ReadAllText(swapFixture));
             return;
         }
+        if (args is ["--before-run-drone-autosoft", var autosoftContentRoot, var autosoftFixture])
+        {
+            await AfterRunAuthorityHarness.RunDroneAutosoft10888Async(autosoftContentRoot, File.ReadAllText(autosoftFixture));
+            return;
+        }
+        if (args is ["--before-run-drone-autosoft-loadout", var loadoutContentRoot, var loadoutFixture])
+        {
+            await AfterRunAuthorityHarness.RunDroneAutosoftLoadout10928Async(loadoutContentRoot, File.ReadAllText(loadoutFixture));
+            return;
+        }
         if (args is ["--before-run-gear-recovery"])
         {
             BeforeRunGearRecoveryTests.Run();

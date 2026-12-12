@@ -36,6 +36,7 @@
     <Compile Include="BeforeRunGearRecoveryTests.cs" />
     <Compile Include="BeforeRunGearCopyTests.cs" />
     <Compile Include="OwnedWeaponSwapRuntimeTests.cs" />
+    <Compile Include="DroneAutosoftRuntimeTests.cs" />
     <Compile Include="WorkspaceOriginTrustBootstrap10037Tests.cs" />
     <Compile Include="LifeModuleSuggestionTests.cs" />
     <Compile Include="LifeModuleSuggestionHttpTests.cs" />
