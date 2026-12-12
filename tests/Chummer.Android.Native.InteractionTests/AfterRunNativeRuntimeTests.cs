@@ -1375,7 +1375,8 @@ internal static partial class AfterRunAuthorityHarness
                     characterCreationBootstrapService: creationBootstrap ? _provider.GetRequiredService<ICharacterCreationBootstrapService>() : null,
                     characterCreationBootstrapActivationService: creationBootstrap ? _provider.GetRequiredService<ICharacterCreationBootstrapActivationService>() : null,
                     ownerBoundCharacterCreationBootstrapService: boundBootstrap is null ? null
-                        : bootstrapDecorator is null ? boundBootstrap : bootstrapDecorator(boundBootstrap));
+                        : bootstrapDecorator is null ? boundBootstrap : bootstrapDecorator(boundBootstrap),
+                    sr6CareerAttributeRecoveryStore: _provider.GetService<ISr6CareerAttributeRecoveryStore>());
                 ICharacterCreationContactsInteractionPresenter? contactsPresenter = null;
                 if (creationContacts)
                 {
@@ -1478,7 +1479,8 @@ internal static partial class AfterRunAuthorityHarness
                             : prerequisiteDecorator(_provider.GetRequiredService<IOwnerBoundCharacterCreationPrerequisiteService>()),
                     ownerBoundCreationKarmaService: karmaDecorator?.Invoke(
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationKarmaMetatypeService>()),
-                    sr6CreationFoundationService: sr6Decorator?.Invoke(_provider.GetRequiredService<ISr6CreationFoundationService>()),
+                    sr6CreationFoundationService: sr6Decorator?.Invoke(_provider.GetRequiredService<ISr6CreationFoundationService>())
+                        ?? _provider.GetRequiredService<ISr6CreationFoundationService>(),
                     lifeModuleFinalizationService: lifeCompletionDecorator?.Invoke(
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationLifeModuleFinalizationService>()),
                     lifeModuleBookService: lifeBookDecorator?.Invoke(

@@ -1550,4 +1550,20 @@ Konfiguration {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Geschichte speichern</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Geschichte gespeichert. Kehre zu deinem Runner zurück und öffne den Lebenspfad erneut, um sie zu lesen.</value></data>
+  <data name="LifePathChapters" xml:space="preserve"><value>Deine Kapitel</value></data>
+  <data name="LifePathChapterScope" xml:space="preserve"><value>Das sind deine eigenen Worte. Lizenzierte Lebenspfad-Regeln und Moduloptionen sind nicht verfügbar.</value></data>
+  <data name="LifePathChaptersUnavailable" xml:space="preserve"><value>Kapitel konnten nicht geladen werden. Öffne den Lebenspfad erneut.</value></data>
+  <data name="LifePathChapterEdit" xml:space="preserve"><value>Kapitel bearbeiten</value></data>
+  <data name="LifePathChapterNew" xml:space="preserve"><value>Kapitel schreiben</value></data>
+  <data name="LifePathChapterReview" xml:space="preserve"><value>Kapitel prüfen</value></data>
+  <data name="LifePathChapterSave" xml:space="preserve"><value>Kapitel speichern</value></data>
+  <data name="LifePathChapterChange" xml:space="preserve"><value>Weiter bearbeiten</value></data>
+  <data name="LifePathChapterTitle" xml:space="preserve"><value>Kapiteltitel</value></data>
+  <data name="LifePathChapterText" xml:space="preserve"><value>Kapiteltext</value></data>
+  <data name="LifePathChapterInvalid" xml:space="preserve"><value>Das Kapitel konnte nicht geprüft werden. Verwende einen Titel mit 1–512 Zeichen und Text mit 1–16.384 Zeichen. Öffne den Lebenspfad erneut, falls das Problem bleibt.</value></data>
+  <data name="LifePathChapterUnknown" xml:space="preserve"><value>Das Speichern konnte nicht bestätigt werden. Öffne diesen Runner erneut und lies das gespeicherte Kapitel, bevor du es erneut versuchst.</value></data>
+  <data name="LifePathChapterSavedReopen" xml:space="preserve"><value>Kapitel gespeichert. Öffne diesen Runner erneut, um den gespeicherten Text zu laden.</value></data>
+  <data name="LifePathChapterSaved" xml:space="preserve"><value>Kapitel gespeichert und neu geladen. Kehre zu deinem Runner zurück und öffne den Lebenspfad, um es zu lesen.</value></data>
+  <data name="LifePathChapterBindingUnavailable" xml:space="preserve"><value>Kapitel sind für diesen gespeicherten Entwurf nicht verfügbar. Dein gespeicherter Profiltext bleibt verfügbar.</value></data>
+  <data name="LifePathStoryUnknown" xml:space="preserve"><value>Das Speichern konnte nicht bestätigt werden. Kehre zu deinem Runner zurück und öffne den Lebenspfad erneut, um den gespeicherten Stand zu lesen.</value></data>
 </root>

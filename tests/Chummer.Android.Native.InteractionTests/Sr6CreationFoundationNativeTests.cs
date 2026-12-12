@@ -2050,6 +2050,47 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class Sr6Probe(ISr6CreationFoundationService actual, SynchronizationContext ui) : ISr6CreationFoundationService
     {
+        internal int ProfileConfirms;
+        internal bool LoseProfileResponse;
+        internal Func<Sr6LifePathProfileCommit, Sr6LifePathProfileCommit>? AlterProfileResponse;
+        internal Action? BeforeProfileConfirm, AfterProfileConfirm;
+        internal Sr6LifePathProfileConfirmRequest? ProfileCommand;
+        internal CharacterCreationFoundationResult<Sr6LifePathProfileCommit>? ProfileResult;
+        public CharacterCreationFoundationResult<Sr6LifePathProfileCommit> ConfirmLifePathProfile(OwnerContextStamp owner,
+            Sr6LifePathProfileConfirmRequest request)
+        {
+            Background(); ProfileConfirms++; ProfileCommand = request;
+            BeforeProfileConfirm?.Invoke();
+            var result = actual.ConfirmLifePathProfile(owner, request);
+            ProfileResult = result;
+            AfterProfileConfirm?.Invoke();
+            if (LoseProfileResponse) throw new IOException("Simulated lost durable profile response");
+            return result.Value is { } value && AlterProfileResponse is { } alter
+                ? new(result.Outcome, alter(value), result.Blockers) : result;
+        }
+
+        internal int ChapterConfirms;
+        internal bool LoseChapterResponse;
+        internal IReadOnlyList<string> ChapterLoadBlockers = [];
+        public CharacterCreationFoundationResult<Sr6LifePathState> LoadLifePath(OwnerContextStamp owner, CharacterWorkspaceId id)
+        { Background(); var result = actual.LoadLifePath(owner, id); ChapterLoadBlockers = result.Blockers; return result; }
+        public CharacterCreationFoundationResult<Sr6LifePathPreview> PreviewLifePath(OwnerContextStamp owner,
+            Sr6CreationFoundationBinding binding, Sr6LifePathSelection selection)
+        { Background(); return actual.PreviewLifePath(owner, binding, selection); }
+        public CharacterCreationFoundationResult<Sr6LifePathCommit> ConfirmLifePath(OwnerContextStamp owner, Sr6LifePathConfirmRequest request)
+        { Background(); return actual.ConfirmLifePath(owner, request); }
+        public CharacterCreationFoundationResult<Sr6LifePathStoryProjection> ProjectLifePathStory(OwnerContextStamp owner, Sr6CreationFoundationBinding binding)
+        { Background(); return actual.ProjectLifePathStory(owner, binding); }
+        public CharacterCreationFoundationResult<Sr6LifePathPlayerStoryPreview> PreviewLifePathPlayerStory(OwnerContextStamp owner,
+            Sr6CreationFoundationBinding binding, Sr6LifePathPlayerChapter chapter)
+        { Background(); return actual.PreviewLifePathPlayerStory(owner, binding, chapter); }
+        public CharacterCreationFoundationResult<Sr6LifePathPlayerStoryCommit> ConfirmLifePathPlayerStory(OwnerContextStamp owner, Sr6LifePathPlayerStoryConfirmRequest request)
+        {
+            Background(); ChapterConfirms++;
+            var result = actual.ConfirmLifePathPlayerStory(owner, request);
+            if (LoseChapterResponse) throw new IOException("Simulated lost durable chapter response");
+            return result;
+        }
         internal int Confirms, FinalConfirms, FinalLoads;
         internal bool FailNextLoad;
         internal Action? AfterLoad, AfterPreview, AfterConfirm;

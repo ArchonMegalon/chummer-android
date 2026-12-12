@@ -26,6 +26,17 @@ internal static class Program
             await AfterRunAuthorityHarness.RunLocalPlayRestartPhaseAsync(args[1], args[2], args[3]);
             return;
         }
+        if (args is ["--sr6-life-path-reopen", _, _, _, _])
+        {
+            await AfterRunAuthorityHarness.RunSr6LifePathReopenAsync(args[1], args[2], args[3], args[4]);
+            return;
+        }
+
+        if (args is ["--sr6-life-path-chapters", _])
+        {
+            await AfterRunAuthorityHarness.RunSr6LifePathChaptersAsync(args[1]);
+            return;
+        }
         if (args is ["--sr6-life-path-story", _])
         {
             await AfterRunAuthorityHarness.RunSr6LifePathStoryAsync(args[1]);

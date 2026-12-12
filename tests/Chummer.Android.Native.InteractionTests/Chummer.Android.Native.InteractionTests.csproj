@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Sr6LifePathStoryTests.cs" />
+    <Compile Include="Sr6LifePathChapterTests.cs" />
     <Compile Include="RccIndependentSetupTests.cs" />
     <Compile Include="RccPlayEntryRuntimeTests.cs" />
     <Compile Include="LocalPlayNoEffectRuntimeTests.cs" />
