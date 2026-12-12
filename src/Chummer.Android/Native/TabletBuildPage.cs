@@ -37,6 +37,7 @@ public sealed partial class TabletBuildPage : NativePageBase
     private long _collectionGeneration;
     private long _inspectorGeneration;
     private bool _departed;
+    private long _originDossierRenderGeneration;
     private readonly Func<string, string, string, string, Task<bool>> _confirm;
 
     public TabletBuildPage(RunnerSessionCoordinator coordinator) : this(coordinator, null)
@@ -100,6 +101,7 @@ public sealed partial class TabletBuildPage : NativePageBase
         Coordinator.TabletInspectorDrafts.Release(_draftLease);
         _draftLease = 0;
         _departed = true;
+        _originDossierRenderGeneration++;
         _collectionGeneration++;
         _inspectorGeneration++;
         base.OnDisappearing();
@@ -160,15 +162,34 @@ public sealed partial class TabletBuildPage : NativePageBase
 
     private void BuildNavigationPane()
     {
+        long render = ++_originDossierRenderGeneration;
+        CharacterOverviewState original = Coordinator.State;
         _navigation.Clear();
         string runner = Coordinator.State.Profile?.Alias ?? Coordinator.State.Profile?.Name ?? "Runner";
         _navigation.Add(NativeTheme.Eyebrow(runner));
         _navigation.Add(NativeTheme.Title("Build areas", 23));
+        var originCopy = AndroidSurfaceStrings.Resolve(CultureInfo.CurrentUICulture.Name);
+        string? originBlockedReason = Coordinator.StandaloneOriginDossierBlockReason(original);
         _navigation.Add(NativeTheme.NavigationRow(
-            "Origin dossier",
-            "Identity, appearance and story",
-            () => Navigation.PushAsync(new OriginDossierPage(Coordinator)),
+            originCopy["Origin.Dossier"],
+            originBlockedReason ?? originCopy["Origin.DossierDetail"],
+            () => RunAsync(async () =>
+            {
+                if (_departed || render != _originDossierRenderGeneration) return;
+                await Coordinator.OpenStandaloneOriginDossierAsync(original,
+                    () => Navigation.PushAsync(new OriginDossierPage(Coordinator)),
+                    () => !_departed && render == _originDossierRenderGeneration);
+            }),
+            enabled: originBlockedReason is null && original.Profile is not null,
             automationId: "tablet-origin-dossier"));
+        if (originBlockedReason is not null && Coordinator.CanReadRetainedOriginBook(original))
+            _navigation.Add(NativeTheme.NavigationRow(originCopy["Origin.ReadBook"], originCopy["Origin.BookSavedChapters"],
+                () => RunAsync(async () =>
+                {
+                    if (!_departed && render == _originDossierRenderGeneration
+                        && Coordinator.CanReadRetainedOriginBook(original))
+                        await Navigation.PushAsync(new RetainedOriginBookPage(Coordinator));
+                }), automationId: "tablet-retained-origin-book"));
         foreach (NavigationTabDefinition tab in Coordinator.Surface.NavigationTabs)
         {
             bool active = string.Equals(tab.Id, Coordinator.Surface.ActiveTabId, StringComparison.Ordinal);

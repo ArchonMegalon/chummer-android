@@ -50,6 +50,7 @@ internal sealed class OriginDossierBookPage : ContentPage
 
 public sealed class OriginDossierPage : NativePageBase
 {
+    private long _renderGeneration;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -58,17 +59,22 @@ public sealed class OriginDossierPage : NativePageBase
 
     public OriginDossierPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
-        Title = "Origin dossier";
+        Title = AndroidSurfaceStrings.Resolve(System.Globalization.CultureInfo.CurrentUICulture.Name)["Origin.Dossier"];
         AutomationId = "origin-dossier";
         Content = new ScrollView { Content = _body };
     }
 
     protected override void Refresh()
     {
-        CharacterProfileSection? profile = Coordinator.State.Profile;
+        var original = Coordinator.State;
+        long render = ++_renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        AndroidSurfaceCopy copy = AndroidSurfaceStrings.Resolve(System.Globalization.CultureInfo.CurrentUICulture.Name);
+        Title = copy["Origin.Dossier"];
+        CharacterProfileSection? profile = original.Profile;
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow("Runner"));
-        _body.Add(NativeTheme.Title("Origin dossier"));
+        _body.Add(NativeTheme.Title(Title));
         if (profile is null)
         {
             _body.Add(NativeTheme.Body("Open a runner first.", NativeTheme.Muted));
@@ -76,27 +82,43 @@ public sealed class OriginDossierPage : NativePageBase
         }
 
         string identity = FirstNonBlank(profile.Alias, profile.Name, "Not set");
-        if (Coordinator.CanReadRetainedOriginBook())
+        if (Coordinator.CanReadRetainedOriginBook(original))
         {
-            AndroidSurfaceCopy copy = AndroidSurfaceStrings.Resolve(System.Globalization.CultureInfo.CurrentUICulture.Name);
             _body.Add(NativeTheme.NavigationRow(copy["Origin.ReadBook"], copy["Origin.BookSavedChapters"],
-                () => Navigation.PushAsync(new RetainedOriginBookPage(Coordinator)),
+                () => RunAsync(async () =>
+                {
+                    if (render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
+                        && Coordinator.CanReadRetainedOriginBook(original))
+                        await Navigation.PushAsync(new RetainedOriginBookPage(Coordinator));
+                }),
                 automationId: "origin-dossier-retained-book"));
         }
+        if (Coordinator.StandaloneOriginDossierBlockReason(original) is { } reason)
+        {
+            _body.Add(NativeTheme.Body(reason, NativeTheme.Muted));
+            return;
+        }
+        Task EditAsync(OriginDossierSection section) => RunAsync(async () =>
+        {
+            if (render != _renderGeneration || !IsCurrentAppearanceGeneration(appearance)) return;
+            await Coordinator.OpenStandaloneOriginDossierAsync(original,
+                () => Navigation.PushAsync(new OriginDossierEditorPage(Coordinator, section)),
+                () => render == _renderGeneration && IsCurrentAppearanceGeneration(appearance));
+        });
         _body.Add(NativeTheme.NavigationRow(
             "Identity",
             identity,
-            () => Navigation.PushAsync(new OriginDossierEditorPage(Coordinator, OriginDossierSection.Identity)),
+            () => EditAsync(OriginDossierSection.Identity),
             automationId: "origin-dossier-identity"));
         _body.Add(NativeTheme.NavigationRow(
             "Appearance",
             FirstNonBlank(profile.Sex, profile.Age, "Not set"),
-            () => Navigation.PushAsync(new OriginDossierEditorPage(Coordinator, OriginDossierSection.Appearance)),
+            () => EditAsync(OriginDossierSection.Appearance),
             automationId: "origin-dossier-appearance"));
         _body.Add(NativeTheme.NavigationRow(
             "Story",
             FirstNonBlank(profile.Concept, "Not set"),
-            () => Navigation.PushAsync(new OriginDossierEditorPage(Coordinator, OriginDossierSection.Story)),
+            () => EditAsync(OriginDossierSection.Story),
             automationId: "origin-dossier-story"));
 
         if (!string.IsNullOrWhiteSpace(Coordinator.Notice))
@@ -146,6 +168,11 @@ internal sealed class OriginDossierEditorPage : NativePageBase
 
         _body.Clear();
         _fields.Clear();
+        if (Coordinator.StandaloneOriginDossierBlockReason(Coordinator.State) is { } reason)
+        {
+            _body.Add(NativeTheme.Body(reason, NativeTheme.Muted));
+            return;
+        }
         _body.Add(NativeTheme.Eyebrow("Origin dossier"));
         _body.Add(NativeTheme.Title(Title));
 
@@ -205,6 +232,7 @@ internal sealed class OriginDossierEditorPage : NativePageBase
 
     private Task SaveAsync(CharacterProfileSection profile)
     {
+        if (!ReferenceEquals(profile, Coordinator.State.Profile)) return Task.CompletedTask;
         string Value(string id, string fallback)
             => _fields.TryGetValue(id, out InputView? input) ? input.Text ?? string.Empty : fallback;
 

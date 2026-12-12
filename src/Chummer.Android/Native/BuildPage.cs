@@ -4148,11 +4148,21 @@ public sealed class BuildPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         long render = _dossierRenderGeneration;
         _body.Add(NativeTheme.Eyebrow("Runner"));
+        var originCopy = AndroidSurfaceStrings.Resolve(CultureInfo.CurrentUICulture.Name);
+        string? originBlockedReason = Coordinator.StandaloneOriginDossierBlockReason(original);
         _body.Add(NativeTheme.NavigationRow(
-            "Origin dossier",
-            "Identity, appearance and story",
-            () => Navigation.PushAsync(new OriginDossierPage(Coordinator)),
+            originCopy["Origin.Dossier"],
+            originBlockedReason ?? originCopy["Origin.DossierDetail"],
+            () => RunAsync(async () =>
+            {
+                if (render != _dossierRenderGeneration || !IsCurrentAppearanceGeneration(appearance)) return;
+                await Coordinator.OpenStandaloneOriginDossierAsync(original,
+                    () => Navigation.PushAsync(new OriginDossierPage(Coordinator)),
+                    () => render == _dossierRenderGeneration && IsCurrentAppearanceGeneration(appearance));
+            }),
+            enabled: originBlockedReason is null && original.Profile is not null,
             automationId: "build-origin-dossier"));
+        if (originBlockedReason is not null) AddRetainedOriginBookRoute();
         _body.Add(NativeTheme.NavigationRow(
             "Notes",
             "Private notes stored in this runner",
