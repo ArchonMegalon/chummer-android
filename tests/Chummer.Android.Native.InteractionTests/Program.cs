@@ -16,6 +16,16 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--local-play-restart", _, _])
+        {
+            await AfterRunAuthorityHarness.RunLocalPlayRestartAsync(args[1], args[2]);
+            return;
+        }
+        if (args is ["--local-play-restart-phase", _, _, _])
+        {
+            await AfterRunAuthorityHarness.RunLocalPlayRestartPhaseAsync(args[1], args[2], args[3]);
+            return;
+        }
         if (args is ["--sr6-life-path-story", _])
         {
             await AfterRunAuthorityHarness.RunSr6LifePathStoryAsync(args[1]);

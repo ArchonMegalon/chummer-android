@@ -89,6 +89,11 @@ capability is a controlled `NotFound` response; these cases commit no mutations.
 Use a private `TMPDIR` on `/var/tmp` for the runtime samples. These are managed
 regressions, not Android device or Play delivery evidence.
 
+Pass `--local-play-restart /absolute/core/Chummer <new-private-output-directory>`
+for the [issued Play page process-restart cases](LocalPlayRestartRuntimeTests.md).
+These use the existing canonical synthetic fixture and a bounded child process
+for each crash/recovery phase; they provide managed MAUI evidence only.
+
 Pass `--after-run-runtime-content-root /absolute/core/Chummer` to the compiled
 DLL to run six additional integration cases after the 61 default cases. The
 path must contain `data/`; there is no implicit sibling lookup. Without that
