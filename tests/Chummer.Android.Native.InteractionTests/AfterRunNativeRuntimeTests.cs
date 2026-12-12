@@ -1274,7 +1274,7 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerGearEquipmentService? beforeRunGearService = null,
             bool localRosterMetadata = false,
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
-            ISr5SessionRecoveryBridge? sessionRecovery = null)
+            ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null)
         {
             _priorPreferences = Preferences.Default;
             _setPreferences = typeof(Preferences).GetMethod("SetDefault",
@@ -1284,7 +1284,7 @@ internal static partial class AfterRunAuthorityHarness
             StateDirectory = retainedStateDirectory ?? Directory.CreateTempSubdirectory("chummer-native-reward-runtime-").FullName;
             try
             {
-                _setPreferences.Invoke(null, [Settings]);
+                _setPreferences.Invoke(null, [preferenceStore ?? Settings]);
                 SetEnvironment("CHUMMER_STATE_PATH", StateDirectory);
                 SetEnvironment("CHUMMER_WORKSPACE_STORE_PATH", StateDirectory);
                 SetEnvironment("CHUMMER_CLIENT_MODE", "local");
