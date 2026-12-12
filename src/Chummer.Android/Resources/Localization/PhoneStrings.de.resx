@@ -1001,7 +1001,7 @@ Falls ein Speicherergebnis unklar ist, lade neu und prüfe die ursprüngliche Ak
   <data name="PlayPanel.Stun boxes after treatment" xml:space="preserve"><value>Geistige Schadenskästchen nach Behandlung</value></data>
   <data name="PlayPanel.Overflow damage boxes after treatment" xml:space="preserve"><value>Überzählige Schadenskästchen nach Behandlung</value></data>
   <data name="PlayPanel.Retained excess Stun after treatment (0 or 1)" xml:space="preserve"><value>Verbleibender überschüssiger geistiger Schaden nach Behandlung (0 oder 1)</value></data>
-  <data name="PlayPanel.Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve"><value>Vergangene Minuten ohne Betreuung (0 bei Stabilisierung oder Heilung)</value></data>
+  <data name="PlayPanel.Elapsed unattended minutes" xml:space="preserve"><value>Minuten ohne Versorgung</value></data>
   <data name="PlayPanel.Unique table action reference" xml:space="preserve"><value>Eindeutige Referenz der Spieltischaktion</value></data>
   <data name="PlayPanel.Adjudicator" xml:space="preserve"><value>Entscheidende Person</value></data>
   <data name="PlayPanel.Actual result evidence" xml:space="preserve"><value>Nachweis des tatsächlichen Ergebnisses</value></data>

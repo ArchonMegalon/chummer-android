@@ -57,7 +57,6 @@ internal sealed partial class Sr5LocalPlayPanel
         stable.Items.Add(PlayText("Stable")); stable.Items.Add(PlayText("Not stable"));
         kind.SelectedIndex = form.Kind;
         stable.SelectedIndex = form.Stable;
-        kind.SelectedIndexChanged += (_, _) => { if (InputCurrent()) form.Kind = kind.SelectedIndex; };
         stable.SelectedIndexChanged += (_, _) => { if (InputCurrent()) form.Stable = stable.SelectedIndex; };
         body.Add(kind); body.Add(stable);
         Entry Input(string label, string id, bool number = false)
@@ -73,7 +72,20 @@ internal sealed partial class Sr5LocalPlayPanel
         var stun = Input("Stun boxes after treatment", "stun", true);
         var overflow = Input("Overflow damage boxes after treatment", "overflow", true);
         var carry = Input("Retained excess Stun after treatment (0 or 1)", "excess-stun", true);
-        var minutes = Input("Elapsed unattended minutes (0 for stabilization or healing)", "minutes", true);
+        var minutes = Input("Elapsed unattended minutes", "minutes", true);
+        void UpdateTreatmentFields()
+        {
+            bool isTreatment = kind.SelectedIndex is 1 or 2 or 3;
+            physical.IsVisible = stun.IsVisible = overflow.IsVisible = carry.IsVisible = isTreatment;
+            minutes.IsVisible = kind.SelectedIndex == 3;
+        }
+        UpdateTreatmentFields();
+        kind.SelectedIndexChanged += (_, _) =>
+        {
+            if (!InputCurrent()) return;
+            form.Kind = kind.SelectedIndex;
+            UpdateTreatmentFields();
+        };
         var table = Input("Unique table action reference", "table-action");
         var adjudicator = Input("Adjudicator", "adjudicator");
         var evidence = Input("Actual result evidence", "evidence");
@@ -95,13 +107,17 @@ internal sealed partial class Sr5LocalPlayPanel
                     kind.SelectedIndex == 1 ? SessionPlayCrashRecoveryKind.Stabilization
                         : kind.SelectedIndex == 2 ? SessionPlayCrashRecoveryKind.Healing : SessionPlayCrashRecoveryKind.UnattendedInterval,
                     new(current.PhysicalMaximum, current.StunMaximum, Number(physical), Number(stun)),
-                    Number(overflow), stabilized, adjudicator.Text ?? "", evidence.Text ?? "", Number(minutes),
+                    Number(overflow), stabilized, adjudicator.Text ?? "", evidence.Text ?? "", kind.SelectedIndex == 3 ? Number(minutes) : 0,
                     true, current.Physical, current.Stun, current.Overflow) { ExcessStunRemainder = Number(carry) };
                 var command = new SessionPlayConditionCommand5412(before.InitialDigest, before.Revision,
                     frame.Snapshot.Play!.ReplicaCursor, table.Text ?? "", adjudicator.Text ?? "", evidence.Text ?? "",
                     true, treatment is null ? stabilized : null, treatment);
                 var after = SessionPlayConditionRecovery5412.Preview(before, command);
-                string review = Describe(current) + "\n→ " + Describe(after) + "\n" + command.Adjudicator + ": " + command.Evidence;
+                string review = kind.Items[kind.SelectedIndex] + "\n" + PlayText("Unique table action reference") + ": " + command.TableActionId
+                    + (treatment?.Kind == SessionPlayCrashRecoveryKind.UnattendedInterval
+                        ? "\n" + PlayText("Elapsed unattended minutes") + ": " + treatment.ElapsedMinutes.ToString(CultureInfo.CurrentCulture)
+                        : "")
+                    + "\n" + Describe(current) + "\n→ " + Describe(after) + "\n" + command.Adjudicator + ": " + command.Evidence;
                 if (await confirm(PlayText("Apply owned condition receipt once"), review) && ContextCurrent())
                     await presenter.RecordCondition5412Async(frame, command, true, CancellationToken.None);
             }

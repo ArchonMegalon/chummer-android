@@ -1001,7 +1001,7 @@ Si el resultado de un guardado no está claro, vuelve a cargar y comprueba la ac
   <data name="PlayPanel.Stun boxes after treatment" xml:space="preserve"><value>Casillas de daño de aturdimiento tras el tratamiento</value></data>
   <data name="PlayPanel.Overflow damage boxes after treatment" xml:space="preserve"><value>Casillas de daño excedente tras el tratamiento</value></data>
   <data name="PlayPanel.Retained excess Stun after treatment (0 or 1)" xml:space="preserve"><value>Aturdimiento excedente restante tras el tratamiento (0 o 1)</value></data>
-  <data name="PlayPanel.Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve"><value>Minutos transcurridos sin atención (0 para estabilización o curación)</value></data>
+  <data name="PlayPanel.Elapsed unattended minutes" xml:space="preserve"><value>Minutos sin atención</value></data>
   <data name="PlayPanel.Unique table action reference" xml:space="preserve"><value>Referencia única de la acción en mesa</value></data>
   <data name="PlayPanel.Adjudicator" xml:space="preserve"><value>Persona que adjudica</value></data>
   <data name="PlayPanel.Actual result evidence" xml:space="preserve"><value>Prueba del resultado real</value></data>

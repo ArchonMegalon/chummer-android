@@ -1001,7 +1001,7 @@ If a save result is unclear, reload and check the original action before trying 
   <data name="PlayPanel.Stun boxes after treatment" xml:space="preserve"><value>Stun boxes after treatment</value></data>
   <data name="PlayPanel.Overflow damage boxes after treatment" xml:space="preserve"><value>Overflow damage boxes after treatment</value></data>
   <data name="PlayPanel.Retained excess Stun after treatment (0 or 1)" xml:space="preserve"><value>Retained excess Stun after treatment (0 or 1)</value></data>
-  <data name="PlayPanel.Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve"><value>Elapsed unattended minutes (0 for stabilization or healing)</value></data>
+  <data name="PlayPanel.Elapsed unattended minutes" xml:space="preserve"><value>Elapsed unattended minutes</value></data>
   <data name="PlayPanel.Unique table action reference" xml:space="preserve"><value>Unique table action reference</value></data>
   <data name="PlayPanel.Adjudicator" xml:space="preserve"><value>Adjudicator</value></data>
   <data name="PlayPanel.Actual result evidence" xml:space="preserve"><value>Actual result evidence</value></data>

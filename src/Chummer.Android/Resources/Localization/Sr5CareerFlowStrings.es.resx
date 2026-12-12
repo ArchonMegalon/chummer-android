@@ -3324,8 +3324,8 @@ Fuente de Targeting: {2:D}</value>
   <data name="Edge review queued. Confirm later to spend Edge; cancel or leave without spending it." xml:space="preserve">
     <value>Revisión de Edge pendiente. Confirma después para gastar Edge; cancelar o salir no lo gasta.</value>
   </data>
-  <data name="Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve">
-    <value>Minutos transcurridos sin atención (0 para estabilización o curación)</value>
+  <data name="Elapsed unattended minutes" xml:space="preserve">
+    <value>Minutos sin atención</value>
   </data>
   <data name="Elapsed unattended minutes (exactly this actor&#x27;s Body)" xml:space="preserve">
     <value>Minutos transcurridos sin atención (exactamente la Constitución de este actor)</value>

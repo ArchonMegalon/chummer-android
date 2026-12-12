@@ -3323,8 +3323,8 @@ Targeting source: {2:D}</value>
   <data name="Edge review queued. Confirm later to spend Edge; cancel or leave without spending it." xml:space="preserve">
     <value>Edge review queued. Confirm later to spend Edge; cancel or leave without spending it.</value>
   </data>
-  <data name="Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve">
-    <value>Elapsed unattended minutes (0 for stabilization or healing)</value>
+  <data name="Elapsed unattended minutes" xml:space="preserve">
+    <value>Elapsed unattended minutes</value>
   </data>
   <data name="Elapsed unattended minutes (exactly this actor&#x27;s Body)" xml:space="preserve">
     <value>Elapsed unattended minutes (exactly this actor's Body)</value>
