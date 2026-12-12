@@ -2,9 +2,12 @@
 
 This managed harness compiles the new Android reward model, journal and
 coordinator with the **real** Core Contracts, Application and Infrastructure
-projects. It has no ambient Core checkout fallback. Supply `ChummerCoreRoot`
+projects and Presentation's owner-bound refresh interfaces. It has no ambient
+checkout fallback. Supply `ChummerCoreRoot` and `ChummerPresentationRoot`
 explicitly; this developer-only source harness does not authorize a package pin
-or replace package-only Android validation.
+or replace package-only Android validation. The view links the existing managed
+MAUI global usings, both NativeTheme partials and CreationFlowStrings with its
+EN/DE/ES resources.
 
 The reviewed source used for this slice is Core
 `759ec86ca390bb56d253dd8a225a91dd0248472b`. Preview, NoAward, preview fingerprint,
@@ -12,8 +15,8 @@ date admission, receipt validation and workspace mutation are implemented by
 that Core service, not by Android test contracts.
 
 ```sh
-dotnet restore tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj --disable-parallel -p:ChummerCoreRoot=/absolute/path/to/reviewed-core
-dotnet build tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj --no-restore -m:1 -p:ChummerCoreRoot=/absolute/path/to/reviewed-core -p:BuildInParallel=false -p:UseSharedCompilation=false
+dotnet restore tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj --disable-parallel -p:ChummerCoreRoot=/absolute/path/to/reviewed-core -p:ChummerPresentationRoot=/absolute/path/to/reviewed-presentation
+dotnet build tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj --no-restore -m:1 -p:ChummerCoreRoot=/absolute/path/to/reviewed-core -p:ChummerPresentationRoot=/absolute/path/to/reviewed-presentation -p:BuildInParallel=false -p:UseSharedCompilation=false
 dotnet tests/Chummer.Android.Sr5AfterRunReward.Tests/bin/Debug/net10.0/Chummer.Android.Sr5AfterRunReward.Tests.dll
 ```
 
@@ -65,14 +68,20 @@ one compiler slot. The console harness exits nonzero on any failed case.
   Appearance alone performs neither Lookup nor owner release. This observation
   is not a lease authorizing a later mutation; existing CAS/ownership checks still
   govern every confirm, recovery and handoff.
-- `RunnerHostTests.cs` adds 20 checks over the actual new
+- `RunnerHostTests.cs` checks the actual
   `RunnerSessionCoordinator.AfterRunRewards.cs` partial and
   `RunnerSessionSr5AfterRunRewardHost.cs` adapter. Only the existing presenter,
   owner and surrounding session scaffolding are substituted. These tests use
   real Core commits and saved revisions, but do not execute the actual MAUI
   presenter or the main coordinator's existing navigation methods. They cover
   explicit reactivation, A-to-B-to-A selection, activation-gate races, owner
-  changes, cancellation, failed reload and disposal.
+  changes, cancellation, failed reload and disposal. The fixture supplies the
+  current Session/DisplayOwnerContext frame and real Presentation refresh
+  interfaces. Additional checks preserve a supplied prepared-run reward ID,
+  enclose the owner-bound presenter read and shell sync in the original refresh
+  observation, and reject a display-owner transition before continuation.
+  Run Contacts preparation and live persistence-owner capture remain explicit
+  test callbacks; these cases do not qualify their production implementations.
 - Seven entry-selection checks observe the real journal before deciding whether
   local recovery or a catalog route should open. A pending reward or Applied
   receipt with unreleased ownership remains recoverable even if a run catalog

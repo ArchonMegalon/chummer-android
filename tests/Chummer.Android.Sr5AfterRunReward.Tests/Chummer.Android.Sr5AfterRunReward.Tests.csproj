@@ -17,19 +17,28 @@
            Text="ChummerCoreRoot must contain the real Chummer.Application project." />
     <Error Condition="'$(ChummerCoreRoot)' != '' and !Exists('$(ChummerCoreRoot)/Chummer.Infrastructure/Chummer.Infrastructure.csproj')"
            Text="ChummerCoreRoot must contain the real Chummer.Infrastructure project." />
+    <Error Condition="'$(ChummerPresentationRoot)' == '' or !Exists('$(ChummerPresentationRoot)/Chummer.Presentation/Chummer.Presentation.csproj')"
+           Text="Supply ChummerPresentationRoot explicitly with the reviewed Chummer.Presentation project for the real owner-bound refresh interfaces." />
   </Target>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
     <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/PhoneStrings.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.resources" />
     <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/PhoneStrings.de.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.de.resources" />
     <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/PhoneStrings.es.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.es.resources" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/CreationFlowStrings.resx" LogicalName="Chummer.Android.Resources.Localization.CreationFlowStrings.resources" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/CreationFlowStrings.de.resx" LogicalName="Chummer.Android.Resources.Localization.CreationFlowStrings.de.resources" />
+    <EmbeddedResource Include="../../src/Chummer.Android/Resources/Localization/CreationFlowStrings.es.resx" LogicalName="Chummer.Android.Resources.Localization.CreationFlowStrings.es.resources" />
   </ItemGroup>
   <ItemGroup Condition="'$(ChummerCoreRoot)' != ''">
     <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Contracts/Chummer.Contracts.csproj" />
     <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Application/Chummer.Application.csproj" />
     <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Infrastructure/Chummer.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(ChummerPresentationRoot)' != ''">
+    <ProjectReference Include="$(ChummerPresentationRoot)/Chummer.Presentation/Chummer.Presentation.csproj" />
+  </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Chummer.Android.Native.CompileCheck/MauiGlobalUsings.cs" Link="Native/MauiGlobalUsings.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="ReputationTests.cs" />
     <Compile Include="ReputationViewTests.cs" />
@@ -47,6 +56,8 @@
     <Compile Include="NativeViewTests.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5AfterRunRewardView.cs" Link="Native/Sr5AfterRunRewardView.cs" />
     <Compile Include="../../src/Chummer.Android/Native/NativeTheme.cs" Link="Native/NativeTheme.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/NativeTheme.Colors.cs" Link="Native/NativeTheme.Colors.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CreationFlowStrings.cs" Link="Native/CreationFlowStrings.cs" />
     <Compile Include="../../src/Chummer.Android/Native/PhoneStrings.cs" Link="Native/PhoneStrings.cs" />
     <Compile Include="RunnerHostTestSeams.cs" />
     <Compile Include="HostStorageCompileSeams.cs" />

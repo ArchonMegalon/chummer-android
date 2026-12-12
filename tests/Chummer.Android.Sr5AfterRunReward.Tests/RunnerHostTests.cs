@@ -1,13 +1,19 @@
 using System.Globalization;
 using Chummer.Android.Native;
 using Chummer.Android.Sr5AfterRunReward.Tests;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 
 internal static partial class RewardPhoneTests
 {
     internal static IEnumerable<(string Name, Func<Task> Run)> RunnerHostCases =>
     [
         (nameof(RealHostPartialReloadsCommittedRewardWithoutChangingSelection), RealHostPartialReloadsCommittedRewardWithoutChangingSelection),
+        (nameof(RealHostPreparedRewardKeepsIdentityThroughSave), RealHostPreparedRewardKeepsIdentityThroughSave),
+        (nameof(RealHostOwnerBoundRefreshKeepsOriginalContext), RealHostOwnerBoundRefreshKeepsOriginalContext),
+        (nameof(RealHostDisplayOwnerChangePreventsHandoff), RealHostDisplayOwnerChangePreventsHandoff),
         (nameof(RealHostReloadErrorStillAllowsReadOnlyRecovery), RealHostReloadErrorStillAllowsReadOnlyRecovery),
         (nameof(RealHostCancelledReloadKeepsReadOnlyRecoveryAvailable), RealHostCancelledReloadKeepsReadOnlyRecoveryAvailable),
         (nameof(RealHostReloadErrorDoesNotPermitDirtyRecovery), RealHostReloadErrorDoesNotPermitDirtyRecovery),
@@ -43,6 +49,74 @@ internal static partial class RewardPhoneTests
         Equal(2L, adapter.Current.ContentRevision);
         Equal(1, presenter.Loads);
         Equal(1, session.Notifications);
+        Equal(1, host.Service.CommitCalls);
+    }
+
+    private static async Task RealHostPreparedRewardKeepsIdentityThroughSave()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        using var session = RewardSession(host, out _, out var owner);
+        Guid preparedReward = Guid.NewGuid();
+        session.PreparedRunRewardId = token =>
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult<Guid?>(preparedReward);
+        };
+        var model = await SessionReview(session, owner);
+        Equal(preparedReward, model.RewardId);
+        await model.ConfirmAsync();
+        Require(model.CanContinue, "The prepared reward could not reload its saved runner.");
+        Equal(preparedReward, model.RewardId);
+        Equal(1, host.Service.CommitCalls);
+    }
+
+    private static async Task RealHostOwnerBoundRefreshKeepsOriginalContext()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var context = new OwnerContextStamp(OwnerScope.LocalSingleUser, "reward-host-test", 1);
+        var observations = new RewardRefreshObservationProbe(context, fixture.WorkspaceId);
+        using var session = RewardSession(host, out var presenter, out var owner, context, observations);
+        session.CurrentPersistenceOwner = () => context;
+        session.ShellSync = () =>
+        {
+            Require(observations.IsActive, "Shell synchronization escaped the original refresh observation.");
+            Equal(context, presenter.State.DisplayOwnerContext!.Value);
+            return Task.CompletedTask;
+        };
+        var model = await SessionReview(session, owner);
+        await model.ConfirmAsync();
+        Require(model.CanContinue, "Owner-bound refresh did not reload the saved runner.");
+        Equal(1, observations.Calls);
+        Equal(1, presenter.OwnerBoundLoads);
+        Equal(1, presenter.LoadsBeforeShellSync);
+        Equal(1, presenter.Loads);
+        Equal(1, session.Notifications);
+        Equal(1, host.Service.CommitCalls);
+        Equal(PhoneStrings.Get("SyncSavedLocal", "Saved on this device."),
+            session.AfterRunSavedSyncHint(fixture.WorkspaceId, context)!);
+        session.CurrentPersistenceOwner = () => context with { TransitionRevision = 2 };
+        Require(session.AfterRunSavedSyncHint(fixture.WorkspaceId, context) is null,
+            "The saved hint crossed a persistence-owner transition.");
+    }
+
+    private static async Task RealHostDisplayOwnerChangePreventsHandoff()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var context = new OwnerContextStamp(OwnerScope.LocalSingleUser, "reward-host-test", 1);
+        using var session = RewardSession(host, out var presenter, out var owner, context);
+        session.ShellSync = () =>
+        {
+            var changed = context with { TransitionRevision = 2 };
+            presenter.Publish(presenter.State with { DisplayOwnerContext = changed, Session = new(changed) });
+            return Task.CompletedTask;
+        };
+        var model = await SessionReview(session, owner);
+        await model.ConfirmAsync();
+        Require(!model.CanContinue && model.Handoff is null, "Refresh crossed the original display owner.");
+        Equal(0, session.Notifications);
         Equal(1, host.Service.CommitCalls);
     }
 
@@ -232,16 +306,18 @@ internal static partial class RewardPhoneTests
     }
 
     private static RunnerSessionCoordinator RewardSession(Host host,
-        out RewardHostPresenterProbe presenter, out RewardHostOwner owner)
+        out RewardHostPresenterProbe presenter, out RewardHostOwner owner,
+        OwnerContextStamp? displayOwner = null, IOwnerBoundWorkspaceRefreshObservationClient? observations = null)
     {
         RewardHostTestState ReadSaved(CharacterWorkspaceId id)
         {
             var saved = host.Fixture.Store.Get(id).Value ?? throw new IOException("Missing saved runner.");
-            return new(id, saved.ContentRevision, saved.SavedRevision, false, false, null, new(true), new("SR5"));
+            return new(id, saved.ContentRevision, saved.SavedRevision, false, false, null, new(true), new("SR5"))
+            { DisplayOwnerContext = displayOwner, Session = new(displayOwner) };
         }
         presenter = new(ReadSaved(host.Fixture.WorkspaceId), ReadSaved);
         owner = new() { CurrentOwnerId = host.Authority.Current.OwnerId };
-        return new(presenter, host.Service, host.Store);
+        return new(presenter, host.Service, host.Store, observations);
     }
 
     private static async Task EntryRecoveryCannotBeHiddenByAnAvailableCatalog()
@@ -394,5 +470,24 @@ internal static partial class RewardPhoneTests
     private sealed class RewardHostOwner : ISr5CareerCheckpointOwnerAuthority
     {
         public Guid CurrentOwnerId { get; set; }
+    }
+
+    private sealed class RewardRefreshObservationProbe(OwnerContextStamp expectedOwner,
+        CharacterWorkspaceId expectedWorkspace) : IOwnerBoundWorkspaceRefreshObservationClient
+    {
+        internal int Calls;
+        internal bool IsActive;
+
+        public async Task<T> ObserveWorkspaceRefreshAsync<T>(OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            Func<CancellationToken, Task<T>> refresh, CancellationToken cancellationToken)
+        {
+            Equal(expectedOwner, owner);
+            Equal(expectedWorkspace, workspaceId);
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            IsActive = true;
+            try { return await refresh(cancellationToken); }
+            finally { IsActive = false; }
+        }
     }
 }

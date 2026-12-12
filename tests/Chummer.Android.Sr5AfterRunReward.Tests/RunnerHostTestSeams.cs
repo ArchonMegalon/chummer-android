@@ -1,5 +1,7 @@
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 
 // Only presenter/session scaffolding is substituted. The actual reward partial
 // and host adapter are compiled below, alongside real Core and file persistence.
@@ -15,23 +17,50 @@ internal sealed class PreferencesSr5CareerCheckpointOwnerAuthority : ISr5CareerC
 
 internal sealed record RewardHostTestProfile(bool Created);
 internal sealed record RewardHostTestRules(string GameEdition);
+internal sealed record RewardHostTestSession(OwnerContextStamp? OwnerContext = null);
 internal sealed record RewardHostTestState(CharacterWorkspaceId? WorkspaceId,
     long ContentRevision, long SavedRevision, bool IsDirty, bool IsBusy, string? Error,
-    RewardHostTestProfile? Profile, RewardHostTestRules? Rules);
+    RewardHostTestProfile? Profile, RewardHostTestRules? Rules)
+{
+    internal OwnerContextStamp? DisplayOwnerContext { get; init; }
+    internal RewardHostTestSession Session { get; init; } = new();
+}
 
 internal sealed class RewardHostPresenterProbe(RewardHostTestState initial,
-    Func<CharacterWorkspaceId, RewardHostTestState> loadSaved)
+    Func<CharacterWorkspaceId, RewardHostTestState> loadSaved) : IOwnerBoundWorkspaceRefreshPresenter
 {
     private RewardHostTestState _state = initial;
     internal RewardHostTestState State => Volatile.Read(ref _state);
     internal event Action? Changed;
     internal int Loads;
+    internal int OwnerBoundLoads;
+    internal int LoadsBeforeShellSync;
     internal Func<CancellationToken, Task>? BeforeLoad;
 
     internal void Publish(RewardHostTestState state)
     {
         Volatile.Write(ref _state, state);
         Changed?.Invoke();
+    }
+
+    public Task LoadAsync(OwnerContextStamp expectedOwner, CharacterWorkspaceId workspaceId,
+        CancellationToken cancellationToken) => LoadOwnedAsync(expectedOwner, workspaceId, cancellationToken);
+
+    public Task LoadBeforeShellSyncAsync(OwnerContextStamp expectedOwner, CharacterWorkspaceId workspaceId,
+        CancellationToken cancellationToken)
+    {
+        LoadsBeforeShellSync++;
+        return LoadOwnedAsync(expectedOwner, workspaceId, cancellationToken);
+    }
+
+    private async Task LoadOwnedAsync(OwnerContextStamp expectedOwner, CharacterWorkspaceId workspaceId,
+        CancellationToken cancellationToken)
+    {
+        if (!expectedOwner.IsValid || State.DisplayOwnerContext != expectedOwner
+            || State.Session.OwnerContext != expectedOwner)
+            throw new InvalidOperationException("The test presenter does not own this refresh.");
+        OwnerBoundLoads++;
+        await LoadAsync(workspaceId, cancellationToken);
     }
 
     public async Task LoadAsync(CharacterWorkspaceId workspaceId, CancellationToken cancellationToken)
@@ -56,19 +85,37 @@ internal sealed class RewardHostPresenterProbe(RewardHostTestState initial,
 public sealed partial class RunnerSessionCoordinator : IDisposable
 {
     private readonly RewardHostPresenterProbe _presenter;
+    // Explicit surrounding-client probe; it grants no Core mutation authority.
+    private readonly IOwnerBoundWorkspaceRefreshObservationClient? _client;
     private readonly SemaphoreSlim _workspaceActivationGate = new(1, 1);
     private bool _disposed;
     internal RewardHostTestState State => _presenter.State;
     internal int Notifications;
     internal Func<Task>? ShellSync;
+    internal Func<CancellationToken, Task<Guid?>>? PreparedRunRewardId;
+    internal Func<OwnerContextStamp?>? CurrentPersistenceOwner;
 
     internal RunnerSessionCoordinator(RewardHostPresenterProbe presenter,
-        ICharacterAfterRunRewardService? service, Sr5AfterRunRewardCheckpointStore? store)
+        ICharacterAfterRunRewardService? service, Sr5AfterRunRewardCheckpointStore? store,
+        IOwnerBoundWorkspaceRefreshObservationClient? client = null)
     {
         _presenter = presenter;
+        _client = client;
         InitializeAfterRunRewardHost(service, store);
         _presenter.Changed += ObserveAfterRunRewardSelection;
     }
+
+    // Run Contacts is outside this harness. Its unconfigured production path
+    // returns no prepared identity; tests can inject that callback explicitly.
+    internal Task<Guid?> ReadPreparedRunRewardIdAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return PreparedRunRewardId?.Invoke(cancellationToken) ?? Task.FromResult<Guid?>(null);
+    }
+
+    private bool IsNativePersistenceOwnerCurrent(OwnerContextStamp? expectedOwner)
+        => expectedOwner is { IsValid: true } && CurrentPersistenceOwner is not null
+            && CurrentPersistenceOwner() == expectedOwner;
 
     private Task SyncShellAsync(CancellationToken cancellationToken)
     {
