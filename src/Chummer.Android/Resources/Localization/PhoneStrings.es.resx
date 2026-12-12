@@ -1567,4 +1567,6 @@ Configuración {3}</value>
   <data name="SpiritFetteredChanged" xml:space="preserve"><value>El runner o la cuenta ha cambiado. Vuelve a abrir Espíritus y sprites. Comprueba el guardado anterior antes de reintentarlo.</value></data>
   <data name="SpiritFetteredUnverified" xml:space="preserve"><value>No se pudo verificar el guardado. Vuelve a abrir el runner original y comprueba su estado Atado/Mascota antes de reintentarlo.</value></data>
   <data name="SpiritFetteredSaved" xml:space="preserve"><value>Estado Atado/Mascota guardado.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registrado</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Vinculado</value></data>
 </root>

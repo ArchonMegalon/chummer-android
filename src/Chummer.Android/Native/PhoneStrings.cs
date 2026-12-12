@@ -9,6 +9,14 @@ namespace Chummer.Android.Native;
 /// </summary>
 public static class PhoneStrings
 {
+    internal static string CollectionToggleLabel(string? label, string fallback) =>
+        string.IsNullOrWhiteSpace(label) ? fallback : label switch
+        {
+            "Registered" => Get("CollectionToggleRegistered", "Registered"),
+            "Bound" => Get("CollectionToggleBound", "Bound"),
+            _ => label
+        };
+
     internal static string SavedAfterRunSyncHint() => Get("SavedAfterRunSyncHint",
         "Saved on this device. When connected, open Runners and choose Sync saved runner to send this After Run result to Windows through your linked account. Any earlier unconfirmed upload is checked first. Do not record the reward or settle the run again.");
 

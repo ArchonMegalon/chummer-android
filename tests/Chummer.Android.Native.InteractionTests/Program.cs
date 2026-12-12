@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--collection-toggle-labels"])
+        {
+            CollectionToggleLabelRuntimeTests.Run();
+            return;
+        }
         if (args is ["--spirit-fettered-save-feedback", var spiritContentRoot])
         {
             await AfterRunAuthorityHarness.RunSpiritFetteredSaveFeedbackAsync(spiritContentRoot);
@@ -1420,6 +1425,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             throw new ArgumentException("Expected --after-run-runtime-content-root followed by an explicit Core content directory.");
         (string Name, Func<Task> Run)[] tests =
         [
+            (nameof(CollectionToggleLabelRuntimeTests.Run), () =>
+            {
+                CollectionToggleLabelRuntimeTests.Run();
+                return Task.CompletedTask;
+            }),
             (nameof(AfterRunAuthorityHarness.RunNativeActionDepartureAsync), AfterRunAuthorityHarness.RunNativeActionDepartureAsync),
             (nameof(WizardMetricsReserveSpaceForLabelsAndWrapExactValuesAsync), WizardMetricsReserveSpaceForLabelsAndWrapExactValuesAsync),
             (nameof(TabletInspectorBindingTests.RunAsync), TabletInspectorBindingTests.RunAsync),
