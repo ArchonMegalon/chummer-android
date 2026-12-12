@@ -66,21 +66,28 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level1);
         _body.Add(title);
         _body.Add(NativeTheme.Body(Text("Plan which contacts you intend to involve. This does not request a favor, change a contact, or charge money or Karma.")));
-        if (_message is not null) _body.Add(NativeTheme.Body(Text(_message)));
-        if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text("Loading or saving…")));
         if (!Coordinator.IsRunContactsCurrent(_entry, revision: false))
         { _body.Add(NativeTheme.Body(Text("Reopen the original saved runner and account."))); return; }
+        if (_message is not null) _body.Add(NativeTheme.Body(Text(_message)));
+        if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text("Loading or saving…")));
         if (_frame?.Pending is { } pending)
         {
-            _body.Add(NativeTheme.Body(Text("Check the original change before reviewing another selection.")));
+            if (!Coordinator.IsRunContactsCurrent(_entry))
+            {
+                AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
+                return;
+            }
+            if (_message is null)
+                _body.Add(NativeTheme.Body(Text("Check the original change before reviewing another selection.")));
             AddButton("Check original change", "recover", async () =>
             {
+                _retry = false;
                 var result = await Coordinator.RecoverRunContactsAsync(_frame, false, Current, Token);
                 if (!Current()) return;
                 _message = result.Message; _retry = result.CanRetry;
                 if (result.Resolved) await ReloadAsync(!result.Applied);
             });
-            if (_retry) AddButton("Retry original confirmed selection", "retry", async () =>
+            if (_retry && Coordinator.CanRetryRunContacts(_entry, pending)) AddButton("Retry original confirmed selection", "retry", async () =>
             {
                 _retry = false;
                 var result = await Coordinator.RecoverRunContactsAsync(_frame, true, Current, Token);
@@ -197,7 +204,13 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         try { await action(); }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
-        { if (IsCurrentAppearanceGeneration(appearance)) { InvalidateReview(); _message = LoadFailure; } }
+        {
+            if (IsCurrentAppearanceGeneration(appearance))
+            {
+                InvalidateReview();
+                _message = _frame?.Pending is null ? LoadFailure : "The saved result could not be checked. Check the original change again.";
+            }
+        }
         finally { if (Current() && IsCurrentAppearanceGeneration(appearance)) { _working = false; Refresh(); } }
     }
     private void InvalidateReview()

@@ -4750,6 +4750,8 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Plan which contacts you intend to involve. This does not request a favor, change a contact, or charge money or Karma." xml:space="preserve"><value>Planifica qué contactos quieres involucrar. Esto no solicita favores, modifica contactos ni gasta dinero o Karma.</value></data>
   <data name="Loading or saving…" xml:space="preserve"><value>Cargando o guardando…</value></data>
   <data name="Reopen the original saved runner and account." xml:space="preserve"><value>Vuelve a abrir el runner guardado original en su cuenta original.</value></data>
+  <data name="This runner has changed since you confirmed the selection. No receipt was found. You can check again." xml:space="preserve"><value>El runner ha cambiado desde que confirmaste la selección. No se encontró un comprobante. Puedes volver a comprobarlo.</value></data>
+  <data name="The saved result could not be checked. Check the original change again." xml:space="preserve"><value>No se pudo comprobar el resultado guardado. Vuelve a comprobar el cambio original.</value></data>
   <data name="Check the original change before reviewing another selection." xml:space="preserve"><value>Comprueba el cambio original antes de revisar otra selección.</value></data>
   <data name="Check original change" xml:space="preserve"><value>Comprobar el cambio original</value></data>
   <data name="Retry original confirmed selection" xml:space="preserve"><value>Reintentar la selección original confirmada</value></data>

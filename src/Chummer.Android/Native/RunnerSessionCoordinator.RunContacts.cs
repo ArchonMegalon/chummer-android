@@ -26,6 +26,10 @@ public sealed partial class RunnerSessionCoordinator
     internal bool IsRunContactsCurrent(CareerSocialEntry entry, bool revision = true) =>
         SupportsRunContactSelection && State.Profile?.Created == true && IsBeforeRunEntryCurrent(entry, revision);
 
+    internal bool CanRetryRunContacts(CareerSocialEntry entry, Sr5RunContactsPending pending) =>
+        IsRunContactsCurrent(entry) && !pending.Resolved && pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+        && entry.Runner.ContentRevision == pending.Command.Request.ExpectedContentRevision;
+
     private T WithRunContactOwner<T>(CareerSocialEntry entry, bool revision, Func<IOwnerContextLease, T> action)
     {
         if (!IsRunContactsCurrent(entry, revision) || _damageJournalOwnerAccessor is not IOwnerContextLeaseAccessor owners
@@ -186,7 +190,7 @@ public sealed partial class RunnerSessionCoordinator
             token.ThrowIfCancellationRequested();
             if (!Current()) throw new InvalidOperationException("Reopen the original saved runner and account.");
             if (retryOriginal && result.Outcome == WorkspaceWizardOutcome.NotFound
-                && frame.Entry.Runner.ContentRevision == pending.Command.Request.ExpectedContentRevision)
+                && CanRetryRunContacts(frame.Entry, pending))
             {
                 result = await DispatchRunContactsAsync(frame.Entry, pending, Current);
                 return await FinishRunContactsAsync(frame.Entry, pending, result, terminalRejection: true, token);
@@ -202,8 +206,13 @@ public sealed partial class RunnerSessionCoordinator
         bool applied = result.Applied && Sr5WizardReceiptRecovery.Matches(result.Receipt, pending.Command.Request,
             pending.Owner, entry.Runner.WorkspaceId, Math.Max(State.ContentRevision, result.Receipt?.CommittedRevision ?? 0));
         if (!applied && !(terminalRejection && result.Outcome == WorkspaceWizardOutcome.Rejected))
-            return new(false, false, result.Outcome == WorkspaceWizardOutcome.NotFound,
-                "Check the original change before reviewing another selection.");
+        {
+            bool missing = result.Outcome == WorkspaceWizardOutcome.NotFound;
+            bool revisionChanged = entry.Runner.ContentRevision != pending.Command.Request.ExpectedContentRevision;
+            return new(false, false, missing && CanRetryRunContacts(entry, pending),
+                missing && revisionChanged ? "This runner has changed since you confirmed the selection. No receipt was found. You can check again."
+                    : "Check the original change before reviewing another selection.");
+        }
         _runContactsJournal!.Complete(pending);
         if (applied && IsRunContactsCurrent(entry, revision: false) && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
         {
