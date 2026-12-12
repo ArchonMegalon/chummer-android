@@ -920,6 +920,11 @@ internal static partial class AfterRunAuthorityHarness
             Require(Current() is RetainedOriginBookPage
                 && !IssuedElements(decision!).Any(e => e.AutomationId?.StartsWith("origin-life-choice-", StringComparison.Ordinal) == true),
                 "The real decision route offered the next module before leading to the unread full chapter.");
+            var copy = AndroidSurfaceStrings.Resolve(CultureInfo.CurrentUICulture.Name);
+            Require(IssuedElements(decision!).OfType<Label>().Any(label =>
+                label.AutomationId == "origin-life-story-wait"
+                && label.Text == copy.Format("Origin.StoryReadRequired", copy["Origin.ChapterRead"])),
+                "The real Origin route did not explain how to read the chapter before the next decision.");
             Leave(decision!);
             var reader = Current();
             await Appear(reader);

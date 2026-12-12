@@ -1782,7 +1782,8 @@ internal static partial class OriginDossierBookRuntimeTests
                 await Appear(next);
                 Require(progressOpens == 1, "The unread chapter did not open automatically before the next module.");
                 Require(!Choices(next) && Elements(next).OfType<Label>().Any(label =>
-                    label.AutomationId == "origin-life-story-wait" && label.Text == copy["Origin.StoryReadRequired"]),
+                    label.AutomationId == "origin-life-story-wait"
+                    && label.Text == copy.Format("Origin.StoryReadRequired", copy["Origin.ChapterRead"])),
                     "Unread story did not explain the next-step gate in the selected language.");
                 var refresh = Elements(next).OfType<Button>().Single(b => b.AutomationId == "origin-life-story-refresh");
                 await ui.BeginAsyncVoid(() => ((IButtonController)refresh).SendClicked());
