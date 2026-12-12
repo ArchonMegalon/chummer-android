@@ -42,6 +42,32 @@ internal static class Sr5QuickActionsText
             "Current sustaining modifier: {0} (already included)." => ("Aktueller Aufrechterhaltungsmodifikator: {0} (bereits enthalten).", "Modificador actual por mantenimiento: {0} (ya incluido)."),
             "Weapon focus dice: {0} (already included)." => ("Waffenfokuswürfel: {0} (bereits enthalten).", "Dados del foco de arma: {0} (ya incluidos)."),
             "Only source-backed ordinary melee pools are currently available here. Other weapon tests need additional rules support." => ("Hier sind derzeit nur regelgestützte gewöhnliche Nahkampfpools verfügbar. Andere Waffenproben benötigen zusätzliche Regelunterstützung.", "Aquí solo están disponibles las reservas de combate cuerpo a cuerpo ordinarias verificadas por las reglas. Las demás pruebas de armas necesitan soporte adicional."),
+            "Fire mode" => ("Feuermodus", "Modo de disparo"),
+            "Range band" => ("Reichweitenbereich", "Banda de alcance"),
+            "Applicable specialization" => ("Passende Spezialisierung", "Especialización aplicable"),
+            "None" => ("Keine", "Ninguna"),
+            "short" => ("Kurz", "Corto"),
+            "medium" => ("Mittel", "Medio"),
+            "long" => ("Weit", "Largo"),
+            "extreme" => ("Extrem", "Extremo"),
+            "{0} · up to {1} m · modifier {2}" => ("{0} · bis {1} m · Modifikator {2}", "{0} · hasta {1} m · modificador {2}"),
+            "Minimum range: {0} m." => ("Mindestreichweite: {0} m.", "Alcance mínimo: {0} m."),
+            "No prior recoil" => ("Kein vorheriger Rückstoß", "Sin retroceso previo"),
+            "No ammunition test or range modifiers" => ("Keine Munitionsmodifikatoren für Probe oder Reichweite", "Sin modificadores de munición a la prueba ni al alcance"),
+            "No other situational modifiers" => ("Keine weiteren situativen Modifikatoren", "Sin otros modificadores de situación"),
+            "Review an ordinary single shot. These declarations do not confirm loaded ammunition." => ("Prüfe einen gewöhnlichen Einzelschuss. Diese Angaben bestätigen keine geladene Munition.", "Revisa un disparo ordinario de una sola bala. Estas declaraciones no confirman que haya munición cargada."),
+            "The ranged attack context changed. Review the weapon and shot inputs again." => ("Der Kontext des Fernkampfangriffs hat sich geändert. Prüfe Waffe und Schussangaben erneut.", "El contexto del ataque a distancia cambió. Revisa de nuevo el arma y las opciones del disparo."),
+            "Fire mode: {0}; range: {1}; specialization: {2}." => ("Feuermodus: {0}; Reichweite: {1}; Spezialisierung: {2}.", "Modo de disparo: {0}; alcance: {1}; especialización: {2}."),
+            "Review the shot inputs if offered. Otherwise equip a supported weapon and reload Play; use advanced dice for unsupported tests." => ("Prüfe die angebotenen Schussangaben. Rüste andernfalls eine unterstützte Waffe aus und lade Spiel neu; nutze für andere Proben den erweiterten Würfelablauf.", "Revisa las opciones de disparo disponibles. Si no las hay, equipa un arma compatible y recarga Juego; usa dados avanzados para las pruebas no compatibles."),
+            "Choose fire mode, range, specialization (or none), and ordinary-shot conditions." => ("Wähle Feuermodus, Reichweite, Spezialisierung (oder keine) und die Bedingungen für einen gewöhnlichen Schuss.", "Elige modo de disparo, alcance, especialización (o ninguna) y condiciones del disparo ordinario."),
+            "Only one source-supported SS/SA shot without prior recoil, ammunition test modifiers or other situational modifiers is supported." => ("Unterstützt wird nur ein regelgestützter EM/HM-Schuss ohne vorherigen Rückstoß, Munitionsmodifikatoren oder weitere situative Modifikatoren.", "Solo se admite un disparo SS/SA respaldado por las reglas, sin retroceso previo ni modificadores de munición o de situación."),
+            "Choose a supported source-resolved range band; out-of-range attacks are unavailable." => ("Wähle einen regelgestützten Reichweitenbereich; Angriffe außerhalb der Reichweite sind nicht verfügbar.", "Elige una banda de alcance válida según las reglas; los ataques fuera de alcance no están disponibles."),
+            "The chosen specialization is not uniquely learned and supported by this weapon's current source." => ("Die gewählte Spezialisierung ist nicht eindeutig erlernt und durch die aktuellen Waffenregeln unterstützt.", "La especialización elegida no está aprendida de forma inequívoca y respaldada por las reglas actuales del arma."),
+            "The selected weapon lacks current governed skill and source evidence." => ("Für diese Waffe fehlen aktuelle bestätigte Fertigkeits- und Regelgrundlagen.", "Faltan datos actuales y validados de habilidad y reglas para el arma elegida."),
+            "The weapon and skill do not share the same current condition and sustaining projection." => ("Waffe und Fertigkeit verwenden nicht denselben aktuellen Zustand und dieselben Aufrechterhaltungseffekte.", "El arma y la habilidad no comparten la misma proyección actual de condición y mantenimiento."),
+            "The current attack modifiers exceed the supported numerical range." => ("Die aktuellen Angriffsmodifikatoren überschreiten den unterstützten Zahlenbereich.", "Los modificadores actuales del ataque superan el intervalo numérico compatible."),
+            "The selected owned weapon has no unique supported current equipped attack test." => ("Für die gewählte eigene Waffe fehlt eine eindeutige unterstützte aktuelle Angriffsprobe im ausgerüsteten Zustand.", "El arma propia elegida no tiene una prueba de ataque actual, única y compatible como arma equipada."),
+            "Current rules cannot resolve this test. Reload Play or use advanced dice." => ("Die aktuellen Regeln können diese Probe nicht auflösen. Lade Spiel neu oder nutze den erweiterten Würfelablauf.", "Las reglas actuales no pueden resolver esta prueba. Recarga Juego o usa dados avanzados."),
             _ => null
         };
         return (culture ?? CultureInfo.CurrentUICulture).TwoLetterISOLanguageName switch
@@ -50,6 +76,13 @@ internal static class Sr5QuickActionsText
             "es" when translated is { } pair => pair.es,
             _ => source
         };
+    }
+
+    public static string Block(string source)
+    {
+        string translated = Text(source);
+        return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName is "de" or "es" && translated == source
+            ? Text("Current rules cannot resolve this test. Reload Play or use advanced dice.") : translated;
     }
 
     public static string Format(string source, params object?[] values)

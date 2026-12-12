@@ -9,16 +9,22 @@
     <EnableNETAnalyzers>false</EnableNETAnalyzers>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">../../../chummer-core-engine</ChummerCoreEngineRoot>
   </PropertyGroup>
-  <!-- Canonical DTO sources only; no Application, Presentation or Android build.
+  <!-- Canonical DTO sources (or an explicitly supplied canonical Contracts DLL);
+       no Application, Presentation or Android build.
        All outputs are isolated in this test project. Native/presenter seams are
        explicit test doubles, never a second implementation of game rules. -->
   <ItemGroup>
-    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/**/*.cs" Exclude="$(ChummerCoreEngineRoot)/Chummer.Contracts/obj/**/*.cs;$(ChummerCoreEngineRoot)/Chummer.Contracts/bin/**/*.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Rulesets.Sr5/Sr5CoreProviders.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/**/*.cs" Exclude="$(ChummerCoreEngineRoot)/Chummer.Contracts/obj/**/*.cs;$(ChummerCoreEngineRoot)/Chummer.Contracts/bin/**/*.cs" Condition="'$(ChummerCoreContractsAssembly)' == ''" />
+    <Reference Include="Chummer.Engine.Contracts" Condition="'$(ChummerCoreContractsAssembly)' != ''">
+      <HintPath>$(ChummerCoreContractsAssembly)</HintPath>
+    </Reference>
     <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/OwnerContextStamp.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5QuickActions.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5QuickActionsText.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5QuickDiceRollSession.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5LocalPlayPanel.QuickActions.cs" />
     <Compile Include="../../src/Chummer.Android/Native/RunnerSessionCoordinator.QuickActions.cs" />
-    <Compile Include="Program.cs;NativeSeams.cs" />
+    <Compile Include="Program.cs;NativeSeams.cs;RangedChecks.cs" />
   </ItemGroup>
 </Project>

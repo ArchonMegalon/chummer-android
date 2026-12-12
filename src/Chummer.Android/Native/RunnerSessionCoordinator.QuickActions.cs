@@ -47,7 +47,18 @@ public sealed partial class RunnerSessionCoordinator
         if (!Current() || reader.Screen.Pending is not null || reader.Screen.Frame is not { } frame
             || frame.Context != original || !reader.IsCurrent(frame)) return null;
         var weapons = await ReadQuickActionWeaponsAsync(original, Current, token);
+        if (!Current()) return null;
+        // Live conditions can change without a saved workspace revision. Fence the
+        // equipment read with a second current Play projection before dispatch.
+        var confirmation = CreateLocalPlayPresenter(() => Current() ? original : null);
+        if (confirmation is null) return null;
+        await confirmation.LoadAsync(token);
+        if (!Current() || confirmation.Screen.Pending is not null
+            || confirmation.Screen.Frame is not { } confirmed || confirmed.Context != original
+            || !confirmation.IsCurrent(confirmed)
+            || new Sr5QuickActionsSource(frame, weapons).ReviewKey != new Sr5QuickActionsSource(confirmed, weapons).ReviewKey)
+            return null;
         if (!Current() || !await Task.Run(() => ReadLocalPlayRuntime(original), token) || !Current()) return null;
-        return new(frame, weapons);
+        return new(confirmed, weapons);
     }
 }

@@ -12,7 +12,7 @@ using Chummer.Presentation.Overview;
 
 await Checks.Run();
 
-internal static class Checks
+internal static partial class Checks
 {
     private static readonly Guid Skill = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
     private static readonly Guid Sword = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001");
@@ -53,9 +53,13 @@ internal static class Checks
         await StaleAndDoubleTap();
         await ReaderFences();
         await ProductPanel();
+        RangedAvailability();
+        await RangedProductPanel();
+        await RangedStalePanels();
+        RangedLocalization();
         Localization();
         Routes();
-        Console.WriteLine($"PASS: {_passed} focused assertions; actual favorites renderer, store, resolver, roll gate and coordinator reader; canonical Core DTO sources.");
+        Console.WriteLine($"PASS: {_passed} focused assertions; actual favorites renderer, store, resolver, roll gate, coordinator reader and shared dice session; canonical Core DTOs and scorer.");
     }
 
     private static void Persistence()
@@ -179,7 +183,7 @@ internal static class Checks
         var reopened = new Sr5LocalPlayPanel(coordinator); await reopened.Open(frame);
         Check(reopened.Label("sr5-quick-primary-pool").Text.Contains("Club"), "product reopen restores exact primary");
         var other = Frame(Context("runner-b")); await reopened.Open(other);
-        Check(!reopened.body.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-primary-roll"), "product runner B has no runner A favorite");
+        Check(!reopened.Views.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-primary-roll"), "product runner B has no runner A favorite");
         await reopened.Open(frame);
         var obsolete = reopened.Button("sr5-quick-perception-roll");
         reopened.Render(); obsolete.Tap();
@@ -202,8 +206,8 @@ internal static class Checks
         await reopened.Open(reopenFrame); current.Tap();
         Check(Sr5QuickDiceRollView.Calls == 2, "same runner reopened rejects earlier button");
         reopened.Button("sr5-quick-perception-pin").Tap();
-        Check(!reopened.body.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-perception-roll"), "unpin removes quick-roll card");
-        Check(reopened.body.OfType<Button>().All(b => b.MinimumHeightRequest >= 48 && !string.IsNullOrEmpty(b.Description)), "touch target and accessible labels");
+        Check(!reopened.Views.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-perception-roll"), "unpin removes quick-roll card");
+        Check(reopened.Views.OfType<Button>().All(b => b.MinimumHeightRequest >= 48 && !string.IsNullOrEmpty(b.Description)), "touch target and accessible labels");
     }
 
     private static async Task Wait(Func<bool> done)

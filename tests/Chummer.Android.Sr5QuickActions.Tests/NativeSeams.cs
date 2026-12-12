@@ -56,6 +56,13 @@ namespace Chummer.Android.Native
         public int SelectedIndex { get => _selected; set { _selected = value; SelectedIndexChanged?.Invoke(this, EventArgs.Empty); } }
         public event EventHandler? SelectedIndexChanged;
     }
+    public sealed class CheckedChangedEventArgs(bool value) : EventArgs { public bool Value => value; }
+    public class CheckBox : View
+    {
+        private bool _checked;
+        public bool IsChecked { get => _checked; set { _checked = value; CheckedChanged?.Invoke(this, new(value)); } }
+        public event EventHandler<CheckedChangedEventArgs>? CheckedChanged;
+    }
     public static class SemanticProperties { public static void SetDescription(View view, string value) => view.Description = value; }
     public static class NativeTheme
     {
@@ -80,11 +87,18 @@ namespace Chummer.Android.Native
         public static int Pool;
         public static Func<bool>? Current;
         public static Func<Task>? Wait;
-        public static Task ShowAsync(RunnerSessionCoordinator coordinator, int pool, string label, Func<bool> isCurrent)
+        internal static Sr5QuickDiceRollResult? Result;
+        public static async Task ShowAsync(RunnerSessionCoordinator coordinator, int pool, string label, Func<bool> isCurrent)
         {
             if (!isCurrent()) throw new Exception("A stale view reached dice.");
-            Calls++; Pool = pool; Current = isCurrent;
-            return Wait?.Invoke() ?? Task.CompletedTask;
+            // Only navigation is a seam: use the actual shared roller and Core
+            // scorer, with deterministic faces, and retain its modal lifetime gate.
+            if (!coordinator.QuickDiceSession.TryBegin(pool, isCurrent, result => Result = result, out var roll, () => 5)) return;
+            using (roll)
+            {
+                Calls++; Pool = roll!.Result.Summary.DicePool; Current = isCurrent;
+                if (Wait is { } wait) await wait();
+            }
         }
     }
     internal sealed record WorkspaceReadStamp(int Revision)
@@ -93,6 +107,7 @@ namespace Chummer.Android.Native
     }
     public sealed partial class RunnerSessionCoordinator
     {
+        internal Sr5QuickDiceRollSession QuickDiceSession { get; } = new();
         internal object _client = null!;
         public object State { get; } = new();
         public Sr5LocalPlayContext? Context;
@@ -117,6 +132,10 @@ namespace Chummer.Android.Native
         Func<string, string, Task>? showQuickActionExplanation = null)
     {
         internal readonly List<View> body = [];
+        // Publish only completed renders. The portable seam has no MAUI UI
+        // synchronization context; asynchronous test reads must not observe body.Clear().
+        private View[] _renderedViews = [];
+        internal IReadOnlyList<View> Views => Volatile.Read(ref _renderedViews);
         private bool _visible = true;
         private bool _working;
         private long _renderGeneration;
@@ -127,6 +146,7 @@ namespace Chummer.Android.Native
             _renderGeneration++;
             body.Clear();
             if (_presenter is not null) RenderQuickActions(_presenter);
+            Volatile.Write(ref _renderedViews, body.ToArray());
         }
         internal async Task Open(Sr5LocalPlayFrame frame)
         {
@@ -138,8 +158,10 @@ namespace Chummer.Android.Native
         }
         internal void Leave() { _visible = false; _renderGeneration++; }
         internal void Working(bool value) => _working = value;
-        internal Button Button(string id) => body.OfType<Button>().Single(v => v.AutomationId == id);
-        internal Picker Primary => body.OfType<Picker>().Single();
-        internal Label Label(string id) => body.OfType<Label>().Single(v => v.AutomationId == id);
+        internal Button Button(string id) => Views.OfType<Button>().Single(v => v.AutomationId == id);
+        internal Picker Primary => Picker("sr5-quick-primary-picker");
+        internal Picker Picker(string id) => Views.OfType<Picker>().Single(v => v.AutomationId == id);
+        internal CheckBox CheckBox(string id) => Views.OfType<CheckBox>().Single(v => v.AutomationId == id);
+        internal Label Label(string id) => Views.OfType<Label>().Single(v => v.AutomationId == id);
     }
 }

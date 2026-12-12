@@ -18,6 +18,7 @@ internal sealed partial class Sr5LocalPlayPanel
     private bool _manageQuickFavorites;
     private bool _quickExplanationBusy;
     private string? _quickNotice;
+    private Sr5QuickRangedReview? _quickRangedReview;
 
     private async Task LoadQuickActionWeaponsAsync(Sr5LocalPlayPresenter presenter, CancellationToken token)
     {
@@ -25,6 +26,7 @@ internal sealed partial class Sr5LocalPlayPanel
         _quickWeaponsContext = null;
         _quickFreshSource = null;
         _quickFreshForFrame = null;
+        _quickRangedReview = null;
         if (presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
         try
         {
@@ -90,6 +92,8 @@ internal sealed partial class Sr5LocalPlayPanel
             try
             {
                 if (!_quickFavorites.Write(frame.Context, updated, Current)) return;
+                if (updated.PrimaryWeaponId != favorites.PrimaryWeaponId || updated.PrimaryPinned != favorites.PrimaryPinned)
+                    _quickRangedReview = null;
                 _quickNotice = null;
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
@@ -109,19 +113,32 @@ internal sealed partial class Sr5LocalPlayPanel
                 ? favorites with { PerceptionId = pinned ? null : action.Identity, PerceptionPinned = !pinned }
                 : favorites with { PrimaryPinned = !pinned });
             body.Add(pin);
-            if (!pinned && action.Block is { } block) body.Add(NativeTheme.Body(Q.Text(block), NativeTheme.Muted));
+            if (!pinned && action.Block is { } block) body.Add(NativeTheme.Body(Q.Block(block), NativeTheme.Muted));
         }
 
         void Card(Sr5QuickActionKind kind)
         {
-            var action = source.Resolve(kind, favorites);
+            if (kind == Sr5QuickActionKind.PrimaryWeapon && source.RangedOptions(favorites) is { } options
+                && favorites.PrimaryWeaponId is { } weaponId)
+            {
+                string key = source.ReviewKey;
+                if (_quickRangedReview is not { } review || review.Key != key || review.WeaponId != weaponId)
+                    _quickRangedReview = new(key, weaponId, new("", "", null, false, false, false));
+                RenderRangedInputs(options, _quickRangedReview);
+            }
+            else if (kind == Sr5QuickActionKind.PrimaryWeapon) _quickRangedReview = null;
+            var reviewed = kind == Sr5QuickActionKind.PrimaryWeapon ? _quickRangedReview : null;
+            var action = source.Resolve(kind, favorites, reviewed?.Choice);
             string label = Q.Text(action.Label);
             string id = kind == Sr5QuickActionKind.Perception ? "sr5-quick-perception" : "sr5-quick-primary";
             var total = NativeTheme.Body(action.Pool is { } pool ? Q.Format("{0} · {1} dice", label, pool)
                 : Q.Format("{0} · pool unavailable", label));
             total.AutomationId = id + "-pool";
             body.Add(total);
-            if (action.Block is { } block) body.Add(NativeTheme.Body(Q.Text(block), NativeTheme.Muted));
+            if (action.Block is { } block) body.Add(NativeTheme.Body(Q.Block(block), NativeTheme.Muted));
+            if (action.Block is not null && kind == Sr5QuickActionKind.PrimaryWeapon
+                && action.Weapon is null && reviewed is null)
+                body.Add(NativeTheme.Body(Q.Text("Review the shot inputs if offered. Otherwise equip a supported weapon and reload Play; use advanced dice for unsupported tests."), NativeTheme.Muted));
             var roll = QuickButton(Q.Format("Roll {0} · {1} dice", label, action.Pool?.ToString() ?? "—"), id + "-roll");
             roll.IsEnabled = action.CanRoll && !_quickRoll.IsBusy;
             roll.Clicked += async (_, _) =>
@@ -134,15 +151,27 @@ internal sealed partial class Sr5LocalPlayPanel
                     bool rolled = await _quickRoll.RollAsync(Current, async () =>
                     {
                         var fresh = await coordinator.ReadQuickActionsAsync(frame.Context, Current, CancellationToken.None);
-                        if (!Current() || fresh is null) return null;
+                    if (!Current() || fresh is null)
+                    {
+                        if (action.RangedWeapon is not null) _quickRangedReview = null;
+                        return null;
+                    }
                         var latest = _quickFavorites.Read(frame.Context);
                         if (latest != favorites) return null;
                         _quickFreshSource = fresh;
                         _quickFreshForFrame = frame;
-                        var resolved = fresh.Resolve(kind, latest);
+                    if (action.RangedWeapon is not null && (reviewed is null || _quickRangedReview != reviewed
+                        || fresh.ReviewKey != reviewed.Key))
+                    {
+                        _quickRangedReview = null;
+                        refusal = "The ranged attack context changed. Review the weapon and shot inputs again.";
+                        return null;
+                    }
+                    var resolved = fresh.Resolve(kind, latest, reviewed?.Choice);
                         refusal = resolved.Block;
                         return resolved.Identity == action.Identity ? resolved : null;
-                    }, (fresh, current) => Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label), current));
+                }, (fresh, current) => Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label),
+                    () => current() && (reviewed is null || _quickRangedReview == reviewed)));
                     if (OwnsView()) _quickNotice = rolled ? null : refusal ?? "The runner or rules changed. Reload Play before rolling.";
                 }
                 catch (OperationCanceledException) { }
@@ -164,6 +193,58 @@ internal sealed partial class Sr5LocalPlayPanel
             body.Add(why);
             PinControl(kind);
         }
+
+        void RenderRangedInputs(Sr5QuickRangedOptions options, Sr5QuickRangedReview review)
+        {
+            var choice = review.Choice;
+            body.Add(NativeTheme.Body(Q.Text("Review an ordinary single shot. These declarations do not confirm loaded ammunition."), NativeTheme.Muted));
+            Pick("Fire mode", "sr5-quick-ranged-mode", options.FireModes, options.FireModes,
+                choice.FireMode, value => choice with { FireMode = value });
+            body.Add(NativeTheme.Body(Q.Format("Minimum range: {0} m.", options.MinimumMeters), NativeTheme.Muted));
+            Pick("Range band", "sr5-quick-ranged-range", options.Ranges.Select(b => b.Name).ToArray(),
+                options.Ranges.Select(b => Q.Format("{0} · up to {1} m · modifier {2}", Q.Text(b.Name), b.MaximumMeters, b.Modifier)).ToArray(),
+                choice.RangeBand, value => choice with { RangeBand = value });
+            Pick("Applicable specialization", "sr5-quick-ranged-specialization", options.Specializations,
+                options.Specializations.Select(s => s.Length == 0 ? Q.Text("None") : s).ToArray(),
+                choice.Specialization, value => choice with { Specialization = value });
+            Declare("No prior recoil", "sr5-quick-ranged-recoil", choice.NoPriorRecoil,
+                value => choice with { NoPriorRecoil = value });
+            Declare("No ammunition test or range modifiers", "sr5-quick-ranged-ammunition", choice.NoAmmunitionTestModifiers,
+                value => choice with { NoAmmunitionTestModifiers = value });
+            Declare("No other situational modifiers", "sr5-quick-ranged-situation", choice.NoOtherSituationalModifiers,
+                value => choice with { NoOtherSituationalModifiers = value });
+
+            void Set(CharacterSr5RangedAttackChoice value)
+            {
+                if (!Current() || _quickRoll.IsBusy || _quickRangedReview != review) return;
+                _quickRangedReview = review with { Choice = value };
+                _quickNotice = null;
+                Render();
+            }
+            void Pick(string title, string id, IReadOnlyList<string> values, IReadOnlyList<string> labels,
+                string? selected, Func<string, CharacterSr5RangedAttackChoice> changed)
+            {
+                body.Add(NativeTheme.Body(Q.Text(title)));
+                var input = new Picker { Title = Q.Text(title), AutomationId = id, MinimumHeightRequest = 48 };
+                foreach (string label in labels) input.Items.Add(label);
+                input.SelectedIndex = values.ToList().FindIndex(value => value == selected);
+                SemanticProperties.SetDescription(input, Q.Text(title));
+                input.SelectedIndexChanged += (_, _) =>
+                {
+                    if (input.SelectedIndex >= 0 && input.SelectedIndex < values.Count)
+                        Set(changed(values[input.SelectedIndex]));
+                };
+                body.Add(input);
+            }
+            void Declare(string title, string id, bool selected, Func<bool, CharacterSr5RangedAttackChoice> changed)
+            {
+                body.Add(NativeTheme.Body(Q.Text(title)));
+                var input = new CheckBox { IsChecked = selected, AutomationId = id, MinimumHeightRequest = 48 };
+                SemanticProperties.SetDescription(input, Q.Text(title));
+                input.CheckedChanged += (_, e) => Set(changed(e.Value));
+                body.Add(input);
+            }
+        }
     }
 
     private static Button QuickButton(string label, string id)
@@ -180,21 +261,27 @@ internal sealed partial class Sr5LocalPlayPanel
         var lines = new List<string> { action.Pool is { } pool
             ? Q.Format("{0} · {1} dice", Q.Text(action.Label), pool)
             : Q.Format("{0} · pool unavailable", Q.Text(action.Label)) };
-        if (action.Block is { } block) lines.Add(Q.Text(block));
+        if (action.Block is { } block) lines.Add(Q.Block(block));
         if (action.Pool is not null && action.Skill is { } skill)
             lines.Add(Q.Format("Effective skill rating: {0}; attribute: {1}.", skill.EffectiveRating?.ToString() ?? "—", skill.Attribute));
         var play = source.Frame.Snapshot.Play;
         int? wounds = play?.Derived.Condition?.WoundModifier ?? play?.Derived.AiCondition?.WoundModifier;
         if (action.Pool is not null && wounds is { } modifier)
             lines.Add(Q.Format("Current wound modifier: {0} (already included).", modifier));
-        if (action.Pool is not null && play?.MechanicalEffects is { } effects)
+        if (action.Pool is not null && action.RangedWeapon is null && play?.MechanicalEffects is { } effects)
             lines.Add(Q.Format("Current sustaining modifier: {0} (already included).", effects.DicePoolPenalty));
         if (action.Pool is not null && action.Weapon is { } weapon)
             lines.Add(Q.Format("Weapon focus dice: {0} (already included).", weapon.FocusDice));
+        if (action.RangedWeapon is { } ranged && action.RangedChoice is { } choice)
+        {
+            lines.Add(Q.Format("Fire mode: {0}; range: {1}; specialization: {2}.", choice.FireMode,
+                Q.Text(choice.RangeBand), choice.Specialization is { Length: > 0 } spec ? spec : Q.Text("None")));
+            lines.Add(Q.Format("Current sustaining modifier: {0} (already included).", ranged.SustainingModifier));
+        }
         if (action.Pool is not null)
             lines.Add(Q.Text("Current rules total; wounds and supported effects are already included. Situational choices, limits and damage are handled separately."));
         if (action.Kind == Sr5QuickActionKind.PrimaryWeapon && action.Block is not null)
-            lines.Add(Q.Text("Only source-backed ordinary melee pools are currently available here. Other weapon tests need additional rules support."));
+            lines.Add(Q.Text("Review the shot inputs if offered. Otherwise equip a supported weapon and reload Play; use advanced dice for unsupported tests."));
         return string.Join("\n\n", lines);
     }
 }
