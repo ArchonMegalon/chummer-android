@@ -192,6 +192,26 @@ Check("zero Fading pool stays manual while authoritative threading remains rolla
     Require(f.LastValues![4] == 0, "Manual zero hit route");
 });
 
+Check("pending review and confirmation report progress and dispatch once", f =>
+{
+    f.Pending = new();
+    f.Find<CheckBox>("threading-ordinary").IsChecked = true;
+    f.Click("threading-review");
+    Require(f.Find<ActivityIndicator>("threading-progress").IsRunning &&
+        f.Find<Label>("threading-result").Text == "Checking your threading result…", "Missing pending review feedback");
+    f.Pending.SetResult(f.Review());
+    Require(f.Maybe<ActivityIndicator>("threading-progress") is null &&
+        f.Find<Button>("threading-confirm").IsEnabled, "Review completion did not clear feedback");
+    f.PendingConfirm = new();
+    var confirm = f.Find<Button>("threading-confirm");
+    f.Click(confirm); f.Click(confirm);
+    Require(f.Confirms == 1 && f.Find<ActivityIndicator>("threading-progress").IsRunning &&
+        f.Find<Label>("threading-result").Text == "Recording Fading and the threading result…", "Missing pending save feedback");
+    f.PendingConfirm.SetException(new IOException("Simulated lost confirmation response"));
+    Require(f.Maybe<ActivityIndicator>("threading-progress") is null &&
+        f.Find<Label>("threading-result").Text.Contains("uncertain") && !confirm.IsEnabled, "Uncertain save left busy or enabled");
+});
+
 Check("shared admission and in-flight preview prevent rolls; cancel retires pending review", f =>
 {
     Require(f.Coordinator.QuickDiceSession.TryBegin(2, () => true, _ => { }, out var active, () => 2), "Fixture shared gate");
@@ -249,6 +269,7 @@ sealed class Fixture
     internal bool ThrowOnConfirm;
     internal int[]? LastValues;
     internal TaskCompletionSource<SessionPlayThreadingReview?>? Pending;
+    internal TaskCompletionSource? PendingConfirm;
     private int _visual;
     internal Fixture(XElement source)
     {
@@ -273,7 +294,7 @@ sealed class Fixture
         var context = Context; int visual = ++_visual;
         View = new(Catalog, Input, () => Context == context && _visual == visual,
             (_, values, _) => { Previews++; LastValues = values; return Pending?.Task ?? Task.FromResult<SessionPlayThreadingReview?>(Review()); },
-            _ => { Confirms++; if (ThrowOnConfirm) throw new IOException("Simulated lost return"); return Task.CompletedTask; },
+            _ => { Confirms++; if (ThrowOnConfirm) throw new IOException("Simulated lost return"); return PendingConfirm?.Task ?? Task.CompletedTask; },
             () => { }, condition: Condition, diceSession: Coordinator.QuickDiceSession);
     }
     internal SessionPlayThreadingReview Review() => new(null!, "synthetic-review",

@@ -5412,4 +5412,7 @@ Configuración {3}</value>
   <data name="Fading resistance roll" xml:space="preserve"><value>Tirada de resistencia al Desvanecimiento</value></data>
   <data name="Use these raw threading hits" xml:space="preserve"><value>Usar estos éxitos brutos de compilación</value></data>
   <data name="Use these Fading resistance hits" xml:space="preserve"><value>Usar estos éxitos de resistencia al Desvanecimiento</value></data>
+  <data name="Checking your threading result…" xml:space="preserve"><value>Comprobando el resultado de compilación…</value></data>
+  <data name="Recording Fading and the threading result…" xml:space="preserve"><value>Guardando el Desvanecimiento y el resultado de compilación…</value></data>
+  <data name="Check the Play journal for this action." xml:space="preserve"><value>Consulta esta acción en el diario de juego.</value></data>
 </root>

@@ -50,6 +50,20 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
         var ordinary = new CheckBox { IsChecked = input.Ordinary, AutomationId = "sr5-local-play-threading-ordinary" };
         var setup = NativeTheme.Body(""); setup.AutomationId = "sr5-local-play-threading-setup";
         var result = NativeTheme.Body(""); result.AutomationId = "sr5-local-play-threading-result";
+        var progress = new VerticalStackLayout { IsVisible = false };
+        void ShowProgress(string message)
+        {
+            string status = Text(message);
+            result.Text = status;
+            progress.Clear();
+            progress.Add(NativeTheme.LoadingIndicator("sr5-local-play-threading-progress", status));
+            progress.IsVisible = true;
+        }
+        void HideProgress()
+        {
+            progress.IsVisible = false;
+            progress.Clear();
+        }
         var review = NativeTheme.SecondaryButton(Text("Review threading result")); review.AutomationId = "sr5-local-play-threading-review";
         var save = NativeTheme.SecondaryButton(Text("Confirm once and record my Fading and table result")); save.AutomationId = "sr5-local-play-threading-confirm"; save.IsEnabled = false;
         var cancel = NativeTheme.SecondaryButton(Text("Cancel threading")); cancel.AutomationId = "sr5-local-play-threading-cancel";
@@ -208,6 +222,7 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
                 NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])).Any())
             { result.Text = Text("Select your form, enter every rolled value and confirm ordinary conditions without glitches."); return; }
             long version = generation; busy = true; review.IsEnabled = false;
+            ShowProgress("Checking your threading result…");
             try
             {
                 var outcome = await preview(catalog.Choices[picker.SelectedIndex], numbers, ordinary.IsChecked);
@@ -219,7 +234,7 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or ArgumentException)
             { if (isCurrent() && version == generation) result.Text = Text("Review unavailable. Nothing was saved."); }
-            finally { busy = false; review.IsEnabled = true; }
+            finally { HideProgress(); busy = false; review.IsEnabled = true; }
         };
         save.Clicked += async (_, _) =>
         {
@@ -227,9 +242,15 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
             busy = dispatching = true; reviewed = null; generation++;
             save.IsEnabled = review.IsEnabled = cancel.IsEnabled = picker.IsEnabled = ordinary.IsEnabled = false;
             foreach (var entry in entries) entry.IsEnabled = false;
-            try { await confirm(outcome); }
+            ShowProgress("Recording Fading and the threading result…");
+            try
+            {
+                await confirm(outcome);
+                if (isCurrent()) result.Text = Text("Check the Play journal for this action.");
+            }
             catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or ArgumentException)
             { result.Text = Text("The outcome is uncertain. Recover the saved original request before another action."); }
+            finally { HideProgress(); }
             // A dispatched review is consumed even if the return is lost. Reopening uses durable recovery.
         };
         cancel.Clicked += (_, _) =>
@@ -242,6 +263,6 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
         Add(picker); Add(entries[0]); Add(setup);
         Add(entries[1]); Add(entries[2]); Add(diceViews[0]); Add(entries[3]); Add(entries[4]); Add(diceViews[1]);
         Add(ordinary); Add(NativeTheme.Body(Text("Living persona, wireless, visible device, zero noise; no Edge, assistance, sprites, drugs, specialization, sustained effects, situational modifiers or glitches."), NativeTheme.Muted));
-        Add(review); Add(result); Add(save); Add(cancel); Describe(); RenderDice();
+        Add(review); Add(progress); Add(result); Add(save); Add(cancel); Describe(); RenderDice();
     }
 }

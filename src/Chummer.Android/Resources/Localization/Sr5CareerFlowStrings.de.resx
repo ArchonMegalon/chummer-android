@@ -5413,4 +5413,7 @@ Konfiguration {3}</value>
   <data name="Fading resistance roll" xml:space="preserve"><value>Schwundwiderstandswurf</value></data>
   <data name="Use these raw threading hits" xml:space="preserve"><value>Diese Threading-Erfolge übernehmen</value></data>
   <data name="Use these Fading resistance hits" xml:space="preserve"><value>Diese Schwundwiderstandserfolge übernehmen</value></data>
+  <data name="Checking your threading result…" xml:space="preserve"><value>Dein Threading-Ergebnis wird geprüft…</value></data>
+  <data name="Recording Fading and the threading result…" xml:space="preserve"><value>Schwund und Threading-Ergebnis werden gespeichert…</value></data>
+  <data name="Check the Play journal for this action." xml:space="preserve"><value>Prüfe diese Aktion im Spieljournal.</value></data>
 </root>

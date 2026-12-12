@@ -5411,4 +5411,7 @@ Setup {3}</value>
   <data name="Fading resistance roll" xml:space="preserve"><value>Fading resistance roll</value></data>
   <data name="Use these raw threading hits" xml:space="preserve"><value>Use these raw threading hits</value></data>
   <data name="Use these Fading resistance hits" xml:space="preserve"><value>Use these Fading resistance hits</value></data>
+  <data name="Checking your threading result…" xml:space="preserve"><value>Checking your threading result…</value></data>
+  <data name="Recording Fading and the threading result…" xml:space="preserve"><value>Recording Fading and the threading result…</value></data>
+  <data name="Check the Play journal for this action." xml:space="preserve"><value>Check the Play journal for this action.</value></data>
 </root>

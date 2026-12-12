@@ -111,6 +111,12 @@ namespace Chummer.Android.Native
         internal static Color Surface => Colors.White;
         internal static Color Text => Colors.Black;
         internal static Color Paper => Colors.White;
+        internal static ActivityIndicator LoadingIndicator(string automationId, string status)
+        {
+            var progress = new ActivityIndicator { AutomationId = automationId, IsRunning = true };
+            SemanticProperties.SetDescription(progress, status);
+            return progress;
+        }
         internal static Label Title(string text, double size = 26) => new() { Text = text, FontSize = size, LineBreakMode = LineBreakMode.WordWrap };
         internal static Label Body(string text, Color? color = null) => new() { Text = text, TextColor = color ?? Colors.Black, LineBreakMode = LineBreakMode.WordWrap };
         internal static Label Eyebrow(string text) => Body(text);
