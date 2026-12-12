@@ -64,7 +64,8 @@ internal static partial class AfterRunAuthorityHarness
             var navigation = new NavigationPage(new ContentPage());
             await navigation.PushAsync(page, false);
             var window = new Window(navigation);
-            using var alerts = new IssuedPageAlerts(page, window);
+            bool confirmBooking = false;
+            using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(confirmBooking));
             await alerts.PreflightAsync();
             await ui.BeginAsyncVoid(() => NumericLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(15));
             try
@@ -132,6 +133,24 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 Require(action.IsEnabled && !Find<Label>("amount-validation").IsVisible,
                     "Correcting the amount did not restore the ordinary action.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()).WaitAsync(TimeSpan.FromSeconds(15));
+                var afterCancel = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                RequireSameRewardDocument(before, afterCancel);
+                var balances = XElement.Parse(before.Document.Content);
+                int initialKarma = (int)balances.Element("karma")!;
+                decimal initialNuyen = (decimal)balances.Element("nuyen")!;
+                int delta = spend ? -5 : 5;
+                string signed = spend ? "-5" : "+5";
+                string expectedChange = Sr5CareerFlowStrings.Format("{0} Karma · {1} Nuyen",
+                    currency == "karma" ? signed : "0", currency == "nuyen" ? signed : "0");
+                string expectedBalance = Sr5CareerFlowStrings.Format("New balance · {0} Karma · {1} Nuyen",
+                    initialKarma + (currency == "karma" ? delta : 0),
+                    initialNuyen + (currency == "nuyen" ? delta : 0));
+                Require(alerts.Titles.Last() == Sr5CareerFlowStrings.Text("Review entry")
+                    && alerts.Messages.Last().Contains(expectedChange)
+                    && alerts.Messages.Last().Contains(expectedBalance) && action.IsEnabled,
+                    $"Expected {expectedChange} and {expectedBalance} in the review. Displayed {alerts.Messages.Last()}; editable={action.IsEnabled}.");
+                confirmBooking = true;
                 await ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()).WaitAsync(TimeSpan.FromSeconds(15));
                 var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 var oldXml = XElement.Parse(before.Document.Content);

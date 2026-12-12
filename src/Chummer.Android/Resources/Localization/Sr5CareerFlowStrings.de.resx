@@ -5360,4 +5360,8 @@ Konfiguration {3}</value>
     <value>Die ursprüngliche lokale Aktion wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>Der gespeicherte Runner wurde geändert. Lade die Trainingspläne neu, bevor du das Training prüfst.</value></data>
+  <data name="Review entry" xml:space="preserve"><value>Buchung prüfen</value></data>
+  <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Neuer Stand · {0} Karma · {1} Nuyen</value></data>
+  <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
+  <data name="Balance change · {0}" xml:space="preserve"><value>Saldoänderung · {0}</value></data>
 </root>
