@@ -1567,4 +1567,6 @@ Setup {3}</value>
   <data name="SpiritFetteredChanged" xml:space="preserve"><value>The runner or account changed. Reopen Spirits and sprites. Check any previous save before trying again.</value></data>
   <data name="SpiritFetteredUnverified" xml:space="preserve"><value>The save result could not be verified. Reopen the original runner and check its Fettered/Pet state before trying again.</value></data>
   <data name="SpiritFetteredSaved" xml:space="preserve"><value>Fettered/Pet state saved.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registered</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Bound</value></data>
 </root>

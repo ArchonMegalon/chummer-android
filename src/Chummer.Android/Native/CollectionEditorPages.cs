@@ -302,7 +302,8 @@ public sealed class CollectionItemEditorPage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel(RunnerSessionCoordinator.HumanizeId(value.Field.ToString())), 0, 0);
+        row.Add(NativeTheme.FieldLabel(PhoneStrings.CollectionToggleLabel(
+            value.Label, RunnerSessionCoordinator.HumanizeId(value.Field.ToString()))), 0, 0);
         row.Add(toggle, 1, 0);
         _toggleInputs.Add(value.Field, toggle);
         _body.Add(NativeTheme.Card(row));

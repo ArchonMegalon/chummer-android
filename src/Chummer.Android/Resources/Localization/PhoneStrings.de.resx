@@ -1567,4 +1567,6 @@ Konfiguration {3}</value>
   <data name="SpiritFetteredChanged" xml:space="preserve"><value>Runner oder Konto geändert. Öffne Geister und Sprites erneut. Prüfe vor einem neuen Versuch den vorherigen Speichervorgang.</value></data>
   <data name="SpiritFetteredUnverified" xml:space="preserve"><value>Das Speicherergebnis konnte nicht bestätigt werden. Öffne den ursprünglichen Runner erneut und prüfe vor einem neuen Versuch seinen Gefesselt/Pet-Zustand.</value></data>
   <data name="SpiritFetteredSaved" xml:space="preserve"><value>Gefesselt/Pet-Zustand gespeichert.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registriert</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Gebunden</value></data>
 </root>
