@@ -2050,6 +2050,25 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class Sr6Probe(ISr6CreationFoundationService actual, SynchronizationContext ui) : ISr6CreationFoundationService
     {
+        internal int ProfileConfirms;
+        internal bool LoseProfileResponse;
+        internal Func<Sr6LifePathProfileCommit, Sr6LifePathProfileCommit>? AlterProfileResponse;
+        internal Action? BeforeProfileConfirm, AfterProfileConfirm;
+        internal Sr6LifePathProfileConfirmRequest? ProfileCommand;
+        internal CharacterCreationFoundationResult<Sr6LifePathProfileCommit>? ProfileResult;
+        public CharacterCreationFoundationResult<Sr6LifePathProfileCommit> ConfirmLifePathProfile(OwnerContextStamp owner,
+            Sr6LifePathProfileConfirmRequest request)
+        {
+            Background(); ProfileConfirms++; ProfileCommand = request;
+            BeforeProfileConfirm?.Invoke();
+            var result = actual.ConfirmLifePathProfile(owner, request);
+            ProfileResult = result;
+            AfterProfileConfirm?.Invoke();
+            if (LoseProfileResponse) throw new IOException("Simulated lost durable profile response");
+            return result.Value is { } value && AlterProfileResponse is { } alter
+                ? new(result.Outcome, alter(value), result.Blockers) : result;
+        }
+
         internal int ChapterConfirms;
         internal bool LoseChapterResponse;
         internal IReadOnlyList<string> ChapterLoadBlockers = [];

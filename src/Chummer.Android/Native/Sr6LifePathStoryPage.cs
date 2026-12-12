@@ -1,3 +1,4 @@
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation;
 using Chummer.Presentation.Overview;
@@ -30,47 +31,63 @@ public sealed partial class RunnerSessionCoordinator
             && !original.IsDirty && !State.IsDirty && original.ContentRevision == original.SavedRevision;
     }
 
-    // Reuse the canonical player-metadata mutation, without opening the generic
-    // Origin route or invoking any module/book/provider service. The presenter
-    // captures the displayed owner, workspace and revision before its first wait.
+    // One explicit save owns one immutable command. Core checkpoints the prose,
+    // bootstrap binding and interleaved profile/chapter history atomically.
     internal Task<bool> SaveSr6LifePathStoryAsync(CharacterOverviewState original,
         string concept, string description, string background, Func<bool> isCurrentEditor,
         CancellationToken cancellationToken = default)
-        => WithWorkspaceActivationGateAsync(async () =>
+    {
+        var profile = new Sr6LifePathProfile(concept, description, background);
+        var operationId = Guid.NewGuid();
+        return WithWorkspaceActivationGateAsync(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!CanOpenSr6LifePathStory(original) || !isCurrentEditor()
-                || original.ContentRevision == long.MaxValue
-                || original.WorkspaceId is not { } workspace
+                || original.ContentRevision == long.MaxValue || original.WorkspaceId is not { } workspace
                 || original.DisplayOwnerContext is not { IsValid: true } owner
                 || _client is not IOwnerBoundWorkspaceMutationClient client
-                || _presenter is not IOwnerBoundWorkspacePersistencePresenter persistence)
-                return false;
-
-            // Core binds Life Path history to the character XML. A generic
-            // metadata edit cannot yet preserve that binding and its chapters.
-            var loaded = await client.GetWorkspaceAsync(owner, workspace, cancellationToken);
-            if (!CanOpenSr6LifePathStory(original) || !isCurrentEditor() || !loaded.Success
-                || loaded.Value is not { } snapshot || snapshot.Id != workspace
-                || snapshot.ContentRevision != original.ContentRevision || snapshot.SavedRevision != original.SavedRevision
-                || snapshot.Document.AuxiliaryState.Sr6LifePathPlayerStoryReceipts is { Count: > 0 }) return false;
-            var profile = original.Profile!;
-            await _presenter.ApplyOriginDossierEditAsync(new(profile.Name, profile.Alias, profile.PlayerName,
-                profile.Sex, profile.Age, profile.Height, profile.Weight, profile.Hair, profile.Eyes, profile.Skin,
-                concept, description, background), cancellationToken);
-            long revision = original.ContentRevision + 1;
-            if (!IsNativeMutationObservationCurrent(original, revision)) return false;
-
-            // Once dispatched, finish only the exact original save. Departure
-            // retires the UI; it must never replay or redirect this mutation.
-            var saved = await persistence.SaveAsync(owner, workspace, revision, CancellationToken.None);
-            bool success = saved.Success && saved.Value is { } receipt
-                && receipt.Id == workspace && receipt.ContentRevision == revision && receipt.SavedRevision == revision
-                && IsNativeMutationObservationCurrent(original, revision)
-                && State.ContentRevision == State.SavedRevision && !State.IsDirty;
-            NotifyChanged();
-            return success;
+                || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
+                || _sr6FoundationService is not { } service) return false;
+            var loaded = await Task.Run(() => service.LoadLifePath(owner, workspace), cancellationToken);
+            if (cancellationToken.IsCancellationRequested || !CanOpenSr6LifePathStory(original) || !isCurrentEditor()
+                || loaded is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } state }
+                || !Sr6CreationFoundationIntegrity.ValidBinding(state.Binding)
+                || state.Binding.WorkspaceId != workspace || state.Binding.ContentRevision != original.ContentRevision
+                || state.Binding.SavedRevision != original.SavedRevision) return false;
+            var command = new Sr6LifePathProfileConfirmRequest(state.Binding, profile, operationId, ExplicitlyConfirmed: true);
+            if (!Sr6LifePathIntegrity.IsProfileConfirmed(command)) return false;
+            try
+            {
+                // Once dispatched, never replay on cancellation, departure or an
+                // uncertain response. Reopening reads Core's durable history.
+                var result = await Task.Run(() => service.ConfirmLifePathProfile(owner, command), CancellationToken.None);
+                if (result is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value.Receipt: { } receipt }
+                    || receipt.Schema != Sr6LifePathProfileReceipt.SchemaV1 || receipt.Command != command
+                    || receipt.CommittedContentRevision != original.ContentRevision + 1
+                    || receipt.ReceiptDigest != Sr6LifePathIntegrity.ProfileReceiptDigest(receipt)) return false;
+                if (cancellationToken.IsCancellationRequested || !isCurrentEditor() || !CanOpenSr6LifePathStory(original)) return false;
+                await refresh.LoadAsync(owner, workspace, cancellationToken);
+                if (cancellationToken.IsCancellationRequested || !isCurrentEditor() || !IsPrerequisiteOriginalOwnerVisible(original)) return false;
+                await SyncShellAsync(cancellationToken);
+                var reloaded = await ReadSr6LifePathChaptersAsync(State, isCurrentEditor, cancellationToken);
+                if (reloaded.Value is not { } story || story.Binding.ContentRevision != receipt.CommittedContentRevision
+                    || story.Binding.SavedRevision != receipt.CommittedContentRevision) return false;
+                var saved = await client.GetWorkspaceAsync(owner, workspace, cancellationToken);
+                return !cancellationToken.IsCancellationRequested && isCurrentEditor() && IsPrerequisiteOriginalOwnerVisible(original)
+                    && IsSr6LifePathStoryCurrent(story) && saved.Success && saved.Value is { } snapshot
+                    && snapshot.Id == workspace && snapshot.ContentRevision == receipt.CommittedContentRevision
+                    && snapshot.SavedRevision == receipt.CommittedContentRevision
+                    && snapshot.Document.AuxiliaryState.Sr6LifePathProfileReceipts?.Any(r => r.Command == command
+                        && r.ReceiptDigest == receipt.ReceiptDigest && r.Schema == Sr6LifePathProfileReceipt.SchemaV1
+                        && r.ReceiptDigest == Sr6LifePathIntegrity.ProfileReceiptDigest(r)) == true
+                    && State.Profile is { } current && current.Concept == concept && current.Description == description
+                    && current.Background == background;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { return false; }
         }, cancellationToken);
+    }
+
 }
 
 /// <summary>
@@ -153,16 +170,13 @@ internal sealed class Sr6LifePathStoryPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         var edit = NativeTheme.PrimaryButton(PhoneStrings.Get("LifePathStoryWrite", "Write your story"));
         edit.AutomationId = "sr6-life-path-story-edit";
-        edit.IsEnabled = _story?.PlayerChapters.Count is not > 0;
+        edit.IsEnabled = _story is { } editable && Coordinator.IsSr6LifePathStoryCurrent(editable);
         edit.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (IsCurrentAppearanceGeneration(appearance) && Coordinator.CanOpenSr6LifePathStory(_display))
+            if (IsCurrentAppearanceGeneration(appearance) && _story is { } current && Coordinator.IsSr6LifePathStoryCurrent(current))
                 await Navigation.PushAsync(new Sr6LifePathStoryEditorPage(Coordinator, _display));
         });
         _body.Add(edit);
-        if (!edit.IsEnabled)
-            _body.Add(NativeTheme.Body(PhoneStrings.Get("LifePathProfileKept",
-                "Your saved profile is kept. Profile editing is unavailable after chapters are saved; you can still edit your chapters."), NativeTheme.Muted));
         AddChapters(appearance);
     }
 
@@ -224,6 +238,7 @@ internal sealed class Sr6LifePathStoryEditorPage : NativePageBase
     private bool _submitted;
     private bool _saving;
     private bool _saved;
+    private bool _attempted;
 
     internal Sr6LifePathStoryEditorPage(RunnerSessionCoordinator coordinator, CharacterOverviewState display)
         : base(coordinator)
@@ -259,6 +274,7 @@ internal sealed class Sr6LifePathStoryEditorPage : NativePageBase
             _body.Clear();
             var status = NativeTheme.Body(_saved
                 ? PhoneStrings.Get("LifePathStorySaved", "Story saved. Return to your runner and reopen Life Path to read it.")
+                : _attempted ? PhoneStrings.Get("LifePathStoryUnknown", "The save could not be verified. Return to your runner and reopen Life Path to read what was saved.")
                 : PhoneStrings.Get("LifePathStoryReopen", "Return to your runner and reopen Life Path to read its saved story."), NativeTheme.Muted);
             status.AutomationId = _saved ? "sr6-life-path-story-saved" : "sr6-life-path-story-reopen";
             _body.Add(status);
@@ -283,6 +299,7 @@ internal sealed class Sr6LifePathStoryEditorPage : NativePageBase
             string description = _fields["description"].Text ?? string.Empty;
             string background = _fields["background"].Text ?? string.Empty;
             _submitted = true;
+            _attempted = true;
             _saving = true;
             save.IsEnabled = false;
             // Keep only neutral progress visible while the bound mutation is

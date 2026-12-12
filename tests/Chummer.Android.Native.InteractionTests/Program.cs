@@ -16,6 +16,12 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--sr6-life-path-reopen", _, _, _, _])
+        {
+            await AfterRunAuthorityHarness.RunSr6LifePathReopenAsync(args[1], args[2], args[3], args[4]);
+            return;
+        }
+
         if (args is ["--sr6-life-path-chapters", _])
         {
             await AfterRunAuthorityHarness.RunSr6LifePathChaptersAsync(args[1]);

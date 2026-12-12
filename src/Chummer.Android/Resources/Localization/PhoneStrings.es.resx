@@ -1565,5 +1565,5 @@ Configuración {3}</value>
   <data name="LifePathChapterSavedReopen" xml:space="preserve"><value>Capítulo guardado. Vuelve a abrir este personaje para cargar el texto guardado.</value></data>
   <data name="LifePathChapterSaved" xml:space="preserve"><value>Capítulo guardado y cargado de nuevo. Vuelve a tu personaje y abre Ruta vital para leerlo.</value></data>
   <data name="LifePathChapterBindingUnavailable" xml:space="preserve"><value>Los capítulos no están disponibles para este borrador guardado. El texto de tu perfil guardado sigue disponible.</value></data>
-  <data name="LifePathProfileKept" xml:space="preserve"><value>Tu perfil guardado se conserva. No se puede editar el perfil después de guardar capítulos; puedes seguir editando tus capítulos.</value></data>
+  <data name="LifePathStoryUnknown" xml:space="preserve"><value>No se pudo verificar el guardado. Vuelve a tu runner y abre de nuevo Trayectoria vital para leer lo que se guardó.</value></data>
 </root>

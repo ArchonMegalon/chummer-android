@@ -1565,5 +1565,5 @@ Setup {3}</value>
   <data name="LifePathChapterSavedReopen" xml:space="preserve"><value>Chapter saved. Reopen this runner to reload the saved text.</value></data>
   <data name="LifePathChapterSaved" xml:space="preserve"><value>Chapter saved and reloaded. Return to your runner and reopen Life Path to read it.</value></data>
   <data name="LifePathChapterBindingUnavailable" xml:space="preserve"><value>Chapters are unavailable for this saved draft. Your saved profile text is still available.</value></data>
-  <data name="LifePathProfileKept" xml:space="preserve"><value>Your saved profile is kept. Profile editing is unavailable after chapters are saved; you can still edit your chapters.</value></data>
+  <data name="LifePathStoryUnknown" xml:space="preserve"><value>The save could not be verified. Return to your runner and reopen Life Path to read what was saved.</value></data>
 </root>
