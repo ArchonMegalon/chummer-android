@@ -4534,8 +4534,8 @@ To: character inventory</value>
   <data name="Your gear draft could not be saved. Reopen this page before reviewing a change." xml:space="preserve">
     <value>Your gear draft could not be saved. Reopen this page before reviewing a change.</value>
   </data>
-  <data name="condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve">
-    <value>condition {0} → {1}. Player-entered rolls; no glitches declared.</value>
+  <data name="condition {0} → {1}. Hits confirmed. No glitches declared." xml:space="preserve">
+    <value>condition {0} → {1}. Hits confirmed. No glitches declared.</value>
   </data>
   <data name="day" xml:space="preserve">
     <value>day</value>
@@ -5358,4 +5358,34 @@ Setup {3}</value>
     <value>The original local action was not applied. It made no changes. Choose “Reload current local play” to continue.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>The saved runner changed. Reload training plans before reviewing training.</value></data>
+  <data name="Roll casting dice ({0})" xml:space="preserve">
+    <value>Roll casting dice ({0})</value>
+  </data>
+  <data name="Roll drain resistance dice ({0})" xml:space="preserve">
+    <value>Roll drain resistance dice ({0})</value>
+  </data>
+  <data name="Casting roll" xml:space="preserve">
+    <value>Casting roll</value>
+  </data>
+  <data name="Drain resistance roll" xml:space="preserve">
+    <value>Drain resistance roll</value>
+  </data>
+  <data name="Use these raw casting hits" xml:space="preserve">
+    <value>Use these raw casting hits</value>
+  </data>
+  <data name="Use these drain resistance hits" xml:space="preserve">
+    <value>Use these drain resistance hits</value>
+  </data>
+  <data name="Set this roll aside; use tabletop hits" xml:space="preserve">
+    <value>Set this roll aside; use tabletop hits</value>
+  </data>
+  <data name="Resolve the rolled glitch at the table. This ordinary cast review cannot use it." xml:space="preserve">
+    <value>Resolve the rolled glitch at the table. This ordinary cast review cannot use it.</value>
+  </data>
+  <data name="This pool cannot be rolled here. Enter tabletop hits manually." xml:space="preserve">
+    <value>This pool cannot be rolled here. Enter tabletop hits manually.</value>
+  </data>
+  <data name="Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow." xml:space="preserve">
+    <value>Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow.</value>
+  </data>
 </root>

@@ -38,7 +38,7 @@ namespace Microsoft.Maui.ApplicationModel
 
 namespace Chummer.Android.Native
 {
-    internal sealed class DiceTestApplication(Page root) : Application
+    internal sealed class DiceTestApplication(Page root) : Microsoft.Maui.Controls.Application
     {
         protected override Window CreateWindow(Microsoft.Maui.IActivationState? activationState) => new(root);
     }

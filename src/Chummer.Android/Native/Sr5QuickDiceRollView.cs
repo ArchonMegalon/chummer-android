@@ -77,13 +77,7 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         VerticalStackLayout body = new() { Padding = new Thickness(20), Spacing = 12 };
         body.Add(NativeTheme.Title(Title));
         body.Add(NativeTheme.Body(string.IsNullOrWhiteSpace(label) ? Text("Free dice") : label));
-        _summary = NativeTheme.Title(Summary(result), 24);
-        _summary.AutomationId = "sr5-quick-dice-summary";
-        SemanticProperties.SetHeadingLevel(_summary, SemanticHeadingLevel.Level1);
-        body.Add(_summary);
-        Label outcome = NativeTheme.Body(Outcome(result));
-        outcome.AutomationId = "sr5-quick-dice-outcome";
-        body.Add(outcome);
+        _summary = AddResultHeading(body, result, "sr5-quick-dice");
 
         _animate = new CheckBox { IsChecked = Preferences.Default.Get(AnimationPreferenceKey, true), AutomationId = "sr5-quick-dice-animation" };
         SemanticProperties.SetDescription(_animate, Text("Animate dice"));
@@ -99,6 +93,39 @@ public sealed class Sr5QuickDiceRollView : ContentPage
             if (!args.Value) StopPulse();
         };
 
+        AddResultFaces(body, result, "sr5-quick-dice");
+        Button close = NativeTheme.PrimaryButton(Text("Close"));
+        close.AutomationId = "sr5-quick-dice-close";
+        close.Clicked += async (_, _) => { if (IsCurrentView()) await RetireAsync(); };
+        body.Add(close);
+        Content = new ScrollView { Content = body };
+    }
+
+    // Inline reviews retain their own form/appearance fence; opening a modal would
+    // retire the table wizard. Both presentations use the same scored result.
+    internal static View CreateInlineResult(Sr5QuickDiceRollResult result, string label, string id)
+    {
+        VerticalStackLayout body = new() { Spacing = 8, AutomationId = id + "-result" };
+        body.Add(NativeTheme.Body(label));
+        AddResultHeading(body, result, id);
+        AddResultFaces(body, result, id);
+        return body;
+    }
+
+    private static Label AddResultHeading(VerticalStackLayout body, Sr5QuickDiceRollResult result, string id)
+    {
+        Label summary = NativeTheme.Title(Summary(result), 24);
+        summary.AutomationId = id + "-summary";
+        SemanticProperties.SetHeadingLevel(summary, SemanticHeadingLevel.Level1);
+        body.Add(summary);
+        Label outcome = NativeTheme.Body(Outcome(result));
+        outcome.AutomationId = id + "-outcome";
+        body.Add(outcome);
+        return summary;
+    }
+
+    private static void AddResultFaces(VerticalStackLayout body, Sr5QuickDiceRollResult result, string id)
+    {
         body.Add(NativeTheme.Body(Text("Individual faces")));
         // Bounded wrapping text groups support all 1,000 dice and large system fonts.
         // Explicit ranges preserve each die's identity for screen readers.
@@ -108,14 +135,9 @@ public sealed class Sr5QuickDiceRollView : ContentPage
             string faces = string.Join(", ", result.Faces.Skip(first).Take(count));
             Label row = NativeTheme.Body(string.Format(CultureInfo.CurrentUICulture, Text("Dice {0}–{1}: {2}"), first + 1, first + count, faces));
             row.LineBreakMode = LineBreakMode.WordWrap;
-            row.AutomationId = $"sr5-quick-dice-faces-{first + 1}";
+            row.AutomationId = $"{id}-faces-{first + 1}";
             body.Add(row);
         }
-        Button close = NativeTheme.PrimaryButton(Text("Close"));
-        close.AutomationId = "sr5-quick-dice-close";
-        close.Clicked += async (_, _) => { if (IsCurrentView()) await RetireAsync(); };
-        body.Add(close);
-        Content = new ScrollView { Content = body };
     }
 
     private bool IsCurrentView() => !_retired && _visible && _ownerCurrent()

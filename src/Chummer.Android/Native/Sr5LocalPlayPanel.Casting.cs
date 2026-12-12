@@ -21,6 +21,7 @@ internal sealed partial class Sr5LocalPlayPanel
         internal readonly SessionPlayCastingReview Review = review;
         internal readonly Dictionary<string, string> Values = new(StringComparer.Ordinal);
         internal bool Ordinary, Declared, TargetsInitialized;
+        internal Sr5QuickDiceRollResult? CastingRoll, DrainRoll;
         internal readonly List<CastingTargetForm> Targets = [];
         internal int NextTarget;
     }
@@ -138,6 +139,7 @@ internal sealed partial class Sr5LocalPlayPanel
                 RenderIndirectInputs5338(presenter, frame, casting, setup, form);
                 return;
             }
+            body.Add(NativeTheme.Body(PlayText("Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow."), NativeTheme.Muted));
             Entry Input(string label, string id)
             {
                 body.Add(NativeTheme.Body(PlayText(label)));
@@ -148,14 +150,18 @@ internal sealed partial class Sr5LocalPlayPanel
             }
             var target = Input("Declared target resistance pool", "sr5-local-play-casting-target-pool");
             var hits = Input("Raw casting hits", "sr5-local-play-casting-hits");
+            RenderCastingDice(form, setup.CastingPool, false, Current);
             var opposed = Input("Target resistance hits", "sr5-local-play-casting-target-hits");
             var drain = Input("Drain resistance hits", "sr5-local-play-casting-drain-hits");
+            RenderCastingDice(form, setup.DrainResistancePool, true, Current);
             var ordinary = new CheckBox { AutomationId = "sr5-local-play-casting-ordinary" };
             RetainCastingCheck(ordinary, form.Ordinary, value => form.Ordinary = value, Current);
             body.Add(ordinary);
             body.Add(NativeTheme.Body(PlayText("I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, counterspelling or situational modifiers, and no roll glitched.")));
             ButtonAction("Review cast results and drain", "sr5-local-play-casting-result-preview", async () => {
                 if (!CastingFormCurrent(presenter, form)) return;
+                if (CastingRollGlitched(form.CastingRoll) || CastingRollGlitched(form.DrainRoll))
+                { _notice = PlayText("Resolve the rolled glitch at the table. This ordinary cast review cannot use it."); return; }
                 if (!Number(target.Text, out int p) || !Number(hits.Text, out int h)
                     || !Number(opposed.Text, out int o) || !Number(drain.Text, out int d))
                 { _notice = PlayText("Enter whole numbers for the target pool and each roll's raw hits."); return; }
@@ -196,11 +202,81 @@ internal sealed partial class Sr5LocalPlayPanel
         static bool Number(string? value, out int number) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
     }
 
+    private static bool CastingRollGlitched(Sr5QuickDiceRollResult? result)
+        => result is not null && (result.Summary.Glitch || result.Summary.CriticalGlitch);
+
+    private void RenderCastingDice(CastingResultForm form, int pool, bool drain, Func<bool> current)
+    {
+        string id = drain ? "sr5-local-play-drain-dice" : "sr5-local-play-casting-dice";
+        string field = drain ? "sr5-local-play-casting-drain-hits" : "sr5-local-play-casting-hits";
+        var result = drain ? form.DrainRoll : form.CastingRoll;
+        // These are form-only actions. RunPanelActionAsync would redraw before
+        // admission and enter the resource mutation gate, neither of which fits a roll.
+        void ActionButton(string label, string suffix, Action action, bool enabled = true)
+        {
+            var button = NativeTheme.SecondaryButton(label);
+            button.AutomationId = id + suffix;
+            button.IsEnabled = enabled && _recoveryBlock is null;
+            button.Clicked += (_, _) =>
+            {
+                if (!enabled || _recoveryBlock is not null || _working || !current()) return;
+                _notice = null;
+                _noticeAppearance = _appearance;
+                action();
+            };
+            body.Add(button);
+        }
+
+        bool supportedPool = pool is >= 1 and <= Sr5QuickDiceRollSession.MaximumPool;
+        ActionButton(PlayFormat(drain ? "Roll drain resistance dice ({0})" : "Roll casting dice ({0})", pool), "-roll", () =>
+        {
+            try
+            {
+                if (!coordinator.QuickDiceSession.TryBegin(pool, current, rolled =>
+                {
+                    if (drain) form.DrainRoll = rolled;
+                    else form.CastingRoll = rolled;
+                    form.Ordinary = false;
+                }, out var roll)) return;
+                using (roll) Render(); // Retire the tapped control before releasing the roll gate.
+            }
+            catch (Sr5QuickDiceEvaluatorUnavailableException)
+            {
+                if (!current()) return;
+                _notice = Sr5QuickDiceRollText.Text("The dice roller needs an updated SR5 rules component.");
+                Render();
+            }
+        }, supportedPool);
+        if (!supportedPool)
+            body.Add(NativeTheme.Body(PlayText("This pool cannot be rolled here. Enter tabletop hits manually."), NativeTheme.Muted));
+        if (result is null) return;
+
+        body.Add(Sr5QuickDiceRollView.CreateInlineResult(result,
+            PlayText(drain ? "Drain resistance roll" : "Casting roll"), id));
+        if (CastingRollGlitched(result))
+            body.Add(NativeTheme.Body(PlayText("Resolve the rolled glitch at the table. This ordinary cast review cannot use it."), NativeTheme.Muted));
+        else
+            ActionButton(PlayText(drain ? "Use these drain resistance hits" : "Use these raw casting hits"), "-use", () =>
+            {
+                form.Values[field] = result.Summary.Hits.ToString(CultureInfo.InvariantCulture);
+                form.Ordinary = false;
+                Render();
+            });
+        ActionButton(PlayText("Set this roll aside; use tabletop hits"), "-manual", () =>
+        {
+            if (drain) form.DrainRoll = null;
+            else form.CastingRoll = null;
+            form.Values[field] = "";
+            form.Ordinary = false;
+            Render();
+        });
+    }
+
     private static string CastingSummary5296(SessionPlayCastOutcome c)
         => c.Indirect is not null ? IndirectSummary5338(c) : PlayFormat("{0} · Force {1} · raw hits {2}/{3} → limited {4} · ", c.DisplayName, c.Force, c.CastingHits, c.CastingPool, c.LimitedHits)
             + PlayFormat("target hits {0}/{1} → {2} net hits ({3}, target not changed) · ", c.OppositionHits, c.OppositionPool, c.NetHits, PlayText(c.TargetDamageType))
             + PlayFormat("drain {0}, resisted {1}/{2} → {3} {4} boxes · ", c.DrainValue, c.DrainHits, c.DrainResistancePool, c.DrainBoxes, PlayText(c.DrainTrack))
-            + PlayFormat("condition {0} → {1}. Player-entered rolls; no glitches declared.", c.ConditionBefore, c.ConditionAfter);
+            + PlayFormat("condition {0} → {1}. Hits confirmed. No glitches declared.", c.ConditionBefore, c.ConditionAfter);
     private static string? CastingHistory5296(SessionEventEnvelope e, SessionPlayCastingProjection? casting)
         => e.EventType is SessionPlayEventTypes.SpellCast or SessionPlayEventTypes.IndirectSpellCast
             ? casting?.History.SingleOrDefault(c => c.EventId == e.EventId) is { } result ? CastingSummary5296(result) : PlayText("Original casting result unavailable")
