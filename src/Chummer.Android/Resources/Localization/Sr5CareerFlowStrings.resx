@@ -4749,6 +4749,8 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Plan which contacts you intend to involve. This does not request a favor, change a contact, or charge money or Karma." xml:space="preserve"><value>Plan which contacts you intend to involve. This does not request a favor, change a contact, or charge money or Karma.</value></data>
   <data name="Loading or saving…" xml:space="preserve"><value>Loading or saving…</value></data>
   <data name="Reopen the original saved runner and account." xml:space="preserve"><value>Reopen the original saved runner and account.</value></data>
+  <data name="This runner has changed since you confirmed the selection. No receipt was found. You can check again." xml:space="preserve"><value>This runner has changed since you confirmed the selection. No receipt was found. You can check again.</value></data>
+  <data name="The saved result could not be checked. Check the original change again." xml:space="preserve"><value>The saved result could not be checked. Check the original change again.</value></data>
   <data name="Check the original change before reviewing another selection." xml:space="preserve"><value>Check the original change before reviewing another selection.</value></data>
   <data name="Check original change" xml:space="preserve"><value>Check original change</value></data>
   <data name="Retry original confirmed selection" xml:space="preserve"><value>Retry original confirmed selection</value></data>

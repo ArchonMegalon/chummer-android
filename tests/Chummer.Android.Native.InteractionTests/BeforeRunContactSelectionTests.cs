@@ -185,8 +185,26 @@ internal static partial class AfterRunAuthorityHarness
                     .SetValue(coordinator, new Sr5RunContactsJournal(Path.Combine(runtime.StateDirectory, "run-contact-plan")));
                 page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
                 await navigation.PushAsync(page); await Appear(page);
+                bool RetryVisible() => IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "run-contacts-retry");
+                fault.MissNextLookup = true;
                 await Click(Find(page, "run-contacts-recover"));
-                Require(fault.Commits == 1 && fault.Lookups == 1, "Lost-response recovery must not replay the write.");
+                Require(RetryVisible(), "A missing receipt at the reviewed revision may offer the original retry.");
+                fault.FailNextLookup = true;
+                await Click(Find(page, "run-contacts-recover"));
+                Require(!RetryVisible(), "A failed lookup must clear the previous retry offer.");
+                await Click(Find(page, "run-contacts-reload"));
+                var pendingFrame = (Sr5RunContactsFrame)Field(page, "_frame")!;
+                Require(pendingFrame.Entry.Runner.ContentRevision > pendingFrame.Pending!.Command.Request.ExpectedContentRevision,
+                    "Reload must observe the committed revision while the original receipt is outstanding.");
+                fault.MissNextLookup = true;
+                await Click(Find(page, "run-contacts-recover"));
+                Require(!RetryVisible(), "A missing receipt on a changed runner must only offer another check.");
+                fault.MissNextLookup = true;
+                var staleRetry = await coordinator.RecoverRunContactsAsync(pendingFrame, true, () => true, default);
+                Require(!staleRetry.CanRetry && !staleRetry.Resolved && fault.Commits == 1,
+                    "Even an explicit stale retry must only look up the original operation.");
+                await Click(Find(page, "run-contacts-recover"));
+                Require(fault.Commits == 1 && fault.Lookups == 5, "Lost-response recovery must not replay the write.");
                 Require(!Contact(a).IsChecked && !Contact(b).IsChecked, "Recovered empty selection must come from saved Core state.");
                 reward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
                 await reward.InitializeAsync();
@@ -591,6 +609,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         public int Commits { get; private set; }
         public int Lookups { get; private set; }
+        public bool MissNextLookup { get; set; }
+        public bool FailNextLookup { get; set; }
         public CharacterRunContactsReadResult ReadWizardRunContacts(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
             CharacterWorkspaceId id, long revision, CancellationToken token = default) => inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token);
         public WorkspaceWizardAdvancementCatalog ReadWizardAdvancement(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
@@ -602,6 +622,11 @@ internal static partial class AfterRunAuthorityHarness
         { Commits++; var result = inner.CommitWizardMutation(owners, owner, lease, command, token); if (result.Applied) throw new IOException("Injected lost reply"); return result; }
         public WorkspaceWizardResult LookupWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
             WorkspaceWizardRequest request, CancellationToken token = default)
-        { Lookups++; return inner.LookupWizardMutation(owners, owner, lease, request, token); }
+        {
+            Lookups++;
+            if (FailNextLookup) { FailNextLookup = false; throw new IOException("Injected lookup failure"); }
+            if (MissNextLookup) { MissNextLookup = false; return new(WorkspaceWizardOutcome.NotFound); }
+            return inner.LookupWizardMutation(owners, owner, lease, request, token);
+        }
     }
 }
