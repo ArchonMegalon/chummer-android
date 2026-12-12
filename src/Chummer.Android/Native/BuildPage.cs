@@ -1269,6 +1269,28 @@ public sealed class BuildPage : NativePageBase
             if (string.Equals(Coordinator.State.Rules?.GameEdition, "SR6", StringComparison.OrdinalIgnoreCase))
             {
                 AddWorkspacePicker();
+                if (Coordinator.IsCurrentSr6LifePathDraft())
+                {
+                    var displayed = Coordinator.State;
+                    bool saved = Coordinator.CanOpenSr6LifePathStory(displayed);
+                    long appearance = CaptureAppearanceGeneration();
+                    long render = _dossierRenderGeneration;
+                    _body.Add(NativeTheme.Title(PhoneStrings.Get("NewRunnerMethodLifePath", "Life Path")));
+                    _body.Add(NativeTheme.Body(saved
+                        ? PhoneStrings.Get("LifePathStoryScope", "Read the story details saved with this runner.")
+                        : PhoneStrings.Get("LifePathStorySaveFirst", "Save this runner to read its story."), NativeTheme.Muted));
+                    var read = NativeTheme.ReadingButton(PhoneStrings.Get("LifePathStoryOpen", "Read saved story"));
+                    read.AutomationId = "sr6-life-path-story-open";
+                    read.IsEnabled = saved;
+                    read.Clicked += async (_, _) => await RunAsync(async () =>
+                    {
+                        if (render != _dossierRenderGeneration || !IsCurrentAppearanceGeneration(appearance)
+                            || !Coordinator.CanOpenSr6LifePathStory(displayed)) return;
+                        await Navigation.PushAsync(new Sr6LifePathStoryPage(Coordinator, displayed));
+                    });
+                    _body.Add(read);
+                    return;
+                }
                 _body.Add(NativeTheme.Title(Sr6CreationCopy.Text("Title")));
                 _body.Add(NativeTheme.Body(Sr6CreationCopy.Text("Scope"), NativeTheme.Muted));
                 if (Coordinator.CanOpenSr6Foundation())

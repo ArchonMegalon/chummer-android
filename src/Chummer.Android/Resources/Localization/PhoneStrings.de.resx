@@ -1537,4 +1537,17 @@ Konfiguration {3}</value>
   </data>
   <data name="AfterRunSavedReceiptEmpty" xml:space="preserve"><value>Für diesen Runner ist noch kein Einsatzabschluss gespeichert.</value></data>
   <data name="AfterRunSavedReceiptReadFailed" xml:space="preserve"><value>Der gespeicherte Einsatzabschluss konnte nicht gelesen werden. Öffne Nach dem Run erneut, um ihn zu prüfen.</value></data>
+  <data name="LifePathStorySaveFirst" xml:space="preserve"><value>Speichere diesen Runner, um seine Geschichte zu lesen.</value></data>
+  <data name="LifePathStoryOpen" xml:space="preserve"><value>Gespeicherte Geschichte lesen</value></data>
+  <data name="LifePathStoryScope" xml:space="preserve"><value>Hier kannst du deine eigene Geschichte schreiben und lesen. Lebenspfad-Module und Bucherstellung sind noch nicht verfügbar.</value></data>
+  <data name="LifePathStoryReopen" xml:space="preserve"><value>Kehre zu deinem Runner zurück und öffne den Lebenspfad erneut, um seine gespeicherte Geschichte zu lesen.</value></data>
+  <data name="LifePathStoryEmpty" xml:space="preserve"><value>Für diesen Runner sind noch keine Angaben zur Geschichte gespeichert.</value></data>
+  <data name="LifePathStoryConcept" xml:space="preserve"><value>Konzept</value></data>
+  <data name="LifePathStoryDescription" xml:space="preserve"><value>Beschreibung</value></data>
+  <data name="LifePathStoryBackground" xml:space="preserve"><value>Hintergrund</value></data>
+  <data name="LifePathStoryWrite" xml:space="preserve"><value>Eigene Geschichte schreiben</value></data>
+  <data name="LifePathStoryPlayerText" xml:space="preserve"><value>Schreibe dein eigenes Konzept, deine Beschreibung und deinen Hintergrund. Dabei werden keine Lebenspfad-Module ausgewählt und kein Buch erstellt.</value></data>
+  <data name="LifePathStorySave" xml:space="preserve"><value>Geschichte speichern</value></data>
+  <data name="LifePathStoryCancel" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="LifePathStorySaved" xml:space="preserve"><value>Geschichte gespeichert. Kehre zu deinem Runner zurück und öffne den Lebenspfad erneut, um sie zu lesen.</value></data>
 </root>

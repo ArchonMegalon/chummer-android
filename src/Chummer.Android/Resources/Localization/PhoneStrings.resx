@@ -1537,4 +1537,17 @@ Setup {3}</value>
   </data>
   <data name="AfterRunSavedReceiptEmpty" xml:space="preserve"><value>This runner has no saved settlement yet.</value></data>
   <data name="AfterRunSavedReceiptReadFailed" xml:space="preserve"><value>The saved settlement could not be read. Reopen After Run to check again.</value></data>
+  <data name="LifePathStorySaveFirst" xml:space="preserve"><value>Save this runner to read its story.</value></data>
+  <data name="LifePathStoryOpen" xml:space="preserve"><value>Read saved story</value></data>
+  <data name="LifePathStoryScope" xml:space="preserve"><value>You can write and read your own story here. Life Path module choices and book generation are not available yet.</value></data>
+  <data name="LifePathStoryReopen" xml:space="preserve"><value>Return to your runner and reopen Life Path to read its saved story.</value></data>
+  <data name="LifePathStoryEmpty" xml:space="preserve"><value>No story details have been saved with this runner.</value></data>
+  <data name="LifePathStoryConcept" xml:space="preserve"><value>Concept</value></data>
+  <data name="LifePathStoryDescription" xml:space="preserve"><value>Description</value></data>
+  <data name="LifePathStoryBackground" xml:space="preserve"><value>Background</value></data>
+  <data name="LifePathStoryWrite" xml:space="preserve"><value>Write your story</value></data>
+  <data name="LifePathStoryPlayerText" xml:space="preserve"><value>Write your own concept, description and background. This does not select Life Path modules or generate a book.</value></data>
+  <data name="LifePathStorySave" xml:space="preserve"><value>Save story</value></data>
+  <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="LifePathStorySaved" xml:space="preserve"><value>Story saved. Return to your runner and reopen Life Path to read it.</value></data>
 </root>
