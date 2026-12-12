@@ -37,7 +37,7 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
         input.ClearRolls();
         AutomationId = "sr5-local-play-threading"; Spacing = 8;
         Add(NativeTheme.Eyebrow(Text("Thread an owned complex form")));
-        Add(NativeTheme.Body(Text("Ordinary Resonance Spike on a visible device. Enter table hits or roll your prepared pools here. Target defense stays manual. Target Matrix damage is a table result; only your Fading is recorded on your local Play tracks.")));
+        Add(NativeTheme.Body(Text("For Resonance Spike against a visible device, roll threading and Fading here or enter hits from the table. Enter the target’s defense hits manually. The app records your Fading. Track the target’s Matrix damage at the table.")));
         foreach (var blocker in catalog.Blockers) Add(NativeTheme.Body(Text(blocker), NativeTheme.Muted));
         if (catalog.Choices.Count == 0) return;
         var picker = new Picker { Title = Text("Owned complex form"), AutomationId = "sr5-local-play-threading-choice" };
@@ -72,11 +72,11 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
         CharacterComplexFormThreadingSetup? Prepare(out string? unavailable)
         {
             unavailable = null;
-            if (Authority() is not { } authority) { unavailable = "Select a form and valid Level for Core preparation. Enter tabletop hits manually."; return null; }
+            if (Authority() is not { } authority) { unavailable = "Choose a form and a valid level to roll, or enter your hits manually."; return null; }
             if (string.IsNullOrWhiteSpace(authority.Authority) || string.IsNullOrWhiteSpace(authority.Choice.SourceDigest))
-            { unavailable = "Core threading source authority is missing. Enter tabletop hits manually."; return null; }
+            { unavailable = "Rules for this form are unavailable. Enter your hits manually."; return null; }
             if (condition is null)
-            { unavailable = "Core current condition and wound modifier authority is missing. Enter tabletop hits manually."; return null; }
+            { unavailable = "Your runner’s current wound modifier is unavailable. Enter your hits manually."; return null; }
             var c = authority.Choice;
             // Mirrors Core SessionPlayThreading preparation: only threading receives
             // the current Core wound modifier. Fading keeps its source resistance pool.
@@ -85,7 +85,7 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
                 c.FadingResistancePool, c.FadingExpression);
             if (condition.PhysicalDamage >= condition.Rules.PhysicalMaximum || condition.StunDamage >= condition.Rules.StunMaximum
                 || !CharacterComplexFormThreadingRules.TryPrepare(choice, authority.Level, true, out var prepared))
-            { unavailable = "Core cannot prepare this Level and current threading/Fading pools. Enter tabletop hits manually."; return null; }
+            { unavailable = "Dice pools are unavailable at this level. Enter your hits manually."; return null; }
             return prepared;
         }
         void Invalidate()
@@ -159,12 +159,12 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
                 }, supported && !glitch);
                 if (!supported)
                     view.Add(NativeTheme.Body(Text(unavailable ?? (diceSession is null
-                        ? "The shared table dice service is unavailable. Enter tabletop hits manually."
-                        : "This prepared pool is outside the dice roller range (1–1000). Enter tabletop hits manually.")), NativeTheme.Muted));
+                        ? "The dice roller is unavailable. Enter your hits manually."
+                        : "This pool is outside the dice roller’s range of 1–1000. Enter your hits manually.")), NativeTheme.Muted));
                 if (rolled is null) continue;
                 view.Add(Sr5QuickDiceRollView.CreateInlineResult(rolled, Text(i == 0 ? "Threading roll" : "Fading resistance roll"), id));
                 if (glitch)
-                    view.Add(NativeTheme.Body(Text("Resolve the rolled glitch at the table. This ordinary threading review cannot use it."), NativeTheme.Muted));
+                    view.Add(NativeTheme.Body(Text("Resolve this glitch at the table. Set the roll aside to enter the agreed hits."), NativeTheme.Muted));
                 else Button(i == 0 ? "Use these raw threading hits" : "Use these Fading resistance hits", "-use", () =>
                 {
                     Invalidate(); changingDice = true;
@@ -202,7 +202,7 @@ internal sealed class Sr5ComplexFormThreadingControls : VerticalStackLayout
             Invalidate();
             if (!isCurrent()) { result.Text = Text("Runner or source state changed. Reopen Playtime."); return; }
             if (!AuthorityCurrent()) { result.Text = Text("Runner or source state changed. Reopen Playtime."); return; }
-            if (Glitched()) { result.Text = Text("Resolve the rolled glitch at the table. This ordinary threading review cannot use it."); return; }
+            if (Glitched()) { result.Text = Text("Resolve this glitch at the table. Set the roll aside to enter the agreed hits."); return; }
             var numbers = new int[entries.Length];
             if (picker.SelectedIndex < 0 || !ordinary.IsChecked || entries.Where((e, i) => !int.TryParse(e.Text,
                 NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])).Any())

@@ -5397,4 +5397,18 @@ Setup {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karma purchase</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Connection {2} · Loyalty {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Remove contact {0}: {1}</value></data>
+  <data name="For Resonance Spike against a visible device, roll threading and Fading here or enter hits from the table. Enter the target’s defense hits manually. The app records your Fading. Track the target’s Matrix damage at the table." xml:space="preserve"><value>For Resonance Spike against a visible device, roll threading and Fading here or enter hits from the table. Enter the target’s defense hits manually. The app records your Fading. Track the target’s Matrix damage at the table.</value></data>
+  <data name="Choose a form and a valid level to roll, or enter your hits manually." xml:space="preserve"><value>Choose a form and a valid level to roll, or enter your hits manually.</value></data>
+  <data name="Rules for this form are unavailable. Enter your hits manually." xml:space="preserve"><value>Rules for this form are unavailable. Enter your hits manually.</value></data>
+  <data name="Your runner’s current wound modifier is unavailable. Enter your hits manually." xml:space="preserve"><value>Your runner’s current wound modifier is unavailable. Enter your hits manually.</value></data>
+  <data name="Dice pools are unavailable at this level. Enter your hits manually." xml:space="preserve"><value>Dice pools are unavailable at this level. Enter your hits manually.</value></data>
+  <data name="The dice roller is unavailable. Enter your hits manually." xml:space="preserve"><value>The dice roller is unavailable. Enter your hits manually.</value></data>
+  <data name="This pool is outside the dice roller’s range of 1–1000. Enter your hits manually." xml:space="preserve"><value>This pool is outside the dice roller’s range of 1–1000. Enter your hits manually.</value></data>
+  <data name="Resolve this glitch at the table. Set the roll aside to enter the agreed hits." xml:space="preserve"><value>Resolve this glitch at the table. Set the roll aside to enter the agreed hits.</value></data>
+  <data name="Roll threading dice" xml:space="preserve"><value>Roll threading dice</value></data>
+  <data name="Roll Fading resistance dice" xml:space="preserve"><value>Roll Fading resistance dice</value></data>
+  <data name="Threading roll" xml:space="preserve"><value>Threading roll</value></data>
+  <data name="Fading resistance roll" xml:space="preserve"><value>Fading resistance roll</value></data>
+  <data name="Use these raw threading hits" xml:space="preserve"><value>Use these raw threading hits</value></data>
+  <data name="Use these Fading resistance hits" xml:space="preserve"><value>Use these Fading resistance hits</value></data>
 </root>

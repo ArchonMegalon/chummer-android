@@ -169,14 +169,14 @@ Check("missing condition authority keeps manual inputs without assuming zero wou
     f.Condition = null; f.Build();
     Require(!f.Find<Button>("threading-dice-roll").IsEnabled && !f.Find<Button>("fading-dice-roll").IsEnabled,
         "Unknown current condition was treated as ordinary");
-    Require(f.Find<Label>("threading-setup").Text.Contains("condition and wound modifier authority is missing"), "Missing authority unspecified");
+    Require(f.Find<Label>("threading-setup").Text.Contains("current wound modifier is unavailable"), "Missing authority unspecified");
     Require(f.Find<Entry>("threading-hits").IsEnabled && f.Find<Entry>("threading-fading-hits").IsEnabled, "Manual route unavailable");
 });
 
 Check("missing source authority and invalid Level do not invent a pool", f =>
 {
     f.Catalog = f.Catalog with { AuthorityDigest = "" }; f.Build();
-    Require(!f.Find<Button>("threading-dice-roll").IsEnabled && f.Find<Label>("threading-setup").Text.Contains("source authority is missing"), "Missing digest admitted");
+    Require(!f.Find<Button>("threading-dice-roll").IsEnabled && f.Find<Label>("threading-setup").Text.Contains("Rules for this form are unavailable"), "Missing digest admitted");
     f.Catalog = f.Catalog with { AuthorityDigest = "restored" }; f.Build();
     f.Find<Entry>("threading-level").Text = "19";
     Require(!f.Find<Button>("threading-dice-roll").IsEnabled && f.Find<Entry>("threading-hits").IsEnabled, "Unsupported Level rolled");

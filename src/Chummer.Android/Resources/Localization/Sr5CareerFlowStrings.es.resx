@@ -5398,4 +5398,18 @@ Configuración {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Compra con Karma</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Conexión {2} · Lealtad {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Eliminar contacto {0}: {1}</value></data>
+  <data name="For Resonance Spike against a visible device, roll threading and Fading here or enter hits from the table. Enter the target’s defense hits manually. The app records your Fading. Track the target’s Matrix damage at the table." xml:space="preserve"><value>Usa Resonancia ofensiva contra un dispositivo visible. Tira los dados de compilación y de resistencia al Desvanecimiento aquí o introduce los éxitos de la mesa. Introduce los éxitos de defensa del objetivo a mano. La aplicación registra tu Desvanecimiento. Anota en la mesa el daño de Matriz del objetivo.</value></data>
+  <data name="Choose a form and a valid level to roll, or enter your hits manually." xml:space="preserve"><value>Elige una forma y un nivel válido para tirar o introduce tus éxitos a mano.</value></data>
+  <data name="Rules for this form are unavailable. Enter your hits manually." xml:space="preserve"><value>Las reglas de esta forma no están disponibles. Introduce tus éxitos a mano.</value></data>
+  <data name="Your runner’s current wound modifier is unavailable. Enter your hits manually." xml:space="preserve"><value>El modificador de heridas actual de tu personaje no está disponible. Introduce tus éxitos a mano.</value></data>
+  <data name="Dice pools are unavailable at this level. Enter your hits manually." xml:space="preserve"><value>Las reservas de dados no están disponibles para este nivel. Introduce tus éxitos a mano.</value></data>
+  <data name="The dice roller is unavailable. Enter your hits manually." xml:space="preserve"><value>El lanzador de dados no está disponible. Introduce tus éxitos a mano.</value></data>
+  <data name="This pool is outside the dice roller’s range of 1–1000. Enter your hits manually." xml:space="preserve"><value>Esta reserva está fuera del intervalo de 1 a 1000 dados. Introduce tus éxitos a mano.</value></data>
+  <data name="Resolve this glitch at the table. Set the roll aside to enter the agreed hits." xml:space="preserve"><value>Resolved el fallo en la mesa. Aparta la tirada para introducir los éxitos acordados.</value></data>
+  <data name="Roll threading dice" xml:space="preserve"><value>Tirar los dados de compilación</value></data>
+  <data name="Roll Fading resistance dice" xml:space="preserve"><value>Tirar los dados de resistencia al Desvanecimiento</value></data>
+  <data name="Threading roll" xml:space="preserve"><value>Tirada de compilación</value></data>
+  <data name="Fading resistance roll" xml:space="preserve"><value>Tirada de resistencia al Desvanecimiento</value></data>
+  <data name="Use these raw threading hits" xml:space="preserve"><value>Usar estos éxitos brutos de compilación</value></data>
+  <data name="Use these Fading resistance hits" xml:space="preserve"><value>Usar estos éxitos de resistencia al Desvanecimiento</value></data>
 </root>
