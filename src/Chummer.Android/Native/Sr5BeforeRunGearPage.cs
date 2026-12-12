@@ -9,6 +9,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     private readonly bool _showArmor;
     private Sr5BeforeRunGearFrame _frame;
     private CharacterCareerGearEquipmentCommand? _review;
+    private CharacterGearEquipmentIdentity? _selectedIdentity;
     private int _selected;
     private bool _working;
     private bool _loading;
@@ -72,6 +73,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         _frame = frame;
         _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         _review = review;
+        _selectedIdentity = review?.Before?.Identity ?? frame.Retained?.Command.Before?.Identity;
         _showArmor = showArmor;
         Title = showArmor ? Sr5CareerFlowStrings.Text("Armor") : "Before run · owned gear";
         AutomationId = showArmor ? "sr5-before-run-armor-list" : "sr5-before-run-gear1946";
@@ -197,6 +199,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
             if (_working || _loading || pickerVersion != _callbackVersion || picker.SelectedIndex < 0
                 || !CanUsePage() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
             _selected = picker.SelectedIndex;
+            _selectedIdentity = options[_selected].Node.Identity;
             Interlocked.Increment(ref _callbackVersion);
             _review = null;
             Refresh();
@@ -248,7 +251,9 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         InvalidateReview();
         long version = _callbackVersion;
         long appearance = CaptureAppearanceGeneration();
-        var selectedIdentity = _frame.Catalog?.Nodes.ElementAtOrDefault(_selected)?.Identity;
+        // Retained operations and unavailable reads can omit the catalog. Keep
+        // the selected Core identity until a fresh catalog can locate it again.
+        _selectedIdentity ??= _frame.Catalog?.Nodes.ElementAtOrDefault(_selected)?.Identity;
         if (_reloadFailed) _message = null;
         _reloadFailed = false;
         _loading = true;
@@ -261,9 +266,9 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 && Coordinator.IsBeforeRunGearCurrent(next))
             {
                 _frame = next;
-                if (selectedIdentity is not null)
+                if (_selectedIdentity is not null)
                     _selected = next.Catalog?.Nodes.ToList().FindIndex(node =>
-                        CharacterGearEquipmentRules.IdentityEquals(node.Identity, selectedIdentity)) ?? -1;
+                        CharacterGearEquipmentRules.IdentityEquals(node.Identity, _selectedIdentity)) ?? -1;
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException)

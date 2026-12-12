@@ -25,21 +25,23 @@ internal static partial class AfterRunAuthorityHarness
             })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
-                await RunBeforeRunGearCopiesForCultureAsync(contentRoot, gearSourceXml, culture, firstCopy, secondCopy);
+                foreach (bool reconstruct in new[] { false, true })
+                    await RunBeforeRunGearCopiesForCultureAsync(contentRoot, gearSourceXml, culture, firstCopy, secondCopy, reconstruct);
             }
         }
         finally { CultureInfo.CurrentUICulture = originalCulture; }
     }
 
     private static async Task RunBeforeRunGearCopiesForCultureAsync(
-        string contentRoot, string? gearSourceXml, string culture, string firstCopy, string secondCopy)
+        string contentRoot, string? gearSourceXml, string culture, string firstCopy, string secondCopy, bool reconstruct)
     {
         const string firstId = "1b446ed5-a640-b523-aa8d-8eb276a0dca2";
         const string secondId = "5f0a3e02-888a-1568-f2fe-dacaaeec7dd6";
         XElement Gear(string id, string name) => XElement.Parse($"""
             <gear><guid>{id}</guid><sourceid>c49a893a-d445-4aac-bec0-c8501cba4c2c</sourceid>
             <name>{name}</name><source>SR5</source><page>449</page><category>Survival Gear</category>
-            <rating>0</rating><qty>1</qty><equipped>True</equipped><extra/></gear>
+            <rating>0</rating><qty>{(id == secondId ? 7 : 3)}</qty><equipped>True</equipped><extra/>
+            <location>{(id == secondId ? "Locker" : "Go bag")}</location><notes>Preserve amended gear details</notes></gear>
             """);
         // Reuse the isolated rules fixture; optional source data supplies the exact
         // owned gear records without importing an unrelated runner's rule custody.
@@ -87,19 +89,62 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Node(Options()[Picker().SelectedIndex]).Identity.GearPath.Last() == Guid.Parse(secondId), "Visible copy 2 must bind to the purchased instance.");
                 await ClickLoadout10819(ui, Button("review-no"));
                 Require(Review().StartsWith(secondCopy + "\nEquipped: Yes → No", StringComparison.Ordinal), culture + ": confirmation must name the same localized visible copy.");
+                Button cancelledConfirm = Button("confirm");
                 Require(service.Commits == 0 && service.LastCommand is null, "Review must not dispatch a write.");
                 RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 await ClickLoadout10819(ui, Button("cancel-review"));
                 Require(service.Commits == 0 && service.LastCommand is null, "Cancel must not dispatch a write.");
                 RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await ClickLoadout10819(ui, cancelledConfirm);
+                Require(service.Commits == 0 && !IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "gear1946-confirm")
+                    && Node(Options()[Picker().SelectedIndex]).Identity.GearPath.Last() == Guid.Parse(secondId),
+                    "Reopening a canceled review must retain selection without restoring or dispatching its staged change.");
+
+                service.FailNextRead = true;
+                await (Task)typeof(Sr5BeforeRunGearPage).GetMethod("ReloadSameSelectionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+                Require(IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Gear could not be loaded. Try again.")),
+                    culture + ": failed refresh must offer actionable feedback.");
+                service.ReverseNodes = true;
+                await ClickLoadout10819(ui, Button("refresh"));
+                Require(service.Commits == 0 && Label(Options()[Picker().SelectedIndex]) == secondCopy
+                    && Node(Options()[Picker().SelectedIndex]).Identity.GearPath.Last() == Guid.Parse(secondId),
+                    "Retry after an unavailable read must preserve the chosen copy without dispatching a change.");
                 await ClickLoadout10819(ui, Button("review-no"));
                 Require(Review().StartsWith(secondCopy + "\nEquipped: Yes → No", StringComparison.Ordinal), culture + ": the fresh confirmation must retain the localized copy name.");
                 service.ReverseNodes = true;
-                await ClickLoadout10819(ui, Button("confirm"));
+                Button oldConfirm = Button("confirm");
+                service.HideLookup = true;
+                service.LoseCommitReply = true;
+                await ClickLoadout10819(ui, oldConfirm);
                 Require(service.Commits == 1 && service.LastCommand!.Before!.Identity.GearPath.Last() == Guid.Parse(secondId), "Actual confirmation must save the reviewed identity exactly once.");
-                Require(Label(Options()[Picker().SelectedIndex]) == secondCopy
+                Require(service.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded,
+                    "SETUP: lose the reply after Core saves the selected duplicate.");
+                var uncertain = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                await ClickLoadout10819(ui, Button("check-original"));
+                Require(IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text(
+                    "The previous result is still unknown. Check again before making another change.")),
+                    culture + ": an unavailable lookup must give actionable check-again feedback.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                if (reconstruct)
+                {
+                    // A fresh route has no previous picker or catalog; the
+                    // retained original command still identifies the saved copy.
+                    page = new Sr5BeforeRunGearPage(runtime.Coordinator, await runtime.Coordinator.PrepareBeforeRunGearAsync());
+                    navigation = new NavigationPage(page);
+                }
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await ClickLoadout10819(ui, oldConfirm);
+                Require(service.Commits == 1, "Returning or a retained confirm must never replay the uncertain operation.");
+                service.HideLookup = false;
+                await ClickLoadout10819(ui, Button("check-original"));
+                Require(Picker().SelectedIndex >= 0 && Label(Options()[Picker().SelectedIndex]) == secondCopy
                     && Node(Options()[Picker().SelectedIndex]).Identity.GearPath.Last() == Guid.Parse(secondId)
-                    && !Node(Options()[Picker().SelectedIndex]).Equipped, "Refresh after state toggle and reversed Core ordering must retain both copy label and selected identity.");
+                    && !Node(Options()[Picker().SelectedIndex]).Equipped,
+                    culture + ": read-only recovery after reopening must retain the selected duplicate identity, even with reordered Core nodes.");
+                Require(service.Commits == 1, "Checking the original must not dispatch another write.");
+                RequireSameRewardDocument(uncertain, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 var after = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 var savedXml = XElement.Parse(after.Document.Content);
                 var changed = savedXml.Element("gears")!.Elements("gear").Single(g => g.Element("guid")?.Value == secondId);
@@ -116,7 +161,8 @@ internal static partial class AfterRunAuthorityHarness
                 await ClickLoadout10819(ui, Button("cancel-review"));
                 Require(service.Commits == 1, "Refresh and canceling a unique item review must leave exactly one intended write.");
                 RequireSameRewardDocument(after, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
-                Console.WriteLine($"PASS copies {culture}: {firstCopy} / {secondCopy}; same purchased id in picker and confirmation; cancel unchanged; exactly one intended save; reordered refresh and unique Flashlight unchanged.");
+
+                Console.WriteLine($"PASS copies {culture}, reconstruct={reconstruct}: cancel unchanged; one Core save; unknown-result check and reopen retain the selected copy; reordered refresh and complete amended gear preserved.");
             }
             finally
             {
