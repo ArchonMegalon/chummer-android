@@ -11,7 +11,7 @@ expiration terminates its owned process tree. Build with the repository's
 compatible managed Core/Presentation/MAUI references. This test does not build
 Core or an Android package.
 
-The four processes exercise three behavioral cases:
+The six processes exercise five behavioral cases:
 
 1. The setup process reuses `PrepareActualFinalizationReadyContext`, the canonical
    synthetic fixture used by `ConditionReceipt5412RuntimeTests`. Core creates and
@@ -27,9 +27,25 @@ The four processes exercise three behavioral cases:
    result**. It checks the original operation, payload and persisted result,
    reloads through the rendered control, and appends a private note through the
    rendered input and button to demonstrate subsequent use.
-4. A final cold process verifies the recovered state and subsequent note remain
+4. A cold process verifies the recovered state and subsequent note remain
    available. The original Edge spend occurs exactly once; recovery and the note
    do not spend more Edge or change the canonical saved runner document.
+
+5. A forced refresh immediately before primary Play projection dispatch verifies
+   that neither rendering nor a previous injury reader's cleanup can start an
+   auxiliary read during opening. After reappearance, the issued Play controls
+   must display Core's authoritative saved tracks. If the observation is
+   unavailable, the test verifies the explicit unavailable labels and clicks
+   the existing Retry control before checking the saved values. Review and retry
+   must leave the saved runner and ledger unchanged; correction remains blocked
+   while the existing Play history is retained.
+6. A second cold process repeats that check and changes the synthetic account.
+   The previous injuries disappear, and the old owner lease, projection and
+   frame are rejected without changing the saved runner or session ledger.
+
+For focused reuse of a private copy of the recovered fixture, invoke
+`--local-play-restart-phase <Core-repo>/Chummer <private-fixture-copy> cold-render`
+or `cold-owner-change`. The latter changes only that copy's account preferences.
 
 Evidence includes process IDs, assembly hashes, the original request/result,
 ledger reads, current recovery call owner/runner/operation, screen state, phase

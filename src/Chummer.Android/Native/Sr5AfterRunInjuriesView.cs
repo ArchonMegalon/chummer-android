@@ -21,6 +21,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private readonly Func<Func<Task>, Task> _run;
     private readonly Func<Sr5PlaytimeDamageWizardPage, Task> _open;
     private readonly Sr5CareerMutationOwnerStore _mutations;
+    private readonly bool _playtimeEntry;
     private long _render;
     private ConditionMonitorEditorState? _monitor;
     private bool _loading;
@@ -31,7 +32,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Func<bool> canLeave, Func<Func<Task>, Task> run,
         Func<Sr5PlaytimeDamageWizardPage, Task> open,
         Sr5CareerMutationOwnerStore? mutations = null,
-        Func<CancellationToken>? pageLifetime = null)
+        Func<CancellationToken>? pageLifetime = null, bool playtimeEntry = false)
     {
         _coordinator = coordinator;
         _admittedEntry = coordinator.CaptureCareerSocialEntry();
@@ -40,7 +41,8 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         _run = run;
         _open = open;
         _mutations = mutations ?? Sr5CareerMutationOwnerStore.CreateDefault();
-        AutomationId = "sr5-after-run-injuries";
+        _playtimeEntry = playtimeEntry;
+        AutomationId = playtimeEntry ? "sr5-table-playtime-injuries" : "sr5-after-run-injuries";
         Spacing = 8;
     }
 
@@ -101,7 +103,9 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         long render = ++_render;
         Children.Clear();
         Add(NativeTheme.FieldLabel(Text("Current saved injuries")));
-        Add(NativeTheme.Body(Text("Settlement does not apply damage again or heal wounds. Corrections use a separate Playtime review and confirmation."), NativeTheme.Muted));
+        Add(NativeTheme.Body(Text(_playtimeEntry
+            ? "Review the runner's saved wounds. Changing damage requires a separate review and confirmation."
+            : "Settlement does not apply damage again or heal wounds. Corrections use a separate Playtime review and confirmation."), NativeTheme.Muted));
         if (_loading)
         {
             Status("Loading current saved injuries…", "loading");
@@ -109,7 +113,9 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         }
         if (!IsCurrent())
         {
-            Status("The runner or account changed. Reopen After Run to review current injuries. Your run entries have not been changed.", "stale");
+            Status(_playtimeEntry
+                ? "The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed."
+                : "The runner or account changed. Reopen After Run to review current injuries. Your run entries have not been changed.", "stale");
             return;
         }
 
@@ -197,8 +203,10 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             : Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
         value.AutomationId = "sr5-after-run-injuries-" + token;
         Add(value);
-        Button correction = NativeTheme.SecondaryButton(Format("Review {0} correction in Playtime", label));
-        correction.AutomationId = "sr5-after-run-injuries-" + token + "-review";
+        Button correction = NativeTheme.SecondaryButton(Format(_playtimeEntry
+            ? "Set {0} damage" : "Review {0} correction in Playtime", label));
+        correction.AutomationId = _playtimeEntry ? "sr5-table-playtime-damage-" + token
+            : "sr5-after-run-injuries-" + token + "-review";
         bool HasDestination() => snapshot is not null && entry is not null
             && (ConditionTab() is not null || Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(
                 _coordinator, entry.Owner, entry.Runner.WorkspaceId, track) == snapshot);
@@ -222,7 +230,9 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator,
                 entry!.Owner, snapshot.WorkspaceId, track) != snapshot)
             {
-                _notice = "The current injury correction could not be opened. Reopen After Run to review the saved runner.";
+                _notice = _playtimeEntry
+                    ? "The current injury correction could not be opened. Reopen Playtime to review the saved runner."
+                    : "The current injury correction could not be opened. Reopen After Run to review the saved runner.";
                 Refresh();
                 return;
             }
