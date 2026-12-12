@@ -5374,4 +5374,13 @@ Configuración {3}</value>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Revisando la compatibilidad del autosoft guardado en la RCC…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Guardando el cambio de anclaje…</value></data>
   <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Comprueba el anclaje guardado en el equipo antes de hacer otro cambio.</value></data>
+  <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
+    <value>Aquí puedes consultar las heridas guardadas del runner. Los cambios de daño se revisan y confirman en un paso aparte.</value>
+  </data>
+  <data name="The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed." xml:space="preserve">
+    <value>Ha cambiado el runner o la cuenta. Vuelve a abrir la partida para consultar las heridas actuales. Se han conservado las heridas guardadas.</value>
+  </data>
+  <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
+    <value>No se pudo abrir la corrección de daño. Vuelve a abrir la partida para revisar al runner guardado.</value>
+  </data>
 </root>

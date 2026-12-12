@@ -20,6 +20,28 @@ Dictionary<string, string> german = ReadResource(
 Dictionary<string, string> spanish = ReadResource(
     Path.Combine(localization, "Sr5CareerFlowStrings.es.resx"));
 
+foreach (var (culture, catalog) in new[] { ("en-GB", neutral), ("de-AT", german), ("es-MX", spanish) })
+{
+    var locale = CultureInfo.GetCultureInfo(culture);
+    foreach (string key in new[]
+    {
+        "Review the runner's saved wounds. Changing damage requires a separate review and confirmation.",
+        "The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed.",
+        "The current injury correction could not be opened. Reopen Playtime to review the saved runner."
+    })
+    {
+        Assert(catalog.TryGetValue(key, out string? expected) && !string.IsNullOrWhiteSpace(expected),
+            $"{culture}: missing saved-injury message for {key}");
+        Assert(Sr5CareerFlowStrings.Text(key, locale) == expected && (culture == "en-GB" || expected != key),
+            $"{culture}: wrong saved-injury message for {key}");
+    }
+}
+if (args.Contains("--saved-injuries", StringComparer.Ordinal))
+{
+    Console.WriteLine("Saved injury guidance and recovery messages passed in English, German and Spanish.");
+    return;
+}
+
 // Only a confirmed absence can offer sending the saved request. An uncertain outcome offers inspection.
 foreach (var (culture, send, inspect, reload) in new[]
 {
