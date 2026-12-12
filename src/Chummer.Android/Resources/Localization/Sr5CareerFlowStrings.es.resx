@@ -5359,4 +5359,8 @@ Configuración {3}</value>
     <value>La acción local original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>El runner guardado ha cambiado. Vuelve a cargar los planes de entrenamiento antes de revisar el entrenamiento.</value></data>
+  <data name="Review entry" xml:space="preserve"><value>Revisar movimiento</value></data>
+  <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Saldo final · {0} karma · {1} nuyen</value></data>
+  <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
+  <data name="Balance change · {0}" xml:space="preserve"><value>Cambio de saldo · {0}</value></data>
 </root>

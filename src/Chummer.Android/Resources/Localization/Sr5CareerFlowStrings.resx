@@ -5358,4 +5358,8 @@ Setup {3}</value>
     <value>The original local action was not applied. It made no changes. Choose “Reload current local play” to continue.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>The saved runner changed. Reload training plans before reviewing training.</value></data>
+  <data name="Review entry" xml:space="preserve"><value>Review entry</value></data>
+  <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>New balance · {0} Karma · {1} Nuyen</value></data>
+  <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
+  <data name="Balance change · {0}" xml:space="preserve"><value>Balance change · {0}</value></data>
 </root>

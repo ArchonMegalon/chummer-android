@@ -268,7 +268,15 @@ public sealed class CareerManualKarmaPage : NativePageBase
             _refund.IsToggled,
             _exchange.IsToggled,
             _forceCareerVisible.IsToggled);
+        if (!CharacterCareerManualKarmaRules.TryQuote(_editor.Karma, action, validation.Amount,
+                _exchange.IsToggled, out CharacterCareerManualKarmaQuote? quote)) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!await DisplayAlertAsync(Text("Review entry"),
+                CareerExpenseReviewText.NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma,
+                    quote.NuyenExpenseAmount, quote.UpdatedNuyen, request.Reason, localDate),
+                Text("Confirm"), Text("Cancel"))
+            || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
         _attempted = true;
         _saving = true;
         RefreshEnabledState();

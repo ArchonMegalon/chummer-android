@@ -203,14 +203,21 @@ public sealed class CareerKarmaExpensePage : NativePageBase
 
     private void RefreshEnabledState()
     {
-        if (!MatchesRunner())
+        bool matches = MatchesRunner();
+        _progress.IsRunning = _saving && matches;
+        _progress.IsVisible = _progress.IsRunning;
+        if (!matches)
         {
-            Content = NativeTheme.Body(Text("Reopen the runner and check the balance before trying again."), NativeTheme.Muted);
+            _save.IsEnabled = false;
+            _options.IsEnabled = false;
+            _saveStatus.Text = Text("Reopen the runner and check the balance before trying again.");
+            _saveStatus.IsVisible = true;
+            Content = NativeTheme.Body(_saveStatus.Text, NativeTheme.Muted);
             return;
         }
         if (_selected is null)
             return;
-        bool current = !_attempted && MatchesRunner();
+        bool current = !_attempted;
         bool valid = TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             && CharacterCareerKarmaExpenseEditRules.TryEdit(_selected, amount, _reason.Text, localDate, out _);
         _expenses.IsEnabled = current;
@@ -222,8 +229,6 @@ public sealed class CareerKarmaExpensePage : NativePageBase
         _options.IsEnabled = current;
         _save.IsEnabled = current && valid;
         _save.Text = Text(_saving ? "Saving entry…" : "Save entry");
-        _progress.IsVisible = _saving;
-        _progress.IsRunning = _saving;
         _saveStatus.IsVisible = _attempted || !MatchesRunner() || !valid;
         _saveStatus.Text = Text(_saving ? "Saving entry…"
             : _recorded ? "Entry saved. Return to Career to continue."
@@ -244,7 +249,7 @@ public sealed class CareerKarmaExpensePage : NativePageBase
         if (_selected is null || _attempted || !MatchesRunner()) return;
         if (!TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             || !CharacterCareerKarmaExpenseEditRules.TryEdit(
-                _selected, amount, _reason.Text, localDate, out _))
+                _selected, amount, _reason.Text, localDate, out CharacterCareerKarmaExpenseEditResult? edit))
         {
             RefreshEnabledState();
             return;
@@ -253,6 +258,12 @@ public sealed class CareerKarmaExpensePage : NativePageBase
             _editor.WorkspaceId, _editor.ContentRevision, _editor.AvailableKarma,
             _selected, amount, _reason.Text ?? string.Empty, localDate, _editor.ReasonNormalizationLanguage);
         long appearance = CaptureAppearanceGeneration();
+        if (!await DisplayAlertAsync(Text("Review entry"),
+                CareerExpenseReviewText.Correction("Karma", _selected.Amount,
+                    edit!.Expense.Amount, edit.KarmaDelta, edit.Expense.Reason, localDate),
+                Text("Confirm"), Text("Cancel"))
+            || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
         _attempted = true;
         _saving = true;
         RefreshEnabledState();
