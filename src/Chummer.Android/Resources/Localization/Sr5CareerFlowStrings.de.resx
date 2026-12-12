@@ -3325,8 +3325,8 @@ Zielerfassungsquelle: {2:D}</value>
   <data name="Edge review queued. Confirm later to spend Edge; cancel or leave without spending it." xml:space="preserve">
     <value>Edge-Prüfung vorgemerkt. Bestätige später, um Edge auszugeben; Abbrechen oder Verlassen verbraucht kein Edge.</value>
   </data>
-  <data name="Elapsed unattended minutes (0 for stabilization or healing)" xml:space="preserve">
-    <value>Unbeaufsichtigte verstrichene Minuten (0 für Stabilisierung oder Heilung)</value>
+  <data name="Elapsed unattended minutes" xml:space="preserve">
+    <value>Minuten ohne Versorgung</value>
   </data>
   <data name="Elapsed unattended minutes (exactly this actor&#x27;s Body)" xml:space="preserve">
     <value>Unbeaufsichtigte verstrichene Minuten (genau die Konstitution dieses Akteurs)</value>

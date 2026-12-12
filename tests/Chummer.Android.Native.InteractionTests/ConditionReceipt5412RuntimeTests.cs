@@ -45,9 +45,11 @@ internal static partial class AfterRunAuthorityHarness
             var body = new VerticalStackLayout();
             int reviews = 0;
             bool accept = false;
-            var panel = new Sr5LocalPlayPanel(coordinator, body, (_, _) =>
+            string? lastReview = null;
+            var panel = new Sr5LocalPlayPanel(coordinator, body, (_, message) =>
             {
                 reviews++;
+                lastReview = message;
                 return Task.FromResult(accept);
             });
             try
@@ -77,14 +79,25 @@ internal static partial class AfterRunAuthorityHarness
                 var values = new Dictionary<string, string>
                 {
                     ["physical"] = "0", ["stun"] = "0", ["overflow"] = "0", ["excess-stun"] = "0",
-                    ["minutes"] = "0", ["table-action"] = "condition-form-once", ["adjudicator"] = "Test table",
+                    ["minutes"] = "17", ["table-action"] = "condition-form-once", ["adjudicator"] = "Test table",
                     ["evidence"] = "Actual synthetic table result"
                 };
                 void Fill()
                 {
-                    Find<Picker>("kind").SelectedIndex = 2;
+                    var kind = Find<Picker>("kind");
+                    kind.SelectedIndex = 0;
+                    foreach (string id in new[] { "physical", "stun", "overflow", "excess-stun", "minutes" })
+                        Require(!Find<Entry>(id).IsVisible, "A stabilization fact should not request " + id);
+                    kind.SelectedIndex = 3;
+                    Require(Find<Entry>("minutes").IsVisible, "An unattended interval must request elapsed minutes.");
+                    Find<Entry>("minutes").Text = values["minutes"];
+                    kind.SelectedIndex = 1;
+                    Require(!Find<Entry>("minutes").IsVisible, "Stabilization should not request elapsed minutes.");
+                    kind.SelectedIndex = 2;
+                    Require(Find<Entry>("physical").IsVisible && !Find<Entry>("minutes").IsVisible,
+                        "Healing should request damage without asking for elapsed minutes.");
                     Find<Picker>("stable").SelectedIndex = 1;
-                    foreach (var (id, value) in values) Find<Entry>(id).Text = value;
+                    foreach (var (id, value) in values.Where(field => field.Key != "minutes")) Find<Entry>(id).Text = value;
                 }
                 void Retained()
                 {
@@ -104,6 +117,9 @@ internal static partial class AfterRunAuthorityHarness
                 Fill();
                 await Click(Find<Button>("review"));
                 Require(reviews == 1 && writes.ApplyCount == 0, "Valid cancelled review must preview without writing: " + Labels());
+                Require(lastReview is not null && lastReview.Contains(Find<Picker>("kind").Items[2], StringComparison.Ordinal)
+                    && lastReview.Contains(values["table-action"], StringComparison.Ordinal),
+                    "The review must identify the treatment and the original table action.");
                 Console.WriteLine("PASS actual condition button reaches valid Core preview/review; cancel writes=0");
                 Retained();
                 panel.Render();
