@@ -1537,4 +1537,17 @@ Configuración {3}</value>
   </data>
   <data name="AfterRunSavedReceiptEmpty" xml:space="preserve"><value>Este runner aún no tiene una liquidación guardada.</value></data>
   <data name="AfterRunSavedReceiptReadFailed" xml:space="preserve"><value>No se pudo leer la liquidación guardada. Vuelve a abrir Después de la misión para comprobarla.</value></data>
+  <data name="LifePathStorySaveFirst" xml:space="preserve"><value>Guarda este personaje para leer su historia.</value></data>
+  <data name="LifePathStoryOpen" xml:space="preserve"><value>Leer historia guardada</value></data>
+  <data name="LifePathStoryScope" xml:space="preserve"><value>Aquí puedes escribir y leer tu propia historia. La selección de módulos de Trayectoria vital y la generación del libro aún no están disponibles.</value></data>
+  <data name="LifePathStoryReopen" xml:space="preserve"><value>Vuelve a tu runner y abre de nuevo Trayectoria vital para leer su historia guardada.</value></data>
+  <data name="LifePathStoryEmpty" xml:space="preserve"><value>Este runner aún no tiene detalles de su historia guardados.</value></data>
+  <data name="LifePathStoryConcept" xml:space="preserve"><value>Concepto</value></data>
+  <data name="LifePathStoryDescription" xml:space="preserve"><value>Descripción</value></data>
+  <data name="LifePathStoryBackground" xml:space="preserve"><value>Trasfondo</value></data>
+  <data name="LifePathStoryWrite" xml:space="preserve"><value>Escribe tu historia</value></data>
+  <data name="LifePathStoryPlayerText" xml:space="preserve"><value>Escribe tu propio concepto, descripción y trasfondo. Esto no selecciona módulos de Trayectoria vital ni genera un libro.</value></data>
+  <data name="LifePathStorySave" xml:space="preserve"><value>Guardar historia</value></data>
+  <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="LifePathStorySaved" xml:space="preserve"><value>Historia guardada. Vuelve a tu runner y abre de nuevo Trayectoria vital para leerla.</value></data>
 </root>
