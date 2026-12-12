@@ -5359,4 +5359,5 @@ Konfiguration {3}</value>
   <data name="The original local action was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
     <value>Die ursprüngliche lokale Aktion wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren.</value>
   </data>
+  <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>Der gespeicherte Runner wurde geändert. Lade die Trainingspläne neu, bevor du das Training prüfst.</value></data>
 </root>

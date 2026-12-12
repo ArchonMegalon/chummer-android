@@ -231,6 +231,7 @@
     "The saved condition editor is unavailable for this runner. Review the original runner in Windows, then reload recovery.",
     "The saved lifestyle list is unavailable. Return to Career and reopen it for the current runner.",
     "The saved runner changed. Reload before reviewing again.",
+    "The saved runner changed. Reopen Downtime before reviewing training.",
     "The saved runner or its source environment changed. Review the current RCC configuration again.",
     "The selected source does not establish supported SR5 RCC sharing and program rules. Review the rule environment on Windows.",
     "The specialization checkpoint is unsupported.",
