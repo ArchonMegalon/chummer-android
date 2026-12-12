@@ -218,6 +218,7 @@ internal sealed class Sr6CreationFinalizationPage : NativePageBase
     protected override void Refresh()
     {
         if (_busy) return;
+        _body.IsEnabled = true;
         long render = ++_render, appearance = CaptureAppearanceGeneration();
         bool Visible() => render == _render && IsCurrentAppearanceGeneration(appearance);
         bool Current() => Visible() && Coordinator.IsSr6FinalizationReviewCurrent(_review);
@@ -229,16 +230,25 @@ internal sealed class Sr6CreationFinalizationPage : NativePageBase
             _body.Add(saved);
             _body.Add(NativeTheme.Body(receipt.ReceiptDigest, NativeTheme.Muted));
             foreach (string blocker in _result.Blockers) _body.Add(NativeTheme.Body(Sr6CreationCopy.Blocker(blocker)));
+            if (!Coordinator.IsSr6FinalizationCareerCurrent(receipt))
+            {
+                AddSavedResultCheck(Visible);
+                return;
+            }
             var done = NativeTheme.PrimaryButton(Sr6CreationCopy.Text("FinishDone"));
             done.AutomationId = "sr6-finalization-done";
             done.Clicked += async (_, _) => await RunAsync(async () =>
-            { if (Visible() && Coordinator.CanDisplaySr6FinalizationReceipt(receipt)) await Navigation.PopToRootAsync(); });
+            { if (Visible() && Coordinator.IsSr6FinalizationCareerCurrent(receipt)) await Navigation.PopToRootAsync(); });
             _body.Add(done);
             return;
         }
         if (!Current())
         {
-            _body.Add(NativeTheme.Body(_result is not null ? Sr6CreationCopy.Text("FinishReopen") : Sr6CreationCopy.Text("Stale")));
+            bool attempted = Coordinator.CanCheckSr6Finalization(_review);
+            _body.Add(NativeTheme.Body(_result is not null || attempted ? Sr6CreationCopy.Text("FinishReopen") : Sr6CreationCopy.Text("Stale")));
+            if (_result is not null)
+                foreach (string blocker in _result.Blockers) _body.Add(NativeTheme.Body(Sr6CreationCopy.Blocker(blocker)));
+            if (attempted) AddSavedResultCheck(Visible);
             return;
         }
         _body.Add(NativeTheme.Body(Sr6CreationCopy.Text("FinishHelp")));
@@ -269,5 +279,25 @@ internal sealed class Sr6CreationFinalizationPage : NativePageBase
             finally { _busy = false; if (Visible()) { _body.IsEnabled = true; Refresh(); } }
         });
         _body.Add(confirm);
+    }
+
+    private void AddSavedResultCheck(Func<bool> visible)
+    {
+        var check = NativeTheme.PrimaryButton(Sr6CreationCopy.Text("FinishCheckSaved"));
+        check.AutomationId = "sr6-finalization-check-saved";
+        check.IsEnabled = Coordinator.CanCheckSr6Finalization(_review);
+        check.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (!visible() || _busy || !Coordinator.CanCheckSr6Finalization(_review)) return;
+            _busy = true; _body.IsEnabled = false;
+            try
+            {
+                var result = await Coordinator.CheckSr6FinalizationAsync(_review, visible);
+                _result = result.Receipt is null && _result?.Receipt is { } known && Coordinator.CanDisplaySr6FinalizationReceipt(known)
+                    ? result with { Receipt = known } : result;
+            }
+            finally { _busy = false; if (visible()) { _body.IsEnabled = true; Refresh(); } }
+        });
+        _body.Add(check);
     }
 }

@@ -659,6 +659,7 @@ Additional power points from Karma: {7}</value></data>
   <data name="Sr6.FinishReview" xml:space="preserve"><value>Review SR6 creation</value></data>
   <data name="Sr6.FinishHelp" xml:space="preserve"><value>Review the saved choices before finishing. Missing or unsupported selections block completion. Nothing changes until you explicitly confirm. Finishing creation does not unlock unsupported SR6 Career wizards.</value></data>
   <data name="Sr6.FinishSaved" xml:space="preserve"><value>SR6 creation saved. Your original draft and completion receipt have been retained.</value></data>
+  <data name="Sr6.FinishCheckSaved" xml:space="preserve"><value>Check saved runner</value></data>
   <data name="Sr6.FinishDone" xml:space="preserve"><value>Return to runner</value></data>
   <data name="Sr6.FinishReopen" xml:space="preserve"><value>This confirmation cannot be reused. Reopen the runner to check the saved result before continuing.</value></data>
   <data name="Sr6.FinishMissing" xml:space="preserve"><value>Completion blocked:</value></data>

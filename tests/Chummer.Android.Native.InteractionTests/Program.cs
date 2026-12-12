@@ -916,6 +916,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunLifeModuleCompletionPagesAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--sr6-finalization-content-root")
+        {
+            await AfterRunAuthorityHarness.RunSr6FoundationAsync(args[1], finalizationOnly: true);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--sr6-foundation-content-root")
         {
             await AfterRunAuthorityHarness.RunSr6FoundationAsync(args[1]);
