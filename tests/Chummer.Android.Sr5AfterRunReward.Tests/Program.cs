@@ -693,6 +693,7 @@ internal static partial class RewardPhoneTests
     {
         internal int CommitCalls;
         internal int LookupCalls;
+        internal Action? BeforePreview;
         internal Action? AfterRead;
         internal Action? AfterLookup;
         internal Action<CharacterAfterRunRewardCommand>? BeforeCommit;
@@ -702,7 +703,7 @@ internal static partial class RewardPhoneTests
         public CharacterAfterRunRewardReadResult Read(CharacterWorkspaceId id)
         { Threads.Add(Environment.CurrentManagedThreadId); var result = inner.Read(id); AfterRead?.Invoke(); return result; }
         public CharacterAfterRunRewardPreviewResult Preview(CharacterAfterRunRewardPreviewRequest request)
-        { Threads.Add(Environment.CurrentManagedThreadId); return inner.Preview(request); }
+        { Threads.Add(Environment.CurrentManagedThreadId); BeforePreview?.Invoke(); return inner.Preview(request); }
         public CharacterAfterRunRewardResult Lookup(CharacterWorkspaceId id, Guid operationId, string digest)
         { Interlocked.Increment(ref LookupCalls); Threads.Add(Environment.CurrentManagedThreadId); var result = inner.Lookup(id, operationId, digest); AfterLookup?.Invoke(); return result; }
         public CharacterAfterRunRewardResult Commit(CharacterAfterRunRewardCommand command, CancellationToken token = default)

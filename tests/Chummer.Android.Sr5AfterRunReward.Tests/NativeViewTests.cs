@@ -19,6 +19,9 @@ internal static partial class RewardPhoneTests
         (nameof(NativeRewardResourcesResolveAllSupportedLanguages), NativeRewardResourcesResolveAllSupportedLanguages),
         (nameof(NativeRewardHistoryIsPagedAndSelectionIsExplicit), NativeRewardHistoryIsPagedAndSelectionIsExplicit),
         (nameof(NativeRewardBusyControlsRejectSecondConfirmation), NativeRewardBusyControlsRejectSecondConfirmation),
+        (nameof(NativeRewardChangeSavesOnlyTheUpdatedReview), NativeRewardChangeSavesOnlyTheUpdatedReview),
+        (nameof(NativeRewardWaitFeedbackStaysAtTheAction), NativeRewardWaitFeedbackStaysAtTheAction),
+        (nameof(NativeRewardRecoveryWaitFeedbackStaysAtTheAction), NativeRewardRecoveryWaitFeedbackStaysAtTheAction),
         (nameof(NativeRewardReturningWhileOldActionFinishesDoesNotStayBusy), NativeRewardReturningWhileOldActionFinishesDoesNotStayBusy)
     ];
 
@@ -248,6 +251,162 @@ internal static partial class RewardPhoneTests
         Equal(1, host.Service.CommitCalls);
     }
 
+    private static async Task NativeRewardChangeSavesOnlyTheUpdatedReview()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        // Supply the recorded-run preparation identity; previews and saving
+        // still use the real file-backed Core, not a reward-service substitute.
+        Guid preparedRun = Guid.NewGuid();
+        var refresh = new PhoneRefresh(host);
+        var model = new Sr5AfterRunRewardPhoneModel(host.Coordinator, host.Authority, refresh,
+            new DateTime(2078, 9, 6, 18, 30, 0), _ => Task.FromResult<Guid?>(preparedRun));
+        await model.InitializeAsync();
+        var ui = new RewardView(model, refresh);
+        Equal(preparedRun, ui.Model.RewardId);
+        ui.Enter("8", "1000");
+        await ui.Click("preview");
+        var operation = ui.Model.OperationId;
+        var reward = ui.Model.RewardId;
+        await ui.Click("change");
+        Require(ui.Find<VerticalStackLayout>("input-section").IsVisible, "Change did not reopen reward entry.");
+        ui.Enter("9", "2000");
+        ui.Find<Editor>("reason").Text = "Updated run reward";
+        await ui.Click("confirm");
+        Equal(0, host.Service.CommitCalls);
+        await ui.Click("preview");
+        var command = ui.Model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        Equal(9, command.KarmaAmount);
+        Equal(2000, command.NuyenAmount);
+        Require(ui.Find<Label>("review").Text.Contains("39")
+            && ui.Find<Label>("review").Text.Contains(command.Reason), "Updated confirmation was not displayed.");
+        await ui.Click("confirm");
+        await ui.Click("confirm");
+        Equal(command, host.Service.Commands.Single());
+        Equal(operation, ui.Model.OperationId);
+        Equal(reward, ui.Model.RewardId);
+        Equal(1, host.Service.CommitCalls);
+        var saved = fixture.ColdReopenService().Read(fixture.WorkspaceId).Snapshot!;
+        Equal(39, saved.AvailableKarma);
+        Equal(3000m, saved.AvailableNuyen);
+        Equal(2L, saved.SavedRevision);
+        Equal(1, fixture.ColdReopenStore().Get(fixture.WorkspaceId).Value!
+            .Document.AuxiliaryState.CharacterAfterRunRewardReceipts!.Count);
+        Require(ui.Find<VerticalStackLayout>("saved-section").IsVisible
+            && !ui.Find<VerticalStackLayout>("review-section").IsVisible,
+            "A repeated hidden Confirm redisplayed the completed review.");
+    }
+
+    private static async Task NativeRewardWaitFeedbackStaysAtTheAction()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var ui = await RewardView.Create(host);
+        ui.Enter("8", "1000");
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        host.Service.BeforePreview = () =>
+        {
+            entered.Set();
+            Require(release.Wait(TimeSpan.FromSeconds(10)), "Preview release timed out.");
+        };
+        string previewLabel = ui.Find<Button>("preview").Text;
+        ui.Send("preview");
+        Task preview = ui.Pending;
+        try
+        {
+            Require(entered.Wait(TimeSpan.FromSeconds(10)), "Preview not entered.");
+            AssertWaitingAtAction(ui, "preview", "AfterRunRewardWorking");
+            Require(ui.Find<VerticalStackLayout>("input-section").IsVisible, "Pending review hid its active control.");
+            Require(!ui.Find<Entry>("karma").IsEnabled, "Reward input remained editable during review.");
+        }
+        finally { release.Set(); await preview; }
+        Equal(previewLabel, ui.Find<Button>("preview").Text);
+        Equal(0, host.Service.CommitCalls);
+
+        entered.Reset();
+        release.Reset();
+        using var refreshing = new ManualResetEventSlim();
+        using var finishRefresh = new ManualResetEventSlim();
+        host.Service.BeforeCommit = _ =>
+        {
+            entered.Set();
+            Require(release.Wait(TimeSpan.FromSeconds(10)), "Commit release timed out.");
+        };
+        ui.SavedRunnerRefresh.BeforeReload = () =>
+        {
+            refreshing.Set();
+            Require(finishRefresh.Wait(TimeSpan.FromSeconds(10)), "Refresh release timed out.");
+        };
+        string confirmLabel = ui.Find<Button>("confirm").Text;
+        ui.Send("confirm");
+        Task save = ui.Pending;
+        try
+        {
+            Require(entered.Wait(TimeSpan.FromSeconds(10)), "Commit not entered.");
+            AssertWaitingAtAction(ui, "confirm", "AfterRunRewardWorking");
+            Require(!ui.Find<Button>("change").IsEnabled, "Saving allowed a different reward input.");
+            ui.Send("confirm");
+            release.Set();
+            Require(refreshing.Wait(TimeSpan.FromSeconds(10)), "Saved runner refresh not entered.");
+            Require(ui.Find<VerticalStackLayout>("review-section").IsVisible,
+                "Saved-but-refreshing reward hid the review and its local progress.");
+            AssertWaitingAtAction(ui, "confirm", "AfterRunRewardSavedRefreshing");
+            Require(!ui.Find<Button>("done").IsEnabled && !ui.Find<Button>("retry").IsEnabled,
+                "Saved-but-refreshing reward allowed continuation or another write.");
+        }
+        finally { release.Set(); finishRefresh.Set(); await save; }
+        Equal(confirmLabel, ui.Find<Button>("confirm").Text);
+        Require(ui.Model.CanContinue && !ui.Find<ActivityIndicator>("working").IsRunning,
+            "Successful save did not clear its progress.");
+        Equal(1, host.Service.CommitCalls);
+    }
+
+    private static async Task NativeRewardRecoveryWaitFeedbackStaysAtTheAction()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var ui = await RewardView.Create(host);
+        ui.Enter("8", "1000");
+        await ui.Click("preview");
+        host.Service.AfterCommit = _ => throw new IOException("Lost response after real Commit.");
+        await ui.Click("confirm");
+        Require(ui.Find<Label>("status").Text == PhoneStrings.Get("AfterRunRewardUnknown", "missing"),
+            "An uncertain save was not explained.");
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        host.Service.AfterLookup = () =>
+        {
+            entered.Set();
+            Require(release.Wait(TimeSpan.FromSeconds(10)), "Lookup release timed out.");
+        };
+        string recoveryLabel = ui.Find<Button>("recover").Text;
+        ui.Send("recover");
+        Task recovery = ui.Pending;
+        try
+        {
+            Require(entered.Wait(TimeSpan.FromSeconds(10)), "Lookup not entered.");
+            AssertWaitingAtAction(ui, "recover", "AfterRunRewardWorking");
+            Require(!ui.Find<Button>("retry").IsEnabled && !ui.Find<Entry>("karma").IsEnabled,
+                "Recovery allowed a replacement input or parallel retry.");
+        }
+        finally { release.Set(); await recovery; }
+        Equal(recoveryLabel, ui.Find<Button>("recover").Text);
+        Require(ui.Model.CanContinue && !ui.Find<ActivityIndicator>("working").IsRunning,
+            "Read-only recovery did not finish its progress.");
+        Equal(1, host.Service.CommitCalls);
+    }
+
+    private static void AssertWaitingAtAction(RewardView ui, string id, string statusKey)
+    {
+        var button = ui.Find<Button>(id);
+        Require(button.IsVisible && !button.IsEnabled
+            && button.Text.Contains(PhoneStrings.Get(statusKey, "missing")),
+            $"The {id} control provides no wait feedback beside the action.");
+        Require(ui.Find<ActivityIndicator>("working").IsVisible && ui.Find<ActivityIndicator>("working").IsRunning,
+            "Pending reward work has no activity indicator.");
+    }
+
     private static async Task NativeRewardReturningWhileOldActionFinishesDoesNotStayBusy()
     {
         using var fixture = new RealAfterRunRewardFixture();
@@ -274,6 +433,7 @@ internal static partial class RewardPhoneTests
         await pending;
         Require(!ui.Find<ActivityIndicator>("working").IsRunning,
             "Returning page stayed busy after its canceled old action completed.");
+        Equal(PhoneStrings.Get("AfterRunRewardConfirm", "missing"), ui.Find<Button>("confirm").Text);
         Equal(1, host.Service.CommitCalls);
     }
 
@@ -281,23 +441,25 @@ internal static partial class RewardPhoneTests
     {
         public Sr5AfterRunRewardPhoneModel Model { get; }
         public Sr5AfterRunRewardView View { get; }
+        public PhoneRefresh SavedRunnerRefresh { get; }
         public Task Pending { get; private set; } = Task.CompletedTask;
         public bool Defer { get; set; }
         public int Finishes { get; private set; }
         private Func<Task>? _queued;
         private TaskCompletionSource? _release;
 
-        private RewardView(Sr5AfterRunRewardPhoneModel model)
+        public RewardView(Sr5AfterRunRewardPhoneModel model, PhoneRefresh refresh)
         {
             Model = model;
+            SavedRunnerRefresh = refresh;
             View = new(model, Run, () => { Finishes++; return Task.CompletedTask; });
         }
 
         public static async Task<RewardView> Create(Host host)
         {
-            var model = NewPhone(host, out _);
+            var model = NewPhone(host, out var refresh);
             await model.InitializeAsync();
-            return new(model);
+            return new(model, refresh);
         }
 
         private Task Run(Func<Task> action)
