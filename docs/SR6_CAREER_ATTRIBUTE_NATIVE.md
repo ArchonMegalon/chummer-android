@@ -58,6 +58,9 @@ receipt through lookup. A third reopened the character with 70 Karma, one receip
 and one additional revision. A separate four-process check covered refusal to
 replace an unresolved command and refusal to clear it using another operation ID.
 
-The Android managed application and interaction tests compiled with the locally
-built Core Life Path candidate. The ordinary-page interaction run timed out during
-the test fixture’s Career sheet appearance. Emulator and device acceptance remain open.
+The managed MAUI Career test passed against the locally built Core Life Path
+candidate. It opens the saved runner’s Career sheet, uses the attribute controls,
+and checks the saved balance and natural ceiling. Four delayed-call cases also
+switch the owner or runner while confirmation or receipt lookup is in flight.
+They verify that the previous values disappear and the original operation can
+be recovered. Android emulator and physical-device acceptance remain open.

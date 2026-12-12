@@ -24,20 +24,26 @@ internal static partial class AfterRunAuthorityHarness
                 var store = new FileWorkspaceStore(runtime.StateDirectory);
                 var before = store.Get(id).Value!;
                 var landing = new BuildPage(runtime.Coordinator);
+                CompleteSr6CareerAttributeLandingScroll(landing);
                 var navigation = new NavigationPage(landing);
                 var window = new Window(navigation);
                 using var landingAlerts = new IssuedPageAlerts(landing, window);
                 await landingAlerts.PreflightAsync();
-                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(landing, "OnAppearing"));
+                await Sr6CareerAttributeStepAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(landing, "OnAppearing")),
+                    $"Body {body}: landing appearance");
                 var entry = IssuedElements(landing).OfType<Button>().Single(x => x.AutomationId == "build-sr6-career-attributes");
                 Require(entry.IsEnabled, "Ordinary saved SR6 runner has no attribute route.");
-                await ui.BeginAsyncVoid(() => ((IButtonController)entry).SendClicked());
+                await Sr6CareerAttributeStepAsync(ui.BeginAsyncVoid(() => ((IButtonController)entry).SendClicked()),
+                    $"Body {body}: open Career attributes");
+                IssuedPageLifecycle(landing, "OnDisappearing");
                 var page = (Sr6CareerAttributePage)navigation.Navigation.NavigationStack.Last();
                 using var alerts = new IssuedPageAlerts(page, window);
                 await alerts.PreflightAsync();
-                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await Sr6CareerAttributeStepAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")),
+                    $"Body {body}: Career attributes appearance");
                 Button Button(string idSuffix) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr6-career-attribute-" + idSuffix);
-                Task Click(Button button) => ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                Task Click(Button button) => Sr6CareerAttributeStepAsync(
+                    ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()), $"Body {body}: {button.AutomationId}");
                 if (body == 6)
                 {
                     Require(!IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "sr6-career-attribute-select-Body"),
@@ -78,7 +84,6 @@ internal static partial class AfterRunAuthorityHarness
                         { NaturalRating: 6, AvailableKarma: 70, CanAdvance: false }, "Saved advancement failed ordinary reopen.");
                 }
                 IssuedPageLifecycle(page, "OnDisappearing");
-                IssuedPageLifecycle(landing, "OnDisappearing");
             }
 
             foreach (bool ownerChange in new[] { false, true })
@@ -103,18 +108,25 @@ internal static partial class AfterRunAuthorityHarness
                     "Stale review changed the durable workspace.");
             }
 
-            await using (var imported = new NativeRewardRuntime(contentRoot, productionCreationOverview: true))
+            await using (var imported = new NativeRewardRuntime(contentRoot, creationBootstrap: true, productionCreationOverview: true))
             {
-                await imported.Coordinator.InitializeAsync();
-                await AccountStartupTask(imported.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                var seedId = await SeedSr6CareerAttributes(imported, 5);
+                // Import only canonical character XML. Retain its real SR6 settings
+                // identity, but do not transfer the seed's workspace auxiliary archive.
+                var xml = new FileWorkspaceStore(imported.StateDirectory).Get(seedId).Value!.Document.Content;
                 var import = await imported.Client.ImportAsync(new WorkspaceImportDocument(
-                    "<character><name>Imported SR6</name><gameedition>SR6</gameedition><created>True</created><karma>100</karma><buildmethod>Priority</buildmethod></character>",
-                    "sr6"), default);
+                    xml, "sr6"), default);
                 Require((await imported.Client.SaveAsync(import.Id, default)).Success, "SR6 import did not save.");
                 await imported.Presenter.LoadAsync(import.Id, default);
+                Require(imported.Presenter.State.WorkspaceId == import.Id && imported.Presenter.State.Error is null,
+                    "Archive-free SR6 import failed presenter load: " + imported.Presenter.State.Error);
                 var screen = await imported.Coordinator.LoadSr6CareerAttributesAsync(imported.Coordinator.State, () => true);
-                Require(screen is not null && screen.Options.All(x => x.Quote is null) && screen.Pending is null,
-                    "An archive-free import acquired invented advancement eligibility.");
+                Require(screen is not null, "Archive-free SR6 import has no Career screen: "
+                    + $"created={imported.Coordinator.State.Profile?.Created}, edition={imported.Coordinator.State.Rules?.GameEdition}, "
+                    + $"dirty={imported.Coordinator.State.IsDirty}, revisions={imported.Coordinator.State.ContentRevision}/{imported.Coordinator.State.SavedRevision}.");
+                Require(screen!.Options.All(x => x.Quote is null) && screen.Pending is null,
+                    "An archive-free import acquired invented advancement eligibility: "
+                    + string.Join(", ", screen.Options.Select(x => $"{x.Outcome}/{x.Quote?.AttributeId}/{x.Quote?.CanAdvance}")));
             }
 
             Sr6CareerAttributeProbe? absentProbe = null;
@@ -165,10 +177,12 @@ internal static partial class AfterRunAuthorityHarness
                     await cold.Presenter.LoadAsync(id, default);
                     var coordinator = cold.Coordinator;
                     var landing = new BuildPage(coordinator);
+                    CompleteSr6CareerAttributeLandingScroll(landing);
                     var window = new Window(new NavigationPage(landing));
                     using var alerts = new IssuedPageAlerts(landing, window);
                     await alerts.PreflightAsync();
-                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(landing, "OnAppearing"));
+                    await Sr6CareerAttributeStepAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(landing, "OnAppearing")),
+                        "cold reopen: landing appearance");
                     Require(IssuedElements(landing).OfType<Button>().Any(x => x.AutomationId == "build-sr6-career-attributes" && x.IsEnabled),
                         "A new process/session did not expose the ordinary SR6 Career entry.");
                     var screen = (await coordinator.LoadSr6CareerAttributesAsync(coordinator.State, () => true))!;
@@ -205,27 +219,31 @@ internal static partial class AfterRunAuthorityHarness
             var id = await SeedSr6CareerAttributes(runtime, 5);
             var coordinator = runtime.Coordinator;
             var original = coordinator.State;
+            var otherXml = XDocument.Parse(new FileWorkspaceStore(runtime.StateDirectory).Get(id).Value!.Document.Content);
+            otherXml.Root!.SetElementValue("name", "Other runner");
+            otherXml.Root.SetElementValue("karma", 7);
             var other = await runtime.Client.ImportAsync(new WorkspaceImportDocument(
-                "<character><name>Other runner</name><gameedition>SR6</gameedition><created>True</created><karma>7</karma><buildmethod>Priority</buildmethod></character>",
-                "sr6"), default);
+                otherXml.ToString(SaveOptions.DisableFormatting), "sr6"), default);
             Require((await runtime.Client.SaveAsync(other.Id, default)).Success, scenario + ": SETUP: other workspace did not save.");
             var page = new Sr6CareerAttributePage(coordinator);
             var window = new Window(new NavigationPage(page));
             using var alerts = new IssuedPageAlerts(page, window);
             await alerts.PreflightAsync();
             Button Button(string suffix) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr6-career-attribute-" + suffix);
-            Task Click(Button button) => ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            Task Click(Button button) => Sr6CareerAttributeStepAsync(
+                ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()), $"{scenario}: {button.AutomationId}");
             Task? action = null;
             try
             {
-                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(10));
-                await Click(Button("select-Body")).WaitAsync(TimeSpan.FromSeconds(10));
+                await Sr6CareerAttributeStepAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")),
+                    scenario + ": Career attributes appearance");
+                await Click(Button("select-Body"));
                 var displayedQuote = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr6-career-attribute-quote-Body");
                 Require(probe!.Quotes.Last(x => x.AttributeId == "Body") is { NaturalRating: 5, AvailableKarma: 100 },
                     scenario + ": SETUP: original attribute and Karma were not quoted.");
                 string quoteText = displayedQuote.Text;
                 action = Click(Button("confirm"));
-                var command = await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var command = await Sr6CareerAttributeStepAsync(gate.Entered.Task, scenario + ": service suspension");
                 Require(!action.IsCompleted && !gate.Resumed.Task.IsCompleted && IssuedElements(page).Contains(displayedQuote),
                     scenario + ": SETUP: service did not suspend with the reviewed data displayed.");
                 Require(probe.AdvanceCommand is { } dispatched
@@ -243,9 +261,15 @@ internal static partial class AfterRunAuthorityHarness
                         // Raise an ordinary coordinator event; do not invoke page refresh or its stale handler.
                         coordinator.SelectGroup(null);
                     }
-                    else await runtime.Presenter.LoadAsync(other.Id, default).WaitAsync(TimeSpan.FromSeconds(10));
-                    await changed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    await Sr6CareerAttributeUiTurnAsync(ui);
+                    else
+                    {
+                        await Sr6CareerAttributeStepAsync(runtime.Presenter.LoadAsync(other.Id, default),
+                            scenario + ": switch workspace while suspended");
+                        Require(coordinator.State.WorkspaceId == other.Id && coordinator.State.Error is null,
+                            scenario + ": SETUP: other runner failed to load: " + coordinator.State.Error);
+                    }
+                    await Sr6CareerAttributeStepAsync(changed.Task, scenario + ": coordinator change notification");
+                    await Sr6CareerAttributeUiTurnAsync(ui, scenario + ": conceal suspended data");
                     Require(!coordinator.IsSr6CareerAttributeOwnerVisible(new(original, [], null)),
                         scenario + ": SETUP: original owner/workspace remained visible.");
                     Require(!action.IsCompleted && !gate.Release.Task.IsCompleted && !gate.Resumed.Task.IsCompleted,
@@ -255,51 +279,90 @@ internal static partial class AfterRunAuthorityHarness
                 finally { coordinator.Changed -= observeChange; }
 
                 gate.Release.TrySetResult();
-                await action.WaitAsync(TimeSpan.FromSeconds(10));
+                await action;
                 action = null;
-                await Sr6CareerAttributeUiTurnAsync(ui);
+                await Sr6CareerAttributeUiTurnAsync(ui, scenario + ": completion refresh");
                 RequireSr6CareerAttributeDataHidden(page, quoteText, scenario + " after completion");
                 Require(probe.Advances == 1 && probe.Lookups == (lookup ? 1 : 0),
                     scenario + ": a retired page dispatched another operation or lookup.");
 
                 probe.AdvanceGate = probe.LookupGate = null;
-                if (ownerChange) owners.Set(OwnerScope.LocalSingleUser);
-                await runtime.Presenter.LoadAsync(id, default).WaitAsync(TimeSpan.FromSeconds(10));
-                await Sr6CareerAttributeUiTurnAsync(ui);
+                if (ownerChange)
+                {
+                    owners.Set(OwnerScope.LocalSingleUser);
+                    // The controlled owner has no account-change event. Use the
+                    // native owner-initialization order for both actual presenters
+                    // before reopening; loading only the overview leaves Shell stale.
+                    await Sr6CareerAttributeStepAsync(runtime.Shell.InitializeAsync(default), scenario + ": restore Shell owner");
+                    await Sr6CareerAttributeStepAsync(runtime.Presenter.InitializeAsync(default), scenario + ": restore overview owner");
+                }
+                await Sr6CareerAttributeStepAsync(runtime.Presenter.LoadAsync(id, default), scenario + ": reopen original runner");
+                Require(coordinator.State.WorkspaceId == id && coordinator.State.Error is null,
+                    scenario + ": SETUP: original runner failed to reopen: " + coordinator.State.Error);
+                Require(coordinator.State.DisplayOwnerContext == owners.Capture() && runtime.Shell.State.OwnerContext == owners.Capture(),
+                    scenario + ": SETUP: overview and Shell did not restore the current owner.");
+                await Sr6CareerAttributeUiTurnAsync(ui, scenario + ": return to original runner");
                 RequireSr6CareerAttributeDataHidden(page, quoteText, scenario + " after returning to the runner");
-                var pending = (await coordinator.LoadSr6CareerAttributesAsync(coordinator.State, () => true)
-                    .WaitAsync(TimeSpan.FromSeconds(10)))!;
-                Require(pending.Pending?.OperationId == command.OperationId && pending.Options.Count == 0
+                var pending = await Sr6CareerAttributeStepAsync(coordinator.LoadSr6CareerAttributesAsync(coordinator.State, () => true),
+                    scenario + ": load pending recovery");
+                Require(pending is not null, scenario + ": SETUP: original runner has no recovery screen after reopening.");
+                Require(pending!.Pending?.OperationId == command.OperationId && pending.Options.Count == 0
                     && Sr6CareerAttributeIntegrity.Digest(pending.Pending) == Sr6CareerAttributeIntegrity.Digest(command),
                     scenario + ": invalidation replaced or discarded the original recovery command.");
-                var recovered = await coordinator.RecoverSr6CareerAttributeAsync(pending, () => true).WaitAsync(TimeSpan.FromSeconds(10));
+                var recovered = await Sr6CareerAttributeStepAsync(coordinator.RecoverSr6CareerAttributeAsync(pending, () => true),
+                    scenario + ": recover original command");
                 Require(recovered is { Receipt.KarmaAfter: 70, Refreshed: true }
                     && recovered.Receipt.Command.OperationId == command.OperationId
                     && Sr6CareerAttributeIntegrity.Digest(recovered.Receipt.Command) == Sr6CareerAttributeIntegrity.Digest(command)
                     && probe.Advances == 1 && probe.Lookups == (lookup ? 2 : 1)
                     && probe.LookupCommands.All(x => Sr6CareerAttributeIntegrity.Digest(x) == Sr6CareerAttributeIntegrity.Digest(command)),
                     scenario + ": recovery replayed or changed the original operation.");
-                await Sr6CareerAttributeUiTurnAsync(ui);
+                await Sr6CareerAttributeUiTurnAsync(ui, scenario + ": recovery refresh");
                 RequireSr6CareerAttributeDataHidden(page, quoteText, scenario + " after recovery");
                 var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(id).Value!;
                 Require(saved.Document.AuxiliaryState.Sr6CareerAttributeReceipts!.Single().Command.OperationId == command.OperationId
                     && XDocument.Parse(saved.Document.Content).Descendants("expense").Count() == 1,
                     scenario + ": recovery duplicated the durable purchase.");
+                Console.WriteLine("PASS SR6 Career attribute in-flight " + scenario);
             }
             finally
             {
                 gate.Release.TrySetResult();
-                try { if (action is not null) await action.WaitAsync(TimeSpan.FromSeconds(10)); }
+                try { if (action is not null) await action; }
                 finally { IssuedPageLifecycle(page, "OnDisappearing"); }
             }
         }
     }
 
-    private static async Task Sr6CareerAttributeUiTurnAsync(IssuedPageUiContext ui)
+    private static void CompleteSr6CareerAttributeLandingScroll(BuildPage page)
+    {
+        // BuildPage dispatches an actual async-void scroll reset on appearance.
+        // Supply only the missing platform completion, as in the SR6 foundation
+        // route harness, so the managed pump can join that callback too.
+        var scroll = (IScrollViewController)(ScrollView)page.Content!;
+        scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+    }
+
+    private static async Task Sr6CareerAttributeStepAsync(Task task, string step)
+    {
+        try { await task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (TimeoutException error)
+        {
+            throw new IssuedPageUnjoinedException("SR6 Career attributes did not finish: " + step, error);
+        }
+    }
+
+    private static async Task<T> Sr6CareerAttributeStepAsync<T>(Task<T> task, string step)
+    {
+        await Sr6CareerAttributeStepAsync((Task)task, step);
+        return await task;
+    }
+
+    private static async Task Sr6CareerAttributeUiTurnAsync(IssuedPageUiContext ui, string step)
     {
         var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ui.Post(_ => dispatched.TrySetResult(), null);
-        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Sr6CareerAttributeStepAsync(dispatched.Task, step);
     }
 
     private static void RequireSr6CareerAttributeDataHidden(Sr6CareerAttributePage page, string quoteText, string scenario)
