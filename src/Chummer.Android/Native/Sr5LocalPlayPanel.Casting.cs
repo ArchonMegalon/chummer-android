@@ -150,10 +150,10 @@ internal sealed partial class Sr5LocalPlayPanel
             }
             var target = Input("Declared target resistance pool", "sr5-local-play-casting-target-pool");
             var hits = Input("Raw casting hits", "sr5-local-play-casting-hits");
-            RenderCastingDice(form, setup.CastingPool, false, Current);
+            RenderCastingDice(form, setup.CastingPool, false, hits.AutomationId, Current);
             var opposed = Input("Target resistance hits", "sr5-local-play-casting-target-hits");
             var drain = Input("Drain resistance hits", "sr5-local-play-casting-drain-hits");
-            RenderCastingDice(form, setup.DrainResistancePool, true, Current);
+            RenderCastingDice(form, setup.DrainResistancePool, true, drain.AutomationId, Current);
             var ordinary = new CheckBox { AutomationId = "sr5-local-play-casting-ordinary" };
             RetainCastingCheck(ordinary, form.Ordinary, value => form.Ordinary = value, Current);
             body.Add(ordinary);
@@ -205,10 +205,9 @@ internal sealed partial class Sr5LocalPlayPanel
     private static bool CastingRollGlitched(Sr5QuickDiceRollResult? result)
         => result is not null && (result.Summary.Glitch || result.Summary.CriticalGlitch);
 
-    private void RenderCastingDice(CastingResultForm form, int pool, bool drain, Func<bool> current)
+    private void RenderCastingDice(CastingResultForm form, int pool, bool drain, string field, Func<bool> current)
     {
         string id = drain ? "sr5-local-play-drain-dice" : "sr5-local-play-casting-dice";
-        string field = drain ? "sr5-local-play-casting-drain-hits" : "sr5-local-play-casting-hits";
         var result = drain ? form.DrainRoll : form.CastingRoll;
         // These are form-only actions. RunPanelActionAsync would redraw before
         // admission and enter the resource mutation gate, neither of which fits a roll.
@@ -246,7 +245,7 @@ internal sealed partial class Sr5LocalPlayPanel
                 _notice = Sr5QuickDiceRollText.Text("The dice roller needs an updated SR5 rules component.");
                 Render();
             }
-        }, supportedPool);
+        }, supportedPool && !CastingRollGlitched(result));
         if (!supportedPool)
             body.Add(NativeTheme.Body(PlayText("This pool cannot be rolled here. Enter tabletop hits manually."), NativeTheme.Muted));
         if (result is null) return;
@@ -296,9 +295,14 @@ internal sealed partial class Sr5LocalPlayPanel
             RetainCastingEntry(entry, target?.Values ?? form.Values, () => Current() && (target is null || form.Targets.Contains(target)));
             host.Add(entry); return entry;
         }
+        body.Add(NativeTheme.Body(PlayText("Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow."), NativeTheme.Muted));
         var aim = Field(body, area ? "Intended detonation point and direction of launch" : "Intended living target", "aim", false);
+        // Core supplies one caster pool and one drain pool for either indirect mode.
+        // Target defense/soak, scatter and elemental tests remain table declarations.
         var hits = Field(body, "Raw casting hits", "hits");
+        RenderCastingDice(form, setup.CastingPool, false, hits.AutomationId, Current);
         var drain = Field(body, "Drain resistance hits", "drain-hits");
+        RenderCastingDice(form, setup.DrainResistancePool, true, drain.AutomationId, Current);
         Entry[] scatter = [];
         if (area)
         {
@@ -359,6 +363,8 @@ internal sealed partial class Sr5LocalPlayPanel
             : PlayText("I used the displayed pools for one ordinary cast: no Edge, reagents, reckless/multiple casting, assistance, situational modifiers or glitches.")));
         ButtonAction("Review cast results and drain", "sr5-local-play-casting-result-preview", async () => {
             if (!CastingFormCurrent(presenter, form)) return;
+            if (CastingRollGlitched(form.CastingRoll) || CastingRollGlitched(form.DrainRoll))
+            { _notice = PlayText("Resolve the rolled glitch at the table. This ordinary cast review cannot use it."); return; }
             bool Number(Entry? e, out int value) { value = 0; return e is null || int.TryParse(e.Text, NumberStyles.None, CultureInfo.InvariantCulture, out value); }
             if (!Number(hits, out int h) || !Number(drain, out int d)) { _notice = PlayText("Enter whole numbers for casting and drain hits."); return; }
             var dice = new List<int>();

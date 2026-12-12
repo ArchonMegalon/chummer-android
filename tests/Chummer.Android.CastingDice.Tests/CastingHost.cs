@@ -19,7 +19,12 @@ internal sealed partial class Sr5LocalPlayPanel
     private long _noticeAppearance;
     internal bool _working;
     internal string? _recoveryBlock, _notice;
-    private readonly Func<string, string, Task<bool>> confirm = (_, _) => Task.FromResult(false);
+    internal int Confirmations;
+    private Task<bool> confirm(string title, string detail)
+    {
+        Confirmations++;
+        return Task.FromResult(false); // Exercise prompt admission without persisting an event.
+    }
     private Sr5LocalPlayContext? Capture() => Context;
     private static string PlayText(string value) => value;
     private static string PlayFormat(string value, params object?[] args) => string.Format(CultureInfo.InvariantCulture, value, args);
