@@ -1857,6 +1857,9 @@ Fuente: {4}</value>
   <data name="Review unavailable. No healing was authorized." xml:space="preserve">
     <value>Revisión no disponible. No se ha autorizado curación.</value>
   </data>
+  <data name="Reload saved recovery to check which actions are available." xml:space="preserve">
+    <value>Vuelve a cargar la recuperación guardada para ver qué acciones están disponibles.</value>
+  </data>
   <data name="Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority." xml:space="preserve">
     <value>Guarda y vuelve a abrir un runner de Carrera de SR5 para cargar la recuperación. Las dependencias ausentes no autorizan la curación.</value>
   </data>

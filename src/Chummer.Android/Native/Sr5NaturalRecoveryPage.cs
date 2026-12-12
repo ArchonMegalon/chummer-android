@@ -114,15 +114,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
             _body.Add(NativeTheme.Body(_notice));
+        if (_savedOutcome is { } savedOutcome && (_busy || _screen is null))
+        {
+            var saved = NativeTheme.Body(Text("Last saved recovery result") + "\n" + RecoveryPhase(savedOutcome)
+                + "\n" + RecoveryActivitySummary(savedOutcome));
+            saved.AutomationId = "sr5-healing-saved-outcome";
+            _body.Add(saved);
+        }
         if (_busy)
         {
-            if (_savedOutcome is { } savedOutcome)
-            {
-                var saved = NativeTheme.Body(Text("Last saved recovery result") + "\n" + RecoveryPhase(savedOutcome)
-                    + "\n" + RecoveryActivitySummary(savedOutcome));
-                saved.AutomationId = "sr5-healing-saved-outcome";
-                _body.Add(saved);
-            }
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
             _body.Add(NativeTheme.Body(_screen is null
                 ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
@@ -272,7 +272,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         else if (!_busy)
         {
             _body.Add(NativeTheme.Body(Sr5AmmunitionSettlementSummary5712.Status(null, false)));
-            _body.Add(NativeTheme.Body(Text("Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority.")));
+            _body.Add(NativeTheme.Body(_context is null
+                ? Text("Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority.")
+                : Text("Reload saved recovery to check which actions are available.")));
         }
         AddButton(Text("Reload saved recovery"), "sr5-healing-reload", () => ReloadAsync(_generation, _lifetime?.Token ?? new CancellationToken(true)));
         var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };

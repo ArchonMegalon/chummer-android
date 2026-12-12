@@ -2085,6 +2085,9 @@ Source: {4}</value>
   <data name="Review unavailable. No healing was authorized." xml:space="preserve">
     <value>Review unavailable. No healing was authorized.</value>
   </data>
+  <data name="Reload saved recovery to check which actions are available." xml:space="preserve">
+    <value>Reload saved recovery to check which actions are available.</value>
+  </data>
   <data name="Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority." xml:space="preserve">
     <value>Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority.</value>
   </data>

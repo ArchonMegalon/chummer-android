@@ -911,7 +911,8 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterSustainedSpellService? sustainedSpellService = null, bool durablePlay = false, Func<ISessionClient, ISessionClient>? localPlayClientDecorator = null,
             ICharacterCareerGearEquipmentService? beforeRunGearService = null,
             bool localRosterMetadata = false,
-            bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false)
+            bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
+            ISr5SessionRecoveryBridge? sessionRecovery = null)
         {
             _priorPreferences = Preferences.Default;
             _setPreferences = typeof(Preferences).GetMethod("SetDefault",
@@ -1103,6 +1104,7 @@ internal static partial class AfterRunAuthorityHarness
                     ownerBoundCreationFinalizationService: productionCreationOverview ? productionFinalization : creationFinalization
                         ? finalizationDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>())
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>() : null,
+                    sessionRecovery: sessionRecovery,
                     damageJournalOwnerAccessor: damageJournalAccessorDecorator is null
                         ? _provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()
                         : damageJournalAccessorDecorator(_provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()),
