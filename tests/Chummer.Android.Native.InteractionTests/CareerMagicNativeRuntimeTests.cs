@@ -352,6 +352,7 @@ internal static partial class AfterRunAuthorityHarness
             }
             await RunMagicStaleReadAsync(contentRoot, ui);
             await RunMagicCareerEntryAsync(contentRoot, ui);
+            await RunMagicDestinationCallbacksAsync(contentRoot, ui);
         });
     }
 
@@ -387,8 +388,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunMagicCareerEntryAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        foreach (string scenario in new[] { "live", "campaign", "departed", "reappeared", "covered", "modal",
-            "reload", "owner", "owner-aba", "revision", "read-mutation" })
+        foreach (string scenario in new[] { "live", "campaign", "mundane", "read-fault", "departed", "reappeared",
+            "covered", "modal", "owner", "owner-aba", "revision" })
         {
             var owners = new ControlledLinkedOwner();
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -408,22 +409,20 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             Button Entry() => MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-family-magic");
             Task Click(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
-            CareerMagicScreen Family() => (CareerMagicScreen)typeof(Sr5CareerWizardPage)
-                .GetField("_magicFamily", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
             async Task DeniedAsync(Button button, string reason)
             {
                 var stack = navigation.Navigation.NavigationStack.ToArray();
                 var modals = navigation.Navigation.ModalStack.ToArray();
+                int reads = tx.Reads;
                 await Click(button);
                 Require(navigation.Navigation.NavigationStack.SequenceEqual(stack)
-                    && navigation.Navigation.ModalStack.SequenceEqual(modals),
-                    reason + ": retained Career Magic entry changed navigation.");
+                    && navigation.Navigation.ModalStack.SequenceEqual(modals) && tx.Reads == reads,
+                    reason + ": retained Career Magic entry navigated or read Magic authority.");
             }
             var retained = Entry();
-            var renderedFamily = Family();
             long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
-            Require(retained.IsEnabled && runtime.Coordinator.IsCareerMagicScreenCurrent(renderedFamily),
-                "SETUP: live Career Magic family is unavailable.");
+            Require(retained.IsEnabled && tx.Reads == 0,
+                "SETUP: lazy Career Magic entry is unavailable or read a catalog at the hub.");
             if (scenario is "departed" or "reappeared")
             {
                 IssuedPageLifecycle(page, "OnDisappearing");
@@ -440,32 +439,6 @@ internal static partial class AfterRunAuthorityHarness
                     && IssuedPageField<int>(page, "_subscribed") != 0,
                     "SETUP: covering navigation must isolate the topmost-page guard from departure.");
             }
-            else if (scenario == "reload")
-            {
-                using var release = new ManualResetEventSlim();
-                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                tx.BeforeRead = () =>
-                {
-                    entered.TrySetResult();
-                    Require(release.Wait(TimeSpan.FromSeconds(10)), "Career Magic reload release missing.");
-                };
-                // Exercise the existing retry loader in the same appearance. Only the reload
-                // setup uses reflection; admission is tested through the real retained button.
-                Task reload = (Task)typeof(Sr5CareerWizardPage).GetMethod("ReloadAsync",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
-                try
-                {
-                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    await DeniedAsync(retained, "in-flight reload");
-                }
-                finally { release.Set(); }
-                await JoinIssuedPageAsync(reload);
-                tx.BeforeRead = null;
-                Require(IssuedPageField<long>(page, "_appearanceGeneration") == appearance
-                    && !ReferenceEquals(renderedFamily, Family())
-                    && runtime.Coordinator.IsCareerMagicScreenCurrent(renderedFamily),
-                    "SETUP: same-appearance reload must replace the family while its old authority binding remains valid.");
-            }
             else if (scenario is "owner" or "owner-aba")
             {
                 owners.Set(new OwnerScope("magic-entry-other-owner"));
@@ -477,15 +450,10 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.Presenter.LoadAsync(runtime.Id, default);
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
-            else if (scenario == "read-mutation")
-            {
-                // Mutating the issued read must still fail the coordinator's digest binding.
-                ((List<CharacterCareerMagicPowerTarget>)renderedFamily.Catalog!.Choices[0].Targets).Clear();
-                Require(!runtime.Coordinator.IsCareerMagicScreenCurrent(renderedFamily),
-                    "SETUP: modified issued read was not detected.");
-            }
-            if (scenario is not ("live" or "campaign")) await DeniedAsync(retained, scenario);
-            if (scenario is "live" or "campaign" or "reappeared" or "reload")
+            if (scenario is not ("live" or "campaign" or "mundane" or "read-fault"))
+                await DeniedAsync(retained, scenario);
+            Require(tx.Reads == 0, scenario + ": hub lifecycle read Magic authority.");
+            if (scenario is "live" or "campaign" or "mundane" or "read-fault" or "reappeared")
             {
                 int count = navigation.Navigation.NavigationStack.Count;
                 await Click(Entry());
@@ -496,50 +464,248 @@ internal static partial class AfterRunAuthorityHarness
                 using var nextAlerts = new IssuedPageAlerts(next, window);
                 await nextAlerts.PreflightAsync();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(next, "OnAppearing")));
-                bool hasInitiation = MinimalVisible(next).OfType<Button>().Any(x => x.AutomationId == "career-magic-initiation");
-                Require(hasInitiation == (scenario != "campaign"),
-                    "Live entry lost ordinary Magic controls or admitted campaign spend.");
+                bool Has(string id) => MinimalVisible(next).OfType<VisualElement>().Any(x => x.AutomationId == id);
+                bool editable = scenario is "live" or "reappeared";
+                Require(tx.Reads == 1 && Has("career-magic-initiation") == editable
+                    && Has("career-magic-power") == editable && !Has("career-magic-confirm"),
+                    scenario + ": destination lost ordinary Magic controls or admitted unavailable spend.");
+                if (scenario == "campaign")
+                    Require(MinimalVisibleText(next).Contains("Existing power") && Has("career-magic-reload"),
+                        "Campaign read-only Magic lost the owned power or retry.");
+                if (scenario is "mundane" or "read-fault")
+                    Require(Has("career-magic-reload"), scenario + ": unavailable destination has no visible retry.");
                 await DeniedAsync(retained, "repeated entry while Magic is topmost");
+                Require(nextAlerts.Titles.Count == 0, "Career Magic destination raised an unexpected alert.");
                 IssuedPageLifecycle(next, "OnDisappearing");
             }
-            Require(tx.Commits == 0 && tx.Reviews == 0 && journal.Read(owners.Capture(), runtime.Id) is null
-                && owners.ActiveLeases == 0, "Career Magic entry mutated a runner or retained transaction authority.");
+            Require(tx.Commits == 0 && tx.Reviews == 0 && tx.InitiationSelections.Count == 0
+                && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0,
+                "Career Magic entry mutated a runner or retained transaction authority.");
             Require(alerts.Titles.Count == 0, "Career Magic entry raised an unexpected page alert.");
             IssuedPageLifecycle(page, "OnDisappearing");
+            Console.WriteLine($"PASS career-magic/entry/{scenario}: lazy hub and destination availability (UI double)");
+        }
+    }
+
+    private static async Task RunMagicDestinationCallbacksAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        foreach (string scenario in new[] { "departed", "reappeared", "covered", "modal", "owner", "owner-aba",
+            "revision", "read-mutation", "rerender", "reload" })
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync();
+            var tx = new MagicInteractionTransactions(runtime, owners, scenario);
+            var journal = new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "magic-destination"));
+            SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
+            SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+            var page = new CareerMagicPage(runtime.Coordinator);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            bool Has(string id) => MinimalVisible(page).OfType<VisualElement>().Any(x => x.AutomationId == id);
+            Button Button(string id) => MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
+            Task Click(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            async Task Pick(string id, int index)
+            {
+                MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == id).SelectedIndex = index;
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            await Pick("career-magic-power", 0);
+            await Pick("career-magic-rating", 0);
+            var retainedReview = Button("career-magic-review-power");
+            var retainedInitiation = Button("career-magic-initiation");
+            var issuedRead = tx.LastRead!;
+            long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+            Require(tx.Reads == 1 && retainedReview.IsEnabled && retainedInitiation.IsEnabled,
+                "SETUP: destination did not issue actual Magic choices.");
+            async Task DeniedAsync(string reason, bool inFlight = false)
+            {
+                var controls = MinimalVisible(page).ToArray();
+                var stack = navigation.Navigation.NavigationStack.ToArray();
+                var modals = navigation.Navigation.ModalStack.ToArray();
+                int reads = tx.Reads;
+                if (inFlight)
+                {
+                    // The UI pump already tracks the retry's async-void lifetime.
+                    // These guarded callbacks must finish without starting work;
+                    // joining the retry below also joins any overlapping callbacks.
+                    ((IButtonController)retainedReview).SendClicked();
+                    ((IButtonController)retainedInitiation).SendClicked();
+                    await Task.Yield();
+                }
+                else
+                {
+                    await Click(retainedReview);
+                    await Click(retainedInitiation);
+                }
+                Require(MinimalVisible(page).SequenceEqual(controls)
+                    && navigation.Navigation.NavigationStack.SequenceEqual(stack)
+                    && navigation.Navigation.ModalStack.SequenceEqual(modals)
+                    && tx.Reads == reads && tx.Reviews == 0 && tx.Commits == 0
+                    && tx.InitiationSelections.Count == 0 && !Has("career-magic-confirm"),
+                    reason + ": retained Magic callback changed controls, navigation or transaction authority.");
+            }
+            if (scenario is "departed" or "reappeared")
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                if (scenario == "reappeared")
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            }
+            else if (scenario is "covered" or "modal")
+            {
+                var cover = new ContentPage();
+                if (scenario == "covered") await navigation.PushAsync(cover, animated: false);
+                else await navigation.Navigation.PushModalAsync(cover, animated: false);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                    && IssuedPageField<int>(page, "_subscribed") != 0,
+                    "SETUP: destination cover unexpectedly departed the page.");
+            }
+            else if (scenario is "owner" or "owner-aba")
+            {
+                owners.Set(new OwnerScope("magic-destination-other-owner"));
+                if (scenario == "owner-aba") owners.Set(OwnerScope.LocalSingleUser);
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            else if (scenario is "revision" or "reload")
+            {
+                tx.AdvanceFixtureRevision();
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(Has("career-magic-reload") && !Has("career-magic-power"),
+                    "Changed runner retained source choices instead of offering reload.");
+            }
+            else if (scenario == "read-mutation")
+            {
+                // The double retains the exact catalog handed to the destination. Changing
+                // it must invalidate both issued actions through the coordinator's digest.
+                ((List<CharacterCareerMagicPowerTarget>)issuedRead.Choices[0].Targets).Clear();
+            }
+            else if (scenario == "rerender") await Pick("career-magic-rating", 1);
+            await DeniedAsync(scenario);
+            if (scenario == "reload")
+            {
+                using var release = new ManualResetEventSlim();
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tx.AfterRead = () =>
+                {
+                    entered.TrySetResult();
+                    Require(release.Wait(TimeSpan.FromSeconds(10)), "Destination reload release missing.");
+                };
+                Button retry = Button("career-magic-reload");
+                Task reload = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(Has("career-magic-loading") && Has("career-magic-cancel-loading"),
+                        "Destination retry has no visible loading/cancel controls.");
+                    await DeniedAsync("in-flight destination reload", inFlight: true);
+                }
+                finally { release.Set(); }
+                await JoinIssuedPageAsync(reload);
+                tx.AfterRead = null;
+                Require(tx.Reads == 2 && !ReferenceEquals(issuedRead, tx.LastRead)
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                    && Has("career-magic-power") && Has("career-magic-initiation"),
+                    "Visible retry did not replace destination choices in the same appearance.");
+                await DeniedAsync("completed destination reload");
+            }
+            Require(tx.Commits == 0 && tx.Reviews == 0 && tx.InitiationSelections.Count == 0
+                && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0,
+                scenario + ": stale destination action retained or wrote transaction authority.");
+            if (scenario is "reappeared" or "rerender" or "reload")
+            {
+                await Click(Button("career-magic-initiation"));
+                Require(tx.InitiationSelections.Count == 1 && Has("career-magic-benefit")
+                    && !Has("career-magic-confirm") && tx.Reviews == 0 && tx.Commits == 0,
+                    scenario + ": fresh destination action failed to quote without review or commit.");
+            }
+            Require(alerts.Titles.Count == 0, "Destination callbacks raised an unexpected alert.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            Console.WriteLine($"PASS career-magic/destination/{scenario}: retained choices rejected without review or commit (UI double)");
         }
     }
 
     private static async Task RunMagicStaleReadAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        var owners = new ControlledLinkedOwner();
-        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
-        await runtime.Coordinator.InitializeAsync();
-        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-        await runtime.LoadRunnerAsync();
-        var tx = new MagicInteractionTransactions(runtime, owners, "power");
-        SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
-        SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "magic-stale")));
-        using var release = new ManualResetEventSlim();
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        tx.BeforeRead = () =>
+        foreach (string scenario in new[] { "owner", "owner-aba", "revision", "departed", "reappeared", "covered", "modal", "cancel" })
         {
-            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Magic source read blocked the UI context.");
-            entered.TrySetResult(); Require(release.Wait(TimeSpan.FromSeconds(10)), "Read release missing.");
-        };
-        var page = new CareerMagicPage(runtime.Coordinator);
-        var navigation = new NavigationPage(new ContentPage());
-        await navigation.PushAsync(page, animated: false);
-        var appearance = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
-        try
-        {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Require(MinimalVisible(page).OfType<ActivityIndicator>().Any(), "Source read has no loading feedback.");
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync();
+            var tx = new MagicInteractionTransactions(runtime, owners, "power");
+            var journal = new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "magic-stale"));
+            SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
+            SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+            using var release = new ManualResetEventSlim();
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Hold a completed read so owner/revision changes cannot silently turn the
+            // test into a new-authority read. The callback carries the old binding.
+            tx.AfterRead = () =>
+            {
+                Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Magic source read blocked the UI context.");
+                entered.TrySetResult();
+                Require(release.Wait(TimeSpan.FromSeconds(10)), "Read release missing.");
+            };
+            var page = new CareerMagicPage(runtime.Coordinator);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, animated: false);
+            var appearance = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(MinimalVisible(page).OfType<ActivityIndicator>().Any() && tx.Reads == 1
+                    && tx.LastRead!.Binding.WorkspaceRevision == runtime.Coordinator.State.ContentRevision,
+                    "SETUP: destination has no loading feedback or completed current read to hold.");
+                if (scenario is "owner" or "owner-aba")
+                {
+                    owners.Set(new OwnerScope("magic-stale-other"));
+                    if (scenario == "owner-aba") owners.Set(OwnerScope.LocalSingleUser);
+                }
+                else if (scenario == "revision")
+                {
+                    tx.AdvanceFixtureRevision();
+                    await runtime.Presenter.LoadAsync(runtime.Id, default);
+                }
+                else if (scenario is "departed" or "reappeared") IssuedPageLifecycle(page, "OnDisappearing");
+                else if (scenario is "covered" or "modal")
+                {
+                    var cover = new ContentPage();
+                    if (scenario == "covered") await navigation.PushAsync(cover, animated: false);
+                    else await navigation.Navigation.PushModalAsync(cover, animated: false);
+                }
+                else
+                {
+                    var cancel = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "career-magic-cancel-loading");
+                    // Appearance already owns the tracked async-void lifetime.
+                    ((IButtonController)cancel).SendClicked();
+                }
+            }
+            finally { release.Set(); }
+            await JoinIssuedPageAsync(appearance);
+            Require(!MinimalVisible(page).OfType<Picker>().Any()
+                && !MinimalVisible(page).OfType<Button>().Any(x => x.AutomationId is "career-magic-initiation" or "career-magic-confirm")
+                && tx.Reads == 1 && tx.Reviews == 0 && tx.Commits == 0 && tx.InitiationSelections.Count == 0
+                && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0,
+                scenario + ": stale in-flight destination read rendered choices or retained transaction authority.");
+            tx.AfterRead = null;
+            if (scenario == "reappeared")
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                Require(tx.Reads == 2 && MinimalVisible(page).OfType<Picker>().Any(x => x.AutomationId == "career-magic-power"),
+                    "Fresh destination appearance did not load new authority after discarding its departed read.");
+            }
             IssuedPageLifecycle(page, "OnDisappearing");
-            owners.Set(new OwnerScope("magic-stale-other")); owners.Set(OwnerScope.LocalSingleUser);
+            Console.WriteLine($"PASS career-magic/in-flight/{scenario}: old destination read discarded (UI double)");
         }
-        finally { release.Set(); }
-        await JoinIssuedPageAsync(appearance);
-        Require(!MinimalVisible(page).OfType<Picker>().Any() && tx.Commits == 0, "Departed owner-ABA callback rendered new controls.");
     }
 
     private sealed class MagicInteractionTransactions(NativeRewardRuntime runtime, ControlledLinkedOwner owners, string scenario) : ICareerMagicTransactions
@@ -553,7 +719,9 @@ internal static partial class AfterRunAuthorityHarness
         private readonly string _digest = new('a', 64);
         public bool FailRead = scenario == "read-fault";
         public bool FailLookup = scenario.StartsWith("unknown", StringComparison.Ordinal);
-        public Action? BeforeRead;
+        public Action? AfterRead;
+        public int Reads;
+        public CharacterCareerMagicRead? LastRead;
         public Action? BeforeCommit;
         public int Commits;
         public int Reviews;
@@ -567,7 +735,7 @@ internal static partial class AfterRunAuthorityHarness
 
         public CharacterCareerMagicRead? Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
-            BeforeRead?.Invoke();
+            Reads++;
             if (FailRead) throw new IOException("Controlled source read failure.");
             var b = Binding(owner);
             var targets = new List<CharacterCareerMagicPowerTarget>();
@@ -585,8 +753,11 @@ internal static partial class AfterRunAuthorityHarness
                 _plans[plan.Command.TransactionId] = plan;
                 targets.Add(new(plan, [new("dodge", "", level)]));
             }
-            return new(b, scenario != "mundane", scenario != "campaign", true, scenario == "insufficient-pp" ? 0m : 1.5m,
+            var read = new CharacterCareerMagicRead(b, scenario != "mundane", scenario != "campaign", true, scenario == "insufficient-pp" ? 0m : 1.5m,
                 [new(PowerSource, "Existing power", "", 1, [], ["restricted"])], [new("Available power", "", targets)], []);
+            LastRead = read;
+            AfterRead?.Invoke();
+            return read;
         }
         public CharacterCareerPowerReview ReviewPower(OwnerContextStamp owner, CharacterWorkspaceId workspace, CharacterCareerPowerCommand command)
         {
