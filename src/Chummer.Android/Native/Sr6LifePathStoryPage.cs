@@ -6,9 +6,8 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
-    // SR6 currently has a pending Life Path identity, not an accepted module
-    // ledger. Only show the saved profile's own text. The SR5 retained-book
-    // service and its automatic authoring reader are not an SR6 capability.
+    // The pending SR6 method owns profile text and Core player chapters.
+    // The SR5 retained-book service is not an SR6 capability.
     internal bool IsCurrentSr6LifePathDraft(CharacterOverviewState? original = null)
     {
         original ??= State;
@@ -44,10 +43,17 @@ public sealed partial class RunnerSessionCoordinator
                 || original.ContentRevision == long.MaxValue
                 || original.WorkspaceId is not { } workspace
                 || original.DisplayOwnerContext is not { IsValid: true } owner
-                || _client is not IOwnerBoundWorkspaceMutationClient
+                || _client is not IOwnerBoundWorkspaceMutationClient client
                 || _presenter is not IOwnerBoundWorkspacePersistencePresenter persistence)
                 return false;
 
+            // Core binds Life Path history to the character XML. A generic
+            // metadata edit cannot yet preserve that binding and its chapters.
+            var loaded = await client.GetWorkspaceAsync(owner, workspace, cancellationToken);
+            if (!CanOpenSr6LifePathStory(original) || !isCurrentEditor() || !loaded.Success
+                || loaded.Value is not { } snapshot || snapshot.Id != workspace
+                || snapshot.ContentRevision != original.ContentRevision || snapshot.SavedRevision != original.SavedRevision
+                || snapshot.Document.AuxiliaryState.Sr6LifePathPlayerStoryReceipts is { Count: > 0 }) return false;
             var profile = original.Profile!;
             await _presenter.ApplyOriginDossierEditAsync(new(profile.Name, profile.Alias, profile.PlayerName,
                 profile.Sex, profile.Age, profile.Height, profile.Weight, profile.Hair, profile.Eyes, profile.Skin,
@@ -76,6 +82,8 @@ internal sealed class Sr6LifePathStoryPage : NativePageBase
 {
     private readonly CharacterOverviewState _display;
     private readonly VerticalStackLayout _body = new() { Padding = 20, Spacing = 14 };
+    private Sr6LifePathStoryProjection? _story;
+    private bool _chapterBindingUnavailable;
 
     internal Sr6LifePathStoryPage(RunnerSessionCoordinator coordinator, CharacterOverviewState display) : base(coordinator)
     {
@@ -94,7 +102,23 @@ internal sealed class Sr6LifePathStoryPage : NativePageBase
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _story = null;
         _body.Clear();
+    }
+
+    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        _story = null;
+        _chapterBindingUnavailable = false;
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && Coordinator.CanOpenSr6LifePathStory(_display);
+        if (!Current()) return;
+        var result = await Coordinator.LoadSr6LifePathChaptersAsync(_display, Current, cancellationToken);
+        if (Current())
+        {
+            _story = result.Value;
+            _chapterBindingUnavailable = result.Blockers.Contains(Sr6CreationFoundationBlockers.StaleBinding);
+        }
     }
 
     protected override void Refresh()
@@ -119,7 +143,7 @@ internal sealed class Sr6LifePathStoryPage : NativePageBase
         bool any = AddSavedText("concept", "LifePathStoryConcept", "Concept", profile.Concept);
         any |= AddSavedText("description", "LifePathStoryDescription", "Description", profile.Description);
         any |= AddSavedText("background", "LifePathStoryBackground", "Background", profile.Background);
-        if (!any)
+        if (!any && _story?.PlayerChapters.Count is not > 0)
         {
             var empty = NativeTheme.Body(PhoneStrings.Get("LifePathStoryEmpty",
                 "No story details have been saved with this runner."), NativeTheme.Muted);
@@ -129,12 +153,55 @@ internal sealed class Sr6LifePathStoryPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         var edit = NativeTheme.PrimaryButton(PhoneStrings.Get("LifePathStoryWrite", "Write your story"));
         edit.AutomationId = "sr6-life-path-story-edit";
+        edit.IsEnabled = _story?.PlayerChapters.Count is not > 0;
         edit.Clicked += async (_, _) => await RunAsync(async () =>
         {
             if (IsCurrentAppearanceGeneration(appearance) && Coordinator.CanOpenSr6LifePathStory(_display))
                 await Navigation.PushAsync(new Sr6LifePathStoryEditorPage(Coordinator, _display));
         });
         _body.Add(edit);
+        if (!edit.IsEnabled)
+            _body.Add(NativeTheme.Body(PhoneStrings.Get("LifePathProfileKept",
+                "Your saved profile is kept. Profile editing is unavailable after chapters are saved; you can still edit your chapters."), NativeTheme.Muted));
+        AddChapters(appearance);
+    }
+
+    private void AddChapters(long appearance)
+    {
+        _body.Add(NativeTheme.Title(PhoneStrings.Get("LifePathChapters", "Your chapters"), 22));
+        _body.Add(NativeTheme.Body(PhoneStrings.Get("LifePathChapterScope",
+            "These are your own words. Licensed Life Path rules and module choices are not available."), NativeTheme.Muted));
+        if (_story is not { } story || !Coordinator.IsSr6LifePathStoryCurrent(story))
+        {
+            var unavailable = NativeTheme.Body(_chapterBindingUnavailable
+                ? PhoneStrings.Get("LifePathChapterBindingUnavailable", "Chapters are unavailable for this saved draft. Your saved profile text is still available.")
+                : PhoneStrings.Get("LifePathChaptersUnavailable",
+                "Chapters could not be loaded. Reopen Life Path to try again."), NativeTheme.Muted);
+            unavailable.AutomationId = "sr6-life-path-chapters-unavailable";
+            _body.Add(unavailable);
+            return;
+        }
+        foreach (var accepted in story.PlayerChapters)
+        {
+            _body.Add(NativeTheme.Title(accepted.Chapter.Title, 21));
+            var prose = NativeTheme.BookProse(accepted.Chapter.Text);
+            prose.AutomationId = "sr6-life-path-chapter-text-" + accepted.Chapter.ChapterId;
+            _body.Add(prose);
+            AddChapterButton("LifePathChapterEdit", "Edit chapter", accepted.Chapter);
+        }
+        AddChapterButton("LifePathChapterNew", "Write a chapter", null);
+
+        void AddChapterButton(string key, string fallback, Sr6LifePathPlayerChapter? chapter)
+        {
+            var button = NativeTheme.SecondaryButton(PhoneStrings.Get(key, fallback));
+            button.AutomationId = chapter is null ? "sr6-life-path-chapter-new" : "sr6-life-path-chapter-edit-" + chapter.ChapterId;
+            button.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                if (IsCurrentAppearanceGeneration(appearance) && Coordinator.IsSr6LifePathStoryCurrent(story))
+                    await Navigation.PushAsync(new Sr6LifePathChapterEditorPage(Coordinator, story, chapter));
+            });
+            _body.Add(button);
+        }
     }
 
     private bool AddSavedText(string id, string key, string fallback, string? text)

@@ -304,7 +304,8 @@ internal static partial class AfterRunAuthorityHarness
             && elements.OfType<Label>().Single(l => l.AutomationId == "sr6-life-path-story-background").Text == story[2],
             "Saved player text was rewritten or lost.");
         Require(!elements.OfType<InputView>().Any() && !elements.OfType<Picker>().Any()
-            && elements.OfType<Button>().All(b => b.AutomationId == "sr6-life-path-story-edit"),
+            && elements.OfType<Button>().All(b => b.AutomationId == "sr6-life-path-story-edit"
+                || b.AutomationId == "sr6-life-path-chapter-new" || b.AutomationId?.StartsWith("sr6-life-path-chapter-edit-", StringComparison.Ordinal) == true),
             "Player story reader exposed unsupported module choices or generation.");
     }
 

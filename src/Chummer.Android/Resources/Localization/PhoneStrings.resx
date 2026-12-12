@@ -1550,4 +1550,20 @@ Setup {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Save story</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Story saved. Return to your runner and reopen Life Path to read it.</value></data>
+  <data name="LifePathChapters" xml:space="preserve"><value>Your chapters</value></data>
+  <data name="LifePathChapterScope" xml:space="preserve"><value>These are your own words. Licensed Life Path rules and module choices are not available.</value></data>
+  <data name="LifePathChaptersUnavailable" xml:space="preserve"><value>Chapters could not be loaded. Reopen Life Path to try again.</value></data>
+  <data name="LifePathChapterEdit" xml:space="preserve"><value>Edit chapter</value></data>
+  <data name="LifePathChapterNew" xml:space="preserve"><value>Write a chapter</value></data>
+  <data name="LifePathChapterReview" xml:space="preserve"><value>Review chapter</value></data>
+  <data name="LifePathChapterSave" xml:space="preserve"><value>Save chapter</value></data>
+  <data name="LifePathChapterChange" xml:space="preserve"><value>Keep editing</value></data>
+  <data name="LifePathChapterTitle" xml:space="preserve"><value>Chapter title</value></data>
+  <data name="LifePathChapterText" xml:space="preserve"><value>Chapter text</value></data>
+  <data name="LifePathChapterInvalid" xml:space="preserve"><value>Chapter could not be reviewed. Use a title of 1–512 characters and text of 1–16,384 characters. Reopen Life Path if this continues.</value></data>
+  <data name="LifePathChapterUnknown" xml:space="preserve"><value>The save could not be verified. Reopen this runner and read the saved chapter before trying again.</value></data>
+  <data name="LifePathChapterSavedReopen" xml:space="preserve"><value>Chapter saved. Reopen this runner to reload the saved text.</value></data>
+  <data name="LifePathChapterSaved" xml:space="preserve"><value>Chapter saved and reloaded. Return to your runner and reopen Life Path to read it.</value></data>
+  <data name="LifePathChapterBindingUnavailable" xml:space="preserve"><value>Chapters are unavailable for this saved draft. Your saved profile text is still available.</value></data>
+  <data name="LifePathProfileKept" xml:space="preserve"><value>Your saved profile is kept. Profile editing is unavailable after chapters are saved; you can still edit your chapters.</value></data>
 </root>

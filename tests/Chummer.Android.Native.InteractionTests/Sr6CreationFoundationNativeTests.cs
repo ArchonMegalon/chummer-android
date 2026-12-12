@@ -2050,6 +2050,28 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class Sr6Probe(ISr6CreationFoundationService actual, SynchronizationContext ui) : ISr6CreationFoundationService
     {
+        internal int ChapterConfirms;
+        internal bool LoseChapterResponse;
+        internal IReadOnlyList<string> ChapterLoadBlockers = [];
+        public CharacterCreationFoundationResult<Sr6LifePathState> LoadLifePath(OwnerContextStamp owner, CharacterWorkspaceId id)
+        { Background(); var result = actual.LoadLifePath(owner, id); ChapterLoadBlockers = result.Blockers; return result; }
+        public CharacterCreationFoundationResult<Sr6LifePathPreview> PreviewLifePath(OwnerContextStamp owner,
+            Sr6CreationFoundationBinding binding, Sr6LifePathSelection selection)
+        { Background(); return actual.PreviewLifePath(owner, binding, selection); }
+        public CharacterCreationFoundationResult<Sr6LifePathCommit> ConfirmLifePath(OwnerContextStamp owner, Sr6LifePathConfirmRequest request)
+        { Background(); return actual.ConfirmLifePath(owner, request); }
+        public CharacterCreationFoundationResult<Sr6LifePathStoryProjection> ProjectLifePathStory(OwnerContextStamp owner, Sr6CreationFoundationBinding binding)
+        { Background(); return actual.ProjectLifePathStory(owner, binding); }
+        public CharacterCreationFoundationResult<Sr6LifePathPlayerStoryPreview> PreviewLifePathPlayerStory(OwnerContextStamp owner,
+            Sr6CreationFoundationBinding binding, Sr6LifePathPlayerChapter chapter)
+        { Background(); return actual.PreviewLifePathPlayerStory(owner, binding, chapter); }
+        public CharacterCreationFoundationResult<Sr6LifePathPlayerStoryCommit> ConfirmLifePathPlayerStory(OwnerContextStamp owner, Sr6LifePathPlayerStoryConfirmRequest request)
+        {
+            Background(); ChapterConfirms++;
+            var result = actual.ConfirmLifePathPlayerStory(owner, request);
+            if (LoseChapterResponse) throw new IOException("Simulated lost durable chapter response");
+            return result;
+        }
         internal int Confirms, FinalConfirms, FinalLoads;
         internal bool FailNextLoad;
         internal Action? AfterLoad, AfterPreview, AfterConfirm;

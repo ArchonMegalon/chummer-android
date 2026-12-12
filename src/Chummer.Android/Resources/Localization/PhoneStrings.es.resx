@@ -1550,4 +1550,20 @@ Configuración {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Guardar historia</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancelar</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Historia guardada. Vuelve a tu runner y abre de nuevo Trayectoria vital para leerla.</value></data>
+  <data name="LifePathChapters" xml:space="preserve"><value>Tus capítulos</value></data>
+  <data name="LifePathChapterScope" xml:space="preserve"><value>Estas son tus propias palabras. Las reglas y opciones de módulos de Ruta vital con licencia no están disponibles.</value></data>
+  <data name="LifePathChaptersUnavailable" xml:space="preserve"><value>No se pudieron cargar los capítulos. Vuelve a abrir Ruta vital.</value></data>
+  <data name="LifePathChapterEdit" xml:space="preserve"><value>Editar capítulo</value></data>
+  <data name="LifePathChapterNew" xml:space="preserve"><value>Escribir un capítulo</value></data>
+  <data name="LifePathChapterReview" xml:space="preserve"><value>Revisar capítulo</value></data>
+  <data name="LifePathChapterSave" xml:space="preserve"><value>Guardar capítulo</value></data>
+  <data name="LifePathChapterChange" xml:space="preserve"><value>Seguir editando</value></data>
+  <data name="LifePathChapterTitle" xml:space="preserve"><value>Título del capítulo</value></data>
+  <data name="LifePathChapterText" xml:space="preserve"><value>Texto del capítulo</value></data>
+  <data name="LifePathChapterInvalid" xml:space="preserve"><value>No se pudo revisar el capítulo. Usa un título de 1–512 caracteres y un texto de 1–16.384 caracteres. Si el problema continúa, vuelve a abrir Ruta vital.</value></data>
+  <data name="LifePathChapterUnknown" xml:space="preserve"><value>No se pudo verificar el guardado. Vuelve a abrir este personaje y lee el capítulo guardado antes de intentarlo de nuevo.</value></data>
+  <data name="LifePathChapterSavedReopen" xml:space="preserve"><value>Capítulo guardado. Vuelve a abrir este personaje para cargar el texto guardado.</value></data>
+  <data name="LifePathChapterSaved" xml:space="preserve"><value>Capítulo guardado y cargado de nuevo. Vuelve a tu personaje y abre Ruta vital para leerlo.</value></data>
+  <data name="LifePathChapterBindingUnavailable" xml:space="preserve"><value>Los capítulos no están disponibles para este borrador guardado. El texto de tu perfil guardado sigue disponible.</value></data>
+  <data name="LifePathProfileKept" xml:space="preserve"><value>Tu perfil guardado se conserva. No se puede editar el perfil después de guardar capítulos; puedes seguir editando tus capítulos.</value></data>
 </root>
