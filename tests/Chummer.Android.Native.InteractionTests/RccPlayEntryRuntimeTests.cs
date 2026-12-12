@@ -19,8 +19,9 @@ internal static partial class AfterRunAuthorityHarness
             var culture = CultureInfo.CurrentUICulture;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             using var gear = new LoadoutGear10819();
+            using var account = new ActualAccountFixture();
             await using var runtime = new NativeRewardRuntime(contentRoot,
-                retainedRuleSources: true, beforeRunGearService: gear);
+                retainedRuleSources: true, beforeRunGearService: gear, accountService: account.Account);
             Sr5LocalPlayPanel? panel = null;
             try
             {
