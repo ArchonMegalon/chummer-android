@@ -20,6 +20,94 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Maui.Storage;
 using Microsoft.Maui.Controls;
 
+public interface IAfterRunCalendarProjectionClient : IChummerClient, IOwnerBoundWorkspaceProjectionClient,
+    IOwnerBoundWorkspaceDisplayObservationClient, IOwnerBoundWorkspaceRefreshObservationClient,
+    IOwnerBoundShellStateClient, IOwnerBoundWorkspaceMutationClient, IOwnerBoundWorkspacePersistenceClient,
+    IWorkspaceWizardMutationClient { }
+
+public class AfterRunCalendarProjectionProxy : DispatchProxy
+{
+    internal IChummerClient Inner = null!;
+    internal readonly TaskCompletionSource<CommandResult<WorkspaceDocumentSnapshot>> ReadCompleted =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _paused;
+    internal bool PauseProjection = true;
+    internal string? MutationFault;
+    internal int ApplyCalls;
+    internal WorkspaceWizardRequest? Pending;
+    internal WorkspaceWizardResult? ApplyResult;
+    internal OwnerContextStamp? PendingOwner;
+    internal Func<WorkspaceWizardResult, Task<WorkspaceWizardResult>>? AfterLookup;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == nameof(IWorkspaceWizardMutationClient.ApplyWizardMutationAsync))
+            return ApplyAsync(method, args!);
+        if (method.Name == nameof(IWorkspaceWizardMutationClient.LookupWizardMutationAsync))
+            return LookupAsync(method, args!);
+        if (method.DeclaringType == typeof(IOwnerBoundWorkspacePersistenceClient)
+            && method.Name == nameof(IOwnerBoundWorkspacePersistenceClient.SaveAsync))
+            return SaveAsync(method, args!);
+        if (PauseProjection && method.Name == nameof(IChummerClient.GetWorkspaceAsync) && !_paused)
+        {
+            _paused = true;
+            return PauseReadAsync(method, args);
+        }
+        return Forward(method, args);
+    }
+
+    private async Task<WorkspaceWizardResult> ApplyAsync(MethodInfo method, object?[] args)
+    {
+        ApplyCalls++;
+        PendingOwner = (OwnerContextStamp)args[0]!;
+        Pending = (WorkspaceWizardRequest)args[1]!;
+        if (MutationFault == "before-dispatch") throw new IOException("Calendar dispatch unavailable.");
+        if (MutationFault == "queued")
+        {
+            ((Action)args[2]!)();
+            return new(WorkspaceWizardOutcome.Unknown);
+        }
+        ApplyResult = await (Task<WorkspaceWizardResult>)Forward(method, args)!;
+        if (ApplyResult.Applied && MutationFault == "lost-write-response")
+            throw new IOException("Calendar response lost after Core commit.");
+        return ApplyResult;
+    }
+
+    private async Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(MethodInfo method, object?[] args)
+    {
+        var result = await (Task<CommandResult<WorkspaceSaveReceipt>>)Forward(method, args)!;
+        if (result.Success && MutationFault == "lost-write-response")
+            throw new IOException("Calendar response lost after Core save.");
+        return result;
+    }
+
+    private async Task<WorkspaceWizardResult> LookupAsync(MethodInfo method, object?[] args)
+    {
+        var result = await (Task<WorkspaceWizardResult>)Forward(method, args)!;
+        if (MutationFault == "lost-response") throw new IOException("Calendar receipt response lost after save.");
+        return AfterLookup is { } hook ? await hook(result) : result;
+    }
+
+    private object? Forward(MethodInfo method, object?[]? args)
+    {
+        try { return method.Invoke(Inner, args); }
+        catch (TargetInvocationException error) when (error.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+            throw;
+        }
+    }
+
+    private async Task<CommandResult<WorkspaceDocumentSnapshot>> PauseReadAsync(MethodInfo method, object?[]? args)
+    {
+        var result = await (Task<CommandResult<WorkspaceDocumentSnapshot>>)Forward(method, args)!;
+        ReadCompleted.TrySetResult(result);
+        await Release.Task;
+        return result;
+    }
+}
+
 internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunRewardWizardStagesAsync(string contentRoot)
@@ -285,6 +373,9 @@ internal static partial class AfterRunAuthorityHarness
             foreach (var nested in RewardElements(content)) yield return nested;
     }
 
+    private static Sr5AfterRunRewardView RewardPageView(Sr5AfterRunRewardWizardPage page)
+        => LogicalElements(page).OfType<Sr5AfterRunRewardView>().Single();
+
     private static T RewardElement<T>(Sr5AfterRunRewardView view, string automationId) where T : View
         => RewardElements(view).OfType<T>().Single(control => control.AutomationId == automationId);
 
@@ -315,6 +406,7 @@ internal static partial class AfterRunAuthorityHarness
         await NativeRewardGovernedConsequencesPersistOnceAsync(contentRoot);
         await NativeRewardDowntimePlansWithoutRecreditAsync(contentRoot);
         Console.WriteLine("PASS 6 actual native/runtime/file-store integration cases");
+        await RunRewardCalendarReceiptFencesAsync(contentRoot);
         await RunNativeReputationCasesAsync(contentRoot);
     }
 
@@ -330,12 +422,19 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task NativeRewardDowntimePlansWithoutRecreditAsync(string contentRoot)
     {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(() => NativeRewardDowntimePlansOnUiAsync(contentRoot, ui));
+    }
+
+    private static async Task NativeRewardDowntimePlansOnUiAsync(string contentRoot, IssuedPageUiContext ui)
+    {
         await using var runtime = new NativeRewardRuntime(contentRoot);
+        await runtime.Coordinator.InitializeAsync();
         await runtime.LoadRunnerAsync();
         var reward = await runtime.PrepareRewardAsync();
         var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
         var navigation = new NavigationPage(page);
-        var view = (Sr5AfterRunRewardView)((ScrollView)page.Content!).Content;
+        var view = RewardPageView(page);
         var button = RewardElement<Button>(view, "sr5-reward-downtime");
         Require(button is not null, "Saved rewards have no ordinary local Downtime planning continuation.");
         Require(!button!.IsEnabled && !button.IsVisible, "An uncommitted reward enabled Downtime continuation.");
@@ -359,25 +458,18 @@ internal static partial class AfterRunAuthorityHarness
         await InvokeTokenPageActionAsync(expiredEntry, "OpenDowntimeAsync", default);
         var expiredCalendar = (Sr5DowntimeCalendarWizardPage)expiredNavigation.CurrentPage;
         await reward.RecoverAsync(); // Same revision, a separately verified handoff.
-        await InvokeTokenPageActionAsync(expiredCalendar, "PrepareForAppearanceRefreshAsync", default);
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(expiredCalendar, "OnAppearing"));
         RefreshCalendar(expiredCalendar);
         Require(CalendarField<Sr5DowntimeCalendarPhoneLoadResult?>(expiredCalendar, "_load") is null
                 && !PageButton(expiredCalendar, "sr5-downtime-calendar-review").IsEnabled,
             "A replaced reward handoff was silently renewed while Calendar attached.");
-        int entryChecks = 0;
-        var changedDuringProjection = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator,
-            new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator),
-            Sr5DowntimeCalendarJournalStore.CreateDefault(), entryStillCurrent: () => ++entryChecks == 1);
-        await InvokeTokenPageActionAsync(changedDuringProjection, "PrepareForAppearanceRefreshAsync", default);
-        RefreshCalendar(changedDuringProjection);
-        Require(entryChecks == 2 && CalendarField<Sr5DowntimeCalendarPhoneLoadResult?>(changedDuringProjection, "_load") is null
-                && !PageButton(changedDuringProjection, "sr5-downtime-calendar-review").IsEnabled,
-            "A Calendar projection was accepted after its entry context expired.");
+        IssuedPageLifecycle(expiredCalendar, "OnDisappearing");
+        await NativeRewardDowntimeProjectionExpirationAsync(runtime, reward, rewarded, ui);
         RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
         await InvokeTokenPageActionAsync(page, "OpenDowntimeAsync", default);
         Require(navigation.CurrentPage is Sr5DowntimeCalendarWizardPage, "Local continuation did not reuse the governed Calendar wizard.");
         var calendar = (Sr5DowntimeCalendarWizardPage)navigation.CurrentPage;
-        await InvokeTokenPageActionAsync(calendar, "PrepareForAppearanceRefreshAsync", default);
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
         RefreshCalendar(calendar);
         Require(PageButton(calendar, "sr5-downtime-calendar-review").IsEnabled,
             "Real Calendar authority is unavailable for the freshly rewarded runner: "
@@ -415,11 +507,15 @@ internal static partial class AfterRunAuthorityHarness
                 && (planned.Document.AuxiliaryState.CharacterAfterRunSettlementReceipts?.Count ?? 0) == 0,
             "Local Downtime re-credited a reward or invented governed run consequences.");
         Require(PageButton(calendar, "sr5-downtime-calendar-clear-applied").IsVisible,
-            "Successful Calendar save did not retain its verified receipt.");
+            "Successful Calendar save did not retain its verified receipt: "
+            + CalendarField<Label>(calendar, "_status").Text + " / "
+            + CalendarField<Sr5DowntimeCalendarJournal?>(calendar, "_journal")?.Phase + " / "
+            + CalendarField<Label>(calendar, "_outcomeUnknownStatus").Text);
         await ExpectConsequencesRejectedAsync(() => InvokePageActionAsync(calendar, "ApplyAsync"));
         RequireSameRewardDocument(planned, store.Get(runtime.Id).Value!);
+        IssuedPageLifecycle(calendar, "OnDisappearing");
         var reopened = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
-        await InvokeTokenPageActionAsync(reopened, "PrepareForAppearanceRefreshAsync", default);
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(reopened, "OnAppearing"));
         RefreshCalendar(reopened);
         Require(PageButton(reopened, "sr5-downtime-calendar-clear-applied").IsVisible
                 && !PageButton(reopened, "sr5-downtime-calendar-apply").IsEnabled,
@@ -431,7 +527,259 @@ internal static partial class AfterRunAuthorityHarness
                 && reward.Handoff.Snapshot.AvailableNuyen == 13500,
             "Reward recovery after Calendar save lost the current balance.");
         RequireSameRewardDocument(planned, store.Get(runtime.Id).Value!);
+        IssuedPageLifecycle(reopened, "OnDisappearing");
+        await ui.DrainDispatchedAsyncVoidAsync();
         Console.WriteLine("PASS actual saved reward → local Calendar review/confirmed save/reopen without a proposal or duplicate reward");
+    }
+
+    internal static async Task RunRewardCalendarReceiptFencesAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        foreach (string scenario in new[] { "same", "owner", "owner-aba", "activation", "external-before",
+            "external-after", "foreign-owner-receipt", "foreign-runner-receipt", "before-dispatch",
+            "lost-response", "lost-write-response", "queued" })
+        {
+            await ui.RunAsync(() => RunRewardCalendarReceiptFenceAsync(contentRoot, ui, scenario));
+            Console.WriteLine("PASS real reward Calendar receipt fence: " + scenario);
+        }
+        ui.AssertHealthy();
+    }
+
+    private static async Task RunRewardCalendarReceiptFenceAsync(string contentRoot, IssuedPageUiContext ui, string scenario)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedRuleSources: true);
+        await runtime.Coordinator.InitializeAsync();
+        await runtime.LoadRunnerAsync();
+        var reward = await runtime.PrepareRewardAsync();
+        await reward.ConfirmAsync();
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var rewarded = store.Get(runtime.Id).Value!;
+        var entry = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
+        var navigation = new NavigationPage(entry);
+        await InvokeTokenPageActionAsync(entry, "OpenDowntimeAsync", default);
+        var calendar = (Sr5DowntimeCalendarWizardPage)navigation.CurrentPage;
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
+        CalendarField<Entry>(calendar, "_year").Text = "2078";
+        CalendarField<Entry>(calendar, "_week").Text = "12";
+        await InvokePageActionAsync(calendar, "ReviewAsync");
+        var session = CalendarField<Sr5DowntimeCalendarDesktopSession>(calendar, "_session");
+        Require(session.TryConfirm(session.State.Preview!.PreviewDigest), "Calendar explicit confirmation unavailable.");
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+        var probe = (AfterRunCalendarProjectionProxy)(object)client;
+        probe.Inner = runtime.Client;
+        probe.PauseProjection = false;
+        probe.MutationFault = scenario;
+        var clientField = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = clientField.GetValue(runtime.Presenter);
+        async Task ExternalSaveAsync()
+        {
+            Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, runtime.Coordinator.State.ContentRevision,
+                PersistenceMetadata(), default)).Success, "External Core metadata update failed.");
+            Require((await runtime.Client.SaveAsync(runtime.Id, default)).Success, "External Core save failed.");
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+        }
+        probe.AfterLookup = async result =>
+        {
+            probe.AfterLookup = null;
+            if (scenario is "owner" or "owner-aba")
+            {
+                owners.Set(ContactsOwnerB);
+                if (scenario == "owner-aba") owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+            }
+            if (scenario == "activation")
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            if (scenario == "external-after") await ExternalSaveAsync();
+            if (scenario.StartsWith("foreign-", StringComparison.Ordinal))
+            {
+                var receipt = result.Receipt ?? new WorkspaceWizardReceipt(runtime.Id, owners.Capture().Owner.NormalizedValue,
+                    probe.Pending!.OperationId, WorkspaceWizardTransaction.RequestDigest(probe.Pending),
+                    rewarded.ContentRevision, rewarded.ContentRevision + 1, new string('a', 64), null, new string('b', 64));
+                return new(WorkspaceWizardOutcome.Applied, Receipt: scenario == "foreign-owner-receipt"
+                    ? receipt with { OwnerId = ContactsOwnerB.NormalizedValue }
+                    : receipt with { WorkspaceId = new("another-runner") });
+            }
+            return result;
+        };
+        try
+        {
+            clientField.SetValue(runtime.Presenter, client);
+            if (scenario == "external-before")
+            {
+                await ExternalSaveAsync();
+                var external = store.Get(runtime.Id).Value!;
+                await ExpectConsequencesRejectedAsync(() => InvokePageActionAsync(calendar, "ApplyAsync"));
+                Require(probe.ApplyCalls == 0, "An externally changed runner reached Calendar dispatch.");
+                RequireSameRewardDocument(external, store.Get(runtime.Id).Value!);
+                return;
+            }
+            await InvokePageActionAsync(calendar, "ApplyAsync");
+            RefreshCalendar(calendar);
+            var saved = store.Get(runtime.Id).Value!;
+            long expectedWrites = scenario is "before-dispatch" or "queued" ? 0 : scenario == "external-after" ? 2 : 1;
+            Require(probe.ApplyCalls == 1 && saved.ContentRevision == rewarded.ContentRevision + expectedWrites
+                && saved.SavedRevision == saved.ContentRevision,
+                "Calendar dispatched again or did not preserve the exact saved revision in " + scenario);
+            bool receiptVisible = PageButton(calendar, "sr5-downtime-calendar-clear-applied").IsVisible;
+            Require(receiptVisible == (scenario == "same"), "Receipt escaped its original scope in " + scenario + ": "
+                + CalendarField<Label>(calendar, "_outcomeUnknownStatus").Text + " / "
+                + CalendarField<Sr5DowntimeCalendarJournal?>(calendar, "_journal")?.Phase);
+            if (scenario == "before-dispatch")
+            {
+                Require(Sr5DowntimeCalendarJournalStore.CreateDefault().TryReadRetained(out var retained, out _)
+                    && retained is { Phase: not Sr5DowntimeCalendarJournalPhase.Applied },
+                    "A failure before dispatch lost the original unresolved journal.");
+                RequireSameRewardDocument(rewarded, saved);
+                return;
+            }
+            await ExpectConsequencesRejectedAsync(() => InvokePageActionAsync(calendar, "ApplyAsync"));
+            Require(probe.ApplyCalls == 1, "A retained Calendar operation was dispatched twice.");
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            if (scenario == "same")
+            {
+                Require(CalendarField<Sr5DowntimeCalendarJournal>(calendar, "_journal").IsExact(),
+                    "Successful Calendar completion did not retain its exact verified receipt.");
+                await InvokePageActionAsync(calendar, "ClearAppliedAsync");
+                RefreshCalendar(calendar);
+                Require(!PageButton(calendar, "sr5-downtime-calendar-review").IsEnabled
+                    && !PageButton(calendar, "sr5-downtime-calendar-clear-applied").IsVisible,
+                    "Clearing a receipt renewed the expired reward entry.");
+                RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                return;
+            }
+            clientField.SetValue(runtime.Presenter, originalClient);
+            if (scenario is "owner" or "owner-aba") owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            IssuedPageLifecycle(calendar, "OnDisappearing");
+            async Task<Sr5DowntimeCalendarWizardPage> ReopenAsync()
+            {
+                var reopened = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(reopened, "OnAppearing"));
+                RefreshCalendar(reopened);
+                return reopened;
+            }
+            var recovery = await ReopenAsync();
+            if (scenario == "queued")
+            {
+                Require(!PageButton(recovery, "sr5-downtime-calendar-clear-applied").IsVisible
+                    && !PageButton(recovery, "sr5-downtime-calendar-apply").IsEnabled,
+                    "An unresolved queued operation acquired a receipt or retry.");
+                RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
+                var completion = await ((IWorkspaceWizardMutationClient)runtime.Client).ApplyWizardMutationAsync(
+                    probe.PendingOwner!.Value, probe.Pending!, () => { }, default);
+                if (completion.Outcome == WorkspaceWizardOutcome.Legacy)
+                {
+                    var add = (WorkspaceCalendarAdd)probe.Pending!.Action;
+                    Require(await runtime.Coordinator.ApplyCareerCalendarAddAsync(new(runtime.Id,
+                        probe.Pending.ExpectedContentRevision, add.CalendarRevision, add.SourceAuthorityDigest,
+                        add.NewIdentity, add.FirstYear, add.FirstWeek)), "Queued compatibility completion failed.");
+                }
+                else Require(completion.Applied, "Queued Calendar completion did not commit its original request.");
+                IssuedPageLifecycle(recovery, "OnDisappearing");
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                saved = store.Get(runtime.Id).Value!;
+                Require(saved.ContentRevision == rewarded.ContentRevision + 1, "Queued completion wrote more than once.");
+                recovery = await ReopenAsync();
+            }
+            bool canProveHistoricalReceipt = scenario != "external-after" || probe.ApplyResult?.Applied == true;
+            Require(PageButton(recovery, "sr5-downtime-calendar-clear-applied").IsVisible == canProveHistoricalReceipt
+                && !PageButton(recovery, "sr5-downtime-calendar-apply").IsEnabled,
+                "Fresh standalone recovery did not verify the original receipt in " + scenario);
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(recovery, "OnDisappearing");
+        }
+        finally
+        {
+            clientField.SetValue(runtime.Presenter, originalClient);
+            IssuedPageLifecycle(calendar, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+    }
+
+    private static async Task NativeRewardDowntimeProjectionExpirationAsync(NativeRewardRuntime runtime,
+        Sr5AfterRunRewardPhoneModel reward, WorkspaceStoredDocument rewarded, IssuedPageUiContext ui)
+    {
+        var entry = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
+        var navigation = new NavigationPage(entry);
+        await InvokeTokenPageActionAsync(entry, "OpenDowntimeAsync", default);
+        var calendar = (Sr5DowntimeCalendarWizardPage)navigation.CurrentPage;
+        var handoff = reward.Handoff;
+        Require(handoff is not null && reward.CanContinue, "Projection must start from a current saved reward.");
+        var form = CalendarField<View>(calendar, "_form");
+        var preview = CalendarField<View>(calendar, "_previewCard");
+        var review = PageButton(calendar, "sr5-downtime-calendar-review");
+        var apply = PageButton(calendar, "sr5-downtime-calendar-apply");
+        bool staleOffered = false;
+        void ObserveOffer(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (!ReferenceEquals(handoff, reward.Handoff)
+                && (form.IsVisible || preview.IsVisible || review.IsEnabled || apply.IsEnabled))
+                staleOffered = true;
+        }
+        foreach (var control in new View[] { form, preview, review, apply })
+            control.PropertyChanged += ObserveOffer;
+
+        // Only pause the presenter's real document read inside Calendar projection.
+        // The coordinator's before/after authority reads retain the real client.
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+        var probe = (AfterRunCalendarProjectionProxy)(object)client;
+        probe.Inner = runtime.Client;
+        var clientField = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = clientField.GetValue(runtime.Presenter);
+        Task? loading = null;
+        try
+        {
+            clientField.SetValue(runtime.Presenter, client);
+            loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
+            await Task.WhenAny(probe.ReadCompleted.Task, loading).WaitAsync(TimeSpan.FromSeconds(30));
+            Require(probe.ReadCompleted.Task.IsCompletedSuccessfully && !loading.IsCompleted,
+                "Calendar did not await its actual projection read.");
+            var read = await probe.ReadCompleted.Task;
+            Require(read.Success && read.Value?.Id == runtime.Id
+                    && read.Value.ContentRevision == rewarded.ContentRevision,
+                "The paused projection did not read the actual rewarded runner.");
+            Require(ReferenceEquals(handoff, reward.Handoff) && reward.CanContinue
+                    && CalendarField<Sr5DowntimeCalendarPhoneLoadResult?>(calendar, "_load") is null
+                    && !review.IsEnabled && !apply.IsEnabled,
+                "Calendar offered a projection before its read completed.");
+
+            // Same saved document, but a newly verified reward handoff: the entry
+            // captured by the ordinary continuation must expire during the await.
+            await reward.RecoverAsync();
+            Require(reward.CanContinue && !ReferenceEquals(handoff, reward.Handoff),
+                "Reward recovery did not replace the entry's actual handoff.");
+            RequireSameRewardDocument(rewarded, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+            probe.Release.TrySetResult();
+            await loading.WaitAsync(TimeSpan.FromSeconds(30));
+            RefreshCalendar(calendar);
+            Require(!staleOffered && !form.IsVisible && !preview.IsVisible
+                    && !review.IsEnabled && !apply.IsEnabled
+                    && CalendarField<Sr5DowntimeCalendarPhoneLoadResult?>(calendar, "_load") is null
+                    && CalendarField<Sr5DowntimeCalendarDesktopSession?>(calendar, "_session") is null
+                    && CalendarField<bool>(calendar, "_entryExpired")
+                    && string.IsNullOrEmpty(CalendarField<Label>(calendar, "_preview").Text),
+                "An expired reward entry offered the late Calendar projection or review/save authority.");
+            await InvokePageActionAsync(calendar, "ReviewAsync");
+            await ExpectConsequencesRejectedAsync(() => InvokePageActionAsync(calendar, "ApplyAsync"));
+            var journalStore = CalendarField<Sr5DowntimeCalendarJournalStore>(calendar, "_journalStore");
+            Require(CalendarField<Sr5DowntimeCalendarJournal?>(calendar, "_journal") is null
+                    && !journalStore.TryRead(out _, out var blocker) && string.IsNullOrEmpty(blocker),
+                "The expired projection retained a Calendar review or save.");
+            RequireSameRewardDocument(rewarded, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+            Console.WriteLine("PASS real reward handoff expiration during Calendar projection: no stale offer, review, save, journal or runner change");
+        }
+        finally
+        {
+            probe.Release.TrySetResult();
+            try { if (loading is not null) await loading.WaitAsync(TimeSpan.FromSeconds(30)); }
+            finally
+            {
+                clientField.SetValue(runtime.Presenter, originalClient);
+                IssuedPageLifecycle(calendar, "OnDisappearing");
+                foreach (var control in new View[] { form, preview, review, apply })
+                    control.PropertyChanged -= ObserveOffer;
+            }
+        }
     }
 
     private static async Task NativeRewardDowntimeClickGateAsync(Sr5AfterRunRewardPhoneModel model)
@@ -482,7 +830,14 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task NativeRewardGovernedConsequencesPersistOnceAsync(string contentRoot)
     {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(() => NativeRewardGovernedConsequencesOnUiAsync(contentRoot, ui));
+    }
+
+    private static async Task NativeRewardGovernedConsequencesOnUiAsync(string contentRoot, IssuedPageUiContext ui)
+    {
         await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true);
+        await runtime.Coordinator.InitializeAsync();
         await runtime.LoadRunnerAsync();
         var reward = await runtime.PrepareRewardAsync();
         await reward.ConfirmAsync();
@@ -501,7 +856,8 @@ internal static partial class AfterRunAuthorityHarness
         Require(!rejected.Published, "A manual proposal without the separate GM review was accepted.");
         var published = await runtime.Coordinator.PublishManualAfterRunProposalAsync(submission);
         Require(published.Published && published.Proposal?.IsExact() == true, published.Blocker);
-        var coldSource = new Sr5AfterRunManualProposalSource(new AndroidAfterRunWorkspaceSnapshotSource(store),
+        var owners = runtime.Services.GetRequiredService<IOwnerContextAccessor>();
+        var coldSource = new Sr5AfterRunManualProposalSource(new AndroidAfterRunWorkspaceSnapshotSource(store, owners),
             new FileSr5AfterRunManualProposalBackend(runtime.StateDirectory));
         Require(coldSource.Load(runtime.Id).Entries.Single().Identity == submission.Identity,
             "The file-backed proposal did not survive reconstruction.");
@@ -531,13 +887,19 @@ internal static partial class AfterRunAuthorityHarness
             await InvokePageActionAsync(navigation.CurrentPage, "ContinueAsync");
         }
         Require(navigation.CurrentPage is Sr5AfterRunSettlementReviewPage, "The six acknowledgements did not lead to final review.");
-        var reviewPage = navigation.CurrentPage;
+        var reviewPage = (Sr5AfterRunSettlementReviewPage)navigation.CurrentPage;
         var draft = (Sr5AfterRunSettlementDraft)typeof(Sr5AfterRunSettlementReviewPage)
             .GetField("_draft", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(reviewPage)!;
         Require(draft.Acknowledgements.AllReviewed && draft.IsExact(), "Final review lost typed acknowledgements or plan identity.");
         Require(PageButton(reviewPage, "sr5-after-run-confirm").IsEnabled, "Exact final review is not confirmable.");
         RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
-        await InvokePageActionAsync(reviewPage, "ApplyAsync");
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing"));
+        try { await InvokePageActionAsync(reviewPage, "ApplyAsync"); }
+        finally
+        {
+            IssuedPageLifecycle(reviewPage, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
         Require(navigation.CurrentPage is Sr5AfterRunSettlementReceiptPage, "Atomic settlement did not reach its receipt page.");
         var settled = store.Get(runtime.Id).Value!;
         Require(settled.ContentRevision == rewarded.ContentRevision + 1 && settled.SavedRevision == settled.ContentRevision
@@ -557,7 +919,7 @@ internal static partial class AfterRunAuthorityHarness
         Require(replay?.Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed,
             "The actual native/Core duplicate did not resolve to its original receipt.");
         var coldService = new CharacterAfterRunSettlementService(new WorkspaceCharacterAfterRunSettlementWorkspace(
-            new FileWorkspaceStore(runtime.StateDirectory), coldSource));
+            new FileWorkspaceStore(runtime.StateDirectory), coldSource, owners));
         Require(coldService.Settle(command).Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed,
             "Cold Core lookup did not recover the exact recorded settlement.");
         RequireSameRewardDocument(settled, store.Get(runtime.Id).Value!);
@@ -599,7 +961,7 @@ internal static partial class AfterRunAuthorityHarness
         await runtime.LoadRunnerAsync();
         var model = await runtime.PrepareRewardAsync();
         var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, model);
-        var view = (Sr5AfterRunRewardView)((ScrollView)page.Content!).Content;
+        var view = RewardPageView(page);
         var button = RewardElement<Button>(view, "sr5-reward-consequences");
         Require(button is not null, "The saved local reward has no continuation to independently reviewed run consequences.");
         Require(!button!.IsEnabled, "Uncommitted reward enabled run-consequence navigation.");
@@ -957,7 +1319,9 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     Settings.Set("sr5.career.owner.v1", OwnerId.ToString("D"));
                     services.AddSingleton(provider => new Sr5AfterRunManualProposalSource(
-                        new AndroidAfterRunWorkspaceSnapshotSource(provider.GetRequiredService<IWorkspaceStore>()),
+                        // Match MauiProgram's owner-bound snapshot/context used by Core quotes.
+                        new AndroidAfterRunWorkspaceSnapshotSource(provider.GetRequiredService<IWorkspaceStore>(),
+                            provider.GetRequiredService<IOwnerContextAccessor>()),
                         new FileSr5AfterRunManualProposalBackend(StateDirectory)));
                     services.Replace(ServiceDescriptor.Singleton<ICharacterAfterRunSettlementProposalProjectionSource>(
                         provider => provider.GetRequiredService<Sr5AfterRunManualProposalSource>()));

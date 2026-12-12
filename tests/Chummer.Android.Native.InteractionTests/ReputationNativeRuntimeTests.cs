@@ -18,7 +18,7 @@ internal static partial class AfterRunAuthorityHarness
         var reward = await runtime.PrepareRewardAsync();
         var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
         var navigation = new NavigationPage(page);
-        var rewardView = ReputationElements(page).OfType<Sr5AfterRunRewardView>().Single();
+        var rewardView = RewardPageView(page);
         var reputationButton = RewardElement<Button>(rewardView, "sr5-reward-reputation");
         Require(!reputationButton.IsVisible && !reputationButton.IsEnabled,
             "Unconfirmed rewards exposed an authorized consequence entry.");
@@ -196,14 +196,14 @@ internal static partial class AfterRunAuthorityHarness
         => ReputationElement<Button>(ReputationField<Sr5CareerReputationView>(page, "_view"), id);
 
     private static T ReputationElement<T>(Element root, string id) where T : View
-        => ReputationElements(root).OfType<T>().Single(control => control.AutomationId == "sr5-reputation-" + id);
+        => LogicalElements(root).OfType<T>().Single(control => control.AutomationId == "sr5-reputation-" + id);
 
-    private static IEnumerable<Element> ReputationElements(Element root)
+    private static IEnumerable<Element> LogicalElements(Element root)
     {
         yield return root;
         if (root is IElementController element)
             foreach (var child in element.LogicalChildren)
-                foreach (var nested in ReputationElements(child)) yield return nested;
+                foreach (var nested in LogicalElements(child)) yield return nested;
     }
 
     private static async Task NativeReputationOverlappingAppearancesAsync(string contentRoot)

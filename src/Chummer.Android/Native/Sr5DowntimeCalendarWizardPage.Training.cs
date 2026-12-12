@@ -134,6 +134,7 @@ public partial class Sr5DowntimeCalendarWizardPage
 
     private async Task RetryTrainingReadAsync()
     {
+        if (_journal is not null) return;
         long appearance = CaptureAppearanceGeneration();
         if (_trainingReading || _pendingTrainingButton is not null || _loading
             || !EntryIsCurrent() || !IsCurrentAppearanceGeneration(appearance)
@@ -341,12 +342,12 @@ public partial class Sr5DowntimeCalendarWizardPage
         bool current = entry && !_loading && !_loadFailed && _load is { IsReady: true } && CurrentBindingMatches();
         if (entry && !_loading && !_trainingAuthorityStale && _load is { IsReady: true } && !CurrentBindingMatches())
             TrainingReadUnavailable(bindingChanged: true);
-        _trainingCard.IsVisible = entry && (_trainingAuthorityStale || _load is { IsReady: true });
+        _trainingCard.IsVisible = entry && _journal is null && (_trainingAuthorityStale || _load is { IsReady: true });
         bool ready = current && !_trainingAuthorityStale && _trainingLoaded && !_outcomeUnknown && _journal is null;
         bool busy = _trainingReading || _pendingTrainingButton is not null;
         bool canAct = ready && !busy;
         bool review = current && !_trainingAuthorityStale && _trainingLoaded && _trainingReview is not null;
-        _trainingRetryRead.IsVisible = entry && (!_trainingLoaded || _trainingAuthorityStale);
+        _trainingRetryRead.IsVisible = _trainingCard.IsVisible && (!_trainingLoaded || _trainingAuthorityStale);
         _trainingRetryRead.IsEnabled = _trainingRetryRead.IsVisible && !busy && !_loading;
         _trainingRetryRead.Text = Text(_trainingReading ? "Loading training plans…" : "Reload training plans");
         SemanticProperties.SetDescription(_trainingRetryRead, _trainingRetryRead.Text);
