@@ -127,6 +127,7 @@
     <Compile Include="CareerExpenseFeedbackRuntimeTests.cs" />
     <Compile Include="CareerCalendarRecoveryRuntimeTests.cs" />
     <Compile Include="CareerCalendarWizardRuntimeTests.cs" />
+    <Compile Include="DowntimeTrainingRecoveryRuntimeTests.cs" />
     <Compile Include="NativeCharacterImportFeedbackRuntimeTests.cs" />
     <Compile Include="OwnedGearRevisionTests.cs" />
     <Compile Include="CareerQualityRuntimeTests.cs" />

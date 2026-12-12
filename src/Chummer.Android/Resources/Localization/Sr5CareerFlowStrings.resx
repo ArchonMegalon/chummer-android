@@ -5357,4 +5357,5 @@ Setup {3}</value>
   <data name="The original local action was not applied. It made no changes. Choose “Reload current local play” to continue." xml:space="preserve">
     <value>The original local action was not applied. It made no changes. Choose “Reload current local play” to continue.</value>
   </data>
+  <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>The saved runner changed. Reload training plans before reviewing training.</value></data>
 </root>

@@ -21,6 +21,7 @@ public partial class Sr5DowntimeCalendarWizardPage
     private Button? _pendingTrainingButton;
     private bool _trainingLoaded;
     private bool _trainingReading;
+    private bool _trainingAuthorityStale;
     private string? _trainingError;
 
     private View CreateTrainingSection()
@@ -123,6 +124,7 @@ public partial class Sr5DowntimeCalendarWizardPage
             _trainingPlans = _trainingStore.Read(_entryOwner!.Value.Owner.NormalizedValue, _entryWorkspaceId!);
             _trainingReview = _trainingPlans.SingleOrDefault(p => p.Phase == Sr5TrainingPlanPhase.Review);
             _trainingLoaded = true;
+            _trainingAuthorityStale = false;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -133,27 +135,65 @@ public partial class Sr5DowntimeCalendarWizardPage
     private async Task RetryTrainingReadAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (_trainingLoaded || _trainingReading || _pendingTrainingButton is not null
-            || _loading || _loadFailed || !CurrentBindingMatches()
-            || !IsCurrentAppearanceGeneration(appearance)) return;
-        var binding = _load!.Binding;
+        if (_trainingReading || _pendingTrainingButton is not null || _loading
+            || !EntryIsCurrent() || !IsCurrentAppearanceGeneration(appearance)
+            || (_trainingLoaded && !_trainingAuthorityStale && CurrentBindingMatches())
+            || !await _loadGate.WaitAsync(0)) return;
         string owner = _entryOwner!.Value.Owner.NormalizedValue;
         string workspace = _entryWorkspaceId!;
-        bool ReadIsCurrent() => IsCurrentAppearanceGeneration(appearance)
-            && CurrentBindingMatches() && _load?.Binding == binding;
+        bool EntryIsStillCurrent() => IsCurrentAppearanceGeneration(appearance) && EntryIsCurrent();
         _trainingReading = true;
-        _trainingError = Text("Your saved training plans could not be loaded.");
+        _trainingLoaded = false;
+        _trainingError = null;
         try
         {
             RefreshTrainingState();
+            if (_trainingAuthorityStale || !CurrentBindingMatches())
+            {
+                // Use the normal read-only Calendar path for this entry. It refuses
+                // retained/unknown calendar work; training retry must never recover it.
+                _trainingAuthorityStale = true;
+                bool canReload = await CanRetryReadAsync();
+                if (!EntryIsStillCurrent()) return;
+                if (!canReload)
+                {
+                    _trainingError = Text("A retained calendar action needs recovery. Reopen Downtime to check its status.");
+                    return;
+                }
+                await LoadCalendarAsync(CancellationToken.None, readOnly: true, loadTrainingPlans: false);
+                if (!EntryIsStillCurrent()) return;
+                if (_loadFailed || !CurrentBindingMatches())
+                {
+                    _trainingError = _retainedReadBlocked || _journal is not null || _outcomeUnknown
+                        ? _status.Text : Text("Your saved training plans could not be loaded.");
+                    return;
+                }
+                _trainingAuthorityStale = false;
+            }
+            var binding = _load!.Binding;
+            bool BindingIsStillCurrent() => CurrentBindingMatches() && _load?.Binding == binding;
             var fresh = await _authority.LoadAsync();
-            if (!ReadIsCurrent()) return;
-            if (fresh is not { IsReady: true } || fresh.Binding != binding) return;
+            if (!EntryIsStillCurrent()) return;
+            if (!BindingIsStillCurrent() || (fresh.IsReady && fresh.Binding != binding))
+            {
+                TrainingReadUnavailable(bindingChanged: true);
+                return;
+            }
+            if (!fresh.IsReady)
+            {
+                TrainingReadUnavailable(bindingChanged: false);
+                return;
+            }
             var store = _trainingStore ??= Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
             // Read only: a previous write may already have committed under its original identity.
             // Never review, confirm, cancel, or recover calendar actions from this retry.
             var plans = await Task.Run(() => store.Read(owner, workspace));
-            if (!ReadIsCurrent()) return;
+            if (!EntryIsStillCurrent()) return;
+            if (!BindingIsStillCurrent())
+            {
+                TrainingReadUnavailable(bindingChanged: true);
+                return;
+            }
             _trainingPlans = plans;
             _trainingReview = plans.SingleOrDefault(p => p.Phase == Sr5TrainingPlanPhase.Review);
             _trainingLoaded = true;
@@ -163,20 +203,32 @@ public partial class Sr5DowntimeCalendarWizardPage
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Keep the original ledger and inputs. A corrupt read must never become an empty save.
+            if (EntryIsStillCurrent()) TrainingReadUnavailable(bindingChanged: !CurrentBindingMatches());
         }
         finally
         {
             _trainingReading = false;
+            _loadGate.Release();
             // Release read availability even if a successor appearance is already visible.
             // Results above still require the original appearance, entry and binding.
             RefreshTrainingState();
         }
     }
 
+    private void TrainingReadUnavailable(bool bindingChanged)
+    {
+        _trainingLoaded = false;
+        _trainingAuthorityStale |= bindingChanged;
+        _trainingError = bindingChanged
+            ? Text("The saved runner changed. Reload training plans before reviewing training.")
+            : Text("Your saved training plans could not be loaded.");
+    }
+
     private async Task<bool> RequireFreshTrainingBindingAsync(Button action, string progressText)
     {
         RequireCurrentEntry(CancellationToken.None);
-        if (!CurrentBindingMatches() || !_trainingLoaded || _outcomeUnknown || _journal is not null) return false;
+        if (!CurrentBindingMatches() || !_trainingLoaded || _trainingReading || _loading || _loadFailed
+            || _outcomeUnknown || _journal is not null || _retainedReadBlocked) return false;
         long appearance = CaptureAppearanceGeneration();
         var original = _load!.Binding;
         _pendingTrainingButton = action;
@@ -184,11 +236,15 @@ public partial class Sr5DowntimeCalendarWizardPage
         _trainingStatus.Text = string.Empty;
         RefreshTrainingState();
         var fresh = await _authority.LoadAsync();
-        RequireCurrentEntry(CancellationToken.None);
-        if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches()
-            || fresh is not { IsReady: true } || fresh.Binding != original)
+        if (!IsCurrentAppearanceGeneration(appearance) || !EntryIsCurrent()) return false;
+        if (!CurrentBindingMatches() || (fresh.IsReady && fresh.Binding != original))
         {
-            _trainingStatus.Text = Text("The saved runner changed. Reopen Downtime before reviewing training.");
+            TrainingReadUnavailable(bindingChanged: true);
+            return false;
+        }
+        if (!fresh.IsReady)
+        {
+            TrainingReadUnavailable(bindingChanged: false);
             return false;
         }
         return true;
@@ -280,15 +336,18 @@ public partial class Sr5DowntimeCalendarWizardPage
             _trainingGoal.Text = _trainingStart.Text = _trainingEnd.Text = _trainingAuthority.Text = string.Empty;
             _trainingStatus.Text = string.Empty;
             _trainingError = null;
+            _trainingAuthorityStale = false;
         }
         bool current = entry && !_loading && !_loadFailed && _load is { IsReady: true } && CurrentBindingMatches();
-        _trainingCard.IsVisible = current;
-        bool ready = current && _trainingLoaded && !_outcomeUnknown && _journal is null;
+        if (entry && !_loading && !_trainingAuthorityStale && _load is { IsReady: true } && !CurrentBindingMatches())
+            TrainingReadUnavailable(bindingChanged: true);
+        _trainingCard.IsVisible = entry && (_trainingAuthorityStale || _load is { IsReady: true });
+        bool ready = current && !_trainingAuthorityStale && _trainingLoaded && !_outcomeUnknown && _journal is null;
         bool busy = _trainingReading || _pendingTrainingButton is not null;
         bool canAct = ready && !busy;
-        bool review = current && _trainingLoaded && _trainingReview is not null;
-        _trainingRetryRead.IsVisible = current && !_trainingLoaded;
-        _trainingRetryRead.IsEnabled = _trainingRetryRead.IsVisible && !busy;
+        bool review = current && !_trainingAuthorityStale && _trainingLoaded && _trainingReview is not null;
+        _trainingRetryRead.IsVisible = entry && (!_trainingLoaded || _trainingAuthorityStale);
+        _trainingRetryRead.IsEnabled = _trainingRetryRead.IsVisible && !busy && !_loading;
         _trainingRetryRead.Text = Text(_trainingReading ? "Loading training plans…" : "Reload training plans");
         SemanticProperties.SetDescription(_trainingRetryRead, _trainingRetryRead.Text);
         _trainingForm.IsVisible = ready && !review;
@@ -301,7 +360,7 @@ public partial class Sr5DowntimeCalendarWizardPage
         _trainingSave.IsEnabled = canAct && review && _trainingReview!.Binding == _load?.Binding;
         _trainingCancel.IsVisible = review;
         _trainingCancel.IsEnabled = canAct;
-        _trainingProgress.IsVisible = current && busy;
+        _trainingProgress.IsVisible = entry && busy;
         _trainingProgress.IsRunning = _trainingProgress.IsVisible;
         if (_pendingTrainingButton is { } pending) SemanticProperties.SetDescription(_trainingProgress, pending.Text);
         if (_trainingReading) SemanticProperties.SetDescription(_trainingProgress, Text("Loading training plans…"));
@@ -328,7 +387,7 @@ public partial class Sr5DowntimeCalendarWizardPage
             button.IsEnabled = canAct;
             _trainingCompletions.Add(button);
         }
-        if (_trainingReading && current) _trainingStatus.Text = Text("Loading training plans…");
+        if (_trainingReading && entry) _trainingStatus.Text = Text("Loading training plans…");
         else if (_trainingError is not null) _trainingStatus.Text = _trainingError;
         else if (review && _trainingReview!.Binding != _load?.Binding)
             _trainingStatus.Text = Text("The saved runner changed. Cancel this review and review a new plan.");

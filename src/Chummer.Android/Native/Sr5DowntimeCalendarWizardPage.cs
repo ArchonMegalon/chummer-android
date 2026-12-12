@@ -282,7 +282,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         finally { _loadGate.Release(); }
     }
 
-    private async Task LoadCalendarAsync(CancellationToken cancellationToken, bool readOnly)
+    private async Task LoadCalendarAsync(CancellationToken cancellationToken, bool readOnly, bool loadTrainingPlans = true)
     {
         long appearance = CaptureAppearanceGeneration();
         _loading = true;
@@ -302,7 +302,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 if (!IsCurrentAppearanceGeneration(appearance)) return;
                 _initializationFailed = false;
             }
-            await LoadAndRecoverAsync(cancellationToken, readOnly);
+            await LoadAndRecoverAsync(cancellationToken, readOnly, loadTrainingPlans);
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrentAppearanceGeneration(appearance)) return;
             RequireCurrentEntry(cancellationToken);
@@ -408,7 +408,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     protected override void Refresh() => RefreshEnabledState();
 
-    private async Task LoadAndRecoverAsync(CancellationToken cancellationToken, bool readOnly = false)
+    private async Task LoadAndRecoverAsync(CancellationToken cancellationToken, bool readOnly = false, bool loadTrainingPlans = true)
     {
         // A contextual entry may expire while the destination attaches or its
         // projection is awaited. Do not publish a foreign/renewed entry's state.
@@ -432,7 +432,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _binding.Text = string.Empty;
         NativeTheme.BindColor(_binding, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Text);
         PopulateWeeks(_load.Editor!);
-        LoadTrainingPlans();
+        if (loadTrainingPlans) LoadTrainingPlans();
         if (readOnly)
         {
             // Recheck after the await: another page may have retained an action.

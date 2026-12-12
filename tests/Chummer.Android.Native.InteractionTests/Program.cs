@@ -387,6 +387,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 2 && args[0] == "--downtime-training-read-retry-content-root")
         {
             await AfterRunAuthorityHarness.CheckTrainingReadRetryAsync(args[1]);
+            await AfterRunAuthorityHarness.CheckTrainingRecoveryAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--career-calendar-recovery-content-root")
