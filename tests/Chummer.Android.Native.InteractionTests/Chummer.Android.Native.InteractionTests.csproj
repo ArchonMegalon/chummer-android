@@ -12,6 +12,7 @@
     <Compile Include="RccIndependentSetupTests.cs" />
     <Compile Include="RccPlayEntryRuntimeTests.cs" />
     <Compile Include="LocalPlayNoEffectRuntimeTests.cs" />
+    <Compile Include="LocalPlayRestartRuntimeTests.cs" />
     <Compile Include="CareerAutosoftPurchaseRuntimeTests.cs" />
     <Compile Include="GearRead9605Tests.cs" />
     <Compile Include="IssuedArmConditionPageRuntimeTests.cs" />
