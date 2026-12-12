@@ -158,7 +158,7 @@ internal static partial class AfterRunAuthorityHarness
 
     // Managed MAUI controls and real click/lifecycle callbacks over the saved
     // Core reward/proposal/quote path. This does not claim Android handler proof.
-    public static async Task RunManualProposalProgressAsync()
+    public static async Task RunManualProposalProgressAsync(bool contactsOnly = false)
     {
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -169,7 +169,9 @@ internal static partial class AfterRunAuthorityHarness
             setPreferences.Invoke(null, [new RuntimePreferences()]);
             try
             {
-                foreach (string outcome in new[] { "refused", "rejected", "revision-changed", "canceled-read", "departed-publish", "unknown", "success" })
+                foreach (string outcome in contactsOnly
+                    ? new[] { "contacts", "contacts-owner", "contacts-revision", "contacts-runner", "contacts-departed", "contacts-covered" }
+                    : new[] { "refused", "rejected", "revision-changed", "canceled-read", "departed-publish", "unknown", "success" })
                 {
                     var id = new CharacterWorkspaceId(Guid.NewGuid().ToString("N"));
                     using var saved = new RealAfterRunRewardFixture(workspaceId: id);
@@ -221,9 +223,38 @@ internal static partial class AfterRunAuthorityHarness
                         Control<Picker>("sr5-after-run-entry-" + name).SelectedIndex = 0;
                     Control<Entry>("sr5-after-run-entry-gm-name").Text = "GM fixture";
                     Control<Entry>("sr5-after-run-entry-owner-name").Text = "Owner fixture";
+                    var next = Control<Button>("sr5-after-run-entry-next");
+                    CharacterAfterRunContactProposal[]? keptContacts = null;
+                    Button? retainedRemove = null;
+                    if (contactsOnly)
+                    {
+                        CheckContactRemoval();
+                        if (outcome != "contacts")
+                        {
+                            if (outcome == "contacts-owner")
+                            {
+                                var otherOwner = new ControlledLinkedOwner().Capture();
+                                state = state with { DisplayOwnerContext = otherOwner, Session = state.Session with { OwnerContext = otherOwner } };
+                            }
+                            if (outcome is "contacts-revision" or "contacts-runner")
+                            {
+                                var changed = Program.NewCreationOverview(outcome == "contacts-runner"
+                                    ? new CharacterWorkspaceId(Guid.NewGuid().ToString("N")) : id,
+                                    snapshot.ContentRevision + 1, snapshot.SavedRevision + 1);
+                                state = state with { OpenWorkspaces = changed.OpenWorkspaces, Session = changed.Session with { OwnerContext = owner } };
+                            }
+                            if (outcome == "contacts-departed") Depart();
+                            if (outcome == "contacts-covered") navigation.Cover(new ContentPage());
+                            ((IButtonController)retainedRemove!).SendClicked();
+                            CheckKeptContacts();
+                            Require(catalog.PublishCalls == 0 && backend.Payload.Length == 0, "A stale contact control published a proposal.");
+                            Console.WriteLine("PASS actual draft contact removal " + outcome);
+                            continue;
+                        }
+                        ((IButtonController)Control<Button>("sr5-after-run-entry-previous")).SendClicked();
+                    }
                     Control<CheckBox>("sr5-after-run-entry-gm-approved").IsChecked = true;
                     Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked = true;
-                    var next = Control<Button>("sr5-after-run-entry-next");
                     for (int step = 0; step < 3; step++) ((IButtonController)next).SendClicked();
                     var publish = Control<Button>("sr5-after-run-entry-publish");
                     var indicator = Control<ActivityIndicator>("sr5-after-run-entry-proposal-working");
@@ -240,13 +271,14 @@ internal static partial class AfterRunAuthorityHarness
                     catalog.BeforeLoad = load.Wait;
                     catalog.RefuseRead = outcome == "refused";
                     catalog.Reject = outcome == "rejected";
-                    catalog.Unknown = outcome == "unknown";
+                    catalog.Unknown = outcome is "unknown" or "contacts";
                     var click = ui.BeginAsyncVoid(() => ((IButtonController)publish).SendClicked());
                     try
                     {
                         // This assertion runs before any dependency is released.
                         CheckProgress("Preparing run consequence review…");
                         await read.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        if (contactsOnly) CheckBlockedRemoval();
                         Require(!click.IsCompleted && !Control<Label>("sr5-after-run-entry-loading").IsVisible,
                             "Proposal work was mislabeled as loading saved rewards or completed early.");
                         if (outcome == "revision-changed")
@@ -256,9 +288,10 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         if (outcome == "canceled-read") { Depart(); CheckProgress(null); }
                         read.Release.Set();
-                        if (outcome is "rejected" or "departed-publish" or "unknown" or "success")
+                        if (outcome is "rejected" or "departed-publish" or "unknown" or "success" or "contacts")
                         {
                             await write.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            if (contactsOnly) CheckBlockedRemoval();
                             CheckProgress("Saving run proposal…");
                             ((IButtonController)publish).SendClicked();
                             Require(catalog.PublishCalls == 1, "A second tap redispatched the proposal.");
@@ -294,9 +327,22 @@ internal static partial class AfterRunAuthorityHarness
                     if (outcome == "departed-publish") Require(backend.Payload.Length > 0 && navigation.Pops == 0
                         && publish.Text == Sr5CareerFlowStrings.Text("Check original saved proposal"),
                         "Departure accepted a late review or erased the admitted publication.");
-                    if (outcome == "unknown")
+                    if (outcome is "unknown" or "contacts")
                     {
                         var original = catalog.Submitted!;
+                        if (contactsOnly)
+                        {
+                            var previous = Control<Button>("sr5-after-run-entry-previous");
+                            ((IButtonController)previous).SendClicked();
+                            ((IButtonController)previous).SendClicked();
+                            var sections = (VerticalStackLayout[])typeof(Sr5AfterRunManualProposalPage)
+                                .GetField("_steps", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                            Require(sections[1].IsVisible && !sections[1].IsEnabled
+                                && Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked,
+                                "The frozen proposal did not retain its contact step and approval.");
+                            CheckBlockedRemoval();
+                            Require(original.ContactProposals.SequenceEqual(keptContacts!), "The frozen proposal did not retain the chosen contact identities and values.");
+                        }
                         Require(publish.IsEnabled && publish.Text == Sr5CareerFlowStrings.Text("Check original saved proposal"), "Uncertain publication did not expose read-only recovery.");
                         Require(source.Publish(original).Published, "SETUP: original proposal was not saved.");
                         string persisted = backend.Payload;
@@ -320,6 +366,67 @@ internal static partial class AfterRunAuthorityHarness
                     Console.WriteLine("PASS actual manual proposal progress/cleanup " + outcome);
 
                     void Depart() => typeof(Sr5AfterRunManualProposalPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                    List<CharacterAfterRunContactProposal> Contacts() => (List<CharacterAfterRunContactProposal>)typeof(Sr5AfterRunManualProposalPage)
+                        .GetField("_contacts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                    Button Remove(CharacterAfterRunContactProposal contact) => Control<Button>("sr5-after-run-entry-contact-remove-" + contact.ContactId.ToString("N"));
+                    void CheckKeptContacts()
+                    {
+                        Require(Contacts().SequenceEqual(keptContacts!)
+                            && Contacts().Zip(keptContacts!).All(pair => ReferenceEquals(pair.First, pair.Second)),
+                            "Contact removal changed another draft contact's identity, order or values.");
+                        RequireSameRewardDocument(originalRunner, saved.Store.Get(id).Value!);
+                    }
+                    void CheckBlockedRemoval()
+                    {
+                        Require(!retainedRemove!.IsEnabled, "Busy or frozen contact removal remained enabled.");
+                        ((IButtonController)retainedRemove).SendClicked();
+                        CheckKeptContacts();
+                    }
+                    void CheckContactRemoval()
+                    {
+                        Control<Picker>("sr5-after-run-entry-allow-reward-contacts").SelectedIndex = 1;
+                        ((IButtonController)next).SendClicked();
+                        for (int index = 0; index < 3; index++)
+                        {
+                            Control<Entry>("sr5-after-run-entry-contact-name").Text = "Alex";
+                            Control<Entry>("sr5-after-run-entry-contact-role").Text = "Role " + index;
+                            Control<Entry>("sr5-after-run-entry-contact-location").Text = "Location " + index;
+                            Control<Entry>("sr5-after-run-entry-contact-connection").Text = (index * 2 + 1).ToString();
+                            Control<Entry>("sr5-after-run-entry-contact-loyalty").Text = (index * 2 + 2).ToString();
+                            Control<Picker>("sr5-after-run-entry-contact-kind").SelectedIndex = 0;
+                            var add = Control<Button>("sr5-after-run-entry-contact-add");
+                            Require(add.IsEnabled, "SETUP: contact add is disabled.");
+                            ((IButtonController)add).SendClicked();
+                        }
+                        var before = Contacts().ToArray();
+                        keptContacts = [before[0], before[2]];
+                        var staleFirst = Remove(before[0]);
+                        var middle = Remove(before[1]);
+                        Require(SemanticProperties.GetDescription(middle) == Sr5CareerFlowStrings.Format("Remove contact {0}: {1}", 2, "Alex")
+                            && SemanticProperties.GetDescription(middle) != SemanticProperties.GetDescription(staleFirst),
+                            "Duplicate contact names need distinct accessible removal labels.");
+                        Control<CheckBox>("sr5-after-run-entry-gm-approved").IsChecked = true;
+                        Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked = true;
+                        ((IButtonController)middle).SendClicked();
+                        CheckKeptContacts();
+                        Require(!Control<CheckBox>("sr5-after-run-entry-gm-approved").IsChecked
+                            && !Control<CheckBox>("sr5-after-run-entry-owner-approved").IsChecked
+                            && catalog.PublishCalls == 0 && backend.Payload.Length == 0,
+                            "Draft contact removal retained old approval or published a proposal.");
+                        ((IButtonController)middle).SendClicked();
+                        ((IButtonController)staleFirst).SendClicked();
+                        CheckKeptContacts();
+                        retainedRemove = Remove(before[2]);
+                        typeof(Sr5AfterRunManualProposalPage).GetMethod("RenderContacts", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                        ((IButtonController)retainedRemove).SendClicked();
+                        CheckKeptContacts();
+                        retainedRemove = Remove(before[2]);
+                        ((IButtonController)Control<Button>("sr5-after-run-entry-previous")).SendClicked();
+                        ((IButtonController)retainedRemove).SendClicked();
+                        CheckKeptContacts();
+                        ((IButtonController)next).SendClicked();
+                        Require(Remove(before[0]).IsEnabled && Remove(before[2]).IsEnabled, "Returning to contacts lost the editable draft.");
+                    }
                     void CheckProgress(string? text)
                     {
                         bool working = text is not null;
@@ -372,6 +479,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         private readonly List<Page> _stack = [new ContentPage(), page];
         public int Pops;
+        public void Cover(Page other) => _stack.Add(other);
         public IReadOnlyList<Page> NavigationStack => _stack;
         public IReadOnlyList<Page> ModalStack => [];
         public void InsertPageBefore(Page inserted, Page before) => _stack.Insert(_stack.IndexOf(before), inserted);
