@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Chummer.Android.Native;
+using Chummer.Android.Platform;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
 
@@ -15,7 +16,9 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             var prior = CultureInfo.CurrentUICulture;
-            await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true);
+            var account = DispatchProxy.Create<IAndroidAccountLinkService, ConditionReceipt5412Account>();
+            await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                durablePlay: true, accountService: account);
             Sr5LocalPlayPanel? panel = null;
             try
             {
@@ -28,7 +31,8 @@ internal static partial class AfterRunAuthorityHarness
                 panel = (Sr5LocalPlayPanel)typeof(Sr5TableWizardPage).GetField("_durablePlay", flags)!.GetValue(page)!;
                 var body = (VerticalStackLayout)typeof(Sr5TableWizardPage).GetField("_body", flags)!.GetValue(page)!;
                 await panel.AppearAsync(CancellationToken.None, openAllActions: true);
-                var presenter = (Sr5LocalPlayPresenter)typeof(Sr5LocalPlayPanel).GetField("_presenter", flags)!.GetValue(panel)!;
+                var presenter = typeof(Sr5LocalPlayPanel).GetField("_presenter", flags)!.GetValue(panel) as Sr5LocalPlayPresenter
+                    ?? throw new InvalidOperationException("The saved runner must open with a durable local Play presenter.");
                 var context = typeof(Sr5LocalPlayPanel).GetMethod("Capture", flags)!.Invoke(panel, null);
                 Require(context is not null, "SETUP: a current saved runner is required.");
                 var publish = typeof(Sr5LocalPlayPresenter).GetMethod("PublishScreen", flags)!;
