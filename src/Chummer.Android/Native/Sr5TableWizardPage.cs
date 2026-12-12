@@ -72,7 +72,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
                 (title, message) => DisplayAlertAsync(title, message, Text("Confirm"), Text("Cancel")),
                 () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)),
                 openDrugDoseReview: OpenDrugDoseReviewAsync,
-                openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)));
+                openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)),
+                showQuickActionExplanation: (title, message) => DisplayAlertAsync(title, message, Sr5QuickActionsText.Text("Close")));
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
             new PreferencesSr5TableWizardCheckpointBackend(lane));
@@ -166,7 +167,10 @@ public sealed class Sr5TableWizardPage : NativePageBase
         _loadLifetime?.Dispose();
         if (_durablePlay is not null)
         {
-            var load = _durablePlay.AppearAsync(cancellationToken, ShowPlayOpeningStage);
+            // Ordinary Playtime opens the current action projection so persisted
+            // favorites have current pools on reopen. Early/advanced Edge review
+            // remains available through the existing presenter and panel flow.
+            var load = _durablePlay.AppearAsync(cancellationToken, ShowPlayOpeningStage, openAllActions: true);
             var feedback = StartOpeningFeedback(cancellationToken);
             try { _playAppearanceRendered = await load; }
             finally

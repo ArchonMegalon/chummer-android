@@ -1,0 +1,252 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Chummer.Android.Native;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
+using Chummer.Contracts.Session;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
+using Chummer.Presentation.Overview;
+
+await Checks.Run();
+
+internal static class Checks
+{
+    private static readonly Guid Skill = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+    private static readonly Guid Sword = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001");
+    private static readonly Guid Club = Guid.Parse("cccccccc-0000-0000-0000-000000000001");
+    private static readonly Guid Pistol = Guid.Parse("dddddddd-0000-0000-0000-000000000001");
+    private static int _passed;
+    private static void Check(bool value, string message) { if (!value) throw new Exception(message); _passed++; }
+    private static Sr5LocalPlayContext Context(string runner = "runner-a", string runtime = "offline-amended-runtime")
+        => new(new(new OwnerScope("owner-a"), "owner-authority", 4), runner, 8, runtime, 12, 3, true);
+    private static Sr5LocalPlayFrame Frame(Sr5LocalPlayContext context, int? perception = 7, int? sword = 9,
+        string? blocked = null)
+    {
+        var derived = new CharacterSheetDerivedSection([new("INT", 5)],
+            [new(Skill.ToString("D"), "Perception", "INT", 4, perception, null)], null, null, null, null, null, null, blocked)
+        {
+            AuthorityDigest = "source-authority",
+            Condition = new(10, 10, 3, 0, 0, -2, 5, 5, 0),
+            MeleeWeaponTests = [new(Sword, "Sword", "Blades", null, 0, 11, sword, null), new(Club, "Club", "Clubs", null, 0, 7, 5, null)]
+        };
+        var version = new CharacterVersionReference(context.CharacterId, context.Revision.ToString(), "sr5", context.RuntimeFingerprint);
+        var snapshot = new SessionOverlaySnapshot("local-overlay", version, [], [], [], [], new("local", 0, null))
+        {
+            Play = new("last-operation", "cursor-2", derived, null, [], [], [])
+        };
+        return new(context, snapshot);
+    }
+    private static CharacterWeaponSummary Weapon(Guid id, string name, bool equipped = true)
+        => new(id.ToString("D"), name, "", "", "", "", "", "", "", "", equipped);
+    private static CharacterWeaponsSection Weapons(params CharacterWeaponSummary[] weapons) => new(weapons.Length, weapons);
+    private static Sr5QuickActionFavorites Pins(Guid? primary = null) => new(1, Skill.ToString("D"), true, primary ?? Sword, true);
+    private static Sr5QuickActionsSource Source(Sr5LocalPlayFrame? frame = null, CharacterWeaponsSection? weapons = null)
+        => new(frame ?? Frame(Context()), weapons ?? Weapons(Weapon(Sword, "Sword"), Weapon(Club, "Club"), Weapon(Pistol, "Pistol")));
+
+    internal static async Task Run()
+    {
+        Persistence();
+        IdentityAndAvailability();
+        await StaleAndDoubleTap();
+        await ReaderFences();
+        await ProductPanel();
+        Localization();
+        Routes();
+        Console.WriteLine($"PASS: {_passed} focused assertions; actual favorites renderer, store, resolver, roll gate and coordinator reader; canonical Core DTO sources.");
+    }
+
+    private static void Persistence()
+    {
+        Dictionary<string, string> disk = [];
+        Sr5QuickActionStore Open() => new(key => disk.GetValueOrDefault(key), (key, value) => disk[key] = value);
+        var a = Context(); var b = Context("runner-b");
+        Check(Open().Write(a, Pins(), () => true), "pin runner A");
+        Check(Open().Read(b) == new Sr5QuickActionFavorites(), "runner B does not inherit A pins");
+        Open().Write(b, Pins(Club) with { PerceptionPinned = false }, () => true);
+        Check(Open().Read(a).PrimaryWeaponId == Sword && Open().Read(b).PrimaryWeaponId == Club, "reopen preserves exact runner choices");
+        Check(Open().Read(a with { Owner = a.Owner with { TransitionRevision = 7 }, Revision = 20, Appearance = 9 }) == Pins(), "preference identities survive reopening, revisions and owner transitions");
+        Check(Open().Read(a with { Owner = a.Owner with { Owner = new("owner-b") } }) == new Sr5QuickActionFavorites(), "another owner cannot inherit pins");
+        Check(!Open().Write(a, Pins(Club), () => false) && Open().Read(a) == Pins(), "stale preference write blocked");
+        Check(disk.Values.All(s => !s.Contains("DicePool") && !s.Contains("RuntimeFingerprint")), "no numeric pool or authority persisted");
+        disk[disk.Keys.First()] = "{\"Schema\":7}";
+        bool rejected = false; try { Open().Read(a); } catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "unknown schema fails closed instead of silently clearing pins");
+    }
+
+    private static void IdentityAndAvailability()
+    {
+        var source = Source();
+        Check(source.Resolve(Sr5QuickActionKind.Perception, Pins()).Pool == 7, "uses Core skill pool without adding wounds again");
+        Check(source.Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins()).Pool == 9, "uses exact current melee pool without adding raw/focus/wounds");
+        Check(!source.Resolve(Sr5QuickActionKind.PrimaryWeapon, new()).CanRoll, "never select first weapon");
+        Check(!Source(weapons: Weapons(Weapon(Sword, "Sword"))).Resolve(Sr5QuickActionKind.PrimaryWeapon, new()).CanRoll, "single weapon still requires deliberate primary");
+        var changed = Source(Frame(Context(), sword: 4), Weapons(Weapon(Club, "Sword"), Weapon(Sword, "Renamed sword")));
+        Check(changed.Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins()).Pool == 4
+            && changed.Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins()).Label == "Renamed sword", "reorder and rename resolve exact identity and current pool");
+        Check(changed.Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins(Club)).Pool == 5, "deliberate changed primary uses its own projection");
+        Check(!Source(weapons: Weapons(Weapon(Sword, "Sword", false), Weapon(Club, "Club"))).Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins()).CanRoll, "unequipped saved primary never falls back");
+        Check(!Source(weapons: Weapons(Weapon(Sword, "one"), Weapon(Sword, "duplicate"))).Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins()).CanRoll, "ambiguous weapon identity blocked");
+        Check(!source.Resolve(Sr5QuickActionKind.PrimaryWeapon, Pins(Pistol)).CanRoll, "no guessed ranged pool");
+        var missingSkill = Pins() with { PerceptionId = Guid.NewGuid().ToString("D") };
+        Check(!source.Resolve(Sr5QuickActionKind.Perception, missingSkill).CanRoll, "removed skill identity is not silently rebound");
+        Check(!Source(Frame(Context(), perception: 0)).Resolve(Sr5QuickActionKind.Perception, Pins()).CanRoll, "known zero cannot quick roll");
+        Check(Source(Frame(Context(), perception: 0)).Resolve(Sr5QuickActionKind.Perception, Pins()).Pool == 0, "zero distinct from unknown");
+        Check(Source(Frame(Context(), perception: null)).Resolve(Sr5QuickActionKind.Perception, Pins()).Pool is null, "unknown stays null");
+        Check(!Source(Frame(Context(), perception: 101)).Resolve(Sr5QuickActionKind.Perception, Pins()).CanRoll, "oversize pool needs advanced flow");
+        Check(!Source(Frame(Context(), blocked: "rules missing")).Resolve(Sr5QuickActionKind.Perception, Pins()).CanRoll, "unavailable rule environment blocked");
+        Check(Source(Frame(Context(), blocked: "rules missing")).Resolve(Sr5QuickActionKind.Perception, Pins()).Pool is null, "unavailable source never advertises a current number");
+        var bound = Frame(Context());
+        var badVersion = bound.Snapshot.BaseCharacterVersion with { RuntimeFingerprint = "obsolete-amend" };
+        Check(!Source(bound with { Snapshot = bound.Snapshot with { BaseCharacterVersion = badVersion } }).Resolve(Sr5QuickActionKind.Perception, Pins()).CanRoll, "snapshot binding must match original runtime");
+        var noAuthority = bound.Snapshot.Play! with { Derived = bound.Snapshot.Play!.Derived with { AuthorityDigest = null } };
+        Check(Source(bound with { Snapshot = bound.Snapshot with { Play = noAuthority } }).Resolve(Sr5QuickActionKind.Perception, Pins()).Pool is null, "Core refuses missing source digest");
+        var opaqueSkill = bound.Snapshot.Play!.Derived.Skills[0] with { Guid = "stable-source-skill-instance" };
+        var opaquePlay = bound.Snapshot.Play with { Derived = bound.Snapshot.Play.Derived with { Skills = [opaqueSkill] } };
+        Check(Source(bound with { Snapshot = bound.Snapshot with { Play = opaquePlay } }).Resolve(Sr5QuickActionKind.Perception,
+            Pins() with { PerceptionId = opaqueSkill.Guid }).Pool == 7, "canonical string skill identity remains opaque");
+        var asleep = Frame(Context());
+        var play = asleep.Snapshot.Play! with { Condition5412 = new("condition", new(10, 10, 0, 10, 0, 3, 3, null, null), "1") };
+        Check(!Source(asleep with { Snapshot = asleep.Snapshot with { Play = play } }).Resolve(Sr5QuickActionKind.Perception, Pins()).CanRoll, "unknown condition health cannot authorize acting");
+    }
+
+    private static async Task StaleAndDoubleTap()
+    {
+        var original = Context();
+        foreach (var changed in new[]
+        {
+            original with { CharacterId = "runner-b" }, original with { Revision = 9 },
+            original with { RuntimeFingerprint = "new-amend" }, original with { SelectionGeneration = 14 },
+            original with { Appearance = 4 }, original with { Owner = original.Owner with { TransitionRevision = 5 } }
+        })
+        {
+            var live = original;
+            var gate = new Sr5QuickRollGate(); int calls = 0;
+            bool result = await gate.RollAsync(() => live == original, () => { live = changed; return Task.FromResult<Sr5QuickAction?>(Source().Resolve(Sr5QuickActionKind.Perception, Pins())); },
+                (_, _) => { calls++; return Task.CompletedTask; });
+            Check(!result && calls == 0, "stale async read blocked for " + changed);
+        }
+        var held = new TaskCompletionSource(); var entered = new TaskCompletionSource();
+        var single = new Sr5QuickRollGate(); int rolls = 0;
+        Task<bool> Tap() => single.RollAsync(() => true, () => Task.FromResult<Sr5QuickAction?>(Source().Resolve(Sr5QuickActionKind.Perception, Pins())),
+            async (_, _) => { rolls++; entered.SetResult(); await held.Task; });
+        var first = Tap(); await entered.Task;
+        Check(!await Tap() && rolls == 1, "double tap opens exactly one shared roll");
+        held.SetResult(); Check(await first && !single.IsBusy, "gate released after shared UI finishes");
+    }
+
+    private static (RunnerSessionCoordinator coordinator, LocalWeapons client) Coordinator(Sr5LocalPlayFrame frame)
+    {
+        var client = new LocalWeapons { Section = Weapons(Weapon(Sword, "Sword"), Weapon(Club, "Club"), Weapon(Pistol, "Pistol")) };
+        var coordinator = new RunnerSessionCoordinator { Context = frame.Context, FreshFrame = frame, _client = client };
+        return (coordinator, client);
+    }
+
+    private static async Task ReaderFences()
+    {
+        var original = Context(); var (coordinator, client) = Coordinator(Frame(original));
+        var fresh = await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None);
+        Check(fresh is not null && client.LastOwner == original.Owner && client.LastWorkspace.Value == original.CharacterId, "reads retain original owner and workspace offline");
+        coordinator.FreshFrame = Frame(original, perception: 3);
+        fresh = await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None);
+        Check(fresh!.Resolve(Sr5QuickActionKind.Perception, Pins()).Pool == 3, "offline amended projection supplies current pool");
+        client.OnRead = () => coordinator.RevisionRead++;
+        Check(await coordinator.ReadQuickActionWeaponsAsync(original, () => true, CancellationToken.None) is null, "before/after saved revision mismatch blocks equipment");
+        client.OnRead = () => coordinator.Context = original with { Appearance = 5 };
+        Check(await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None) is null, "reopened runner blocks read completion");
+        coordinator.Context = original; client.OnRead = null; coordinator.RuntimeCurrent = false;
+        Check(await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None) is null, "final current runtime check blocks old amend");
+    }
+
+    private static async Task ProductPanel()
+    {
+        Preferences.Default.Data.Clear(); Sr5QuickDiceRollView.Calls = 0;
+        var original = Context(); var frame = Frame(original); var (coordinator, client) = Coordinator(frame);
+        string? explanation = null;
+        var panel = new Sr5LocalPlayPanel(coordinator, (_, detail) => { explanation = detail; return Task.CompletedTask; });
+        await panel.Open(frame);
+        Check(Sr5QuickDiceRollView.Calls == 0 && panel.Primary.SelectedIndex == -1, "opening/refresh neither rolls nor selects a first weapon");
+        panel.Button("sr5-quick-perception-pin").Tap();
+        Check(panel.Label("sr5-quick-perception-pool").Text.Contains("7"), "ordinary panel shows pinned pool");
+        panel.Button("sr5-quick-perception-why").Tap();
+        Check(explanation?.Contains("-2") == true && explanation.Contains("already included"), "tappable why explains current wound inclusion");
+        panel.Button("sr5-quick-manage").Tap();
+        panel.Primary.SelectedIndex = 1;
+        panel.Button("sr5-quick-primary-pin").Tap();
+        Check(panel.Label("sr5-quick-primary-pool").Text.Contains("Club") && panel.Label("sr5-quick-primary-pool").Text.Contains("5"), "user-selected second weapon rendered");
+        var reopened = new Sr5LocalPlayPanel(coordinator); await reopened.Open(frame);
+        Check(reopened.Label("sr5-quick-primary-pool").Text.Contains("Club"), "product reopen restores exact primary");
+        var other = Frame(Context("runner-b")); await reopened.Open(other);
+        Check(!reopened.body.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-primary-roll"), "product runner B has no runner A favorite");
+        await reopened.Open(frame);
+        var obsolete = reopened.Button("sr5-quick-perception-roll");
+        reopened.Render(); obsolete.Tap();
+        Check(Sr5QuickDiceRollView.Calls == 0, "retired rendered button cannot roll");
+        coordinator.FreshFrame = Frame(original, perception: 3);
+        var roll = reopened.Button("sr5-quick-perception-roll");
+        roll.Tap(); await Wait(() => Sr5QuickDiceRollView.Calls == 1);
+        Check(Sr5QuickDiceRollView.Pool == 3, "one tap uses re-read offline pool, not displayed stale value");
+        await Wait(() => reopened.Button("sr5-quick-perception-roll") != roll);
+        Check(reopened.Label("sr5-quick-perception-pool").Text.Contains("3"), "fresh pool remains visible after the roll");
+        roll.Tap(); Check(Sr5QuickDiceRollView.Calls == 1, "already consumed button cannot reroll");
+        var held = new TaskCompletionSource(); Sr5QuickDiceRollView.Wait = () => held.Task;
+        var current = reopened.Button("sr5-quick-perception-roll"); current.Tap(); current.Tap();
+        await Wait(() => Sr5QuickDiceRollView.Calls == 2);
+        Check(Sr5QuickDiceRollView.Calls == 2, "native duplicate callback opens one roll");
+        reopened.Leave(); Check(Sr5QuickDiceRollView.Current?.Invoke() == false, "shared UI callback invalidated when leaving");
+        held.SetResult(); Sr5QuickDiceRollView.Wait = null;
+        await Task.Delay(10);
+        var reopenFrame = Frame(original with { Appearance = 10 }); coordinator.FreshFrame = reopenFrame;
+        await reopened.Open(reopenFrame); current.Tap();
+        Check(Sr5QuickDiceRollView.Calls == 2, "same runner reopened rejects earlier button");
+        reopened.Button("sr5-quick-perception-pin").Tap();
+        Check(!reopened.body.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-perception-roll"), "unpin removes quick-roll card");
+        Check(reopened.body.OfType<Button>().All(b => b.MinimumHeightRequest >= 48 && !string.IsNullOrEmpty(b.Description)), "touch target and accessible labels");
+    }
+
+    private static async Task Wait(Func<bool> done)
+    {
+        for (int i = 0; i < 100 && !done(); i++) await Task.Delay(10);
+        Check(done(), "bounded async product callback finished");
+    }
+
+    private static void Localization()
+    {
+        Check(Sr5QuickActionsText.Text("Perception", new("de")) == "Wahrnehmung", "German action label");
+        Check(Sr5QuickActionsText.Text("Perception", new("es")) == "Percepción", "Spanish action label");
+        Check(Sr5QuickActionsText.Text("Perception", new("en")) == "Perception", "English action label");
+        foreach (var source in new[] { "Favorites", "Choose primary weapon", "Why {0}?", "Pin {0}", "Unpin {0}",
+            "The current pool is unknown.", "The current pool is zero. Use the advanced dice and Edge flow.",
+            "A current attack pool is unavailable for this weapon.", "The runner or rules changed. Reload Play before rolling." })
+            foreach (var culture in new[] { "de", "es" })
+                Check(Sr5QuickActionsText.Text(source, new(culture)) != source, "localized " + culture + " " + source);
+    }
+
+    private static void Routes()
+    {
+        string? root = Environment.GetEnvironmentVariable("CHUMMER_QUICK_ACTION_REPO");
+        if (root is null) throw new Exception("Set CHUMMER_QUICK_ACTION_REPO to verify the actual ordinary routes.");
+        string Read(string file) => File.ReadAllText(Path.Combine(root, "src/Chummer.Android/Native", file));
+        Check(Read("PhoneShellPages.cs").Contains("Sr5TableWizardLane.Playtime") && Read("Sr5CareerWizardPage.cs").Contains("new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.Playtime)"), "ordinary Table and Career enter actual wizard");
+        Check(Read("Sr5TableWizardPage.cs").Contains("ShowPlayOpeningStage, openAllActions: true")
+            && Read("Sr5LocalPlayPanel.cs").Contains("RenderQuickActions(presenter);"), "actual wizard loads and renders favorites");
+        Check(Read("Sr5LocalPlayPanel.QuickActions.cs").Contains("Sr5QuickDiceRollView.ShowAsync"), "actual panel uses sibling shared UI entry point");
+    }
+}
+
+internal sealed class LocalWeapons : IOwnerBoundWorkspaceProjectionClient, IOwnerBoundWorkspaceDisplayObservationClient
+{
+    public CharacterWeaponsSection Section = null!;
+    public Action? OnRead;
+    public OwnerContextStamp LastOwner;
+    public CharacterWorkspaceId LastWorkspace;
+    public Task<JsonNode> GetSectionAsync(OwnerContextStamp owner, CharacterWorkspaceId id, string section, CancellationToken token)
+    {
+        if (section != "weapons") throw new Exception("Unexpected section read");
+        LastOwner = owner; LastWorkspace = id; OnRead?.Invoke();
+        return Task.FromResult(JsonSerializer.SerializeToNode(Section, new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
+    }
+    public Task<T> ObserveWorkspaceDisplayAsync<T>(OwnerContextStamp owner, CharacterWorkspaceId id, Func<CancellationToken, Task<T>> project, CancellationToken token) => project(token);
+}
