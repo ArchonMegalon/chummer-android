@@ -22,6 +22,8 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
     private readonly long _initialAppearance;
     private long _version;
     private bool _working;
+    private bool _savedSelectionNeedsReload;
+    private string _busyMessage = "Loading…";
     private bool _retry;
     private const string LoadFailure = "Contact selection could not be loaded. Reload the saved runner.";
     private string? _message;
@@ -52,7 +54,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (Current() && IsCurrentAppearanceGeneration(_initialAppearance))
             await RefreshAfterBackgroundReadAsync(_initialAppearance);
     }
-    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(false));
+    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(_savedSelectionNeedsReload));
     protected override void OnDisappearing()
     {
         _version++; InvalidateReview(); _working = false;
@@ -68,8 +70,19 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         _body.Add(NativeTheme.Body(Text("Plan which contacts you intend to involve. This does not request a favor, change a contact, or charge money or Karma.")));
         if (!Coordinator.IsRunContactsCurrent(_entry, revision: false))
         { _body.Add(NativeTheme.Body(Text("Reopen the original saved runner and account."))); return; }
+        if (_savedSelectionNeedsReload)
+        {
+            if (_working)
+                _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text("Contact selection saved. Refreshing the runner…")));
+            else
+            {
+                _body.Add(NativeTheme.Body(Text("Contact selection saved. Reload the runner to see the updated selection.")));
+                AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
+            }
+            return;
+        }
         if (_message is not null) _body.Add(NativeTheme.Body(Text(_message)));
-        if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text("Loading or saving…")));
+        if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text(_busyMessage)));
         if (_frame?.Pending is { } pending)
         {
             if (!Coordinator.IsRunContactsCurrent(_entry))
@@ -82,7 +95,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             AddButton("Check original change", "recover", async () =>
             {
                 _retry = false;
-                var result = await Coordinator.RecoverRunContactsAsync(_frame, false, Current, Token);
+                var result = await Coordinator.RecoverRunContactsAsync(_frame, false, Current, Token, ShowSavedSelection);
                 if (!Current()) return;
                 _message = result.Message; _retry = result.CanRetry;
                 if (result.Resolved) await ReloadAsync(!result.Applied);
@@ -90,7 +103,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             if (_retry && Coordinator.CanRetryRunContacts(_entry, pending)) AddButton("Retry original confirmed selection", "retry", async () =>
             {
                 _retry = false;
-                var result = await Coordinator.RecoverRunContactsAsync(_frame, true, Current, Token);
+                var result = await Coordinator.RecoverRunContactsAsync(_frame, true, Current, Token, ShowSavedSelection);
                 if (!Current()) return;
                 _message = result.Message;
                 await ReloadAsync(!result.Applied);
@@ -116,7 +129,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             {
                 long version = _version;
                 _review = null;
-                var result = await Coordinator.ConfirmRunContactsAsync(review, () => Current() && version == _version, Token);
+                var result = await Coordinator.ConfirmRunContactsAsync(review, () => Current() && version == _version, Token, ShowSavedSelection);
                 if (!Current() || version != _version) return;
                 _message = result.Message;
                 // Applied results already refreshed the owner-bound presenter and
@@ -124,7 +137,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
                 // without hydrating the same saved runner a second time.
                 // A terminal rejection still needs an explicit saved refresh.
                 await ReloadAsync(result.Resolved && !result.Applied);
-            }, primary: true);
+            }, primary: true, busyMessage: "Saving contact selection…");
             AddButton("Cancel review", "cancel", () => { InvalidateReview(); _version++; return Task.CompletedTask; });
             return;
         }
@@ -180,10 +193,20 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         long version = _version;
         var frame = await Coordinator.ReloadRunContactsAsync(_entry, refreshSaved, Token);
         if (!Current() || version != _version) return;
-        _entry = frame.Entry; _frame = frame;
+        _entry = frame.Entry; _frame = frame; _savedSelectionNeedsReload = false;
         if (frame.Snapshot is { } snapshot) _draft = new(snapshot);
     }
-    private void AddButton(string label, string id, Func<Task> action, bool primary = false)
+    private void ShowSavedSelection()
+    {
+        if (!Current() || !Coordinator.IsRunContactsCurrent(_entry, revision: false)) return;
+        _savedSelectionNeedsReload = true;
+        _retry = false;
+        _frame = null;
+        _draft = null;
+        Refresh();
+    }
+
+    private void AddButton(string label, string id, Func<Task> action, bool primary = false, string busyMessage = "Loading…")
     {
         var button = primary ? NativeTheme.PrimaryButton(Text(label)) : NativeTheme.SecondaryButton(Text(label));
         button.AutomationId = "run-contacts-" + id;
@@ -192,15 +215,16 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         button.Clicked += async (_, _) =>
         {
             if (!ReferenceEquals(button.Parent, _body) || _working || version != _version || !Current()) return;
-            await RunContactActionAsync(action);
+            await RunContactActionAsync(action, busyMessage);
         };
         _body.Add(button);
     }
-    private async Task RunContactActionAsync(Func<Task> action)
+    private async Task RunContactActionAsync(Func<Task> action, string busyMessage = "Loading…")
     {
         if (_working || !Current()) return;
         long appearance = CaptureAppearanceGeneration();
         _message = null;
+        _busyMessage = busyMessage;
         _working = true; Refresh();
         try { await action(); }
         catch (OperationCanceledException) { }

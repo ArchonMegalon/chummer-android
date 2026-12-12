@@ -143,7 +143,7 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     internal async Task<Sr5RunContactsResolution> ConfirmRunContactsAsync(Sr5RunContactsReview review,
-        Func<bool> pageCurrent, CancellationToken token)
+        Func<bool> pageCurrent, CancellationToken token, Action? onSelectionSaved = null)
     {
         if (!_runContactReviews.Remove(review)) throw new InvalidOperationException("Review the selection again before confirming.");
         await _workspaceActivationGate.WaitAsync(token);
@@ -154,7 +154,7 @@ public sealed partial class RunnerSessionCoordinator
             var pending = await Task.Run(() => _runContactsJournal!.Begin(review.Frame.Entry.Owner, review.Command, Current), token);
             // From custody onward cancellation never creates a replacement operation.
             var result = await DispatchRunContactsAsync(review.Frame.Entry, pending, Current);
-            return await FinishRunContactsAsync(review.Frame.Entry, pending, result, terminalRejection: true, token);
+            return await FinishRunContactsAsync(review.Frame.Entry, pending, result, terminalRejection: true, token, onSelectionSaved);
         }
         finally { _workspaceActivationGate.Release(); }
     }
@@ -175,7 +175,7 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     internal async Task<Sr5RunContactsResolution> RecoverRunContactsAsync(Sr5RunContactsFrame frame,
-        bool retryOriginal, Func<bool> pageCurrent, CancellationToken token)
+        bool retryOriginal, Func<bool> pageCurrent, CancellationToken token, Action? onSelectionSaved = null)
     {
         await _workspaceActivationGate.WaitAsync(token);
         try
@@ -193,15 +193,16 @@ public sealed partial class RunnerSessionCoordinator
                 && CanRetryRunContacts(frame.Entry, pending))
             {
                 result = await DispatchRunContactsAsync(frame.Entry, pending, Current);
-                return await FinishRunContactsAsync(frame.Entry, pending, result, terminalRejection: true, token);
+                return await FinishRunContactsAsync(frame.Entry, pending, result, terminalRejection: true, token, onSelectionSaved);
             }
-            return await FinishRunContactsAsync(frame.Entry, pending, result, terminalRejection: false, token);
+            return await FinishRunContactsAsync(frame.Entry, pending, result, terminalRejection: false, token, onSelectionSaved);
         }
         finally { _workspaceActivationGate.Release(); }
     }
 
     private async Task<Sr5RunContactsResolution> FinishRunContactsAsync(CareerSocialEntry entry,
-        Sr5RunContactsPending pending, WorkspaceWizardResult result, bool terminalRejection, CancellationToken token)
+        Sr5RunContactsPending pending, WorkspaceWizardResult result, bool terminalRejection, CancellationToken token,
+        Action? onSelectionSaved)
     {
         bool applied = result.Applied && Sr5WizardReceiptRecovery.Matches(result.Receipt, pending.Command.Request,
             pending.Owner, entry.Runner.WorkspaceId, Math.Max(State.ContentRevision, result.Receipt?.CommittedRevision ?? 0));
@@ -214,10 +215,14 @@ public sealed partial class RunnerSessionCoordinator
                     : "Check the original change before reviewing another selection.");
         }
         _runContactsJournal!.Complete(pending);
-        if (applied && IsRunContactsCurrent(entry, revision: false) && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
+        if (applied && IsRunContactsCurrent(entry, revision: false))
         {
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
-            if (IsRunContactsCurrent(entry, revision: false)) { await SyncShellAsync(token); NotifyChanged(); }
+            onSelectionSaved?.Invoke();
+            if (_presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
+            {
+                await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+                if (IsRunContactsCurrent(entry, revision: false)) { await SyncShellAsync(token); NotifyChanged(); }
+            }
         }
         return new(true, applied, false, applied ? "Contact plan saved. No favors or charges were applied."
             : "The change was rejected. Reload and review the current selection.");

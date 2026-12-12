@@ -4774,6 +4774,9 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Clear selection" xml:space="preserve"><value>Auswahl leeren</value></data>
   <data name="Review selection" xml:space="preserve"><value>Auswahl prüfen</value></data>
   <data name="No contacts selected" xml:space="preserve"><value>Keine Kontakte ausgewählt</value></data>
+  <data name="Saving contact selection…" xml:space="preserve"><value>Kontaktauswahl wird gespeichert…</value></data>
+  <data name="Contact selection saved. Refreshing the runner…" xml:space="preserve"><value>Kontaktauswahl gespeichert. Der Runner wird aktualisiert…</value></data>
+  <data name="Contact selection saved. Reload the runner to see the updated selection." xml:space="preserve"><value>Kontaktauswahl gespeichert. Lade den Runner neu, um die aktualisierte Auswahl zu sehen.</value></data>
   <data name="Contact plan saved. No favors or charges were applied." xml:space="preserve"><value>Kontaktplan gespeichert. Es wurden keine Gefallen oder Kosten angewendet.</value></data>
   <data name="The change was rejected. Reload and review the current selection." xml:space="preserve"><value>Die Änderung wurde abgelehnt. Lade die aktuelle Auswahl neu und prüfe sie.</value></data>
   <data name="Contact costs are unavailable for this settlement." xml:space="preserve"><value>Die Kontaktkosten dieser Abrechnung sind nicht verfügbar.</value></data>
