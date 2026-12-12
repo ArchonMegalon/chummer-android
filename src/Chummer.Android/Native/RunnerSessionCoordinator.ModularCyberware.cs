@@ -4,6 +4,11 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal bool IsCurrentModularMountRunner(CyberwareModularMountEditorState editor)
+        => editor.OriginalOwner is { IsValid: true } owner && State.WorkspaceId == editor.WorkspaceId
+            && State.DisplayOwnerContext == owner && State.Session.OwnerContext == owner
+            && IsNativePersistenceOwnerCurrent(owner);
+
     public Task<CyberwareModularMountEditorState?> PrepareCyberwareModularMountAsync(Guid moduleId,
         CancellationToken ct = default)
         => _presenter is ICyberwareModularMountPresenter modular
