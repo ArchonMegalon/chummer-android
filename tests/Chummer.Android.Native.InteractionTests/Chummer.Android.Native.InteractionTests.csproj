@@ -157,6 +157,7 @@
     <Compile Include="LifeModuleApprenticeNativeTests.cs" />
     <Compile Include="LifeModuleExoticSkillsNativeTests.cs" />
     <Compile Include="Sr6CreationFoundationNativeTests.cs" />
+    <Compile Include="Sr6KnowledgeNativeTests.cs" />
     <Compile Include="OriginDossierBookRuntimeTests.cs" />
     <Compile Include="OriginDossierDraftDurabilityTests.cs" />
     <Compile Include="StoriesNavigationRuntimeTests.cs" />
