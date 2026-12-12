@@ -74,18 +74,18 @@ instead of silently adding an ambient sibling. Neither commit is a package seal.
 The complete development graph uses explicit owner project roots, not replacement
 DLLs or new claims about the existing frozen package feed.
 
-Run with the repository's SDK 10.0.110 and an explicit Core checkout:
+Run with the repository's SDK 10.0.110 and explicit Core and Presentation checkouts:
 
 ```sh
 dotnet restore tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj \
-  -p:ChummerCoreRoot=/absolute/reviewed/core -p:RuntimeIdentifiers=linux-x64 --disable-parallel
+  -p:ChummerCoreRoot=/absolute/reviewed/core -p:ChummerPresentationRoot=/absolute/reviewed/presentation -p:RuntimeIdentifiers=linux-x64 --disable-parallel
 dotnet build tests/Chummer.Android.Sr5AfterRunReward.Tests/Chummer.Android.Sr5AfterRunReward.Tests.csproj \
-  --no-restore -p:ChummerCoreRoot=/absolute/reviewed/core -p:RuntimeIdentifiers=linux-x64 \
+  --no-restore -p:ChummerCoreRoot=/absolute/reviewed/core -p:ChummerPresentationRoot=/absolute/reviewed/presentation -p:RuntimeIdentifiers=linux-x64 \
   -m:1 -p:BuildInParallel=false -p:UseSharedCompilation=false
 dotnet tests/Chummer.Android.Sr5AfterRunReward.Tests/bin/Debug/net10.0/Chummer.Android.Sr5AfterRunReward.Tests.dll
 ```
 
-Restore again when the Core root changes: old project assets can retain a former
+Restore again when either source root changes: old project assets can retain a former
 source closure even when direct references now identify another checkout.
 Do not accept mixed source roots or copy replacement DLLs into a sealed feed.
 
