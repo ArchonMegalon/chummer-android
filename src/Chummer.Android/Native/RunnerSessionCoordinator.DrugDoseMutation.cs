@@ -172,7 +172,7 @@ public sealed partial class RunnerSessionCoordinator
         bool applied = result.Applied && Sr5WizardReceiptRecovery.Matches(result.Receipt, pending.Command.Request,
             pending.Owner, entry.Runner.WorkspaceId, Math.Max(State.ContentRevision, result.Receipt?.CommittedRevision ?? 0));
         if (!applied && !(terminalRejection && result.Outcome == WorkspaceWizardOutcome.Rejected))
-            return new(false, false, result.Outcome == WorkspaceWizardOutcome.NotFound
+            return new(false, false, !terminalRejection && result.Outcome == WorkspaceWizardOutcome.NotFound
                 && entry.Runner.ContentRevision == pending.Command.Request.ExpectedContentRevision,
                 "Check the original dose change before reviewing another.");
         _drugDoseJournal!.Complete(pending);

@@ -3,6 +3,7 @@ using System.Reflection;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 

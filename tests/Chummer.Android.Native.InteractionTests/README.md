@@ -79,6 +79,16 @@ publication remain separate gates.
 
 ## Local runtime/file-store integration
 
+`--saved-drug-dose-retry-contract` runs the saved-dose and game-clock retry
+identity matrix against the compiled Android/Core contracts.
+`--saved-drug-dose-retry-content-root /absolute/core/Chummer` also exercises the
+actual page, coordinator, owner leases and private journal: read-only receipt
+lookup, unchanged retry admission, replacement operation at the same revision,
+missing checked frame and a retained stale retry button. Only the receipt
+capability is a controlled `NotFound` response; these cases commit no mutations.
+Use a private `TMPDIR` on `/var/tmp` for the runtime samples. These are managed
+regressions, not Android device or Play delivery evidence.
+
 Pass `--after-run-runtime-content-root /absolute/core/Chummer` to the compiled
 DLL to run six additional integration cases after the 61 default cases. The
 path must contain `data/`; there is no implicit sibling lookup. Without that
