@@ -47,7 +47,186 @@ internal static partial class AfterRunAuthorityHarness
             }
             Require(passed == 2, "Career Magic Core persistence did not execute both cases.");
             Console.WriteLine("PASS CareerMagic.Core.Persistence 2/2");
+            foreach (var (adjustment, drift) in new[]
+            {
+                ("group", "none"), ("ordeal", "none"), ("schooling", "none"),
+                ("group", "owner"), ("group", "owner-aba"), ("group", "revision"), ("group", "runner")
+            })
+                await RunMagicCoreBlockedAdjustmentAsync(contentRoot, ui, adjustment, drift);
         });
+    }
+
+    private static async Task RunMagicCoreBlockedAdjustmentAsync(string contentRoot, IssuedPageUiContext ui,
+        string adjustment, string drift)
+    {
+        // Only this private source copy changes. Quotes, admission and storage use production services.
+        string sources = Directory.CreateTempSubdirectory("chummer-magic-discount-sources-").FullName;
+        try
+        {
+            const string profileId = "223a11ff-80e0-428b-89a9-6ef1c243b8b6";
+            string data = Directory.CreateDirectory(Path.Combine(sources, "data")).FullName;
+            foreach (string file in Directory.GetFiles(Path.Combine(contentRoot, "data"), "*.xml"))
+                File.Copy(file, Path.Combine(data, Path.GetFileName(file)));
+            string settingsPath = Path.Combine(data, "settings.xml");
+            void Policy(bool enabled)
+            {
+                var settings = XDocument.Load(settingsPath);
+                var profile = settings.Descendants("setting").Single(x => x.Element("id")?.Value == profileId);
+                foreach (string id in new[] { "group", "ordeal", "schooling" })
+                {
+                    profile.SetElementValue("karmamaginitiation" + id + "percent", "0.10");
+                    profile.SetElementValue("careerinitiation" + id + "enabled", id != adjustment || enabled ? "True" : "False");
+                    profile.SetElementValue("careerinitiation" + id + "obligation", id + " fixture obligation");
+                }
+                profile.SetElementValue("careerinitiationschoolingnuyen", "1234");
+                settings.Save(settingsPath);
+            }
+            Policy(true);
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(sources, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            var runner = XElement.Parse(MagicCoreRunner(sources));
+            runner.SetElementValue("settings", profileId);
+            runner.SetElementValue("groupmember", "True");
+            runner.SetElementValue("groupname", "Fixture group");
+            await runtime.LoadRunnerAsync(runner.ToString(SaveOptions.DisableFormatting));
+            var originalId = runtime.Id;
+            var originalOwner = owners.Capture();
+            using var services = MagicCoreServices(runtime, owners);
+            var tx = new MagicCoreQuoteProbe(services.GetRequiredService<ICareerMagicTransactions>());
+            SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
+            var store = services.GetRequiredService<IWorkspaceStore>();
+            WorkspaceStoredDocument Saved()
+            {
+                var read = originalOwner.Owner.IsLocalSingleUser ? store.Get(originalId) : store.Get(originalOwner.Owner, originalId);
+                Require(read.Success && read.Value is not null, "SETUP: original discount runner is unavailable.");
+                return read.Value!;
+            }
+            var before = Saved();
+            var navigation = new NavigationPage(new ContentPage());
+            var page = new CareerMagicPage(runtime.Coordinator);
+            await navigation.PushAsync(page, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            try
+            {
+                CheckBox Check(string id) => MinimalVisible(page).OfType<CheckBox>().Single(x => x.AutomationId == id);
+                Task Set(CheckBox check, bool value) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => check.IsChecked = value));
+                CharacterCareerInitiationQuote Quote() => MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await MagicCoreChooseInitiationAsync(runtime, before, page, ui);
+                await MagicCoreClickAsync(page, ui, "career-magic-cancel-review");
+                int undiscountedCost = Quote().KarmaCost;
+                string controlId = "career-magic-adjustment-" + adjustment;
+                Require(Check(controlId).IsEnabled, "SETUP: configured discount was unavailable.");
+                await Set(Check(controlId), true);
+                await Set(Check("career-magic-obligations"), true);
+                var eligible = Quote();
+                Require(eligible.CanApply && eligible.Adjustments.Single(x => x.Id == adjustment) is { Selected: true, Blockers.Count: 0 }
+                    && eligible.KarmaCost < undiscountedCost, "SETUP: Core did not admit the selected discount.");
+                await MagicCoreClickAsync(page, ui, "career-magic-review-initiation");
+                var oldConfirm = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "career-magic-confirm");
+                await MagicCoreClickAsync(page, ui, "career-magic-cancel-review");
+
+                Policy(false);
+                await Set(Check("career-magic-obligations"), false);
+                await Set(Check("career-magic-obligations"), true);
+                var blocked = Quote();
+                var blockedCheck = Check(controlId);
+                string blocker = "initiation_" + adjustment + "_policy_not_admitted";
+                Require(blocked.Selection == eligible.Selection
+                    && blocked.Binding == eligible.Binding && blocked.SourceAuthorityDigest != eligible.SourceAuthorityDigest
+                    && blocked.Adjustments.Single(x => x.Id == adjustment).Selected
+                    && blocked.Adjustments.Single(x => x.Id == adjustment).Blockers.Contains(blocker)
+                    && blocked.Blockers.Contains(blocker) && !blocked.CanApply,
+                    "SETUP: refreshed Core quote did not retain the now-blocked selected discount.");
+                Require(blockedCheck.IsChecked && blockedCheck.IsEnabled,
+                    "Selected blocked Magic discount cannot be explicitly cleared.");
+                Require(!MagicCoreHas(page, "career-magic-review-initiation") && !MagicCoreHas(page, "career-magic-confirm")
+                    && typeof(CareerMagicPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page) is null,
+                    "Blocked requote retained review or confirmation.");
+                var screen = MagicCoreField<CareerMagicScreen>(page, "_screen");
+                Require(await runtime.Coordinator.ReviewCareerInitiationAsync(screen, eligible, () => true, default) is null
+                    && await runtime.Coordinator.ReviewCareerInitiationAsync(screen, blocked, () => true, default) is null,
+                    "Changed or blocked quote was accepted for review.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)oldConfirm).SendClicked()));
+
+                if (drift != "none")
+                {
+                    if (drift.StartsWith("owner", StringComparison.Ordinal))
+                    {
+                        owners.Set(new Chummer.Contracts.Owners.OwnerScope("magic-discount-other-owner"));
+                        if (drift == "owner-aba") owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+                    }
+                    else if (drift == "revision")
+                    {
+                        var changed = before.Document with { State = before.Document.State with
+                        { Payload = before.Document.Content.Replace("Retain unrelated", "Updated unrelated", StringComparison.Ordinal) } };
+                        Require(store.ReplaceWorkspaceDocumentAndCheckpoint(originalId, before.ContentRevision, changed).Success,
+                            "SETUP: discount revision drift failed.");
+                        await runtime.Presenter.LoadAsync(originalId, default);
+                    }
+                    else
+                    {
+                        runner.SetElementValue("name", "Another Career runner");
+                        await runtime.LoadRunnerAsync(runner.ToString(SaveOptions.DisableFormatting));
+                        await ActivateSavedOwnedRuntimeAsync(runtime, owners, 1);
+                        Require(runtime.Id != originalId && runtime.Coordinator.State.WorkspaceId == runtime.Id,
+                            "SETUP: runner did not switch.");
+                    }
+                    Require(!runtime.Coordinator.IsCareerMagicScreenCurrent(screen), "SETUP: retained discount screen is current.");
+                    before = Saved();
+                }
+                int quotes = tx.Quotes;
+                await Set(blockedCheck, false);
+                if (drift == "none")
+                {
+                    var cleared = Quote();
+                    Require(tx.Quotes == quotes + 1 && cleared.Selection == blocked.Selection with
+                        { Group = false, Ordeal = false, Schooling = false, AcceptObligations = false }
+                        && cleared.Adjustments.Single(x => x.Id == adjustment) is { Selected: false }
+                        && !cleared.Blockers.Contains(blocker) && cleared.KarmaCost == undiscountedCost
+                        && cleared.NuyenCost == 0 && !cleared.CanApply,
+                        "Clearing did not refresh Core cost and require fresh obligation acceptance.");
+                    var disabled = Check(controlId);
+                    Require(!disabled.IsChecked && !disabled.IsEnabled, "Blocked unselected discount remained selectable.");
+                    quotes = tx.Quotes;
+                    await Set(disabled, true); // Managed control can raise an event even when disabled.
+                    await Set(blockedCheck, true); // Retained rendered control must also be rejected.
+                    Require(tx.Quotes == quotes && ReferenceEquals(cleared, Quote()), "Blocked/stale add dispatched a quote.");
+                    await Set(Check("career-magic-obligations"), true);
+                    Require(Quote().CanApply && !Check(controlId).IsChecked && !Check(controlId).IsEnabled
+                        && MagicCoreHas(page, "career-magic-review-initiation"), "Fresh undiscounted quote was not reviewable.");
+                }
+                else Require(tx.Quotes == quotes, "Stale owner/revision/runner checkbox dispatched a quote.");
+                MagicCoreSameSaved(before, Saved(), "Discount edit or stale confirmation wrote the runner");
+                Require(tx.Commits == 0 && services.GetRequiredService<CareerMagicPendingStore>().Read(originalOwner, originalId) is null
+                    && owners.ActiveLeases == 0, "Discount edit committed or retained pending intent/owner lease.");
+                Console.WriteLine($"PASS CareerMagic.Core.BlockedAdjustment/{adjustment}/{drift}");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        }
+        finally { Directory.Delete(sources, recursive: true); }
+    }
+
+    // Transparent dispatch probe: all quotes and transactions still go through the production adapter.
+    private sealed class MagicCoreQuoteProbe(ICareerMagicTransactions inner) : ICareerMagicTransactions
+    {
+        public int Quotes;
+        public int Commits;
+        public CharacterCareerMagicRead? Read(OwnerContextStamp owner, CharacterWorkspaceId workspace) => inner.Read(owner, workspace);
+        public CharacterCareerInitiationQuote? QuoteInitiation(OwnerContextStamp owner, CharacterWorkspaceId workspace,
+            CharacterCareerInitiationSelection selection) { Quotes++; return inner.QuoteInitiation(owner, workspace, selection); }
+        public CharacterCareerPowerReview ReviewPower(OwnerContextStamp owner, CharacterWorkspaceId workspace,
+            CharacterCareerPowerCommand command) => inner.ReviewPower(owner, workspace, command);
+        public CharacterCareerPowerResult CommitPower(OwnerContextStamp owner, CharacterCareerPowerPlan plan)
+        { Commits++; return inner.CommitPower(owner, plan); }
+        public CharacterCareerInitiationResult CommitInitiation(OwnerContextStamp owner, CharacterCareerInitiationPlan plan)
+        { Commits++; return inner.CommitInitiation(owner, plan); }
+        public CharacterCareerPowerResult LookupPower(OwnerContextStamp owner, CharacterCareerPowerPlan plan) => inner.LookupPower(owner, plan);
+        public CharacterCareerInitiationResult LookupInitiation(OwnerContextStamp owner, CharacterCareerInitiationPlan plan) => inner.LookupInitiation(owner, plan);
     }
 
     private sealed record MagicCoreExpected(CharacterCareerPowerPlan? Power,

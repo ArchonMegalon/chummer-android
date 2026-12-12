@@ -49,7 +49,7 @@ public sealed partial class CareerMagicPage
             string label = AdjustmentLabel(adjustment, resonance);
             // A fresh Core quote can retain a checked choice after eligibility
             // changes. Let the runner clear it; Core still owns admission.
-            bool canClear = resonance && adjustment.Selected;
+            bool canClear = adjustment.Selected;
             var check = new CheckBox { IsChecked = adjustment.Selected, IsEnabled = adjustment.Blockers.Count == 0 || canClear,
                 AutomationId = "career-magic-adjustment-" + adjustment.Id, MinimumHeightRequest = 48, MinimumWidthRequest = 48 };
             string description = resonance ? F("{0}: {1:P} discount", S(label), adjustment.Discount)
