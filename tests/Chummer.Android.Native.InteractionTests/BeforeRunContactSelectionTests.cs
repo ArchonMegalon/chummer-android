@@ -201,6 +201,7 @@ internal static partial class AfterRunAuthorityHarness
                 fault.MissNextLookup = true;
                 await Click(Find(page, "run-contacts-recover"));
                 Require(RetryVisible(), "A missing receipt at the reviewed revision may offer the original retry.");
+                var previousRetry = Find(page, "run-contacts-retry");
                 fault.FailNextLookup = true;
                 await Click(Find(page, "run-contacts-recover"));
                 Require(!RetryVisible(), "A failed lookup must clear the previous retry offer.");
