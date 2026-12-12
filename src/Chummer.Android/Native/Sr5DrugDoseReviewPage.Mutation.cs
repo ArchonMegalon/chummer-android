@@ -39,7 +39,7 @@ public sealed partial class Sr5DrugDoseReviewPage
         _body.Add(note);
         _body.Add(NativeTheme.Body(Format("Original operation: {0}", pending.Command.Request.OperationId)));
         AddButton("Check original change", "sr5-play-drug-dose-recover", async (token, current) =>
-            await ResolveAsync(await Coordinator.RecoverDrugDoseAsync(frame, false, current, token), token));
+            await ResolveAsync(await Coordinator.RecoverDrugDoseAsync(frame, false, current, token), token, frame));
         if (_canRetry)
             AddButton("Retry original change", "sr5-play-drug-dose-retry", async (token, current) =>
             {
@@ -52,11 +52,12 @@ public sealed partial class Sr5DrugDoseReviewPage
         return true;
     }
 
-    private async Task ResolveAsync(Sr5DrugDoseResolution result, CancellationToken token)
+    private async Task ResolveAsync(Sr5DrugDoseResolution result, CancellationToken token,
+        Sr5DrugDoseFrame? checkedFrame = null)
     {
         ClearMutationReview();
         await LoadAsync(token);
-        _canRetry = result.CanRetry && _frame?.Pending is not null;
+        _canRetry = result.CanRetry && Sr5DrugDoseReviewContract.CanRetryOriginal(checkedFrame, _frame);
         _notice = result.Message;
     }
 

@@ -65,7 +65,10 @@ public sealed class Sr5DrugDoseJournal
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
-    private bool Exact(Sr5DrugDosePending pending) => ReadFile() is { } saved && Digest(saved) == Digest(pending);
+    internal static bool SameIntent(Sr5DrugDosePending left, Sr5DrugDosePending right) =>
+        Digest(left) == Digest(right);
+
+    private bool Exact(Sr5DrugDosePending pending) => ReadFile() is { } saved && SameIntent(saved, pending);
 
     internal Sr5DrugDosePending? Inspect(OwnerContextStamp owner, CharacterWorkspaceId workspace)
     {

@@ -9,6 +9,19 @@ internal sealed record Sr5DrugDoseResolution(bool Resolved, bool Applied, bool C
 
 internal static partial class Sr5DrugDoseReviewContract
 {
+    internal static bool CanRetryOriginal(Sr5DrugDoseFrame? checkedFrame, Sr5DrugDoseFrame? reloadedFrame)
+    {
+        if (checkedFrame?.Pending is not { Resolved: false } original
+            || reloadedFrame?.Pending is not { Resolved: false } pending) return false;
+
+        var expectedRevision = original.Command.Request.ExpectedContentRevision;
+        return checkedFrame.Entry.Owner == reloadedFrame.Entry.Owner
+            && checkedFrame.Entry.Runner.SameSelection(reloadedFrame.Entry.Runner)
+            && checkedFrame.Entry.Runner.ContentRevision == expectedRevision
+            && reloadedFrame.Entry.Runner.ContentRevision == expectedRevision
+            && Sr5DrugDoseJournal.SameIntent(original, pending);
+    }
+
     internal static bool IsMutation(WorkspaceWizardAction action)
     {
 #if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
