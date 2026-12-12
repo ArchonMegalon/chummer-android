@@ -33,6 +33,8 @@ public sealed class Sr5AfterRunRewardView : ContentView
     private Sr5AfterRunRewardCheckpoint[] _historyItems = [];
     private int _historyPage;
     private bool _rendering, _actionActive;
+    private Button? _activeButton;
+    private string? _activeButtonText;
     private bool _optionsExpanded;
     private Sr5AfterRunRewardConsequencesHandoff? _optionsHandoff;
     private CancellationToken _lifetime;
@@ -230,11 +232,11 @@ public sealed class Sr5AfterRunRewardView : ContentView
         button.HeightRequest = -1;
         button.MinimumHeightRequest = 50;
         button.LineBreakMode = LineBreakMode.WordWrap;
-        button.Clicked += async (_, _) => await ExecuteAsync(action);
+        button.Clicked += async (_, _) => await ExecuteAsync(button, action);
         return button;
     }
 
-    private Task ExecuteAsync(Func<CancellationToken, Task> action)
+    private Task ExecuteAsync(Button button, Func<CancellationToken, Task> action)
     {
         // Capture this appearance before awaiting the page gate. A later page
         // appearance must never renew an already canceled click's authority.
@@ -243,10 +245,15 @@ public sealed class Sr5AfterRunRewardView : ContentView
         {
             if (_actionActive || token.IsCancellationRequested) return;
             _actionActive = true;
+            _activeButton = button;
+            _activeButtonText = button.Text;
             Refresh();
             try { await action(token); }
             finally
             {
+                button.Text = _activeButtonText;
+                _activeButton = null;
+                _activeButtonText = null;
                 _actionActive = false;
                 // A return can happen before the old canceled action drains.
                 // Render this model's latest state for a live NEW appearance,
@@ -282,7 +289,10 @@ public sealed class Sr5AfterRunRewardView : ContentView
             _reloadPreparation.IsVisible = _model.HasCurrentSelection
                 && _model.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable;
             _reloadPreparation.IsEnabled = !busy && _reloadPreparation.IsVisible;
-            bool reviewing = _model.Review is not null && !_model.HasRetainedIntent && _model.HasCurrentSelection;
+            // Keep the exact confirmed review and its disabled action in place
+            // while saving/reloading, including the durable-save progress render.
+            bool reviewing = _model.Review is not null && _model.HasCurrentSelection
+                && (!_model.HasRetainedIntent || _model.IsBusy && _activeButton == _confirm);
             bool saved = _model.CanContinue;
             _inputSection.IsVisible = !reviewing && !_model.HasRetainedIntent && _model.HasCurrentSelection;
             _reviewSection.IsVisible = reviewing;
@@ -345,6 +355,10 @@ public sealed class Sr5AfterRunRewardView : ContentView
             _previous.IsEnabled = canReviewHistory && _historyPage > 0;
             _next.IsEnabled = canReviewHistory && (_historyPage + 1) * HistoryPageSize < _historySource.Count;
             _resume.IsEnabled = canReviewHistory && _history.SelectedIndex >= 0;
+            // The status at the top can be outside the viewport after entering
+            // a long form. Also show progress where the player started the work.
+            if (_activeButton is { } activeButton)
+                activeButton.Text = _activeButtonText + "\n" + _status.Text;
         }
         finally { _rendering = false; }
     }
