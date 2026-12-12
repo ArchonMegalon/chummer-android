@@ -241,14 +241,14 @@ public sealed partial class RunnerSessionCoordinator
             var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
                 original.ContentRevision, original.SavedRevision, current, ct);
             if (!current()) return;
-            SetSyncDisplayNotice(display, result.Outcome switch
+            SetSyncDisplayNotice(display, result.SourceRecoveryMessage ?? (result.Outcome switch
             {
                 DesktopWorkspaceRoamingOutcome.Applied or DesktopWorkspaceRoamingOutcome.AlreadyCurrent
                     => PhoneStrings.Get("PendingSyncVerified", "The last upload was saved online. This runner is synced to your account."),
                 DesktopWorkspaceRoamingOutcome.Conflict
                     => PhoneStrings.Get("PendingSyncConflict", "The online copy conflicts with this runner. Keep both copies and review the online runner before syncing again."),
                 _ => PhoneStrings.Get("PendingSyncUnavailable", "Online saving is not confirmed for this runner. Keep your local data. When connected, open this runner with the original account and check again whether the last upload was saved. Newer edits may still need Save.")
-            });
+            }));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
