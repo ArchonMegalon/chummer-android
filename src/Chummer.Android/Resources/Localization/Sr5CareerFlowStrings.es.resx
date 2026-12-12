@@ -5363,4 +5363,9 @@ Configuración {3}</value>
   <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Saldo final · {0} karma · {1} nuyen</value></data>
   <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
   <data name="Balance change · {0}" xml:space="preserve"><value>Cambio de saldo · {0}</value></data>
+  <data name="No contacts added." xml:space="preserve"><value>No se han añadido contactos.</value></data>
+  <data name="Run reward" xml:space="preserve"><value>Recompensa de la misión</value></data>
+  <data name="Karma purchase" xml:space="preserve"><value>Compra con Karma</value></data>
+  <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Conexión {2} · Lealtad {3} · {4}</value></data>
+  <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Eliminar contacto {0}: {1}</value></data>
 </root>
