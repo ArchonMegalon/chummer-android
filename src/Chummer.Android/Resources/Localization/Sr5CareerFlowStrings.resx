@@ -5367,4 +5367,6 @@ Setup {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karma purchase</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Connection {2} · Loyalty {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Remove contact {0}: {1}</value></data>
+  <data name="Saving the mount change…" xml:space="preserve"><value>Saving the mount change…</value></data>
+  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Check the saved mount in equipment before making another change.</value></data>
 </root>
