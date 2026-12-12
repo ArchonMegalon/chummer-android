@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--sr5-modular-mount-review", _])
+        {
+            await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
+            return;
+        }
         if (args is ["--local-play-restart", _, _])
         {
             await AfterRunAuthorityHarness.RunLocalPlayRestartAsync(args[1], args[2]);
