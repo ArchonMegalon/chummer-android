@@ -414,7 +414,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                             () => presenter.ConfirmThreadingAsync(frame, review, true, CancellationToken.None), CancellationToken.None);
                         if (blocker is not null) { _notice = blocker; _noticeAppearance = _appearance; }
                         if (_visible) Render();
-                    }, () => presenter.CancelThreadingReview(frame), () => presenter.Screen.Message, condition));
+                    }, () => presenter.CancelThreadingReview(frame), () => presenter.Screen.Message, condition, coordinator.QuickDiceSession));
             }
             else if (d.ComplexForms is { Count: > 0 })
                 body.Add(NativeTheme.Body(Text("Threading is unavailable in this saved Play history or its current source authority. Review any offered Play capabilities, or reload the saved runner. No threading result is recorded."), NativeTheme.Muted));
