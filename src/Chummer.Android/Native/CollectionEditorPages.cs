@@ -1789,6 +1789,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
             return;
         }
         long contentRevision = Coordinator.State.ContentRevision;
+        var binding = Coordinator.CaptureSpiritFetteredEditorBinding();
         string label = fettering.EntityType == "Sprite" ? "Sprite Pet" : "Fettered Spirit";
         string status = fettering.Fettered
             ? $"This {fettering.EntityType.ToLowerInvariant()} is {label.ToLowerInvariant()}"
@@ -1797,12 +1798,12 @@ public sealed class CollectionItemEditorPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             label,
             status,
-            () => Navigation.PushAsync(new SpiritFetteredPage(
+            () => Coordinator.IsSpiritFetteredEditorCurrent(binding) ? Navigation.PushAsync(new SpiritFetteredPage(
                 Coordinator,
                 workspaceId,
                 contentRevision,
                 item.Label,
-                fettering)),
+                fettering, binding)) : Task.CompletedTask,
             automationId: $"spirit-fettered-open-{spiritId:N}"));
     }
 

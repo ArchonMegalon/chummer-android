@@ -16,6 +16,16 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--spirit-fettered-save-feedback", var spiritContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunSpiritFetteredSaveFeedbackAsync(spiritContentRoot);
+            return;
+        }
+        if (args is ["--spirit-fettered-save-feedback", var filteredSpiritRoot, var spiritCase])
+        {
+            await AfterRunAuthorityHarness.RunSpiritFetteredSaveFeedbackAsync(filteredSpiritRoot, spiritCase);
+            return;
+        }
         if (args is ["--sr5-modular-mount-review", _])
         {
             await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
