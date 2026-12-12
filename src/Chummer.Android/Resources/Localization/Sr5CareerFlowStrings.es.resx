@@ -5389,4 +5389,8 @@ Configuración {3}</value>
   <data name="Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow." xml:space="preserve">
     <value>Las tiradas opcionales solo muestran dados. Elige qué éxitos usar o introduce los de la mesa. Después siguen la revisión y la confirmación.</value>
   </data>
+  <data name="Review entry" xml:space="preserve"><value>Revisar movimiento</value></data>
+  <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Saldo final · {0} karma · {1} nuyen</value></data>
+  <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
+  <data name="Balance change · {0}" xml:space="preserve"><value>Cambio de saldo · {0}</value></data>
 </root>

@@ -257,14 +257,10 @@ public sealed class CareerManualNuyenPage : NativePageBase
     private bool TryReadInputs(out int amount, out decimal percent)
     {
         bool amountValid = TryReadAmount(out amount);
-        bool percentValid = decimal.TryParse(
-            _percent.Text,
-            NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture,
-            out percent)
+        bool percentValid = Sr5PlayDecimalInput.TryParse(
+            _percent.Text, out percent, CharacterCareerManualNuyenRules.MaximumPercentDecimalPlaces)
             && percent is >= CharacterCareerManualNuyenRules.MinimumPercent
-                and <= CharacterCareerManualNuyenRules.MaximumPercent
-            && decimal.Round(percent, CharacterCareerManualNuyenRules.MaximumPercentDecimalPlaces) == percent;
+                and <= CharacterCareerManualNuyenRules.MaximumPercent;
         return amountValid && percentValid;
     }
 
@@ -278,7 +274,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
                 amount,
                 percent,
                 _exchange.IsToggled,
-                out _))
+                out CharacterCareerManualNuyenQuote? quote))
         {
             await DisplayAlertAsync(
                 Text("Invalid Nuyen entry"),
@@ -310,6 +306,12 @@ public sealed class CareerManualNuyenPage : NativePageBase
             _exchange.IsToggled,
             _forceCareerVisible.IsToggled);
         long appearance = CaptureAppearanceGeneration();
+        if (!await DisplayAlertAsync(Text("Review entry"),
+                CareerExpenseReviewText.NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma,
+                    quote.NuyenExpenseAmount, quote.UpdatedNuyen, request.Reason, localDate),
+                Text("Confirm"), Text("Cancel"))
+            || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
         _attempted = true;
         _saving = true;
         RefreshEnabledState();

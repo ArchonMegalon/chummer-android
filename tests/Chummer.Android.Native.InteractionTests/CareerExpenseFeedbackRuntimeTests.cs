@@ -99,7 +99,7 @@ internal static partial class AfterRunAuthorityHarness
                 var navigation = new NavigationPage(root);
                 await navigation.PushAsync(page, false);
                 var window = new Window(navigation);
-                using var alerts = new IssuedPageAlerts(page, window);
+                using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(true));
                 await alerts.PreflightAsync();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                 var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;

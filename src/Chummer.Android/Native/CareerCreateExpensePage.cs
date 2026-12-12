@@ -390,6 +390,11 @@ public sealed class CareerCreateExpensePage : NativePageBase
             _refund.IsToggled,
             _exchange.IsToggled,
             _forceCareerVisible.IsToggled);
+        string? review = CareerExpenseReviewText.Create(_editor.Expense, _editor.Operation,
+            amount, percent, _exchange.IsToggled, request.Reason, localDate);
+        if (review is null || !await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Review entry"), review,
+                Sr5CareerFlowStrings.Text("Confirm"), Sr5CareerFlowStrings.Text("Cancel"))
+            || !CanReturn(appearance) || !MatchesRunner()) return;
         // Freeze the admitted request before any await. An uncertain result requires
         // reopening the runner; this retained page must never replay the mutation.
         _attempted = true;
@@ -409,6 +414,55 @@ public sealed class CareerCreateExpensePage : NativePageBase
         {
             _saving = false;
             RefreshEnabledState();
+        }
+    }
+}
+
+internal static class CareerExpenseReviewText
+{
+    internal static string NewEntry(int karma, int updatedKarma, decimal nuyen, decimal updatedNuyen,
+        string reason, DateTime localDate)
+        => string.Join("\n",
+            Sr5CareerFlowStrings.Format("{0} Karma · {1} Nuyen", Signed(karma), Signed(nuyen)),
+            Sr5CareerFlowStrings.Format("New balance · {0} Karma · {1} Nuyen", updatedKarma,
+                updatedNuyen.ToString("0.############################", CultureInfo.CurrentCulture)),
+            string.IsNullOrWhiteSpace(reason) ? Sr5CareerFlowStrings.Text("Expense") : reason,
+            localDate.ToString("g", CultureInfo.CurrentCulture));
+
+    internal static string Correction(string currency, decimal original, decimal updated, decimal delta,
+        string reason, DateTime localDate)
+        => string.Join("\n",
+            Sr5CareerFlowStrings.Format("{0} · {1} → {2}", Sr5CareerFlowStrings.Text(currency),
+                Signed(original), Signed(updated)),
+            Sr5CareerFlowStrings.Format("Balance change · {0}", Signed(delta)),
+            reason, localDate.ToString("g", CultureInfo.CurrentCulture));
+
+    private static string Signed(decimal amount)
+        => amount.ToString("+0.############################;-0.############################;0", CultureInfo.CurrentCulture);
+
+    internal static string? Create(CharacterCareerCreateExpenseState state,
+        CharacterCareerCreateExpenseOperation operation, int amount, decimal percent, bool exchange,
+        string reason, DateTime localDate)
+    {
+        if (CharacterCareerCreateExpenseRules.IsNuyen(operation))
+        {
+            var source = new CharacterCareerManualNuyenState(state.AvailableKarma, state.AvailableNuyen,
+                state.NuyenPerKarmaWorkingForPeople, state.NuyenPerKarmaWorkingForMan);
+            var action = operation == CharacterCareerCreateExpenseOperation.NuyenGained
+                ? CharacterCareerManualNuyenAction.Gain : CharacterCareerManualNuyenAction.Spend;
+            return CharacterCareerManualNuyenRules.TryQuote(source, action, amount, percent, exchange, out var quote)
+                ? NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma, quote.NuyenExpenseAmount,
+                    quote.UpdatedNuyen, reason, localDate) : null;
+        }
+        else
+        {
+            var source = new CharacterCareerManualKarmaState(state.AvailableKarma, state.AvailableNuyen,
+                state.NuyenPerKarmaWorkingForPeople, state.NuyenPerKarmaWorkingForMan);
+            var action = operation == CharacterCareerCreateExpenseOperation.KarmaGained
+                ? CharacterCareerManualKarmaAction.Gain : CharacterCareerManualKarmaAction.Spend;
+            return CharacterCareerManualKarmaRules.TryQuote(source, action, amount, exchange, out var quote)
+                ? NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma, quote.NuyenExpenseAmount,
+                    quote.UpdatedNuyen, reason, localDate) : null;
         }
     }
 }
