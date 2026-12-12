@@ -72,6 +72,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunManualProposalProgressAsync();
             return;
         }
+        if (args is ["--after-run-manual-contact-removal"])
+        {
+            await AfterRunAuthorityHarness.RunManualProposalProgressAsync(contactsOnly: true);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--condition-receipt5412-content-root")
         {
             await AfterRunAuthorityHarness.RunConditionReceipt5412Async(args[1]);

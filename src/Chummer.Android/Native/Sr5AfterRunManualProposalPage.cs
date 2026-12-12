@@ -37,8 +37,9 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
     private readonly Entry _contactLoyalty;
     private readonly Picker _contactKind;
     private readonly Label _contactsSummary;
+    private readonly VerticalStackLayout _contactRows = new() { Spacing = 10 };
     private readonly Button _addContact;
-    private readonly Button _removeContact;
+    private long _contactsRenderVersion;
     private readonly Editor _gmReason;
     private readonly CheckBox _gmApproved;
     private readonly Editor _ownerReason;
@@ -198,13 +199,10 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
         _addContact.AutomationId = "sr5-after-run-entry-contact-add";
         _addContact.Clicked += (_, _) => AddContact();
         body.Add(_addContact);
-        _contactsSummary = NativeTheme.Body("No contacts added.", NativeTheme.Muted);
+        _contactsSummary = NativeTheme.Body(Text("No contacts added."), NativeTheme.Muted);
         _contactsSummary.AutomationId = "sr5-after-run-entry-contacts-summary";
-        body.Add(NativeTheme.Card(_contactsSummary));
-        _removeContact = NativeTheme.SecondaryButton("Remove last contact");
-        _removeContact.AutomationId = "sr5-after-run-entry-contact-remove";
-        _removeContact.Clicked += (_, _) => RemoveLastContact();
-        body.Add(_removeContact);
+        body.Add(_contactsSummary);
+        body.Add(_contactRows);
 
         body = _steps[2];
         body.Add(NativeTheme.Title("3 · Campaign policy", 20));
@@ -274,8 +272,7 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
 
     private void AddContact()
     {
-        if (_busy || _loading || _rewardChild?.HasRetainedIntent == true
-            || _draft?.Dispatched is not null || !Coordinator.IsGuidedAfterRunSelectionCurrent(_selection)) return;
+        if (!CanEditContacts()) return;
         if (!TryPendingContact(out CharacterAfterRunContactProposal contact))
         {
             _status.Text = "Enter a contact name, Connection, Loyalty and origin before adding it.";
@@ -295,27 +292,44 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
         Changed();
     }
 
-    private void RemoveLastContact()
+    private bool CanEditContacts()
+        => _ready && _step == 1 && _lifetime?.IsCancellationRequested == false
+            && !_busy && !_loading && _rewardChild?.HasRetainedIntent != true
+            && _draft?.Dispatched is null && Coordinator.IsGuidedAfterRunSelectionCurrent(_selection)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private void RemoveContact(Guid contactId, long renderVersion, Sr5AfterRunGuidedSelection? selection)
     {
-        if (_busy || _loading || _rewardChild?.HasRetainedIntent == true
-            || _draft?.Dispatched is not null || !Coordinator.IsGuidedAfterRunSelectionCurrent(_selection)) return;
-        if (_contacts.Count > 0)
-        {
-            _contacts.RemoveAt(_contacts.Count - 1);
-        }
+        if (!CanEditContacts() || renderVersion != _contactsRenderVersion || selection != _selection) return;
+        int index = _contacts.FindIndex(contact => contact.ContactId == contactId);
+        if (index < 0) return;
+        _contacts.RemoveAt(index);
         RenderContacts();
         Changed();
     }
 
     private void RenderContacts()
     {
-        _contactsSummary.Text = _contacts.Count == 0
-            ? "No contacts added."
-            : string.Join(
-                "\n",
-                _contacts.Select((contact, index) =>
-                    $"{index + 1}. {contact.Name} · {contact.Connection}/{contact.Loyalty} · {contact.Kind}"));
-        _removeContact.IsEnabled = _contacts.Count > 0;
+        long renderVersion = ++_contactsRenderVersion;
+        var selection = _selection;
+        _contactsSummary.IsVisible = _contacts.Count == 0;
+        _contactRows.Clear();
+        foreach (var (contact, index) in _contacts.Select((contact, index) => (contact, index)))
+        {
+            var row = new VerticalStackLayout { Spacing = 8 };
+            row.Add(NativeTheme.Body(Format("{0}. {1} · Connection {2} · Loyalty {3} · {4}",
+                index + 1, contact.Name, contact.Connection, contact.Loyalty,
+                Text(contact.Kind == CharacterAfterRunContactProposalKind.RunReward ? "Run reward" : "Karma purchase"))));
+            string label = Format("Remove contact {0}: {1}", index + 1, contact.Name);
+            var remove = NativeTheme.SecondaryButton(label);
+            remove.AutomationId = "sr5-after-run-entry-contact-remove-" + contact.ContactId.ToString("N");
+            SemanticProperties.SetDescription(remove, label);
+            remove.IsEnabled = CanEditContacts();
+            remove.Clicked += (_, _) => RemoveContact(contact.ContactId, renderVersion, selection);
+            row.Add(remove);
+            _contactRows.Add(NativeTheme.Card(row));
+        }
     }
 
     private bool TryPendingContact(out CharacterAfterRunContactProposal contact)
@@ -763,8 +777,10 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
         if (!proposalWorking)
             _publish.Text = frozen ? Text("Check original saved proposal") : Text("Review run consequences");
         _publish.IsEnabled = editing && (frozen || TryCreateSubmission(out _, out _));
-        _addContact.IsEnabled = editing && !frozen && TryPendingContact(out _);
-        _removeContact.IsEnabled = editing && !frozen && _contacts.Count > 0;
+        _addContact.IsEnabled = CanEditContacts() && TryPendingContact(out _);
+        foreach (var card in _contactRows.Children.OfType<Border>())
+            if (card.Content is VerticalStackLayout row)
+                foreach (var remove in row.Children.OfType<Button>()) remove.IsEnabled = CanEditContacts();
         _reloadRewards.IsVisible = _draft is null;
         _reloadRewards.IsEnabled = current && !_loading && !_busy;
         _recordReward.IsVisible = _step == 0 || retainedReward;
