@@ -141,9 +141,11 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             var check = new CheckBox { IsChecked = selected, IsEnabled = !_working && (contact.Available || selected),
                 AutomationId = "run-contact-" + contact.ContactId.ToString("N"), MinimumHeightRequest = 48, MinimumWidthRequest = 48 };
             SemanticProperties.SetDescription(check, contact.Name + ". " + contact.Role);
+            var row = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Star } }, ColumnSpacing = 8 };
             check.CheckedChanged += (_, args) =>
             {
-                if (_working || !Current() || controlVersion != _version || !Coordinator.IsRunContactsCurrent(_entry)) return;
+                if (!ReferenceEquals(row.Parent, _body) || _working || !Current()
+                    || controlVersion != _version || !Coordinator.IsRunContactsCurrent(_entry)) return;
                 if (args.Value && contact.Available) _draft.Selected.Add(contact.ContactId);
                 else _draft.Selected.Remove(contact.ContactId);
                 _review = null;
@@ -153,7 +155,6 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             details.Add(NativeTheme.Body(contact.Name));
             details.Add(NativeTheme.Body(contact.Role));
             if (!contact.Available) details.Add(NativeTheme.Body(Text("Unavailable saved contact: remove it to continue.")));
-            var row = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Star } }, ColumnSpacing = 8 };
             row.Add(check, 0, 0); row.Add(details, 1, 0); _body.Add(row);
         }
         AddButton("Clear selection", "clear", () => { _draft.Selected.Clear(); _version++; return Task.CompletedTask; });
@@ -190,7 +191,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         long version = _version;
         button.Clicked += async (_, _) =>
         {
-            if (_working || version != _version || !Current()) return;
+            if (!ReferenceEquals(button.Parent, _body) || _working || version != _version || !Current()) return;
             await RunContactActionAsync(action);
         };
         _body.Add(button);

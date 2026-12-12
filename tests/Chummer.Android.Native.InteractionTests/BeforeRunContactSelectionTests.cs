@@ -110,12 +110,24 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 CheckBox Contact(Guid id) => IssuedElements(page).OfType<CheckBox>().Single(x => x.AutomationId == "run-contact-" + id.ToString("N"));
                 Require(IssuedElements(page).OfType<CheckBox>().Count() == 2, "Only unique saved IDs can be chosen, even when names match.");
-                Contact(a).IsChecked = true; Contact(b).IsChecked = true;
+                Contact(a).IsChecked = true;
+                var previousContact = Contact(b);
+                previousContact.IsChecked = true;
+                var previousClear = Find(page, "run-contacts-clear");
                 await Click(Find(page, "run-contacts-review"));
                 var canceled = (Sr5RunContactsReview)Field(page, "_review")!;
                 Require(canceled.Selection.Selected.Count == 2, "The full proposed set must be reviewed.");
+                previousContact.IsChecked = false;
+                Require(ReferenceEquals(canceled, Field(page, "_review")),
+                    "A retired checkbox must leave the visible review intact.");
+                await Click(previousClear);
+                Require(ReferenceEquals(canceled, Field(page, "_review"))
+                    && Find(page, "run-contacts-confirm").IsEnabled,
+                    "A retired Clear button must leave the visible review ready for confirmation.");
                 await Click(Find(page, "run-contacts-cancel"));
                 Require(coordinator.State.ContentRevision == entry.Runner.ContentRevision, "Cancel must not mutate the runner.");
+                Require(Contact(a).IsChecked && Contact(b).IsChecked,
+                    "Cancel must restore both chosen contacts after input from retired controls.");
                 bool refused = false;
                 try { await coordinator.ConfirmRunContactsAsync(canceled, () => true, default); }
                 catch (InvalidOperationException) { refused = true; }
@@ -192,6 +204,11 @@ internal static partial class AfterRunAuthorityHarness
                 fault.FailNextLookup = true;
                 await Click(Find(page, "run-contacts-recover"));
                 Require(!RetryVisible(), "A failed lookup must clear the previous retry offer.");
+                var pendingBeforeStaleClick = (Sr5RunContactsFrame)Field(page, "_frame")!;
+                await Click(previousRetry);
+                Require(ReferenceEquals(pendingBeforeStaleClick, Field(page, "_frame"))
+                    && pendingBeforeStaleClick.Pending is not null && fault.Commits == 1,
+                    "A retired retry must not resolve or dispatch the pending operation.");
                 await Click(Find(page, "run-contacts-reload"));
                 var pendingFrame = (Sr5RunContactsFrame)Field(page, "_frame")!;
                 Require(pendingFrame.Entry.Runner.ContentRevision > pendingFrame.Pending!.Command.Request.ExpectedContentRevision,
