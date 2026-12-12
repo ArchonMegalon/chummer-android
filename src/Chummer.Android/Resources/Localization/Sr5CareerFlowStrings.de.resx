@@ -4536,8 +4536,8 @@ Nach: Charakterinventar</value>
   <data name="Your gear draft could not be saved. Reopen this page before reviewing a change." xml:space="preserve">
     <value>Dein Ausrüstungsentwurf konnte nicht gespeichert werden. Öffne diese Seite erneut, bevor du eine Änderung prüfst.</value>
   </data>
-  <data name="condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve">
-    <value>Zustand {0} → {1}. Vom Spieler eingegebene Würfe; keine Patzer angegeben.</value>
+  <data name="condition {0} → {1}. Hits confirmed. No glitches declared." xml:space="preserve">
+    <value>Zustand {0} → {1}. Erfolge bestätigt. Keine Patzer angegeben.</value>
   </data>
   <data name="day" xml:space="preserve">
     <value>Tag</value>
@@ -5360,6 +5360,36 @@ Konfiguration {3}</value>
     <value>Die ursprüngliche lokale Aktion wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>Der gespeicherte Runner wurde geändert. Lade die Trainingspläne neu, bevor du das Training prüfst.</value></data>
+  <data name="Roll casting dice ({0})" xml:space="preserve">
+    <value>Zauberprobe würfeln ({0})</value>
+  </data>
+  <data name="Roll drain resistance dice ({0})" xml:space="preserve">
+    <value>Entzugswiderstand würfeln ({0})</value>
+  </data>
+  <data name="Casting roll" xml:space="preserve">
+    <value>Zauberprobe</value>
+  </data>
+  <data name="Drain resistance roll" xml:space="preserve">
+    <value>Entzugswiderstandsprobe</value>
+  </data>
+  <data name="Use these raw casting hits" xml:space="preserve">
+    <value>Diese rohen Zaubererfolge übernehmen</value>
+  </data>
+  <data name="Use these drain resistance hits" xml:space="preserve">
+    <value>Diese Entzugswiderstandserfolge übernehmen</value>
+  </data>
+  <data name="Set this roll aside; use tabletop hits" xml:space="preserve">
+    <value>Diesen Wurf beiseitelegen; Tisch-Erfolge eingeben</value>
+  </data>
+  <data name="Resolve the rolled glitch at the table. This ordinary cast review cannot use it." xml:space="preserve">
+    <value>Klärt den gewürfelten Patzer am Tisch. Diese Prüfung eines gewöhnlichen Zaubers kann ihn nicht übernehmen.</value>
+  </data>
+  <data name="This pool cannot be rolled here. Enter tabletop hits manually." xml:space="preserve">
+    <value>Dieser Pool kann hier nicht gewürfelt werden. Gib die Erfolge vom Tisch manuell ein.</value>
+  </data>
+  <data name="Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow." xml:space="preserve">
+    <value>Optionale Würfe zeigen nur Würfel. Übernimm Erfolge oder gib Tisch-Erfolge ein. Prüfung und Bestätigung folgen danach.</value>
+  </data>
   <data name="Review entry" xml:space="preserve"><value>Buchung prüfen</value></data>
   <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Neuer Stand · {0} Karma · {1} Nuyen</value></data>
   <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>

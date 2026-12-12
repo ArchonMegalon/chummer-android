@@ -4535,8 +4535,8 @@ Hasta: inventario del personaje</value>
   <data name="Your gear draft could not be saved. Reopen this page before reviewing a change." xml:space="preserve">
     <value>No se pudo guardar tu borrador de equipo. Vuelve a abrir esta página antes de revisar un cambio.</value>
   </data>
-  <data name="condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve">
-    <value>estado {0} → {1}. Tiradas introducidas por el jugador; sin pifias declaradas.</value>
+  <data name="condition {0} → {1}. Hits confirmed. No glitches declared." xml:space="preserve">
+    <value>estado {0} → {1}. Aciertos confirmados. Sin pifias declaradas.</value>
   </data>
   <data name="day" xml:space="preserve">
     <value>día</value>
@@ -5359,6 +5359,36 @@ Configuración {3}</value>
     <value>La acción local original no se aplicó. No se realizó ningún cambio. Elige «Volver a cargar la partida actual» para continuar.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>El runner guardado ha cambiado. Vuelve a cargar los planes de entrenamiento antes de revisar el entrenamiento.</value></data>
+  <data name="Roll casting dice ({0})" xml:space="preserve">
+    <value>Tirar dados de lanzamiento ({0})</value>
+  </data>
+  <data name="Roll drain resistance dice ({0})" xml:space="preserve">
+    <value>Tirar dados de resistencia al drenaje ({0})</value>
+  </data>
+  <data name="Casting roll" xml:space="preserve">
+    <value>Tirada de lanzamiento</value>
+  </data>
+  <data name="Drain resistance roll" xml:space="preserve">
+    <value>Tirada de resistencia al drenaje</value>
+  </data>
+  <data name="Use these raw casting hits" xml:space="preserve">
+    <value>Usar estos éxitos brutos de lanzamiento</value>
+  </data>
+  <data name="Use these drain resistance hits" xml:space="preserve">
+    <value>Usar estos éxitos de resistencia al drenaje</value>
+  </data>
+  <data name="Set this roll aside; use tabletop hits" xml:space="preserve">
+    <value>Apartar esta tirada; introducir éxitos de la mesa</value>
+  </data>
+  <data name="Resolve the rolled glitch at the table. This ordinary cast review cannot use it." xml:space="preserve">
+    <value>Resolved el fallo de la tirada en la mesa. Esta revisión de lanzamiento ordinario no puede usarlo.</value>
+  </data>
+  <data name="This pool cannot be rolled here. Enter tabletop hits manually." xml:space="preserve">
+    <value>Esta reserva no se puede tirar aquí. Introduce manualmente los éxitos de la mesa.</value>
+  </data>
+  <data name="Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow." xml:space="preserve">
+    <value>Las tiradas opcionales solo muestran dados. Elige qué éxitos usar o introduce los de la mesa. Después siguen la revisión y la confirmación.</value>
+  </data>
   <data name="Review entry" xml:space="preserve"><value>Revisar movimiento</value></data>
   <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Saldo final · {0} karma · {1} nuyen</value></data>
   <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>

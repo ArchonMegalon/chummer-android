@@ -9,7 +9,8 @@ namespace Chummer.Android.Native;
 /// <summary>Owned Playtime renderer, embedded in the existing Table page. Back remains available during dispatch.</summary>
 internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordinator, VerticalStackLayout body,
     Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
-    Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null)
+    Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null,
+    Func<string, string, Task>? showQuickActionExplanation = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;
@@ -73,6 +74,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             ClearDroneAttack();
             var previous = _admission;
             _appearance = checked(_appearance + 1);
+            _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
+            _quickFreshSource = null; _quickFreshForFrame = null;
             _castingResultForm = null;
             _conditionReceiptForm5412 = null;
             _visible = true;
@@ -145,6 +148,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             }
             if (presenter is not null) await presenter.LoadAsync(ct, ReportStage, offerEarlyEdgeReview ? OfferEarlyEdgeReview : null);
             ct.ThrowIfCancellationRequested();
+            if (presenter is not null) await LoadQuickActionWeaponsAsync(presenter, ct);
+            ct.ThrowIfCancellationRequested();
             await RefreshRecoveryBlockAsync(ct);
             ct.ThrowIfCancellationRequested();
             // Authority and recovery custody precede controls. Armor is an explicit
@@ -197,6 +202,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         ClearElementalForm5369();
         _presenter?.ClearHistoricalCastingResult();
         _visible = false;
+        _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
+        _quickFreshSource = null; _quickFreshForFrame = null;
         _appearance = checked(_appearance + 1);
     }
     public void Render()
@@ -240,6 +247,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
         if (_notice is not null && _noticeAppearance == _appearance)
             body.Add(NativeTheme.Body(Text(_notice), NativeTheme.Muted));
+        RenderQuickActions(presenter);
         var screen = presenter.Screen;
         if (_recoveryBlock is { } recoveryBlock)
         {

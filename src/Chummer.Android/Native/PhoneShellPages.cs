@@ -205,7 +205,7 @@ public sealed class PhoneTablePage : NativePageBase
         _body.Add(downtime);
         View playtime = NativeTheme.NavigationRow(
             Text("Playtime"),
-            Text("Review Edge or choose Open all Play actions for this runner’s supported actions. Use After Run to review and save ammunition and wounds to the character."),
+            Sr5QuickActionsText.Text("Roll favorites with current pools or review other Play actions. Use After Run to save ammunition and wounds to the runner."),
             () => Navigation.PushAsync(new Sr5TableWizardPage(
                 Coordinator,
                 Sr5TableWizardLane.Playtime)),
