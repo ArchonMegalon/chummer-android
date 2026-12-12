@@ -1343,6 +1343,24 @@ public sealed class BuildPage : NativePageBase
             return;
         }
 
+        if (RunnerSessionCoordinator.IsSr6Career(Coordinator.State))
+        {
+            CharacterOverviewState display = Coordinator.State;
+            long appearance = CaptureAppearanceGeneration(), render = _dossierRenderGeneration;
+            var advance = NativeTheme.PrimaryButton(Sr6CareerAttributePage.Copy("Title"));
+            advance.AutomationId = "build-sr6-career-attributes";
+            advance.IsEnabled = Coordinator.CanOpenSr6CareerAttributes(display);
+            advance.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                if (!IsCurrentAppearanceGeneration(appearance) || render != _dossierRenderGeneration
+                    || !Coordinator.CanOpenSr6CareerAttributes(display)) return;
+                await Navigation.PushAsync(new Sr6CareerAttributePage(Coordinator));
+            });
+            _body.Add(advance);
+            AddSummary();
+            return;
+        }
+
         AddSummary();
         Label unavailable = NativeTheme.Body(
             PhoneStrings.Get("RunnerCareerUnavailable", "Career editing on this phone is available for SR5 runners only."),

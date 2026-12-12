@@ -1082,4 +1082,21 @@ Karma restante: {1}</value></data>
   <data name="Completion.PrimarySkill.Title" xml:space="preserve"><value>Habilidad principal</value></data>
   <data name="Completion.PrimarySkill.None" xml:space="preserve"><value>Sin preferencia</value></data>
   <data name="Completion.PrimarySkill.Help" xml:space="preserve"><value>Enfoque opcional para las sugerencias de IA. Tus elecciones actuales y las reglas tienen prioridad.</value></data>
+  <data name="Sr6.CareerAttribute.Title" xml:space="preserve"><value>Mejorar atributos SR6</value></data>
+  <data name="Sr6.CareerAttribute.Choose" xml:space="preserve"><value>Elige un atributo natural para revisar su mejora.</value></data>
+  <data name="Sr6.CareerAttribute.Quote" xml:space="preserve"><value>{0}: natural {1} → {2}; máximo natural {3}. Bonificación {4}; valor efectivo actual {5}. Coste: {6} Karma; disponible: {7}.</value></data>
+  <data name="Sr6.CareerAttribute.Review" xml:space="preserve"><value>Confirma para guardar esta mejora y gastar el Karma indicado.</value></data>
+  <data name="Sr6.CareerAttribute.Select" xml:space="preserve"><value>Revisar mejora</value></data>
+  <data name="Sr6.CareerAttribute.Confirm" xml:space="preserve"><value>Confirmar mejora</value></data>
+  <data name="Sr6.CareerAttribute.Cancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="Sr6.CareerAttribute.Saved" xml:space="preserve"><value>Guardado: {0}, valor natural {1}. Karma restante: {2}.</value></data>
+  <data name="Sr6.CareerAttribute.NaturalLimit" xml:space="preserve"><value>Este atributo ha alcanzado su máximo natural. Los aumentos no elevan este límite de compra.</value></data>
+  <data name="Sr6.CareerAttribute.KarmaLimit" xml:space="preserve"><value>No hay suficiente Karma para esta mejora.</value></data>
+  <data name="Sr6.CareerAttribute.Unavailable" xml:space="preserve"><value>La mejora no está disponible para este personaje. Sus decisiones de creación guardadas y las reglas actuales deben permitir evaluar sus atributos naturales.</value></data>
+  <data name="Sr6.CareerAttribute.Stale" xml:space="preserve"><value>El personaje ha cambiado. Abre de nuevo su ficha de carrera guardada antes de revisar una mejora.</value></data>
+  <data name="Sr6.CareerAttribute.Rejected" xml:space="preserve"><value>La mejora no se guardó. Revisa una nueva propuesta antes de volver a confirmar.</value></data>
+  <data name="Sr6.CareerAttribute.Unknown" xml:space="preserve"><value>Hay que comprobar una confirmación anterior. Comprueba el resultado guardado antes de iniciar otra mejora. Esta comprobación no gastará Karma adicional.</value></data>
+  <data name="Sr6.CareerAttribute.Check" xml:space="preserve"><value>Comprobar resultado guardado</value></data>
+  <data name="Sr6.CareerAttribute.Reload" xml:space="preserve"><value>Recargar atributos</value></data>
+  <data name="Sr6.CareerAttribute.RefreshNeeded" xml:space="preserve"><value>La mejora se guardó. Recarga la ficha para ver los valores actuales.</value></data>
 </root>

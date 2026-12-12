@@ -1274,7 +1274,8 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerGearEquipmentService? beforeRunGearService = null,
             bool localRosterMetadata = false,
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
-            ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null)
+            ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null,
+            Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null)
         {
             _priorPreferences = Preferences.Default;
             _setPreferences = typeof(Preferences).GetMethod("SetDefault",
@@ -1481,6 +1482,9 @@ internal static partial class AfterRunAuthorityHarness
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationKarmaMetatypeService>()),
                     sr6CreationFoundationService: sr6Decorator?.Invoke(_provider.GetRequiredService<ISr6CreationFoundationService>())
                         ?? _provider.GetRequiredService<ISr6CreationFoundationService>(),
+                    sr6CareerAttributes: sr6CareerAttributeDecorator?.Invoke(_provider.GetRequiredService<ISr6CareerAttributeAdvancementService>())
+                        ?? _provider.GetService<ISr6CareerAttributeAdvancementService>(),
+                    sr6CareerAttributePending: new Sr6CareerAttributePendingStore(Path.Combine(StateDirectory, "sr6-career-attributes")),
                     lifeModuleFinalizationService: lifeCompletionDecorator?.Invoke(
                         _provider.GetRequiredService<IOwnerBoundCharacterCreationLifeModuleFinalizationService>()),
                     lifeModuleBookService: lifeBookDecorator?.Invoke(

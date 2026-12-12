@@ -1085,4 +1085,21 @@ Verbleibendes Karma: {1}</value></data>
   <data name="Completion.PrimarySkill.Title" xml:space="preserve"><value>Primäre Fertigkeit</value></data>
   <data name="Completion.PrimarySkill.None" xml:space="preserve"><value>Keine Präferenz</value></data>
   <data name="Completion.PrimarySkill.Help" xml:space="preserve"><value>Optionaler Schwerpunkt für KI-Vorschläge. Deine bisherigen Entscheidungen und die Regeln haben Vorrang.</value></data>
+  <data name="Sr6.CareerAttribute.Title" xml:space="preserve"><value>SR6-Attribute steigern</value></data>
+  <data name="Sr6.CareerAttribute.Choose" xml:space="preserve"><value>Wähle ein natürliches Attribut, um die Steigerung zu prüfen.</value></data>
+  <data name="Sr6.CareerAttribute.Quote" xml:space="preserve"><value>{0}: natürlich {1} → {2}; natürliches Maximum {3}. Verbesserungsbonus {4}; aktueller Gesamtwert {5}. Kosten: {6} Karma; verfügbar: {7}.</value></data>
+  <data name="Sr6.CareerAttribute.Review" xml:space="preserve"><value>Bestätige, um diese Steigerung zu speichern und das angezeigte Karma auszugeben.</value></data>
+  <data name="Sr6.CareerAttribute.Select" xml:space="preserve"><value>Steigerung prüfen</value></data>
+  <data name="Sr6.CareerAttribute.Confirm" xml:space="preserve"><value>Steigerung bestätigen</value></data>
+  <data name="Sr6.CareerAttribute.Cancel" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="Sr6.CareerAttribute.Saved" xml:space="preserve"><value>Gespeichert: {0}, natürlicher Wert {1}. Verbleibendes Karma: {2}.</value></data>
+  <data name="Sr6.CareerAttribute.NaturalLimit" xml:space="preserve"><value>Dieses Attribut hat sein natürliches Maximum erreicht. Verbesserungen erhöhen diese Kaufgrenze nicht.</value></data>
+  <data name="Sr6.CareerAttribute.KarmaLimit" xml:space="preserve"><value>Nicht genug Karma für diese Steigerung.</value></data>
+  <data name="Sr6.CareerAttribute.Unavailable" xml:space="preserve"><value>Für diesen Runner ist keine Steigerung verfügbar. Seine gespeicherten Erschaffungsentscheidungen und aktuellen Regeln müssen natürliche Attribute unterstützen.</value></data>
+  <data name="Sr6.CareerAttribute.Stale" xml:space="preserve"><value>Der Runner hat sich geändert. Öffne seinen gespeicherten Karrierebogen erneut, bevor du eine Steigerung prüfst.</value></data>
+  <data name="Sr6.CareerAttribute.Rejected" xml:space="preserve"><value>Die Steigerung wurde nicht gespeichert. Prüfe neue Werte, bevor du erneut bestätigst.</value></data>
+  <data name="Sr6.CareerAttribute.Unknown" xml:space="preserve"><value>Eine frühere Bestätigung muss geprüft werden. Prüfe das gespeicherte Ergebnis vor einer weiteren Steigerung. Diese Prüfung gibt kein zusätzliches Karma aus.</value></data>
+  <data name="Sr6.CareerAttribute.Check" xml:space="preserve"><value>Gespeichertes Ergebnis prüfen</value></data>
+  <data name="Sr6.CareerAttribute.Reload" xml:space="preserve"><value>Attribute neu laden</value></data>
+  <data name="Sr6.CareerAttribute.RefreshNeeded" xml:space="preserve"><value>Die Steigerung wurde gespeichert. Lade den Bogen neu, um die aktuellen Werte zu sehen.</value></data>
 </root>

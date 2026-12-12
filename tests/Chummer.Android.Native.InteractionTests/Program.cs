@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--sr6-career-attribute-content-root", _])
+        {
+            await AfterRunAuthorityHarness.RunSr6CareerAttributeAsync(args[1]);
+            return;
+        }
         if (args is ["--sr6-knowledge-content-root", _])
         {
             await AfterRunAuthorityHarness.RunSr6KnowledgeAsync(args[1]);
