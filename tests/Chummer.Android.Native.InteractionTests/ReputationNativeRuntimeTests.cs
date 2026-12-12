@@ -18,7 +18,7 @@ internal static partial class AfterRunAuthorityHarness
         var reward = await runtime.PrepareRewardAsync();
         var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
         var navigation = new NavigationPage(page);
-        var rewardView = (Sr5AfterRunRewardView)((ScrollView)page.Content!).Content;
+        var rewardView = ReputationElements(page).OfType<Sr5AfterRunRewardView>().Single();
         var reputationButton = RewardElement<Button>(rewardView, "sr5-reward-reputation");
         Require(!reputationButton.IsVisible && !reputationButton.IsEnabled,
             "Unconfirmed rewards exposed an authorized consequence entry.");
