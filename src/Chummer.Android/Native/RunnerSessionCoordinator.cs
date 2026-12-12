@@ -3844,14 +3844,25 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public async Task ApplyOriginDossierEditAsync(
         OriginDossierEditRequest request,
         CancellationToken cancellationToken = default)
-        => await WithWorkspaceActivationGateAsync(
-            () => ApplyOriginDossierEditCoreAsync(request, cancellationToken),
+    {
+        CharacterOverviewState original = State;
+        await WithWorkspaceActivationGateAsync(
+            () => ApplyOriginDossierEditCoreAsync(original, request, cancellationToken),
             cancellationToken);
+    }
 
     private async Task ApplyOriginDossierEditCoreAsync(
+        CharacterOverviewState original,
         OriginDossierEditRequest request,
         CancellationToken cancellationToken)
     {
+        if (!IsNativeEditDisplayCurrent(original)) return;
+        if (StandaloneOriginDossierBlockReason(State) is { } reason)
+        {
+            _notice = reason;
+            NotifyChanged();
+            return;
+        }
         await _presenter.ApplyOriginDossierEditAsync(request, cancellationToken);
         _notice = State.Error is null ? "Dossier updated." : null;
         await SyncShellAsync(cancellationToken);

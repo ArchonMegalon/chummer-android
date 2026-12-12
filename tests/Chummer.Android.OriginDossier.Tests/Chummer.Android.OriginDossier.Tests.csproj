@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <OriginManagedReferenceRoot Condition="'$(OriginManagedReferenceRoot)' == ''">../Chummer.Android.Native.CompileCheck/bin/Debug/net10.0</OriginManagedReferenceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Reuse real domain/presenter contracts from an existing managed output;
+         this small probe never builds Android or the full native graph. -->
+    <Reference Include="$(OriginManagedReferenceRoot)/Chummer*.dll"
+               Exclude="$(OriginManagedReferenceRoot)/Chummer.Android.*.dll" />
+    <Reference Include="Microsoft.CodeAnalysis">
+      <HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp">
+      <HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath>
+    </Reference>
+    <Compile Include="../../src/Chummer.Android/Native/OriginDossierAvailability.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/RunnerSessionCoordinator.OriginDossier.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/AndroidSurfaceStrings.cs" />
+    <Compile Include="CoordinatorBoundary.cs" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+  <Target Name="RequireExistingManagedContracts" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(OriginManagedReferenceRoot)/Chummer.Presentation.dll')"
+           Text="Set OriginManagedReferenceRoot to an existing managed output containing the selected Chummer contracts and presenter assemblies." />
+  </Target>
+</Project>
