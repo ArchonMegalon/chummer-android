@@ -21,7 +21,7 @@ internal static partial class AfterRunAuthorityHarness
         await RunRoamingConfirmedCasAsync();
         await RunRoamingChangedRemoteAsync(raceAfterList: false);
         await RunRoamingChangedRemoteAsync(raceAfterList: true);
-        await RunRoamingRestartBaseLossAsync();
+        await RunRoamingMissingBaseAsync();
         foreach (bool existing in new[] { false, true })
         foreach (bool committed in new[] { false, true })
             await RunRoamingUnknownOutcomeAsync(existing, committed);
@@ -208,7 +208,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunRoamingAccountPendingNoticeAsync()
     {
-        using var fixture = await RoamingFixture.CreateAsync();
+        using var fixture = await RoamingFixture.CreateAsync(configurePublicationStorage: false);
         // This fixture has no original-publication transport custody configured.
         // The real service must retain its prepared original as durable pending.
         Require((await fixture.PublishAsync()).Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
@@ -219,7 +219,9 @@ internal static partial class AfterRunAuthorityHarness
         await fixture.Sync.SynchronizeOutboundAsync(fixture.Stamp, new CharacterWorkspaceId("missing-notice-runner"), default);
         Require(fixture.Sync.RecoveryMessage is null, "A new invocation retained an earlier transient notice.");
         string? pending = fixture.Sync.GetRecoveryMessage(fixture.Stamp);
-        Require(pending?.StartsWith("An earlier upload needs checking.", StringComparison.Ordinal) == true,
+        Require(pending?.Contains("original runner", StringComparison.Ordinal) == true
+            && pending.Contains("original account", StringComparison.Ordinal)
+            && pending.Contains("Check whether the last upload was saved", StringComparison.Ordinal),
             "Account-level recovery hid a durable upload belonging to another runner.");
         await fixture.Account.LinkAsync("notice-pending-B", "notice-pending-B");
         Require(fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null,
@@ -289,6 +291,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         using var fixture = await RoamingFixture.CreateAsync();
         int leaseChecks = 0;
+        int priorRequests = fixture.Account.ContinuationRequests;
         fixture.Account.BeforeHttpResponse = () =>
         {
             bool acquired = fixture.Account.Owner.TryAcquire(fixture.Stamp, out var lease);
@@ -320,7 +323,7 @@ internal static partial class AfterRunAuthorityHarness
             "The second confirmed remote base was not advanced for the next legitimate edit.");
         int writes = fixture.Upserts;
         Require((await fixture.PublishAsync()).Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
-            && fixture.Upserts == writes && leaseChecks == 7 && fixture.Owners.Active == 0,
+            && fixture.Upserts == writes && leaseChecks == fixture.Account.ContinuationRequests - priorRequests && leaseChecks > writes && fixture.Owners.Active == 0,
             "An exact-digest read unnecessarily wrote again or failed to release the owner lease before transport.");
         fixture.AssertRemoteEqualsActualExport();
         Console.WriteLine("PASS actual Core export → signed initial publish → repeated confirmed CAS → exact no-op, without nested owner leases");
@@ -335,7 +338,7 @@ internal static partial class AfterRunAuthorityHarness
         WorkspaceContinuationExport competing = fixture.Export();
         fixture.ChangeLocal("Local document kept after conflict");
         string localBefore = fixture.LocalBytes();
-        if (raceAfterList) fixture.AfterListCapture = () => fixture.SetRemote(competing);
+        if (raceAfterList) fixture.BeforePublication = () => fixture.SetRemote(competing);
         else fixture.SetRemote(competing);
         var result = await fixture.PublishAsync();
         Require(result.Outcome == DesktopWorkspaceRoamingOutcome.Conflict
@@ -345,19 +348,20 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS actual roaming remote conflict " + (raceAfterList ? "after signed list, before CAS" : "before list"));
     }
 
-    private static async Task RunRoamingRestartBaseLossAsync()
+    private static async Task RunRoamingMissingBaseAsync()
     {
         using var fixture = await RoamingFixture.CreateAsync();
         Require((await fixture.PublishAsync()).Outcome == DesktopWorkspaceRoamingOutcome.Applied,
             "Base-loss fixture did not publish its initial remote version.");
         fixture.ChangeLocal("Local changes after losing transient remote-base memory");
         string before = fixture.LocalBytes();
-        // Reconstruct the adapter and the actual FileStore/export service, not a
-        // fake exporter. This simulates loss of transient bases, not an Android
-        // process/device restart or a new account grant.
+        // A normal reopening retains the durable base. Use an empty sync-state
+        // directory to exercise actual base loss while keeping the local runner.
+        string emptySyncState = Path.Combine(fixture.Directory, "empty-sync-state");
+        Directory.CreateDirectory(emptySyncState);
         var restarted = new AndroidWorkspaceContinuationRoamingSync(fixture.Owners,
             new WorkspaceContinuationExportService(new FileWorkspaceStore(fixture.Directory), fixture.Owners),
-            fixture.Account.Transport, fixture.Directory);
+            fixture.Account.Transport, emptySyncState);
         Require((await restarted.SynchronizeOutboundAsync(fixture.Stamp, fixture.Id, default)).Outcome
                 == DesktopWorkspaceRoamingOutcome.Conflict
             && fixture.Upserts == 1 && fixture.LocalBytes() == before,
@@ -453,17 +457,25 @@ internal static partial class AfterRunAuthorityHarness
         internal JsonObject? Remote;
         internal int Upserts;
         internal readonly List<(long Revision, string? Token)> Preconditions = new();
-        internal Action? AfterListCapture;
+        private readonly Dictionary<Guid, JsonObject> _publicationReceipts = new();
+        internal Action? BeforePublication;
         internal bool DropNextWriteResponse;
         internal bool CommitDroppedWrite;
         internal long RemoteRevision => Remote?["remoteRevision"]!.GetValue<long>() ?? 0;
         internal string? RemoteToken => Remote?["serverToken"]!.GetValue<string>();
         internal string? RemoteDigest => Remote?["workspaceContinuationDigest"]!.GetValue<string>();
 
-        private RoamingFixture(Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null)
+        private RoamingFixture(Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment, bool configurePublicationStorage)
         {
             Store = new FileWorkspaceStore(Directory);
             Owners = new(Account.Owner);
+            if (configurePublicationStorage)
+            {
+                Account.Account.GetType().GetMethod("ConfigureRuleEnvironmentTransfers",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(Account.Account, [Directory, (Func<FileWorkspaceStore>)(() => Store),
+                        (Func<IOwnerContextLeaseAccessor>)(() => Owners)]);
+            }
             Exporter = new(Store, Owners);
             Sync = new(Owners, Exporter, Account.Transport, Directory, environment);
             Account.ListResponse = () =>
@@ -471,39 +483,77 @@ internal static partial class AfterRunAuthorityHarness
                 var rows = new JsonArray();
                 if (Remote is not null) rows.Add(Remote.DeepClone());
                 HttpResponseMessage captured = ContinuationJsonResponse(new JsonObject { ["snapshots"] = rows });
-                Action? race = AfterListCapture;
-                AfterListCapture = null;
-                race?.Invoke();
                 return captured;
             };
-            Account.UpsertResponse = _ =>
+            Account.UpsertResponse = RespondToPublication;
+        }
+
+        private HttpResponseMessage RespondToPublication(HttpRequestMessage request)
+        {
+            using JsonDocument wire = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            JsonElement envelope = wire.RootElement;
+            Guid operation = envelope.GetProperty("operationId").GetGuid();
+            string original = envelope.GetProperty("original").GetRawText();
+            string digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(original)));
+            bool recover = request.RequestUri!.AbsolutePath.EndsWith("/recover", StringComparison.Ordinal);
+
+            if (_publicationReceipts.TryGetValue(operation, out var saved))
             {
-                Upserts++;
-                JsonObject body = Account.LastWrite!;
-                long expected = body["expectedRemoteRevision"]!.GetValue<long>();
-                string? token = body["expectedServerToken"]?.GetValue<string>();
-                Preconditions.Add((expected, token));
-                if (expected != RemoteRevision || token != RemoteToken)
-                    return new(HttpStatusCode.Conflict) { Content = new StringContent("{}") };
-                bool drop = DropNextWriteResponse;
-                DropNextWriteResponse = false;
-                if (!drop || CommitDroppedWrite)
-                {
-                    JsonObject row = (JsonObject)body.DeepClone();
-                    row["summary"] = new JsonObject();
-                    row["remoteRevision"] = RemoteRevision + 1;
-                    row["serverToken"] = RoamingServerToken(RemoteRevision + 1, Upserts);
-                    Remote = row;
-                }
-                if (drop) throw new HttpRequestException("Simulated lost roaming response after possible server commit.");
-                return ContinuationJsonResponse(new JsonObject { ["snapshot"] = Remote!.DeepClone() });
+                Require(recover && saved["originalRequestDigest"]!.GetValue<string>() == digest,
+                    "An original publication was repeated or its immutable request changed.");
+                return ContinuationJsonResponse(saved);
+            }
+
+            string receiptDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{operation:D}:{digest}")));
+            var response = new JsonObject
+            {
+                ["operationId"] = operation.ToString(), ["workspaceId"] = Id.Value,
+                ["originalRequestDigest"] = digest, ["requestDigest"] = receiptDigest, ["status"] = "unresolved"
             };
+            if (recover)
+                return ContinuationJsonResponse(response);
+
+            Require(request.RequestUri.AbsolutePath.EndsWith("/publish", StringComparison.Ordinal),
+                "Expected a signed original publication.");
+            Upserts++;
+            BeforePublication?.Invoke();
+            BeforePublication = null;
+            var body = JsonNode.Parse(original)!.AsObject();
+            long expected = body["expectedRemoteRevision"]!.GetValue<long>();
+            string? token = body["expectedServerToken"]?.GetValue<string>();
+            Preconditions.Add((expected, token));
+            if (expected != RemoteRevision || token != RemoteToken)
+            {
+                response["status"] = "conflicted";
+                response["rejectionStatusCode"] = 409;
+                _publicationReceipts.Add(operation, response);
+                var conflict = ContinuationJsonResponse(response);
+                conflict.StatusCode = HttpStatusCode.Conflict;
+                return conflict;
+            }
+
+            bool drop = DropNextWriteResponse;
+            DropNextWriteResponse = false;
+            if (!drop || CommitDroppedWrite)
+            {
+                body["summary"] = new JsonObject();
+                body["remoteRevision"] = RemoteRevision + 1;
+                body["serverToken"] = RoamingServerToken(RemoteRevision + 1, Upserts);
+                Remote = body;
+                response["status"] = "committed";
+                response["originalRemoteRevision"] = RemoteRevision;
+                response["originalServerToken"] = RemoteToken;
+                _publicationReceipts.Add(operation, response);
+            }
+            if (drop) throw new HttpRequestException("Simulated lost roaming response after possible server commit.");
+            return ContinuationJsonResponse(response);
         }
 
         internal static async Task<RoamingFixture> CreateAsync(string? payload = null,
-            Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null, bool nativeImport = false)
+            Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null, bool nativeImport = false,
+            bool configurePublicationStorage = true)
         {
-            var fixture = new RoamingFixture(environment);
+            var fixture = new RoamingFixture(environment, configurePublicationStorage);
             try
             {
                 await fixture.Account.LinkAsync("subject", "roaming-grant-A");
