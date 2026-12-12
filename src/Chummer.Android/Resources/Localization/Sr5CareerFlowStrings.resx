@@ -4772,6 +4772,9 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Clear selection" xml:space="preserve"><value>Clear selection</value></data>
   <data name="Review selection" xml:space="preserve"><value>Review selection</value></data>
   <data name="No contacts selected" xml:space="preserve"><value>No contacts selected</value></data>
+  <data name="Saving contact selection…" xml:space="preserve"><value>Saving contact selection…</value></data>
+  <data name="Contact selection saved. Refreshing the runner…" xml:space="preserve"><value>Contact selection saved. Refreshing the runner…</value></data>
+  <data name="Contact selection saved. Reload the runner to see the updated selection." xml:space="preserve"><value>Contact selection saved. Reload the runner to see the updated selection.</value></data>
   <data name="Contact plan saved. No favors or charges were applied." xml:space="preserve"><value>Contact plan saved. No favors or charges were applied.</value></data>
   <data name="The change was rejected. Reload and review the current selection." xml:space="preserve"><value>The change was rejected. Reload and review the current selection.</value></data>
   <data name="Contact costs are unavailable for this settlement." xml:space="preserve"><value>Contact costs are unavailable for this settlement.</value></data>

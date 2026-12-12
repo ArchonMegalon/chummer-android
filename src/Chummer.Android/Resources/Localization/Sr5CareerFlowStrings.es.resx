@@ -4773,6 +4773,9 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Clear selection" xml:space="preserve"><value>Vaciar selección</value></data>
   <data name="Review selection" xml:space="preserve"><value>Revisar selección</value></data>
   <data name="No contacts selected" xml:space="preserve"><value>Ningún contacto seleccionado</value></data>
+  <data name="Saving contact selection…" xml:space="preserve"><value>Guardando la selección de contactos…</value></data>
+  <data name="Contact selection saved. Refreshing the runner…" xml:space="preserve"><value>Selección de contactos guardada. Actualizando el personaje…</value></data>
+  <data name="Contact selection saved. Reload the runner to see the updated selection." xml:space="preserve"><value>Selección de contactos guardada. Vuelve a cargar el personaje para ver la selección actualizada.</value></data>
   <data name="Contact plan saved. No favors or charges were applied." xml:space="preserve"><value>Plan de contactos guardado. No se aplicaron favores ni cargos.</value></data>
   <data name="The change was rejected. Reload and review the current selection." xml:space="preserve"><value>Se rechazó el cambio. Recarga y revisa la selección actual.</value></data>
   <data name="Contact costs are unavailable for this settlement." xml:space="preserve"><value>Los costes de los contactos no están disponibles en esta liquidación.</value></data>

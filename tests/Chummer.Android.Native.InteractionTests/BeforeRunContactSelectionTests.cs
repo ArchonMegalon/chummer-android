@@ -66,7 +66,7 @@ internal static partial class AfterRunAuthorityHarness
                 var parent = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.BeforeRun);
                 var navigation = new NavigationPage(parent);
                 string phase = "seed";
-                Task Join(Task callback, string stage) => focused
+                Task Join(Task callback, string stage) => focused || phase == "remove-b"
                     ? ObserveRunContactCallbackAsync(ui, callback, phase + "/" + stage) : JoinIssuedPageAsync(callback);
                 Task Appear(NativePageBase page) => Join(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")), "appear");
                 async Task Click(Button button)
@@ -160,7 +160,23 @@ internal static partial class AfterRunAuthorityHarness
                 var removal = (Sr5RunContactsReview)Field(page, "_review")!;
                 Require(removal.Selection.Removed.Single().ContactId == b && removal.Selection.Selected.Single().ContactId == a,
                     "Review must show both the complete remaining set and the removed contact.");
+                if (timing is null)
+                {
+                    var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    timing = new((IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!);
+                    capability.SetValue(coordinator, timing);
+                }
+                int commitsBeforeRemoval = timing.Commits;
+                timing.FailReadAfterNextAppliedCommit = true;
                 await Click(Find(page, "run-contacts-confirm"));
+                string savedMessage = Sr5CareerFlowStrings.Text("Contact selection saved. Reload the runner to see the updated selection.");
+                Require(IssuedElements(page).OfType<Label>().Count(label => label.Text == savedMessage) == 1
+                    && !IssuedElements(page).OfType<Button>().Any(button => button.AutomationId is
+                        "run-contacts-confirm" or "run-contacts-review" or "run-contacts-recover" or "run-contacts-retry"),
+                    "A failed refresh after a verified save must offer read-only reload without a second mutation.");
+                await Click(Find(page, "run-contacts-reload"));
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && timing.Commits == commitsBeforeRemoval + 1,
+                    "Reload after a saved selection must restore exactly the accepted choices without dispatch.");
                 if (focused)
                 {
                     Require(coordinator.State.ContentRevision == savedRevision + 1
@@ -289,6 +305,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         public int Commits { get; private set; }
         public bool FailNextRead { get; set; }
+        public bool FailReadAfterNextAppliedCommit { get; set; }
         private static T Measure<T>(string operation, Func<T> action)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -325,7 +342,16 @@ internal static partial class AfterRunAuthorityHarness
             => Measure("preview", () => inner.PreviewWizardMutation(owners, owner, lease, request, token));
         public WorkspaceWizardResult CommitWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
             WorkspaceWizardCommand command, CancellationToken token = default)
-        { Commits++; return Measure("commit", () => inner.CommitWizardMutation(owners, owner, lease, command, token)); }
+        {
+            Commits++;
+            var result = Measure("commit", () => inner.CommitWizardMutation(owners, owner, lease, command, token));
+            if (result.Applied && FailReadAfterNextAppliedCommit)
+            {
+                FailReadAfterNextAppliedCommit = false;
+                FailNextRead = true;
+            }
+            return result;
+        }
         public WorkspaceWizardResult LookupWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
             WorkspaceWizardRequest request, CancellationToken token = default)
             => Measure("lookup", () => inner.LookupWizardMutation(owners, owner, lease, request, token));
