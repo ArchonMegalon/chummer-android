@@ -230,7 +230,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -370,7 +370,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(publishAttempts == publishes && publishes == (scenario.StartsWith("unknown", StringComparison.Ordinal) ? 1 : 0)
                     && sync.ReadPendingSync(owner, id) == scenario.StartsWith("unknown", StringComparison.Ordinal), "Unexpected offline/uncertain baseline custody.");
             }
-            if (scenario == "unknown-newer")
+            if (scenario is "unknown-newer" or "unknown-newer-offline")
             {
                 var previous = store.Get(owner.Owner, id).Value!;
                 var next = previous.Document with { State = previous.Document.State with
@@ -385,8 +385,8 @@ internal static partial class AfterRunAuthorityHarness
         id = new(File.ReadAllText(Path.Combine(packet, "workspace")));
         string before = File.ReadAllText(Path.Combine(packet, "local.json"));
         if (scenario == "remote-conflict") remote!["serverToken"] = new string('f', 64);
-        offline = scenario == "offline-open";
-        loseResponse = scenario == "unknown-offline";
+        offline = scenario is "offline-open" or "unknown-newer-offline";
+        loseResponse = scenario is "unknown-offline" or "unknown-newer-offline";
         await runtime.Coordinator.InitializeAsync();
         if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator) is Task hydration)
             await hydration.WaitAsync(TimeSpan.FromSeconds(10));
@@ -445,6 +445,22 @@ internal static partial class AfterRunAuthorityHarness
             finally { release.TrySetResult(); }
         }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        if (scenario == "unknown-newer-offline")
+        {
+            Require(publishes == 0 && sync.ReadPendingSync(owner, id) == true
+                && JsonSerializer.Serialize(new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value) == before,
+                "Offline fresh-process reopen must retain the original upload and newer local checkpoint.");
+            offline = loseResponse = false;
+            int lookups = recoveries;
+            await runtime.Coordinator.CheckPendingSyncAsync();
+            Require(publishes == 0 && recoveries == lookups + 1 && sync.ReadPendingSync(owner, id) == false,
+                "Explicit check must retire only the verified original, leaving newer edits for one Sync action.");
+            Require(!string.IsNullOrEmpty(sync.RecoveryMessage) && runtime.Coordinator.Notice == sync.RecoveryMessage,
+                "The explicit recovery action must show the precise newer-edits guidance.");
+            await runtime.Coordinator.SyncSavedRunnerAsync();
+            Require(publishes == 1 && recoveries == lookups + 1,
+                "One Sync after explicit recovery must publish the newer checkpoint without another lookup or Save.");
+        }
         if (scenario == "unknown-newer")
         {
             Require(publishes == 0 && recoveries == 1 && sync.ReadPendingSync(owner, id) == false,
@@ -459,7 +475,7 @@ internal static partial class AfterRunAuthorityHarness
             offline = false;
             await runtime.Coordinator.SyncSavedRunnerAsync();
         }
-        int expected = !baseline && phase != "unmodified" && scenario is "offline" or "coalesced" or "offline-open" or "unknown-newer" or "save-open" ? 1 : 0;
+        int expected = !baseline && phase != "unmodified" && scenario is "offline" or "coalesced" or "offline-open" or "unknown-newer" or "unknown-newer-offline" or "save-open" ? 1 : 0;
         Require(publishAttempts == publishes && publishes == expected, $"Normal reopen attempted {publishAttempts}, published {publishes}, expected {expected}; notice: {runtime.Coordinator.ToolbarSaveMessage}");
         Require(JsonSerializer.Serialize(new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value) == before,
             "Reopen changed the durable local runner instead of syncing it.");

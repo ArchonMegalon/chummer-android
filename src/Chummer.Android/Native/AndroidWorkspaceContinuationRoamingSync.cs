@@ -460,11 +460,13 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 {
                     // The original receipt, online CAS and unchanged local slot
                     // have all been joined. Retire only that proven original on
-                    // reopen; newer durable edits remain eligible against its
+                    // any successful check, including the explicit recovery
+                    // action. Newer durable edits remain eligible against its
                     // base. This invocation still performs no new publication.
-                    if (reopened && latest.Success && latest.Value == target)
+                    if (latest.Success && latest.Value == target)
                         Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
-                    return Pending(PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them."));
+                    string message = PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.");
+                    return Pending(message) with { SourceRecoveryMessage = message };
                 }
                 if (recoveryOnly)
                 {

@@ -16,6 +16,12 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunAndroidContinuationRoamingCasesAsync()
     {
+        if (Environment.GetEnvironmentVariable("CHUMMER_ROAMING_RECOVERY_PACKET") is { } packet)
+        {
+            await RunRoamingRecoveryProcessAsync(packet,
+                Environment.GetEnvironmentVariable("CHUMMER_ROAMING_RECOVERY_PHASE")!);
+            return;
+        }
         await RunSavedRunnerSyncAdmissionCasesAsync();
         await RunRoamingOwnerAdmissionAsync();
         await RunRoamingConfirmedCasAsync();
@@ -26,9 +32,127 @@ internal static partial class AfterRunAuthorityHarness
         foreach (bool committed in new[] { false, true })
             await RunRoamingUnknownOutcomeAsync(existing, committed);
         await RunRoamingUnknownRestartAsync();
+        await RunRoamingNewerAfterExplicitRecoveryAsync();
         await RunRoamingRemoteDeletionAsync();
         await RunAndroidSyncRecoveryNoticeCasesAsync();
-        Console.WriteLine("PASS 17 actual Core/account continuation roaming cases");
+        await RunRoamingRecoveryProcessesAsync();
+        Console.WriteLine("PASS actual Core/account continuation roaming cases, including explicit recovery with newer saved edits");
+    }
+
+    private static async Task RunRoamingRecoveryProcessesAsync()
+    {
+        foreach (string scenario in new[] { "newer", "conflict", "owner" })
+        {
+            var packet = System.IO.Directory.CreateTempSubdirectory("roaming-original-cold-");
+            try
+            {
+                File.WriteAllText(Path.Combine(packet.FullName, "scenario"), scenario);
+                foreach (string phase in new[] { "save", "offline", "recover" })
+                {
+                    var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+                        { RedirectStandardOutput = true, RedirectStandardError = true };
+                    if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
+                        start.ArgumentList.Add(typeof(AfterRunAuthorityHarness).Assembly.Location);
+                    start.ArgumentList.Add("--android-continuation-roaming");
+                    start.Environment["CHUMMER_ROAMING_RECOVERY_PACKET"] = packet.FullName;
+                    start.Environment["CHUMMER_ROAMING_RECOVERY_PHASE"] = phase;
+                    using var child = System.Diagnostics.Process.Start(start)!;
+                    Task<string> output = child.StandardOutput.ReadToEndAsync();
+                    Task<string> error = child.StandardError.ReadToEndAsync();
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                    try { await child.WaitForExitAsync(deadline.Token); }
+                    catch { child.Kill(entireProcessTree: true); throw; }
+                    Console.Write(await output);
+                    Require(child.ExitCode == 0, "Fresh recovery process failed: " + await error);
+                }
+            }
+            finally { packet.Delete(recursive: true); }
+        }
+    }
+
+    private static async Task RunRoamingRecoveryProcessAsync(string packet, string phase)
+    {
+        string scenario = File.ReadAllText(Path.Combine(packet, "scenario"));
+        using var fixture = await RoamingFixture.CreateAsync(nativeImport: phase != "save", retainedDirectory: packet);
+        if (phase == "save")
+        {
+            Require((await fixture.PublishAsync()).Success, "Cold baseline publication failed.");
+            fixture.ChangeLocal("Original saved edit");
+            Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 2).Success, "Original checkpoint failed.");
+            fixture.DropNextWriteResponse = fixture.CommitDroppedWrite = true;
+            Require(!(await fixture.PublishAsync()).Success && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+                "Interrupted original must remain pending.");
+            fixture.ChangeLocal("Newer offline saved edit");
+            Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 3).Success, "Newer offline checkpoint failed.");
+            File.WriteAllText(Path.Combine(packet, "local-before.json"), fixture.LocalBytes());
+            fixture.SaveServer();
+        }
+        else
+        {
+            string before = File.ReadAllText(Path.Combine(packet, "local-before.json"));
+            Require(fixture.LocalBytes() == before, "A fresh OS process lost the saved local edit.");
+            if (phase == "offline")
+            {
+                fixture.Account.ListResponse = () => throw new HttpRequestException("Offline test roster");
+                fixture.Account.UpsertResponse = _ => throw new HttpRequestException("Offline test lookup");
+                Require(!(await fixture.Sync.SynchronizeReopenedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true, default)).Success
+                    && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true && fixture.Upserts == 0,
+                    "Offline fresh-process reopen must keep custody without publishing.");
+            }
+            else if (scenario == "owner")
+            {
+                await fixture.Account.LinkAsync("another-subject", "other-local-test-grant");
+                var other = fixture.Account.Owner.Capture();
+                Require(!(await fixture.Sync.RecoverPendingOutboundAsync(other, fixture.Id, 3, 3, () => true, default)).Success
+                    && fixture.Account.ContinuationRequests == 0 && fixture.Upserts == 0,
+                    "A different owner must not inspect or dispatch the original upload.");
+            }
+            else
+            {
+                bool conflict = scenario == "conflict";
+                if (conflict) fixture.Remote!["serverToken"] = new string('f', 64);
+                await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+                Require(fixture.Upserts == 0 && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == conflict,
+                    "Fresh explicit check must retire only the proven original with a matching online version.");
+                var synced = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true);
+                Require(synced.Success == !conflict && fixture.Upserts == (conflict ? 0 : 1),
+                    "Fresh explicit Sync must preserve conflicts or publish the newer checkpoint once.");
+                if (!conflict) fixture.AssertRemoteEqualsActualExport();
+            }
+            Require(fixture.LocalBytes() == before, "Recovery changed the durable local runner.");
+        }
+        Console.WriteLine($"PASS fresh OS process {Environment.ProcessId}: {scenario}/{phase}; publications={fixture.Upserts}");
+    }
+
+    private static async Task RunRoamingNewerAfterExplicitRecoveryAsync()
+    {
+        foreach (bool remoteChanged in new[] { false, true })
+        {
+            using var fixture = await RoamingFixture.CreateAsync();
+            Require((await fixture.PublishAsync()).Success, "Initial publication failed.");
+            fixture.ChangeLocal("Original saved edit");
+            Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 2).Success, "Original checkpoint failed.");
+            fixture.DropNextWriteResponse = fixture.CommitDroppedWrite = true;
+            Require(!(await fixture.PublishAsync()).Success && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+                "Lost acknowledgement must retain the original publication.");
+            fixture.ChangeLocal("Newer offline saved edit");
+            Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 3).Success, "Newer checkpoint failed.");
+            string before = fixture.LocalBytes();
+            int writes = fixture.Upserts;
+            if (remoteChanged) fixture.Remote!["serverToken"] = new string('f', 64);
+            var result = await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+            Require(!result.Success && fixture.Upserts == writes && fixture.LocalBytes() == before,
+                "Explicit original lookup must keep newer local edits without uploading them.");
+            Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == remoteChanged,
+                "Retire the proven original only after matching the current online CAS and local slot; newer edits are separate work.");
+            if (!remoteChanged) Require(result.SourceRecoveryMessage == fixture.Sync.RecoveryMessage
+                && !string.IsNullOrEmpty(result.SourceRecoveryMessage),
+                "The explicit check must explain that the original was saved and newer edits need Sync.");
+            var next = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true);
+            Require(next.Success == !remoteChanged && fixture.Upserts == writes + (remoteChanged ? 0 : 1)
+                && fixture.LocalBytes() == before, "One explicit Sync must publish newer saved work, while a changed online copy must retain both branches.");
+        }
+        Console.WriteLine("PASS explicit original recovery with newer saved edits and a conflicting online version");
     }
 
     public static async Task RunSavedRunnerSyncAdmissionCasesAsync()
@@ -445,7 +569,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class RoamingFixture : IDisposable
     {
-        private readonly DirectoryInfo _directory = System.IO.Directory.CreateTempSubdirectory("android-continuation-roaming-");
+        private readonly DirectoryInfo _directory;
+        private readonly bool _preserveState;
         internal readonly ContinuationAccountFixture Account = new();
         internal CharacterWorkspaceId Id = new("actual-roaming-runner");
         internal string Directory => _directory.FullName;
@@ -465,8 +590,19 @@ internal static partial class AfterRunAuthorityHarness
         internal string? RemoteToken => Remote?["serverToken"]!.GetValue<string>();
         internal string? RemoteDigest => Remote?["workspaceContinuationDigest"]!.GetValue<string>();
 
-        private RoamingFixture(Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment, bool configurePublicationStorage)
+        private RoamingFixture(Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment,
+            bool configurePublicationStorage, string? retainedDirectory = null)
         {
+            _preserveState = retainedDirectory is not null;
+            _directory = retainedDirectory is null ? System.IO.Directory.CreateTempSubdirectory("android-continuation-roaming-")
+                : new DirectoryInfo(retainedDirectory);
+            if (File.Exists(Path.Combine(Directory, "server.json")))
+            {
+                var server = JsonNode.Parse(File.ReadAllText(Path.Combine(Directory, "server.json")))!;
+                Remote = server["remote"]!.DeepClone().AsObject();
+                foreach (var receipt in server["receipts"]!.AsObject())
+                    _publicationReceipts.Add(Guid.Parse(receipt.Key), receipt.Value!.DeepClone().AsObject());
+            }
             Store = new FileWorkspaceStore(Directory);
             Owners = new(Account.Owner);
             if (configurePublicationStorage)
@@ -551,9 +687,9 @@ internal static partial class AfterRunAuthorityHarness
 
         internal static async Task<RoamingFixture> CreateAsync(string? payload = null,
             Chummer.Presentation.IOwnerBoundWorkspaceRuleEnvironmentClient? environment = null, bool nativeImport = false,
-            bool configurePublicationStorage = true)
+            bool configurePublicationStorage = true, string? retainedDirectory = null)
         {
-            var fixture = new RoamingFixture(environment, configurePublicationStorage);
+            var fixture = new RoamingFixture(environment, configurePublicationStorage, retainedDirectory);
             try
             {
                 await fixture.Account.LinkAsync("subject", "roaming-grant-A");
@@ -605,7 +741,14 @@ internal static partial class AfterRunAuthorityHarness
         }
 
         internal string LocalBytes() => JsonSerializer.Serialize(new FileWorkspaceStore(Directory).Get(Stamp.Owner, Id).Value);
-        public void Dispose() { Account.Dispose(); _directory.Delete(recursive: true); }
+        internal void SaveServer()
+        {
+            var receipts = new JsonObject();
+            foreach (var receipt in _publicationReceipts) receipts[receipt.Key.ToString()] = receipt.Value.DeepClone();
+            File.WriteAllText(Path.Combine(Directory, "server.json"), new JsonObject
+                { ["remote"] = Remote!.DeepClone(), ["receipts"] = receipts }.ToJsonString());
+        }
+        public void Dispose() { Account.Dispose(); if (!_preserveState) _directory.Delete(recursive: true); }
         private static string RoamingServerToken(long revision, int sequence)
             => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"roaming-test:{revision}:{sequence}")));
     }
