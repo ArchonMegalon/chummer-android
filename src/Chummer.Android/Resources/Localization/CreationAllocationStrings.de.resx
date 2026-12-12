@@ -659,6 +659,7 @@ Zusätzliche Kraftpunkte durch Karma: {7}</value></data>
   <data name="Sr6.FinishReview" xml:space="preserve"><value>SR6-Erschaffung prüfen</value></data>
   <data name="Sr6.FinishHelp" xml:space="preserve"><value>Prüfe die gespeicherten Entscheidungen vor dem Abschluss. Fehlende oder noch nicht unterstützte Auswahlen verhindern den Abschluss. Erst deine ausdrückliche Bestätigung speichert die Änderung. Nicht unterstützte SR6-Karriere-Wizards werden dadurch nicht freigeschaltet.</value></data>
   <data name="Sr6.FinishSaved" xml:space="preserve"><value>SR6-Erschaffung gespeichert. Der ursprüngliche Entwurf und der Abschlussbeleg bleiben erhalten.</value></data>
+  <data name="Sr6.FinishCheckSaved" xml:space="preserve"><value>Gespeicherten Runner prüfen</value></data>
   <data name="Sr6.FinishDone" xml:space="preserve"><value>Zurück zum Runner</value></data>
   <data name="Sr6.FinishReopen" xml:space="preserve"><value>Diese Bestätigung kann nicht erneut verwendet werden. Öffne den Runner erneut und prüfe das gespeicherte Ergebnis.</value></data>
   <data name="Sr6.FinishMissing" xml:space="preserve"><value>Abschluss blockiert:</value></data>

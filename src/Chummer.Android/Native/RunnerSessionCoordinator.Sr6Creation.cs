@@ -24,7 +24,10 @@ public sealed partial class RunnerSessionCoordinator
     private readonly ConditionalWeakTable<Sr6CreationFinalizationReceipt, CharacterOverviewState> _sr6FinalReceipts = new();
     private Sr6CreationFinalizationReview? _sr6CurrentFinalReview;
     private sealed record Sr6FinalReview(Sr6CreationFoundationState State, CharacterOverviewState Original, Guid OperationId)
-    { internal bool Started; }
+    {
+        internal bool Started;
+        internal Sr6CreationFinalizationRequest? Command;
+    }
 
     internal bool IsSr6FinalizationReviewCurrent(Sr6CreationFinalizationReview review)
         => ReferenceEquals(_sr6CurrentFinalReview, review) && _sr6FinalReviews.TryGetValue(review, out var issued)
@@ -33,6 +36,64 @@ public sealed partial class RunnerSessionCoordinator
 
     internal bool CanDisplaySr6FinalizationReceipt(Sr6CreationFinalizationReceipt receipt)
         => _sr6FinalReceipts.TryGetValue(receipt, out var original) && IsPrerequisiteOriginalOwnerVisible(original);
+
+    internal bool IsSr6FinalizationCareerCurrent(Sr6CreationFinalizationReceipt receipt)
+        => CanDisplaySr6FinalizationReceipt(receipt) && State.Profile is { Created: true }
+           && string.Equals(State.Rules?.GameEdition, "SR6", StringComparison.OrdinalIgnoreCase)
+           && _sr6FinalReceipts.TryGetValue(receipt, out var original)
+           && State.Profile.BuildMethod == original.Profile?.BuildMethod
+           && State.Session.ActiveWorkspaceId == receipt.Command.Binding.WorkspaceId
+           && State.ContentRevision == receipt.ContentRevision && State.SavedRevision == receipt.SavedRevision
+           && !State.IsDirty && !State.IsBusy && State.Error is null && State.ConflictState is null;
+
+    internal bool CanCheckSr6Finalization(Sr6CreationFinalizationReview review)
+        => _sr6FinalReviews.TryGetValue(review, out var issued) && issued.Started && issued.Command is not null
+           && IsPrerequisiteOriginalOwnerVisible(issued.Original)
+           && string.Equals(State.Rules?.GameEdition, "SR6", StringComparison.OrdinalIgnoreCase)
+           && State.Profile?.BuildMethod == issued.Original.Profile?.BuildMethod;
+
+    // Resolves an attempted command by reading its archive; it never submits the command again.
+    internal Task<Sr6FinalizationPhoneCommit> CheckSr6FinalizationAsync(Sr6CreationFinalizationReview review,
+        Func<bool> currentPage, CancellationToken ct = default)
+        => WithWorkspaceActivationGateAsync(async () =>
+        {
+            if (!currentPage() || !CanCheckSr6Finalization(review) || !_sr6FinalReviews.TryGetValue(review, out var issued)
+                || issued.Command is not { } command || issued.Original.DisplayOwnerContext is not { IsValid: true } owner
+                || _sr6FoundationService is not { } service) return new(null, [Sr6CreationFoundationBlockers.StaleBinding]);
+            CharacterCreationFoundationResult<Sr6CreationFinalizationReceipt> result;
+            try { result = await Task.Run(() => service.LoadFinalization(owner, command.Binding.WorkspaceId), ct); }
+            catch (Exception error) when (error is not OutOfMemoryException) { return new(null, [Sr6OutcomeUnknown]); }
+            if (ct.IsCancellationRequested || !currentPage() || !CanCheckSr6Finalization(review))
+                return new(null, [Sr6CreationFoundationBlockers.StaleBinding]);
+            if (result.Outcome != CharacterCreationFoundationOutcomes.Success || result.Value is not { } receipt
+                || !MatchesSr6FinalizationReceipt(review, command, receipt)) return new(null, [Sr6OutcomeUnknown]);
+            return await RefreshSr6FinalizationAsync(receipt, issued.Original, currentPage, ct);
+        }, ct);
+
+    private static bool MatchesSr6FinalizationReceipt(Sr6CreationFinalizationReview review,
+        Sr6CreationFinalizationRequest command, Sr6CreationFinalizationReceipt receipt)
+        => receipt.Command == command && receipt.DocumentDigest == review.DocumentDigest
+           && receipt.ContentRevision == review.Binding.ContentRevision + 1 && receipt.SavedRevision == receipt.ContentRevision
+           && receipt.ReceiptDigest == Sr6CreationFinalizationIntegrity.ReceiptDigest(receipt);
+
+    private async Task<Sr6FinalizationPhoneCommit> RefreshSr6FinalizationAsync(Sr6CreationFinalizationReceipt receipt,
+        CharacterOverviewState original, Func<bool> currentPage, CancellationToken ct)
+    {
+        _sr6FinalReceipts.GetValue(receipt, _ => original);
+        _sr6CurrentState = null; _sr6CurrentPreview = null; _sr6CurrentFinalReview = null;
+        try
+        {
+            if (ct.IsCancellationRequested || !currentPage() || !CanDisplaySr6FinalizationReceipt(receipt)
+                || original.DisplayOwnerContext is not { IsValid: true } owner
+                || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return new(receipt, [Sr6SaveNeedsRefresh]);
+            await refresh.LoadAsync(owner, receipt.Command.Binding.WorkspaceId, ct);
+            if (ct.IsCancellationRequested || !currentPage() || !CanDisplaySr6FinalizationReceipt(receipt)) return new(receipt, [Sr6SaveNeedsRefresh]);
+            await SyncShellAsync(ct);
+            return currentPage() && IsSr6FinalizationCareerCurrent(receipt)
+                ? new(receipt, []) : new(receipt, [Sr6SaveNeedsRefresh]);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { return new(receipt, [Sr6SaveNeedsRefresh]); }
+    }
 
     internal Task<CharacterCreationFoundationResult<Sr6CreationFinalizationReview>> ReviewSr6FinalizationAsync(
         Sr6CreationFoundationState state, Func<bool> currentPage, CancellationToken ct = default)
@@ -69,29 +130,16 @@ public sealed partial class RunnerSessionCoordinator
             ct.ThrowIfCancellationRequested();
             issued.Started = true;
             var request = new Sr6CreationFinalizationRequest(review.Binding, review.ReviewDigest, issued.OperationId, true, acceptLoss);
+            issued.Command = request;
             int entered = 0;
             CharacterCreationFoundationResult<Sr6CreationFinalizationCommit> result;
             try
             { result = await Task.Run(() => { Interlocked.Exchange(ref entered, 1); return service.ConfirmFinalization(owner, request); }, ct); }
-            catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0) { issued.Started = false; throw; }
+            catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0) { issued.Started = false; issued.Command = null; throw; }
             catch (Exception error) when (error is not OutOfMemoryException) { return Rejected(Sr6OutcomeUnknown); }
             if (result.Value is not { Receipt: { } receipt }) return new(null, result.Blockers);
-            if (receipt.Command != request || receipt.DocumentDigest != review.DocumentDigest
-                || receipt.ContentRevision != review.Binding.ContentRevision + 1 || receipt.SavedRevision != receipt.ContentRevision
-                || receipt.ReceiptDigest != Sr6CreationFinalizationIntegrity.ReceiptDigest(receipt)) return Rejected(Sr6OutcomeUnknown);
-            _sr6FinalReceipts.Add(receipt, issued.Original);
-            _sr6CurrentState = null; _sr6CurrentPreview = null; _sr6CurrentFinalReview = null;
-            try
-            {
-                if (ct.IsCancellationRequested || !currentPage() || !CanDisplaySr6FinalizationReceipt(receipt)
-                    || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return new(receipt, [Sr6SaveNeedsRefresh]);
-                await refresh.LoadAsync(owner, request.Binding.WorkspaceId, ct);
-                if (ct.IsCancellationRequested || !currentPage() || !CanDisplaySr6FinalizationReceipt(receipt)) return new(receipt, [Sr6SaveNeedsRefresh]);
-                await SyncShellAsync(ct);
-                return State.Profile?.Created == true && State.ContentRevision == receipt.ContentRevision
-                    ? new(receipt, []) : new(receipt, [Sr6SaveNeedsRefresh]);
-            }
-            catch (Exception error) when (error is not OutOfMemoryException) { return new(receipt, [Sr6SaveNeedsRefresh]); }
+            if (!MatchesSr6FinalizationReceipt(review, request, receipt)) return Rejected(Sr6OutcomeUnknown);
+            return await RefreshSr6FinalizationAsync(receipt, issued.Original, currentPage, ct);
         }, ct);
 
     private sealed record Sr6Review(Sr6CreationFoundationState State, CharacterOverviewState Original,

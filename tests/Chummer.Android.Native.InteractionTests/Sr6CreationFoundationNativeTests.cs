@@ -10,7 +10,7 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
-    public static async Task RunSr6FoundationAsync(string contentRoot)
+    public static async Task RunSr6FoundationAsync(string contentRoot, bool finalizationOnly = false)
     {
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -57,7 +57,42 @@ internal static partial class AfterRunAuthorityHarness
                     Require(probe!.FinalConfirms == 0, "Synthetic click bypassed loss consent.");
                     Element<CheckBox>("sr6-finalization-accept-loss").IsChecked = true;
                     confirm = Element<Button>("sr6-finalization-confirm");
-                    await ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+                    bool lostReturn = method == "Priority" && language == "en";
+                    bool departedReturn = method == "Priority" && language == "de";
+                    using var releaseCommit = new ManualResetEventSlim();
+                    var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (lostReturn) probe.AfterFinalConfirm = () => throw new IOException("Lost committed finalization result");
+                    if (departedReturn) probe.AfterFinalConfirm = () =>
+                    {
+                        committed.TrySetResult();
+                        Require(releaseCommit.Wait(TimeSpan.FromSeconds(10)), "Departed-page test did not release its response.");
+                    };
+                    var finishing = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+                    if (departedReturn)
+                    {
+                        await committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        releaseCommit.Set();
+                    }
+                    await finishing;
+                    if (departedReturn)
+                    {
+                        Require(!runtime.Coordinator.State.Profile!.Created, "Departed page refreshed the runner.");
+                        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        Require(((VerticalStackLayout)((ScrollView)page.Content!).Content).IsEnabled
+                            && !IssuedElements(page).OfType<Button>().Any(item => item.AutomationId == "sr6-finalization-done"),
+                            "Returned page stayed disabled or offered navigation before Career refresh.");
+                    }
+                    if (lostReturn || departedReturn)
+                    {
+                        Require(!IssuedElements(page).OfType<Button>().Any(item => item.AutomationId == "sr6-finalization-confirm")
+                            && (!lostReturn || !IssuedElements(page).OfType<Label>().Any(item => item.AutomationId == "sr6-finalization-saved")),
+                            "Unknown finalization offered a replay or claimed success.");
+                        var check = Element<Button>("sr6-finalization-check-saved");
+                        Require(check.Text == Sr6CreationCopy.Text("FinishCheckSaved"), "Read-only recovery action is untranslated.");
+                        await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked());
+                        Require(probe.FinalLoads == 1 && probe.FinalConfirms == 1, "Recovery did not use only archive readback.");
+                    }
                     Require(IssuedElements(page).OfType<Label>().Any(item => item.AutomationId == "sr6-finalization-saved"
                         && item.Text == Sr6CreationCopy.Text("FinishSaved")), "Saved result was not shown: "
                         + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(item => item.Text)));
@@ -122,10 +157,133 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "owner-aba-after-commit") Require(!runtime.Coordinator.CanDisplaySr6FinalizationReceipt(savedResult.Receipt!), "Foreign owner saw finalization receipt.");
                     await runtime.Coordinator.ConfirmSr6FinalizationAsync(review!, true, true, () => true);
                     Require(probe.FinalConfirms == 1, "Unknown/interrupted completion was replayed.");
+                    if (scenario == "lost-return")
+                    {
+                        probe.FinalReceiptOverride = value =>
+                        {
+                            var forged = value with { Command = value.Command with { OperationId = Guid.NewGuid() } };
+                            return forged with { ReceiptDigest = Sr6CreationFinalizationIntegrity.ReceiptDigest(forged) };
+                        };
+                        var foreign = await runtime.Coordinator.CheckSr6FinalizationAsync(review!, () => true);
+                        Require(foreign.Receipt is null && foreign.Blockers.Contains(RunnerSessionCoordinator.Sr6OutcomeUnknown)
+                            && !runtime.Coordinator.State.Profile!.Created && probe.FinalConfirms == 1,
+                            "A self-consistent receipt for another operation opened Career.");
+                        probe.FinalReceiptOverride = null;
+                        probe.AfterFinalLoad = () => currentPage = false;
+                        var departed = await runtime.Coordinator.CheckSr6FinalizationAsync(review!, () => currentPage);
+                        Require(departed.Receipt is null && !runtime.Coordinator.State.Profile!.Created,
+                            "Readback navigated or refreshed after its page departed.");
+                        probe.AfterFinalLoad = null;
+                        currentPage = true;
+                    }
+                    var recovered = await runtime.Coordinator.CheckSr6FinalizationAsync(review!, () => true);
+                    if (scenario == "owner-aba-after-commit")
+                        Require(recovered.Receipt is null && probe.FinalLoads == 0, "Owner ABA read another owner's archive.");
+                    else
+                        Require(recovered is { Receipt: not null, Blockers.Count: 0 } && probe.FinalLoads == (scenario == "lost-return" ? 3 : 1)
+                            && runtime.Coordinator.IsSr6FinalizationCareerCurrent(recovered.Receipt)
+                            && recovered.Receipt == stored.Document.AuxiliaryState.Sr6CreationFinalizationArchive!.Receipt
+                            && probe.FinalConfirms == 1, "Interrupted completion did not resolve by exact archive readback.");
                 }
                 ui.AssertHealthy();
                 Console.WriteLine("PASS SR6 finalization " + scenario);
             }
+
+            // Start at the ordinary Runner page, finish via its draft summary, then restart
+            // all presenters/services and open the saved Career runner from Runners.
+            string directory = Directory.CreateTempSubdirectory("chummer-sr6-handoff-").FullName;
+            var previousApplication = Application.Current;
+            using var handoffAccount = new ActualAccountFixture();
+            await handoffAccount.Owner.InitializeAsync();
+            try
+            {
+                CharacterWorkspaceId id;
+                Sr6CreationFinalizationReceipt receipt;
+                string document;
+                await using (var runtime = new NativeRewardRuntime(contentRoot, creationBootstrap: true,
+                    productionCreationOverview: true, retainedStateDirectory: directory, sr6Decorator: actual => new Sr6Probe(actual, ui),
+                    linkedOwners: handoffAccount.Owner, accountService: handoffAccount.Account))
+                {
+                    var state = await FinalizableDraft(runtime, "Priority");
+                    id = state.Binding.WorkspaceId;
+                    var root = new BuildPage(runtime.Coordinator);
+                    var rootScroll = (IScrollViewController)(ScrollView)root.Content!;
+                    rootScroll.ScrollToRequested += (_, _) => rootScroll.SendScrollFinished();
+                    var navigation = new NavigationPage(root);
+                    var window = new Window(navigation);
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(30));
+                    async Task Click(Page page, string key)
+                    {
+                        var button = IssuedElements(page).OfType<Button>().Single(item => item.AutomationId == key);
+                        Require(button.IsEnabled, "Normal SR6 route unavailable: " + key);
+                        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()).WaitAsync(TimeSpan.FromSeconds(30));
+                    }
+                    await Click(root, "sr6-foundation-open");
+                    IssuedPageLifecycle(root, "OnDisappearing");
+                    var foundation = (Sr6CreationFoundationPage)navigation.Navigation.NavigationStack.Last();
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(foundation, "OnAppearing"));
+                    await Click(foundation, "sr6-foundation-draft-summary");
+                    IssuedPageLifecycle(foundation, "OnDisappearing");
+                    var summary = (Sr6CreationFoundationPage)navigation.Navigation.NavigationStack.Last();
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(summary, "OnAppearing"));
+                    await Click(summary, "sr6-draft-review-finalization");
+                    IssuedPageLifecycle(summary, "OnDisappearing");
+                    var finish = (Sr6CreationFinalizationPage)navigation.Navigation.NavigationStack.Last();
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(finish, "OnAppearing"));
+                    IssuedElements(finish).OfType<CheckBox>().Single(item => item.AutomationId == "sr6-finalization-accept-loss").IsChecked = true;
+                    await Click(finish, "sr6-finalization-confirm");
+                    await Click(finish, "sr6-finalization-done");
+                    IssuedPageLifecycle(finish, "OnDisappearing");
+                    Require(navigation.Navigation.NavigationStack.Count == 1, "Finish did not return to the ordinary Runner page.");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing"));
+                    Require(root.Title == PhoneStrings.Get("RunnerSheet", "Sheet") && !runtime.Coordinator.CanOpenSr6Foundation()
+                        && !IssuedElements(root).OfType<Button>().Any(item => item.AutomationId == "sr6-foundation-open"),
+                        "Finished runner returned to the Creation route.");
+                    var stored = new FileWorkspaceStore(directory).Get(id).Value!;
+                    receipt = stored.Document.AuxiliaryState.Sr6CreationFinalizationArchive!.Receipt;
+                    document = stored.Document.Content;
+                    IssuedPageLifecycle(root, "OnDisappearing");
+                }
+                Sr6Probe? coldProbe = null;
+                using var restarted = handoffAccount.Restart();
+                await using (var cold = new NativeRewardRuntime(contentRoot, creationBootstrap: true,
+                    productionCreationOverview: true, retainedStateDirectory: directory, sr6Decorator: actual => coldProbe = new(actual, ui),
+                    linkedOwners: restarted.Owner, accountService: restarted.Account))
+                {
+                    var app = new ReviewRouteApplication();
+                    Application.Current = app;
+                    var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+                    var home = new RunnersPage(cold.Coordinator, "//sr6-handoff-runner");
+                    var runner = new BuildPage(cold.Coordinator);
+                    var runnerScroll = (IScrollViewController)(ScrollView)runner.Content!;
+                    runnerScroll.ScrollToRequested += (_, _) => runnerScroll.SendScrollFinished();
+                    var shell = new Shell();
+                    shell.Items.Add(new ShellContent { Route = "sr6-handoff-home", Content = home });
+                    shell.Items.Add(new ShellContent { Route = "sr6-handoff-runner", Content = runner });
+                    window.Page = shell;
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(30));
+                    await AccountStartupTask(cold.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                    var open = IssuedElements(home).OfType<Button>().Single(item => item.AutomationId == "home-open-current-runner");
+                    await ui.BeginAsyncVoid(() => ((IButtonController)open).SendClicked());
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(runner, "OnAppearing"));
+                    var display = cold.Coordinator.State;
+                    var stored = new FileWorkspaceStore(directory).Get(id).Value!;
+                    Require(ReferenceEquals(shell.CurrentPage, runner) && display.WorkspaceId == id && display.Profile is { Created: true, BuildMethod: "Priority" }
+                        && display.Rules?.GameEdition == "SR6" && display.DisplayOwnerContext == display.Session.OwnerContext
+                        && display.DisplayOwnerContext!.Value.Owner == OwnerScope.LocalSingleUser
+                        && display.ContentRevision == receipt.ContentRevision && display.SavedRevision == receipt.SavedRevision
+                        && !cold.Coordinator.CanOpenSr6Foundation() && coldProbe!.FinalConfirms == 0
+                        && stored.Document.Content == document && stored.Document.AuxiliaryState.Sr6CreationFinalizationArchive!.Receipt == receipt,
+                        "Ordinary cold reopening changed the finalized runner, edition, owner, choices or receipt.");
+                    IssuedPageLifecycle(runner, "OnDisappearing");
+                }
+                ui.AssertHealthy();
+                Console.WriteLine("PASS SR6 Priority ordinary finalization and cold Runners reopening");
+            }
+            finally { Application.Current = previousApplication; Directory.Delete(directory, recursive: true); }
+
+            if (finalizationOnly) return;
 
             foreach (string method in new[] { "Priority", "SumtoTen", "PointBuy" })
             foreach (string language in new[] { "en", "de", "es" })
@@ -1892,10 +2050,12 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class Sr6Probe(ISr6CreationFoundationService actual, SynchronizationContext ui) : ISr6CreationFoundationService
     {
-        internal int Confirms, FinalConfirms;
+        internal int Confirms, FinalConfirms, FinalLoads;
         internal bool FailNextLoad;
         internal Action? AfterLoad, AfterPreview, AfterConfirm;
         internal Action? AfterFinalReview, AfterFinalConfirm;
+        internal Action? AfterFinalLoad;
+        internal Func<Sr6CreationFinalizationReceipt, Sr6CreationFinalizationReceipt>? FinalReceiptOverride;
         private void Background() => Require(!ReferenceEquals(SynchronizationContext.Current, ui), "SR6 Core call blocked the UI context.");
         public CharacterCreationFoundationResult<Sr6CreationFoundationState> Load(OwnerContextStamp owner, CharacterWorkspaceId id)
         {
@@ -1920,7 +2080,13 @@ internal static partial class AfterRunAuthorityHarness
             Sr6CreationFinalizationRequest request)
         { Background(); FinalConfirms++; var result = actual.ConfirmFinalization(owner, request); AfterFinalConfirm?.Invoke(); return result; }
         public CharacterCreationFoundationResult<Sr6CreationFinalizationReceipt> LoadFinalization(OwnerContextStamp owner, CharacterWorkspaceId id)
-        { Background(); return actual.LoadFinalization(owner, id); }
+        {
+            Background(); FinalLoads++;
+            var result = actual.LoadFinalization(owner, id);
+            if (result.Value is { } receipt && FinalReceiptOverride is { } transform) result = result with { Value = transform(receipt) };
+            AfterFinalLoad?.Invoke();
+            return result;
+        }
         public CharacterCreationFoundationResult<Sr6CreationFoundationCommit> Confirm(OwnerContextStamp owner, Sr6CreationFoundationConfirmRequest request)
         { Background(); Confirms++; var result = actual.Confirm(owner, request); AfterConfirm?.Invoke(); return result; }
     }

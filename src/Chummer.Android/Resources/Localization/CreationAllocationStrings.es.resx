@@ -659,6 +659,7 @@ Puntos de poder adicionales por Karma: {7}</value></data>
   <data name="Sr6.FinishReview" xml:space="preserve"><value>Revisar creación de SR6</value></data>
   <data name="Sr6.FinishHelp" xml:space="preserve"><value>Revisa las decisiones guardadas antes de terminar. Las selecciones pendientes o no compatibles impiden finalizar. Nada cambia hasta tu confirmación explícita. Finalizar no desbloquea los asistentes de Carrera de SR6 no compatibles.</value></data>
   <data name="Sr6.FinishSaved" xml:space="preserve"><value>Creación de SR6 guardada. Se conservan el borrador original y el recibo de finalización.</value></data>
+  <data name="Sr6.FinishCheckSaved" xml:space="preserve"><value>Comprobar runner guardado</value></data>
   <data name="Sr6.FinishDone" xml:space="preserve"><value>Volver al runner</value></data>
   <data name="Sr6.FinishReopen" xml:space="preserve"><value>Esta confirmación no se puede reutilizar. Vuelve a abrir el runner y comprueba el resultado guardado antes de continuar.</value></data>
   <data name="Sr6.FinishMissing" xml:space="preserve"><value>Finalización bloqueada:</value></data>
