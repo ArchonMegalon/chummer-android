@@ -19,6 +19,18 @@ public sealed partial class RunnerSessionCoordinator
             && !current.IsDirty && !current.IsBusy && current.Error is null
             && current.ConflictState is null;
     }
+    // A verified receipt can outlive its write revision, never its owner or
+    // selection. Callers still bind each read/fence to a fresh exact context.
+    internal bool IsWizardReceiptSelectionCurrent(CharacterOverviewState captured, long activation)
+    {
+        var current = State;
+        return captured.DisplayOwnerContext is { IsValid: true } owner
+            && captured.Session.OwnerContext == owner
+            && current.DisplayOwnerContext == owner && current.Session.OwnerContext == owner
+            && captured.WorkspaceId is not null && captured.WorkspaceId == current.WorkspaceId
+            && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation
+            && IsNativePersistenceOwnerCurrent(owner) && IsWizardRecoveryContextCurrent(current);
+    }
 
     public async Task<WorkspaceWizardResult> LookupWizardMutationAsync(WorkspaceWizardRequest request, CancellationToken token, string? expectedOwnerId = null)
     {
