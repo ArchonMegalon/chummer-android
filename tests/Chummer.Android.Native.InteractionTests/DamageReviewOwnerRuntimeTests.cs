@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -25,7 +26,7 @@ internal static partial class AfterRunAuthorityHarness
                 throw;
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
-                "departure", "old-render", "duplicate"];
+                "departure", "old-render", "duplicate", "private-save"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -45,11 +46,11 @@ internal static partial class AfterRunAuthorityHarness
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {
                     Console.WriteLine($"FAIL SETUP/unjoined actual damage review dispatch: {scenario}: {error}");
-                    Console.WriteLine($"DAMAGE_REVIEW_DISPATCH total=8 executed={executed} passed={passed} productFailed={failures.Count} setupFailed=1 notRun={cases.Length - executed}");
+                    Console.WriteLine($"DAMAGE_REVIEW_DISPATCH total={cases.Length} executed={executed} passed={passed} productFailed={failures.Count} setupFailed=1 notRun={cases.Length - executed}");
                     throw; // Never run another case over unavailable setup or a live callback.
                 }
             }
-            Console.WriteLine($"DAMAGE_REVIEW_DISPATCH total=8 executed={executed} passed={passed} productFailed={failures.Count} setupFailed=0 notRun=0");
+            Console.WriteLine($"DAMAGE_REVIEW_DISPATCH total={cases.Length} executed={executed} passed={passed} productFailed={failures.Count} setupFailed=0 notRun=0");
             Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
         });
     }
@@ -78,10 +79,13 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP: real original-owner damage projection is unavailable.");
         Require(Sr5PlaytimeDamageIntegrity.TryQuote(snapshot!, 3, Guid.NewGuid(), out var quote),
             "SETUP: actual projection could not be quoted.");
-        var store = JournalAccountStore(ContactsOwnerA, runtime.Id);
+        var aBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
+        var privacyBackend = scenario == "private-save" ? new DamagePrivacyBackend(aBackend) : null;
+        var store = privacyBackend is null ? JournalAccountStore(ContactsOwnerA, runtime.Id)
+            : new Sr5PlaytimeDamageJournalStore(privacyBackend, Sr5CareerMutationOwnerStore.CreateDefault(),
+                ContactsOwnerA, runtime.Id, JournalAccountTrack);
         Require(store.TryWriteReview(quote, Guid.NewGuid(), out var review, out var blocker),
             "SETUP: actual durable review write failed: " + blocker);
-        var aBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
         var bBackend = JournalAccountBackend(ContactsOwnerB, runtime.Id);
         var reservationBackend = new PreferencesSr5CareerMutationOwnerBackend();
         string reviewedBytes = aBackend.Read(), initialReservation = reservationBackend.Read();
@@ -90,6 +94,14 @@ internal static partial class AfterRunAuthorityHarness
         var before = ReadJournalAccountRows(runtime);
         string originalXml = new FileWorkspaceStore(runtime.StateDirectory)
             .Get(ContactsOwnerA, runtime.Id).Value!.Document.Content;
+
+        if (privacyBackend is not null)
+        {
+            await CheckDamagePrivateLoadAsync(runtime, store, privacyBackend);
+            DamageReviewDispatchRequire(aBackend.Read() == reviewedBytes && reservationBackend.Read() == initialReservation,
+                "A failed damage-history load changed the original review or reservation.");
+            privacyBackend.FailAppliedWrites = true;
+        }
 
         var page = new Sr5PlaytimeDamageReviewPage(runtime.Coordinator, store, review);
         var rootPage = new ContentPage { Title = "Original damage route" };
@@ -101,6 +113,7 @@ internal static partial class AfterRunAuthorityHarness
         navigation.Popped += (_, _) => poppedEvents++; // Diagnostic only; absent without a native handler.
         using var alerts = new IssuedPageAlerts(page, window);
         await alerts.PreflightAsync();
+        alerts.Messages.Clear();
         var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
             .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
         var actionGate = (NativePageActionGate)typeof(NativePageBase)
@@ -214,16 +227,16 @@ internal static partial class AfterRunAuthorityHarness
                 gateHeld = false;
             }
             await JoinPendingAsync();
-            if (scenario is "same" or "duplicate" or "departure")
+            if (scenario is "same" or "duplicate" or "departure" or "private-save")
             {
                 // Render the joined original-owner result, including the departure
                 // case's retained Applying journal, without issuing another save.
                 typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
                     BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
                     binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
-                string expectedGuidance = Sr5CareerFlowStrings.Text(scenario == "departure"
-                    ? "The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again."
-                    : "Damage saved");
+                string expectedGuidance = scenario is "departure" or "private-save"
+                    ? PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed", "Missing damage recovery copy")
+                    : Sr5CareerFlowStrings.Text("Damage saved");
                 DamageReviewDispatchRequire(IssuedElements(page).OfType<Label>().Single(label =>
                             label.AutomationId == "sr5-playtime-damage-review-identity").Text == expectedGuidance
                         && !IssuedElements(page).OfType<Button>().Single(button =>
@@ -232,6 +245,15 @@ internal static partial class AfterRunAuthorityHarness
                             label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm.")
                             || label.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")),
                     "A joined Applied/Applying render showed pre-confirm/pending guidance or offered another save.");
+                if (privacyBackend is not null)
+                {
+                    DamageReviewDispatchRequire(privacyBackend.WriteFailures == 1
+                            && alerts.Titles.SequenceEqual(new[] { Sr5CareerFlowStrings.Text("Damage outcome unknown") })
+                            && alerts.Messages.SequenceEqual(new[] { expectedGuidance })
+                            && !alerts.Messages.Any(message => message.Contains(DamagePrivateSentinel, StringComparison.Ordinal)),
+                        "The real receipt-write failure exposed private details or lost useful save recovery guidance.");
+                    CheckDamagePrivateReviewTranslations(page);
+                }
             }
             // Native activation uses the same barrier as the queued mutation.
             // Change the real owner while queued, then hydrate only after the
@@ -274,7 +296,7 @@ internal static partial class AfterRunAuthorityHarness
                 && journal.Quote == quote && bBackend.Read().Length == 0,
             "Dispatch lost its original A review binding or wrote a foreign journal.");
         bool positive = scenario is "same" or "duplicate";
-        if (positive)
+        if (positive || privacyBackend is not null)
         {
             var expected = XDocument.Parse(originalXml);
             expected.Root!.Element("physicalcmfilled")!.Value = "3";
@@ -282,16 +304,27 @@ internal static partial class AfterRunAuthorityHarness
                 .Get(ContactsOwnerA, runtime.Id).Value!.Document.Content;
             DamageReviewDispatchRequire(changed.SequenceEqual(new[] { "a" })
                     && after["a"] is { Content: 2, Saved: 2, Filled: "3" }
-                    && XDocument.Parse(actual).ToString(SaveOptions.DisableFormatting) == expected.ToString(SaveOptions.DisableFormatting)
-                    && journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt }
-                    && receipt.IsExact() && receipt.AccountOwner == ContactsOwnerA
-                    && receipt.WorkspaceId == runtime.Id && receipt.ActionId == quote.ActionId
-                    && receipt.ExpectedWorkspaceRevision == 1 && receipt.AppliedWorkspaceRevision == 2
-                    && receipt.FilledBefore == 2 && receipt.FilledAfter == 3
-                    && navigationObserver.PopCalls == 1 && reservationBackend.Read().Length == 0
-                    && alerts.Titles.SequenceEqual(new[] { "Damage saved" }),
-                "Positive review did not produce exactly one A2/2 successor, applied receipt, success alert and pop.");
-            expectedTop = rootPage;
+                    && XDocument.Parse(actual).ToString(SaveOptions.DisableFormatting) == expected.ToString(SaveOptions.DisableFormatting),
+                "The real damage save did not produce exactly one original-owner successor.");
+            if (positive)
+            {
+                DamageReviewDispatchRequire(journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt }
+                        && receipt.IsExact() && receipt.AccountOwner == ContactsOwnerA
+                        && receipt.WorkspaceId == runtime.Id && receipt.ActionId == quote.ActionId
+                        && receipt.ExpectedWorkspaceRevision == 1 && receipt.AppliedWorkspaceRevision == 2
+                        && receipt.FilledBefore == 2 && receipt.FilledAfter == 3
+                        && navigationObserver.PopCalls == 1 && reservationBackend.Read().Length == 0
+                        && alerts.Titles.SequenceEqual(new[] { "Damage saved" }),
+                    "Positive review did not produce exactly one A2/2 successor, applied receipt, success alert and pop.");
+                expectedTop = rootPage;
+            }
+            else
+            {
+                DamageReviewDispatchRequire(journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying, Receipt: null }
+                        && journal.Quote == quote && reservationBackend.Read().Length > 0
+                        && navigationObserver.PopCalls == 0 && !alerts.Titles.Contains("Damage saved"),
+                    "An uncertain receipt-write failure lost its original recovery lock, claimed success or navigated.");
+            }
         }
         else
         {
@@ -354,6 +387,104 @@ internal static partial class AfterRunAuthorityHarness
         static object Summary(Dictionary<string, JournalAccountRow> rows)
             => rows.ToDictionary(pair => pair.Key, pair => new
             { pair.Value.Content, pair.Value.Saved, pair.Value.Filled, pair.Value.Digest, pair.Value.DocumentDigest });
+    }
+
+    private const string DamagePrivateSentinel = "PRIVATE-DAMAGE-SENTINEL /private/account/runner token=synthetic";
+
+    private sealed class DamagePrivacyBackend(ISr5CareerCheckpointBackend inner) : ISr5CareerCheckpointBackend
+    {
+        public bool FailReads { get; set; }
+        public bool FailAppliedWrites { get; set; }
+        public int ReadFailures { get; private set; }
+        public int WriteFailures { get; private set; }
+
+        public string Read()
+        {
+            if (FailReads)
+            {
+                ReadFailures++;
+                throw new IOException(DamagePrivateSentinel);
+            }
+            return inner.Read();
+        }
+
+        public void Write(string payload)
+        {
+            if (FailAppliedWrites && JsonSerializer.Deserialize<Sr5PlaytimeDamageJournal>(payload)?.Phase
+                == Sr5PlaytimeDamageTransactionPhase.Applied)
+            {
+                WriteFailures++;
+                throw new IOException(DamagePrivateSentinel);
+            }
+            inner.Write(payload);
+        }
+
+        public void Remove() => inner.Remove();
+    }
+
+    private static async Task CheckDamagePrivateLoadAsync(NativeRewardRuntime runtime,
+        Sr5PlaytimeDamageJournalStore store, DamagePrivacyBackend backend)
+    {
+        CultureInfo prior = CultureInfo.CurrentUICulture;
+        int failuresBefore = backend.ReadFailures;
+        backend.FailReads = true;
+        try
+        {
+            foreach (string language in new[] { "en", "de", "es" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                var wizard = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                    JournalAccountTrack, runtime.Id, store);
+                // The existing joined load harness runs the real asynchronous
+                // ReadLatest/store/render path, with no mutation or model substitute.
+                await DamageJournalLoadAsync(wizard);
+                Label unavailable = IssuedElements(wizard).OfType<Label>().Single(label =>
+                    label.AutomationId == "sr5-playtime-damage-physical-unavailable");
+                string expected = PhoneStrings.Get("PlaytimeDamageLoadFailed", "Missing damage loading copy");
+                DamageReviewDispatchRequire(Sr5PlaytimeDamageWizardPage.JournalNotice(DamagePrivateSentinel) == expected
+                        && Sr5PlaytimeDamageWizardPage.JournalNotice(DamagePrivateSentinel, saveResultUnconfirmed: true)
+                            == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
+                    "An unrecognized journal failure reached the damage UI.");
+                DamageReviewDispatchRequire(expected != "Missing damage loading copy"
+                        && unavailable.Text == expected
+                        && !IssuedElements(wizard).OfType<Picker>().Any()
+                        && !IssuedElements(wizard).OfType<Label>().Any(label =>
+                            label.Text?.Contains(DamagePrivateSentinel, StringComparison.Ordinal) == true),
+                    "The real failed history load exposed private details, offered editing or lost localized loading guidance: " + language);
+            }
+            DamageReviewDispatchRequire(backend.ReadFailures == failuresBefore + 3,
+                "The loading privacy checks did not exercise the private backend failure in each language.");
+        }
+        finally
+        {
+            backend.FailReads = false;
+            CultureInfo.CurrentUICulture = prior;
+        }
+    }
+
+    private static void CheckDamagePrivateReviewTranslations(Sr5PlaytimeDamageReviewPage page)
+    {
+        CultureInfo prior = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (string language in new[] { "en", "de", "es" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                    binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+                string expected = PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed", "Missing damage recovery copy");
+                DamageReviewDispatchRequire(expected != "Missing damage recovery copy"
+                        && IssuedElements(page).OfType<Label>().Single(label =>
+                            label.AutomationId == "sr5-playtime-damage-review-identity").Text == expected
+                        && !IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled
+                        && !IssuedElements(page).OfType<Label>().Any(label =>
+                            label.Text?.Contains(DamagePrivateSentinel, StringComparison.Ordinal) == true),
+                    "An uncertain save lost localized recovery guidance or offered replay: " + language);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = prior; }
     }
 
     private static async Task PreflightDamageReviewNavigationAsync()
