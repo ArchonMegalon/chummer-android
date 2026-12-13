@@ -32,6 +32,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["--career-magic-imported-grade", var importedGradeContentRoot, var privateGradeCaseDirectory])
+        {
+            await AfterRunAuthorityHarness.RunCareerMagicImportedGradeAsync(importedGradeContentRoot, privateGradeCaseDirectory);
+            return;
+        }
+
         if (args is ["--career-magic-owned-effects", var effectsContentRoot])
         {
             await AfterRunAuthorityHarness.RunCareerMagicOwnedEffectsAsync(effectsContentRoot);

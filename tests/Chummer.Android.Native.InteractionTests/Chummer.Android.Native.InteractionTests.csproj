@@ -48,6 +48,7 @@
     <Compile Include="LifeModuleSuggestionHttpTests.cs" />
     <Compile Include="AccountAiPreferenceTests.cs" />
     <Compile Include="CareerMagicCorePersistenceRuntimeTests.cs" />
+    <Compile Include="CareerMagicImportedGradeRuntimeTests.cs" />
     <Compile Include="CareerMagicNativeRuntimeTests.cs" />
     <Compile Include="CareerMagicOwnedEffectsRuntimeTests.cs" />
     <EmbeddedResource Include="Fixtures/Sr5InitiationOwnedEffects.json" LogicalName="Sr5InitiationOwnedEffects.json" />
