@@ -128,6 +128,20 @@ namespace Chummer.Android.Native
         public object? ConflictState { get; set; }
     }
 
+    // This isolated checkpoint harness has no device-local training store.
+    internal sealed class Sr5DowntimeTrainingStore
+    {
+        internal bool RetainReceipt<TCheckpoint, TReceipt>(string? owner, Func<bool> current, TCheckpoint checkpoint, TReceipt receipt)
+            => throw new NotSupportedException();
+    }
+
+    internal static class Sr5TrainingReceiptRetention
+    {
+        internal static Func<bool> Capture(RunnerSessionCoordinator coordinator,
+            Func<Sr5DowntimeTrainingStore, string?, Func<bool>, bool> retain)
+            => () => throw new NotSupportedException("This fixture cannot acknowledge a device training plan.");
+    }
+
     public sealed partial class RunnerSessionCoordinator
     {
         internal CharacterOverviewState State { get; } = new();

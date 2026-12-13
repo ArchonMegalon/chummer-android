@@ -485,7 +485,8 @@ public sealed class Sr5CareerDraftCheckpointStore
     internal bool TryDeleteApplied(
         Sr5CareerCheckpointCas expected,
         Sr5CareerActiveSkillReceipt receipt,
-        out string blocker)
+        out string blocker,
+        Func<bool>? retainTrainingReceipt = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(receipt);
@@ -508,6 +509,11 @@ public sealed class Sr5CareerDraftCheckpointStore
                             ? "Only the current authenticated SR5 owner may acknowledge this exact Applied receipt checkpoint."
                             : casBlocker);
                     }
+                    // Keep the Applied checkpoint until the corresponding device-local
+                    // training plan, if any, has durably accepted the same receipt.
+                    if (retainTrainingReceipt is not null
+                        && (!retainTrainingReceipt() || !_reviewedAuthority.OwnsCurrentRunner(current)))
+                        return (false, "The receipt is still saved in Career. Reopen the original runner and check its training plan.");
                     bool deleted = TryDeleteAndReadBackLocked(out string deleteBlocker);
                     return (deleted, deleteBlocker);
                 }

@@ -890,6 +890,8 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
             NativeTheme.Muted));
 
         Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
+        var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
+            (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
         acknowledge.AutomationId = "sr5-career-active-skill-receipt-acknowledge";
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -897,7 +899,7 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
             var expected = Sr5CareerCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure);
+                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
                 return (Success: success, Blocker: failure);
             });
             if (!IsCurrentAppearanceGeneration(appearance)) return;
