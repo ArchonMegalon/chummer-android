@@ -493,6 +493,24 @@ internal static partial class AfterRunAuthorityHarness
                             "Two confirmations did not produce exactly two saved revisions.");
                         await VerifyWounds(acceptedWounds);
                         File.WriteAllText(woundsPath, JsonSerializer.Serialize(acceptedWounds));
+                        // End this process while the review is still open. Popping back through
+                        // the damage picker would run its legitimate appearance-time reconciliation.
+                        await Click(play, Find(play, "sr5-table-playtime-damage-physical"));
+                        var pickerPage = (Sr5PlaytimeDamageWizardPage)navigation.CurrentPage;
+                        await Appear(pickerPage);
+                        await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-receipt-acknowledge"));
+                        var fillPicker = IssuedElements(pickerPage).OfType<Picker>()
+                            .Single(p => p.AutomationId == "sr5-playtime-damage-physical-filled");
+                        fillPicker.SelectedIndex = acceptedWounds.Receipts.Single(r => r.Track == WorkspaceConditionMonitorTrack.Physical).FilledAfter + 1;
+                        await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-open-review"));
+                        var pendingReview = (Sr5PlaytimeDamageReviewPage)navigation.CurrentPage;
+                        var reviewed = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
+                            .GetField("_journal", fields)!.GetValue(pendingReview)!;
+                        var damageStore = Sr5PlaytimeDamageJournalStore.CreateDefault(owner.Owner,
+                            WorkspaceConditionMonitorTrack.Physical, reviewed.Quote.Original.WorkspaceId);
+                        Require(damageStore.TryBeginApplying(reviewed, out var intent, out var pendingBlocker),
+                            "Could not stage an interrupted damage confirmation: " + pendingBlocker);
+                        SaveEvidence("pending-intent", intent);
                     }
                     else
                     {
@@ -512,27 +530,13 @@ internal static partial class AfterRunAuthorityHarness
                         Require(admittedPresenter.IsCurrent(frame), "Cold Play frame is stale.");
                         Require(await account.Owner.RunReadAsync(owner, Saved, default) == acceptedWounds.SavedDocument,
                             "Nonzero reopen changed the canonical saved runner.");
-                        // Stop at the durable intent boundary. The mutation never reaches the runner.
-                        // Re-enter through the same buttons a player gets after an interrupted confirmation.
-                        await Click(play, Find(play, "sr5-table-playtime-damage-physical"));
-                        var pickerPage = (Sr5PlaytimeDamageWizardPage)navigation.CurrentPage;
-                        await Appear(pickerPage);
-                        await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-receipt-acknowledge"));
-                        var fillPicker = IssuedElements(pickerPage).OfType<Picker>()
-                            .Single(p => p.AutomationId == "sr5-playtime-damage-physical-filled");
-                        fillPicker.SelectedIndex = acceptedWounds.Receipts.Single(r => r.Track == WorkspaceConditionMonitorTrack.Physical).FilledAfter + 1;
-                        await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-open-review"));
-                        var pendingReview = (Sr5PlaytimeDamageReviewPage)navigation.CurrentPage;
-                        var reviewed = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
-                            .GetField("_journal", fields)!.GetValue(pendingReview)!;
+                        var intent = JsonSerializer.Deserialize<Sr5PlaytimeDamageJournal>(
+                            File.ReadAllText(Path.Combine(output, "wounds-save-pending-intent.json")))!;
                         var damageStore = Sr5PlaytimeDamageJournalStore.CreateDefault(owner.Owner,
-                            WorkspaceConditionMonitorTrack.Physical, reviewed.Quote.Original.WorkspaceId);
-                        Require(damageStore.TryBeginApplying(reviewed, out var intent, out var pendingBlocker),
-                            "Could not stage an interrupted damage confirmation: " + pendingBlocker);
-                        await navigation.PopAsync();
-                        await navigation.PopAsync();
-                        await Appear(play);
-                        await ReadWounds();
+                            WorkspaceConditionMonitorTrack.Physical, intent.Quote.Original.WorkspaceId);
+                        Require(damageStore.TryRead(out var pending, out _) && pending is not null
+                            && pending == intent && pending.Phase == Sr5PlaytimeDamageTransactionPhase.Applying,
+                            "Fresh Play did not retain the interrupted damage confirmation.");
                         Require(!Find(play, "sr5-table-playtime-damage-physical").IsEnabled,
                             "A second correction was enabled while the original outcome was pending.");
                         await Click(play, Find(play, "sr5-after-run-injuries-recover-damage"));
