@@ -5414,4 +5414,19 @@ Setup {3}</value>
   <data name="Checking your threading result…" xml:space="preserve"><value>Checking your threading result…</value></data>
   <data name="Recording Fading and the threading result…" xml:space="preserve"><value>Recording Fading and the threading result…</value></data>
   <data name="Check the Play journal for this action." xml:space="preserve"><value>Check the Play journal for this action.</value></data>
+  <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Reviewing the autosoft allocation…</value></data>
+  <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Recording the confirmed autosoft change…</value></data>
+  <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Checking the earlier saved autosoft result…</value></data>
+  <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Reviewing saved RCC autosoft applicability…</value></data>
+  <data name="Saving the mount change…" xml:space="preserve"><value>Saving the mount change…</value></data>
+  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Check the saved mount in equipment before making another change.</value></data>
+  <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
+    <value>Review the runner's saved wounds. Changing damage requires a separate review and confirmation.</value>
+  </data>
+  <data name="The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed." xml:space="preserve">
+    <value>The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed.</value>
+  </data>
+  <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
+    <value>The current injury correction could not be opened. Reopen Playtime to review the saved runner.</value>
+  </data>
 </root>

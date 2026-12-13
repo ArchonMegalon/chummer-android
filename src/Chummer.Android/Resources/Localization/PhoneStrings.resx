@@ -1550,4 +1550,23 @@ Setup {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Save story</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Story saved. Return to your runner and reopen Life Path to read it.</value></data>
+  <data name="SpiritFetteredPet" xml:space="preserve"><value>Pet</value></data>
+  <data name="SpiritFetteredFettered" xml:space="preserve"><value>Fettered</value></data>
+  <data name="SpiritFetteredSpriteTitle" xml:space="preserve"><value>Sprite Pet</value></data>
+  <data name="SpiritFetteredSpiritTitle" xml:space="preserve"><value>Fettered Spirit</value></data>
+  <data name="SpiritFetteredSelectedSprite" xml:space="preserve"><value>Selected sprite</value></data>
+  <data name="SpiritFetteredSelectedSpirit" xml:space="preserve"><value>Selected spirit</value></data>
+  <data name="SpiritFetteredSpriteHelp" xml:space="preserve"><value>Pet is available only when the saved runner has the Sprite Pet improvement.</value></data>
+  <data name="SpiritFetteredSpiritHelp" xml:space="preserve"><value>Review this spirit's Fettered state. Saved runner rules determine whether it can change.</value></data>
+  <data name="SpiritFetteredCost" xml:space="preserve"><value>Fettering spends {0} Karma; {1} available.</value></data>
+  <data name="SpiritFetteredCostUnavailable" xml:space="preserve"><value>Read-only: the fettering Karma cost is not saved with this runner.</value></data>
+  <data name="SpiritFetteredSpendSave" xml:space="preserve"><value>Spend {0} Karma &amp; Save</value></data>
+  <data name="SpiritFetteredSave" xml:space="preserve"><value>Save Fettered/Pet State</value></data>
+  <data name="SpiritFetteredSaving" xml:space="preserve"><value>Saving Fettered/Pet state…</value></data>
+  <data name="SpiritFetteredChecking" xml:space="preserve"><value>Checking the saved spirit or sprite…</value></data>
+  <data name="SpiritFetteredChanged" xml:space="preserve"><value>The runner or account changed. Reopen Spirits and sprites. Check any previous save before trying again.</value></data>
+  <data name="SpiritFetteredUnverified" xml:space="preserve"><value>The save result could not be verified. Reopen the original runner and check its Fettered/Pet state before trying again.</value></data>
+  <data name="SpiritFetteredSaved" xml:space="preserve"><value>Fettered/Pet state saved.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registered</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Bound</value></data>
 </root>

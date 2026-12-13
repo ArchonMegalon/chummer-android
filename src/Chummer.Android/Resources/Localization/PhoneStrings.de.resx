@@ -1550,4 +1550,23 @@ Konfiguration {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Geschichte speichern</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Geschichte gespeichert. Kehre zu deinem Runner zurück und öffne den Lebenspfad erneut, um sie zu lesen.</value></data>
+  <data name="SpiritFetteredPet" xml:space="preserve"><value>Pet</value></data>
+  <data name="SpiritFetteredFettered" xml:space="preserve"><value>Gefesselt</value></data>
+  <data name="SpiritFetteredSpriteTitle" xml:space="preserve"><value>Sprite-Pet</value></data>
+  <data name="SpiritFetteredSpiritTitle" xml:space="preserve"><value>Gefesselter Geist</value></data>
+  <data name="SpiritFetteredSelectedSprite" xml:space="preserve"><value>Ausgewählter Sprite</value></data>
+  <data name="SpiritFetteredSelectedSpirit" xml:space="preserve"><value>Ausgewählter Geist</value></data>
+  <data name="SpiritFetteredSpriteHelp" xml:space="preserve"><value>Pet ist nur verfügbar, wenn der gespeicherte Runner die Sprite-Pet-Verbesserung besitzt.</value></data>
+  <data name="SpiritFetteredSpiritHelp" xml:space="preserve"><value>Prüfe den gefesselten Zustand dieses Geistes. Die gespeicherten Runner-Regeln bestimmen, ob er geändert werden kann.</value></data>
+  <data name="SpiritFetteredCost" xml:space="preserve"><value>Fesseln kostet {0} Karma; {1} verfügbar.</value></data>
+  <data name="SpiritFetteredCostUnavailable" xml:space="preserve"><value>Schreibgeschützt: Die Karmakosten für das Fesseln sind nicht mit diesem Runner gespeichert.</value></data>
+  <data name="SpiritFetteredSpendSave" xml:space="preserve"><value>{0} Karma ausgeben und speichern</value></data>
+  <data name="SpiritFetteredSave" xml:space="preserve"><value>Gefesselt/Pet speichern</value></data>
+  <data name="SpiritFetteredSaving" xml:space="preserve"><value>Gefesselt/Pet wird gespeichert…</value></data>
+  <data name="SpiritFetteredChecking" xml:space="preserve"><value>Gespeicherter Geist oder Sprite wird geprüft…</value></data>
+  <data name="SpiritFetteredChanged" xml:space="preserve"><value>Runner oder Konto geändert. Öffne Geister und Sprites erneut. Prüfe vor einem neuen Versuch den vorherigen Speichervorgang.</value></data>
+  <data name="SpiritFetteredUnverified" xml:space="preserve"><value>Das Speicherergebnis konnte nicht bestätigt werden. Öffne den ursprünglichen Runner erneut und prüfe vor einem neuen Versuch seinen Gefesselt/Pet-Zustand.</value></data>
+  <data name="SpiritFetteredSaved" xml:space="preserve"><value>Gefesselt/Pet-Zustand gespeichert.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registriert</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Gebunden</value></data>
 </root>

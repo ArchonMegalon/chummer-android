@@ -7,6 +7,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="CollectionToggleLabelRuntimeTests.cs" />
+    <Compile Include="SpiritFetteredSaveFeedbackRuntimeTests.cs" />
+    <Compile Include="ModularMountReviewRuntimeTests.cs" />
     <Compile Include="Sr6LifePathStoryTests.cs" />
     <Compile Include="RccIndependentSetupTests.cs" />
     <Compile Include="RccPlayEntryRuntimeTests.cs" />
@@ -36,6 +39,7 @@
     <Compile Include="BeforeRunGearRecoveryTests.cs" />
     <Compile Include="BeforeRunGearCopyTests.cs" />
     <Compile Include="OwnedWeaponSwapRuntimeTests.cs" />
+    <Compile Include="DroneAutosoftRuntimeTests.cs" />
     <Compile Include="WorkspaceOriginTrustBootstrap10037Tests.cs" />
     <Compile Include="LifeModuleSuggestionTests.cs" />
     <Compile Include="LifeModuleSuggestionHttpTests.cs" />

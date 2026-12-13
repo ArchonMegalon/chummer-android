@@ -6868,21 +6868,10 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
-        {
-            throw new InvalidOperationException(
-                "This runner changed while Fettered/Pet was open. Reopen it before saving.");
-        }
-
-        await _presenter.ApplySpiritFetteredEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Fettered/Pet state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        if (!await TryApplyBoundSpiritFetteredEditAsync(CaptureSpiritFetteredEditorBinding(),
+            request, () => true, cancellationToken))
+            throw new InvalidOperationException(PhoneStrings.Get("SpiritFetteredUnverified",
+                "The save result could not be verified. Reopen the original runner and check its Fettered/Pet state before trying again."));
     }
 
     public async Task ApplySpiritNameChoiceEditAsync(

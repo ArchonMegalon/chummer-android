@@ -22,6 +22,17 @@ foreach (var language in new[] { "en", "de", "es" })
 {
     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
     CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(language);
+    // The autosoft page uses these same production resources for its spinner,
+    // status label and disabled action button.
+    foreach (var (source, german, spanish) in new[]
+    {
+        ("Reviewing the autosoft allocation…", "Autosoft-Zuweisung wird geprüft…", "Revisando la asignación del autosoft…"),
+        ("Recording the confirmed autosoft change…", "Bestätigte Autosoft-Änderung wird gespeichert…", "Guardando el cambio de autosoft confirmado…"),
+        ("Checking the earlier saved autosoft result…", "Früheres gespeichertes Autosoft-Ergebnis wird geprüft…", "Comprobando el resultado de autosoft guardado anteriormente…"),
+        ("Reviewing saved RCC autosoft applicability…", "Anwendbarkeit der gespeicherten RCC-Autosoft wird geprüft…", "Revisando la compatibilidad del autosoft guardado en la RCC…"),
+    })
+        Require(Sr5CareerFlowStrings.Text(source) == (language == "de" ? german : language == "es" ? spanish : source),
+            "Autosoft action progress was not localized: " + language + " / " + source);
     Require(Sr5RccConfigurationPanel.Project([]).Children.Count == 0, "Empty inventory invented a console.");
     var labels = Sr5RccConfigurationPanel.Project([console]).Children;
     Require(labels.Count == 3, "The paid console and two physical programs were not all rendered.");

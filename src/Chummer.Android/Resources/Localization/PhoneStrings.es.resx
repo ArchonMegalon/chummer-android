@@ -1550,4 +1550,23 @@ Configuración {3}</value>
   <data name="LifePathStorySave" xml:space="preserve"><value>Guardar historia</value></data>
   <data name="LifePathStoryCancel" xml:space="preserve"><value>Cancelar</value></data>
   <data name="LifePathStorySaved" xml:space="preserve"><value>Historia guardada. Vuelve a tu runner y abre de nuevo Trayectoria vital para leerla.</value></data>
+  <data name="SpiritFetteredPet" xml:space="preserve"><value>Mascota</value></data>
+  <data name="SpiritFetteredFettered" xml:space="preserve"><value>Atado</value></data>
+  <data name="SpiritFetteredSpriteTitle" xml:space="preserve"><value>Sprite mascota</value></data>
+  <data name="SpiritFetteredSpiritTitle" xml:space="preserve"><value>Espíritu atado</value></data>
+  <data name="SpiritFetteredSelectedSprite" xml:space="preserve"><value>Sprite seleccionado</value></data>
+  <data name="SpiritFetteredSelectedSpirit" xml:space="preserve"><value>Espíritu seleccionado</value></data>
+  <data name="SpiritFetteredSpriteHelp" xml:space="preserve"><value>Mascota solo está disponible si el runner guardado tiene la mejora Sprite mascota.</value></data>
+  <data name="SpiritFetteredSpiritHelp" xml:space="preserve"><value>Revisa el estado atado de este espíritu. Las reglas guardadas del runner determinan si puede cambiar.</value></data>
+  <data name="SpiritFetteredCost" xml:space="preserve"><value>Atar cuesta {0} Karma; {1} disponible.</value></data>
+  <data name="SpiritFetteredCostUnavailable" xml:space="preserve"><value>Solo lectura: el coste de Karma para atar no está guardado con este runner.</value></data>
+  <data name="SpiritFetteredSpendSave" xml:space="preserve"><value>Gastar {0} Karma y guardar</value></data>
+  <data name="SpiritFetteredSave" xml:space="preserve"><value>Guardar estado Atado/Mascota</value></data>
+  <data name="SpiritFetteredSaving" xml:space="preserve"><value>Guardando estado Atado/Mascota…</value></data>
+  <data name="SpiritFetteredChecking" xml:space="preserve"><value>Comprobando el espíritu o sprite guardado…</value></data>
+  <data name="SpiritFetteredChanged" xml:space="preserve"><value>El runner o la cuenta ha cambiado. Vuelve a abrir Espíritus y sprites. Comprueba el guardado anterior antes de reintentarlo.</value></data>
+  <data name="SpiritFetteredUnverified" xml:space="preserve"><value>No se pudo verificar el guardado. Vuelve a abrir el runner original y comprueba su estado Atado/Mascota antes de reintentarlo.</value></data>
+  <data name="SpiritFetteredSaved" xml:space="preserve"><value>Estado Atado/Mascota guardado.</value></data>
+  <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registrado</value></data>
+  <data name="CollectionToggleBound" xml:space="preserve"><value>Vinculado</value></data>
 </root>

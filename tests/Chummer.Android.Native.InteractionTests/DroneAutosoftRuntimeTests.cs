@@ -165,6 +165,45 @@ internal static partial class AfterRunAuthorityHarness
             Picker Picker(Sr5BeforeRunAutosoftPage p, string id) => IssuedElements(p).OfType<Picker>().Single(x => x.AutomationId == "drone-autosoft-" + id);
             CharacterCareerGearEquipmentCommand Review(Sr5BeforeRunAutosoftPage p) => (CharacterCareerGearEquipmentCommand)typeof(Sr5BeforeRunAutosoftPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(p)!;
             void SelectTarget(Sr5BeforeRunAutosoftPage p) => Picker(p, "drone").SelectedIndex = 1;
+            async Task HeldClick(Sr5BeforeRunAutosoftPage p, string action, LoadoutReadGate10819 held, string status)
+            {
+                var original = Button(p, action);
+                var savedBefore = store.Get(runtime.Id).Value!;
+                Task pending = ui.BeginAsyncVoid(() => ((IButtonController)original).SendClicked());
+                try
+                {
+                    await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    string localized = Sr5CareerFlowStrings.Text(status);
+                    var spinner = IssuedElements(p).OfType<ActivityIndicator>().Single(x => x.AutomationId == "drone-autosoft-progress");
+                    var label = IssuedElements(p).OfType<Label>().Single(x => x.AutomationId == "drone-autosoft-status");
+                    Require(spinner.IsRunning && SemanticProperties.GetDescription(spinner) == localized
+                        && label.Text == localized && SemanticProperties.GetDescription(label) == localized,
+                        "Delayed " + action + " needs visible, accessible progress for that action.");
+                    var busyButton = Button(p, action);
+                    Require(busyButton.Text == localized && SemanticProperties.GetDescription(busyButton) == localized
+                        && IssuedElements(p).OfType<Button>().All(x => !x.IsEnabled)
+                        && IssuedElements(p).OfType<Picker>().All(x => !x.IsEnabled),
+                        "Delayed " + action + " must explain progress at the tapped button and disable actions/choices.");
+                    var calls = (gear.Previews, gear.Commits, gear.Lookups);
+                    // The first callback still owns the UI harness's async-void
+                    // admission. Guarded second taps must return synchronously.
+                    ((IButtonController)original).SendClicked();
+                    ((IButtonController)busyButton).SendClicked();
+                    Require(calls == (gear.Previews, gear.Commits, gear.Lookups), "Second tap dispatched another " + action + ".");
+                    RequireSameRewardDocument(savedBefore, store.Get(runtime.Id).Value!);
+                }
+                finally
+                {
+                    held.Release.Set();
+                    await JoinIssuedPageAsync(pending);
+                }
+                Require(!IssuedElements(p).OfType<ActivityIndicator>().Any(), "Completed " + action + " retained progress.");
+                var completedCalls = (gear.Previews, gear.Commits, gear.Lookups);
+                var savedAfter = store.Get(runtime.Id).Value!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)original).SendClicked()));
+                Require(completedCalls == (gear.Previews, gear.Commits, gear.Lookups), "Detached completed button replayed " + action + ".");
+                RequireSameRewardDocument(savedAfter, store.Get(runtime.Id).Value!);
+            }
             void RequireCopy(XElement document, string collection, Guid id, XElement expected)
             {
                 var copies = document.Element(collection)!.Descendants("gear").Where(x => x.Element("guid")?.Value == id.ToString()).ToArray();
@@ -197,6 +236,8 @@ internal static partial class AfterRunAuthorityHarness
             await Click(page, "cancel");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledReplacement).SendClicked()));
             RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            Require(Picker(page, "drone").SelectedIndex == 1 && Picker(page, "inventory").SelectedIndex == 2,
+                "Cancel must retain the selected drone and incoming copy.");
             await Click(page, "review-replace");
             var stale = Button(page, "confirm");
             var state = runtime.Coordinator.State;
@@ -209,10 +250,15 @@ internal static partial class AfterRunAuthorityHarness
             Require(!IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "drone-autosoft-confirm"), "Stale replacement review returned after reload.");
             Console.WriteLine("PASS selected IDs across two drones; incompatible replacement blocked; real return/replace Cancel, detached controls and stale confirmation preserve XML/revision");
 
-            await Click(page, "review-replace");
+            using (var held = gear.HoldNextPreview())
+                await HeldClick(page, "review-replace", held, "Reviewing the autosoft allocation…");
+            Require(Review(page).Request.Autosoft == new CharacterDroneAutosoftSelection(targetId, incomingId)
+                { Action = CharacterDroneAutosoftAction.Replace, ReplacedGearId = outgoingId, WeaponId = targetWeaponId },
+                "Delayed review changed the selected drone, copies or installed weapon.");
             gear.LoseCommitReply = true;
             gear.HideLookup = true;
-            await Click(page, "confirm");
+            using (var held = gear.HoldNextCommit())
+                await HeldClick(page, "confirm", held, "Recording the confirmed autosoft change…");
             var replaced = store.Get(runtime.Id).Value!;
             Require(replaced.ContentRevision == before.ContentRevision + 1 && replaced.SavedRevision == replaced.ContentRevision && gear.Commits == 1, "Replacement was not saved exactly once.");
             var replacedRoot = XElement.Parse(replaced.Document.Content);
@@ -223,15 +269,17 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(page, "OnDisappearing");
             var recovery = await Open();
             Require(Button(recovery.Page, "check").IsEnabled, "Reopened page lost unknown-result custody.");
-            await Click(recovery.Page, "check");
+            using (var held = gear.HoldNextLookup())
+                await HeldClick(recovery.Page, "check", held, "Checking the earlier saved autosoft result…");
             Require(gear.Commits == 1 && Button(recovery.Page, "check").IsEnabled, "Unavailable receipt lookup replayed or cleared the operation.");
             gear.HideLookup = false;
-            await Click(recovery.Page, "check");
+            using (var held = gear.HoldNextLookup())
+                await HeldClick(recovery.Page, "check", held, "Checking the earlier saved autosoft result…");
             Require(gear.Commits == 1, "Result recovery replayed replacement.");
             RequireSameRewardDocument(replaced, store.Get(runtime.Id).Value!);
             SelectTarget(recovery.Page);
             Require(IssuedElements(recovery.Page).OfType<Label>().Any(label => label.Text?.Contains("Rating 4") == true && label.Text.Contains("(assigned)")), "Reopened page did not show the replacement rating.");
-            Console.WriteLine("PASS replacement persists full old/new records once; lost reply blocks writes and survives page reopen; receipt check recovers without replay");
+            Console.WriteLine("PASS delayed review, confirm and unavailable/successful lookup show accessible progress; second and detached taps never redispatch; lost reply recovers saved full records without replay");
 
             await Click(recovery.Page, "review-return");
             var returnedConfirm = Button(recovery.Page, "confirm");

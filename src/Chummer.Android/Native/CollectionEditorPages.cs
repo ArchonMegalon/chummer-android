@@ -302,7 +302,8 @@ public sealed class CollectionItemEditorPage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel(RunnerSessionCoordinator.HumanizeId(value.Field.ToString())), 0, 0);
+        row.Add(NativeTheme.FieldLabel(PhoneStrings.CollectionToggleLabel(
+            value.Label, RunnerSessionCoordinator.HumanizeId(value.Field.ToString()))), 0, 0);
         row.Add(toggle, 1, 0);
         _toggleInputs.Add(value.Field, toggle);
         _body.Add(NativeTheme.Card(row));
@@ -1789,6 +1790,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
             return;
         }
         long contentRevision = Coordinator.State.ContentRevision;
+        var binding = Coordinator.CaptureSpiritFetteredEditorBinding();
         string label = fettering.EntityType == "Sprite" ? "Sprite Pet" : "Fettered Spirit";
         string status = fettering.Fettered
             ? $"This {fettering.EntityType.ToLowerInvariant()} is {label.ToLowerInvariant()}"
@@ -1797,12 +1799,12 @@ public sealed class CollectionItemEditorPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             label,
             status,
-            () => Navigation.PushAsync(new SpiritFetteredPage(
+            () => Coordinator.IsSpiritFetteredEditorCurrent(binding) ? Navigation.PushAsync(new SpiritFetteredPage(
                 Coordinator,
                 workspaceId,
                 contentRevision,
                 item.Label,
-                fettering)),
+                fettering, binding)) : Task.CompletedTask,
             automationId: $"spirit-fettered-open-{spiritId:N}"));
     }
 
