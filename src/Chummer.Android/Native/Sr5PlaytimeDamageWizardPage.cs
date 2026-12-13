@@ -82,6 +82,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         // An unsaved selection belongs only to the exact original owner and
         // saved track snapshot. Rebuilding the controls must not discard it.
         _filledPicker = null;
+        _filledPicker = null;
         _body.Clear();
         string token = Token(_track);
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Playtime")));
@@ -154,22 +155,66 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 $"sr5-playtime-damage-{token}-retained-choice", NativeTheme.Muted);
             return;
         }
+        var displayed = _snapshot;
+        long appearance = CaptureAppearanceGeneration();
+        Picker filled = NumberPicker(displayed);
+        bool IsIssuedEditor() => ReferenceEquals(_filledPicker, filled)
+                                 && IsCurrentAppearanceGeneration(appearance);
+        Border? resume = null;
         if (_journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Reviewed } review)
         {
-            _body.Add(NativeTheme.NavigationRow(
+            resume = NativeTheme.NavigationRow(
                 Text("Resume exact damage review"),
                 Detail(review.Quote),
-                () => Navigation.PushAsync(new Sr5PlaytimeDamageReviewPage(Coordinator, _store, review)),
-                automationId: $"sr5-playtime-damage-{token}-resume"));
+                () => RunAsync(async () =>
+                {
+                    if (IsIssuedEditor() && _journal == review && ProjectCurrent() == review.Quote.Original)
+                        await Navigation.PushAsync(new Sr5PlaytimeDamageReviewPage(Coordinator, _store, review));
+                }),
+                automationId: $"sr5-playtime-damage-{token}-resume");
+            _body.Add(resume);
         }
 
         _body.Add(NativeTheme.FieldLabel(Text("Filled boxes")));
-        Picker filled = NumberPicker(_snapshot);
         _body.Add(filled);
         Button reviewButton = NativeTheme.PrimaryButton(Text("Review damage change"));
         reviewButton.AutomationId = $"sr5-playtime-damage-{token}-open-review";
-        reviewButton.Clicked += async (_, _) => await RunAsync(() => OpenReviewAsync(filled));
+        string preparing = PhoneStrings.Get("PlaytimeDamagePreparingReview", "Preparing damage review…");
+        var progress = new ActivityIndicator
+        {
+            AutomationId = $"sr5-playtime-damage-{token}-preparing",
+            IsVisible = false
+        };
+        SemanticProperties.SetDescription(progress, preparing);
+        reviewButton.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (!IsIssuedEditor()) return;
+            int requested = SelectedNumber(filled, displayed.Filled);
+            filled.IsEnabled = false;
+            reviewButton.IsEnabled = false;
+            if (resume is not null) resume.IsEnabled = false;
+            reviewButton.Text = preparing;
+            progress.IsVisible = true;
+            progress.IsRunning = true;
+            try
+            {
+                await OpenReviewAsync(displayed, requested, appearance);
+            }
+            finally
+            {
+                progress.IsRunning = false;
+                progress.IsVisible = false;
+                if (IsIssuedEditor())
+                {
+                    filled.IsEnabled = true;
+                    reviewButton.IsEnabled = true;
+                    if (resume is not null) resume.IsEnabled = true;
+                    reviewButton.Text = Text("Review damage change");
+                }
+            }
+        });
         _body.Add(reviewButton);
+        _body.Add(progress);
         Label boundary = NativeTheme.Body(
             Text("Changes Physical or Stun damage only."),
             NativeTheme.Muted);
@@ -321,22 +366,10 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         return Result();
     }
 
-    private async Task OpenReviewAsync(Picker picker)
+    private async Task OpenReviewAsync(Sr5PlaytimeDamageSnapshot displayed, int filledAfter, long appearance)
     {
-        long appearance = CaptureAppearanceGeneration();
-        Sr5PlaytimeDamageSnapshot? current = ProjectCurrent();
-        if (current is null || !IsCurrentAppearanceGeneration(appearance)) return;
-        if (_snapshot is null || current != _snapshot)
-        {
-            await DisplayAlertAsync(
-                Text("Runner changed"),
-                Text("Reopen Playtime and quote the current saved damage track."),
-                Text("OK"));
-            return;
-        }
-        int filledAfter = SelectedNumber(picker, current.Filled);
         if (!Sr5PlaytimeDamageIntegrity.TryQuote(
-                current,
+                displayed,
                 filledAfter,
                 Guid.NewGuid(),
                 out Sr5PlaytimeDamageQuote quote))
@@ -350,9 +383,17 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         Sr5PlaytimeDamageJournal review = null!;
         string blocker = "Original-account damage history is unavailable.";
         bool wrote = await Task.Run(() => TryJournalOperation(Coordinator, _originalOwner, _workspaceId, lease =>
-            ProjectWithHeldOwner(Coordinator, lease, _workspaceId, _track) == current
+            ProjectWithHeldOwner(Coordinator, lease, _workspaceId, _track) == displayed
             && _store.TryWriteReview(quote, Guid.NewGuid(), out review, out blocker)));
-        if (!IsCurrentAppearanceGeneration(appearance) || ProjectCurrent() != current) return;
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        var current = ProjectCurrent();
+        if (current is null) return;
+        if (current != displayed)
+        {
+            await DisplayAlertAsync(Text("Runner changed"),
+                Text("Reopen Playtime and quote the current saved damage track."), Text("OK"));
+            return;
+        }
         if (!wrote)
         {
             await DisplayAlertAsync(Text("Review unavailable"), blocker, Text("OK"));

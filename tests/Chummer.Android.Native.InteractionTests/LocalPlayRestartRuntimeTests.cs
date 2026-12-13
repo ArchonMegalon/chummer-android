@@ -364,8 +364,30 @@ internal static partial class AfterRunAuthorityHarness
                             await Appear(damage);
                             var picker = IssuedElements(damage).OfType<Picker>().Single(p =>
                                 p.AutomationId == "sr5-playtime-damage-" + token + "-filled");
+                            string openId = "sr5-playtime-damage-" + token + "-open-review";
                             picker.SelectedIndex = filled;
-                            await Click(damage, Find(damage, "sr5-playtime-damage-" + token + "-open-review"));
+                            Button detached = Find(damage, openId);
+                            typeof(Sr5PlaytimeDamageWizardPage).GetMethod("Refresh", fields)!.Invoke(damage, null);
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)detached).SendClicked()));
+                            Require(ReferenceEquals(navigation.CurrentPage, damage)
+                                && !IssuedElements(damage).Any(e => e.AutomationId == "sr5-playtime-damage-" + token + "-resume"),
+                                "A detached editor opened or persisted a damage review.");
+                            picker = IssuedElements(damage).OfType<Picker>().Single(p =>
+                                p.AutomationId == "sr5-playtime-damage-" + token + "-filled");
+                            Require(picker.SelectedIndex == filled, "The active editor lost the chosen box count.");
+                            Button open = Find(damage, openId);
+                            ActivityIndicator preparing = IssuedElements(damage).OfType<ActivityIndicator>().Single(indicator =>
+                                indicator.AutomationId == "sr5-playtime-damage-" + token + "-preparing");
+                            bool observedPreparing = false;
+                            preparing.PropertyChanged += (_, change) =>
+                            {
+                                if (change.PropertyName == nameof(ActivityIndicator.IsRunning) && preparing.IsRunning)
+                                    observedPreparing = preparing.IsVisible && !picker.IsEnabled && !open.IsEnabled
+                                        && open.Text == SemanticProperties.GetDescription(preparing);
+                            };
+                            await Click(damage, open);
+                            Require(observedPreparing && !preparing.IsRunning && !preparing.IsVisible,
+                                "The damage editor must announce review preparation and freeze the selected boxes.");
                             var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
                                 ?? throw new InvalidOperationException("The damage picker did not issue review.");
                             await Appear(review);

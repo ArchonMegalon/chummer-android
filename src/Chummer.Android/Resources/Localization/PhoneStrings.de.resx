@@ -459,6 +459,7 @@ Noch wurde nichts gespeichert.</value></data>
   <data name="HomeImportRecoveryRecorded" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung ist geklärt. Öffne deinen Runner auf der Startseite.</value></data>
   <data name="HomeImportRecoveryUnresolved" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung ist noch ungeklärt. Behalte die gespeicherten Daten dieses Geräts und versuche die Wiederherstellung im ursprünglichen lokalen Modus oder Konto erneut. Importiere die Datei nicht noch einmal.</value></data>
   <data name="HomeImportRecoveryFailed" xml:space="preserve"><value>Die Wiederherstellung konnte nicht abgeschlossen werden. Behalte die gespeicherten Daten dieses Geräts und versuche sie im ursprünglichen lokalen Modus oder Konto erneut.</value></data>
+  <data name="PlaytimeDamagePreparingReview" xml:space="preserve"><value>Schadensprüfung wird vorbereitet…</value></data>
   <data name="SavingRunnerSync" xml:space="preserve"><value>Runner wird gespeichert…</value></data>
   <data name="SyncSavedLocal" xml:space="preserve"><value>Auf diesem Gerät gespeichert.</value></data>
   <data name="SyncSavedOnline" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Online-Speicherung in deinem Konto bestätigt.</value></data>
