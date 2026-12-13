@@ -13,7 +13,7 @@ namespace Chummer.Android.Native
         internal Func<Task<CareerLifestyleMaintenanceScreen?>>? NextRead;
         internal CareerSocialEntry CaptureCareerSocialEntry() => Current;
         internal bool IsCareerLifestyleMaintenanceIdentityCurrent(CareerSocialEntry entry) =>
-            entry.Owner == Current.Owner && entry.Workspace == Current.Workspace;
+            entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
         internal string? CareerLifestyleMaintenanceUnavailableReason => null;
 
         internal CareerLifestyleMaintenanceScreen Lifestyles()
@@ -41,7 +41,7 @@ namespace Chummer.Android.Native
             var request = new CharacterCareerLifestyleMaintenanceRequest(default, Guid.NewGuid(), draft.LifestyleId,
                 draft.Kind, draft.OptionId, draft.Name);
             var command = new CharacterCareerLifestyleMaintenanceCommand(request,
-                new(Current.Owner, default, Current.Revision, "source", "aux", "rules", "runtime", "instance"));
+                new(Current.OwnerKey, default, Current.Revision, "source", "aux", "rules", "runtime", "instance"));
             var quote = new CharacterCareerLifestyleMaintenanceQuote(Guid.NewGuid(), "Low", "Core", "1",
                 draft.Name, 2000m, 2000m, 1, 2000m, false);
             return Task.FromResult<CareerLifestyleMaintenanceReview?>(new(screen, new(command, quote, "preview")));
@@ -165,7 +165,7 @@ internal static partial class Program
         {
             coordinator.Current = change switch
             {
-                "owner" => coordinator.Current with { Owner = "owner-b" },
+                "owner" => coordinator.Current with { OwnerKey = "owner-b" },
                 "workspace" => coordinator.Current with { Workspace = "workspace-b" },
                 _ => coordinator.Current with { Revision = coordinator.Current.Revision + 1 }
             };

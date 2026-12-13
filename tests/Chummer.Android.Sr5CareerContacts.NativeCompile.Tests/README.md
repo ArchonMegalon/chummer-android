@@ -1,4 +1,4 @@
-Focused managed regression harness for Android SR5 Career Contacts, Lifestyle maintenance and payments.
+Focused managed regression harness for Android SR5 Career Contacts, Lifestyle maintenance/payments and gear sale/removal results.
 
 The executable links the production `CareerContactsPage.cs`,
 `CareerContactsPage.Mutations.cs`, `CareerContactsModel.cs`, localization helper,
@@ -79,3 +79,32 @@ not establish Core transaction coherence, persistence, or owner-lease admission.
 The payment cases exercise the visible outcome and count reads and writes at
 the coordinator boundary. Native payment and recovery across a process restart
 still need device verification.
+
+The host also links the production `CareerGearSalePage.cs`,
+`CareerGearSaleModel.cs` and `CareerGearSaleJournal.cs`. Its 34 gear cases use
+real MAUI recovery and reload buttons. For Sale and Remove in English, German
+and Spanish, a Saved resolution is followed by a throwing read, a screen with
+no catalog, or a successful empty catalog. Saved status must remain visible;
+failed reads require the dedicated `inventory-refresh` notice and `reload`
+button without claiming that current inventory is displayed. The next reload
+reads only the catalog, clears the dedicated notice and retains the outcome.
+Pending and NotApplied resolutions never become Saved after a failed read or
+retry. Detached controls cannot issue another read or original-result lookup.
+Four additional cases hold a reload across an owner change, then complete it
+with an old catalog or an exception. Prior-owner feedback must stay retired.
+
+`GearSourceRoot` overrides only `CareerGearSalePage.cs` for an opt-in comparison
+with the original page. Model and journal always come from the checkout's
+production paths; no override or historical snapshot is used by default.
+`Chummer.Application` is also referenced (or its retained managed DLL when
+`ManagedReferencesRoot` is set). The shared test identity now exposes the
+owner/runner shape needed to compile the real model. It remains synthetic and
+does not establish production owner admission.
+
+The gear coordinator double returns a recovered original's resolution without
+a receipt. Its pending fixture is presence-only and its successful catalog is
+empty; command validity, Core rules, receipt details, persistence, confirmation
+dispatch and populated inventories are outside these cases. The journal is
+linked to reuse its pending type; it is not exercised, and its filesystem
+durability boundary throws if called. Gear compilation and execution have not
+been performed by this worker.

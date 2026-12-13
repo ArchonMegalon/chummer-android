@@ -206,7 +206,7 @@ internal static partial class Program
         {
             coordinator.Current = selection switch
             {
-                "owner" => coordinator.Current with { Owner = "owner-b" },
+                "owner" => coordinator.Current with { OwnerKey = "owner-b" },
                 "workspace" => coordinator.Current with { Workspace = "workspace-b" },
                 _ => coordinator.Current with { Revision = coordinator.Current.Revision + 1 }
             };

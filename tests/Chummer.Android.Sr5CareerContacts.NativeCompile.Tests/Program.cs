@@ -46,6 +46,15 @@ internal static partial class Program
                 await Case($"{culture}: refused payment survives {read} refresh failure", () => PaymentNotAppliedAsync(read));
             await Case($"{culture}: uncertain payment stays pending without another write", PaymentPendingAsync);
             await Case($"{culture}: unknown payment state clears after read-only reload", PaymentInitialReadFailureAsync);
+            foreach (var kind in GearKinds)
+            {
+                foreach (string refresh in new[] { "throw", "missing", "success" })
+                    await Case($"{culture}: gear {kind} saved / {refresh} catalog / read-only retry",
+                        () => GearSavedAsync(kind, refresh));
+                foreach (var status in new[] { CareerGearSaleStatus.Pending, CareerGearSaleStatus.NotApplied })
+                    await Case($"{culture}: gear {kind} {status} never displays success",
+                        () => GearUnsuccessfulAsync(kind, status));
+            }
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
@@ -67,6 +76,10 @@ internal static partial class Program
                     await Case($"payment {selection} change during {read} reload (failure={failure})",
                         () => PaymentStaleReloadAsync(selection, read, failure));
         await Case("payment receipt does not follow a newer runner revision on reload", PaymentRevisionReloadAsync);
+        foreach (var kind in GearKinds)
+            foreach (bool failure in new[] { false, true })
+                await Case($"gear {kind} owner switch during reload (failure={failure})",
+                    () => GearOwnerSwitchAsync(kind, failure));
         Console.WriteLine($"RESULT: {count - failures}/{count} passed; {failures} failed.");
         return failures == 0 ? 0 : 1;
 
@@ -193,7 +206,7 @@ internal static partial class Program
         Equal(listReads, coordinator.ListReadCount, "double reload cannot issue a second read");
 
         coordinator.Current = change == "owner"
-            ? coordinator.Current with { Owner = "owner-b" }
+            ? coordinator.Current with { OwnerKey = "owner-b" }
             : coordinator.Current with { Workspace = "workspace-b" };
         page.NotifyCoordinatorChanged();
         Check(!VisibleText(page).Contains("Saved contact"), "identity change hides previous contact immediately");

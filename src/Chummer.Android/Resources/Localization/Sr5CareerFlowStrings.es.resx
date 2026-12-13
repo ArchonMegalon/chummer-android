@@ -3477,11 +3477,14 @@ Fuente de Targeting: {2:D}</value>
   <data name="Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>La retirada de equipo no está disponible. Vuelve a abrir esta página con el runner de Carrera SR5 guardado actual.</value>
   </data>
-  <data name="Gear removed. Current inventory is shown below." xml:space="preserve">
-    <value>Equipo retirado. El inventario actual aparece debajo.</value>
+  <data name="Gear removed." xml:space="preserve">
+    <value>Equipo retirado.</value>
   </data>
-  <data name="Gear sale saved. Current inventory is shown below." xml:space="preserve">
-    <value>Venta de equipo guardada. El inventario actual aparece debajo.</value>
+  <data name="Gear sale saved." xml:space="preserve">
+    <value>Venta de equipo guardada.</value>
+  </data>
+  <data name="Couldn’t load your inventory. Refresh to see your saved gear." xml:space="preserve">
+    <value>No se pudo cargar el inventario. Actualiza la lista para ver tu equipo guardado.</value>
   </data>
   <data name="Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>La venta de equipo no está disponible. Vuelve a abrir esta página con el runner de Carrera SR5 guardado actual.</value>

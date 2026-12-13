@@ -190,7 +190,7 @@ public sealed class CareerGearSalePage : NativePageBase
             AddNotice(Sr5CareerFlowStrings.Text(_resolvedStatus == CareerGearSaleStatus.HistoricalSaved
                 ? (IsRemoval ? "The original removal was saved to the earlier runner. No gear was removed from this runner again."
                     : "The original sale was saved to the earlier runner. This runner was not sold from again.")
-                : (IsRemoval ? "Gear removed. Current inventory is shown below." : "Gear sale saved. Current inventory is shown below.")), Id("saved"));
+                : (IsRemoval ? "Gear removed." : "Gear sale saved.")), Id("saved"));
             if (_receipt is { } receipt) AddQuote(receipt.Command, saved: true);
         }
         else if (_resolvedStatus == CareerGearSaleStatus.NotApplied)
@@ -259,11 +259,17 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         else
         {
-            AddNotice(Sr5CareerFlowStrings.Text(IsRemoval ? "Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner."
-                : "Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner."),
-                Id("unavailable"));
+            bool resolved = _resolvedStatus is CareerGearSaleStatus.Saved
+                or CareerGearSaleStatus.HistoricalSaved or CareerGearSaleStatus.NotApplied;
+            if (resolved)
+                AddNotice(Sr5CareerFlowStrings.Text("Couldn’t load your inventory. Refresh to see your saved gear."),
+                    Id("inventory-refresh"));
+            else
+                AddNotice(Sr5CareerFlowStrings.Text(IsRemoval ? "Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner."
+                    : "Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner."),
+                    Id("unavailable"));
             if (_screen?.Blocker is { } blocker) AddTechnicalDetails(blocker, Id("blocker"));
-            AddAction("Retry", Id("reload"), "Checking saved gear…",
+            AddAction(resolved ? "Refresh saved gear" : "Retry", Id("reload"), "Checking saved gear…",
                 currentPage, _ => Task.CompletedTask);
         }
         _progress = NativeTheme.Body("", NativeTheme.Muted);

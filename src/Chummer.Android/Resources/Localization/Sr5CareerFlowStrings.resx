@@ -3476,11 +3476,14 @@ Targeting source: {2:D}</value>
   <data name="Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner.</value>
   </data>
-  <data name="Gear removed. Current inventory is shown below." xml:space="preserve">
-    <value>Gear removed. Current inventory is shown below.</value>
+  <data name="Gear removed." xml:space="preserve">
+    <value>Gear removed.</value>
   </data>
-  <data name="Gear sale saved. Current inventory is shown below." xml:space="preserve">
-    <value>Gear sale saved. Current inventory is shown below.</value>
+  <data name="Gear sale saved." xml:space="preserve">
+    <value>Gear sale saved.</value>
+  </data>
+  <data name="Couldn’t load your inventory. Refresh to see your saved gear." xml:space="preserve">
+    <value>Couldn’t load your inventory. Refresh to see your saved gear.</value>
   </data>
   <data name="Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner.</value>
