@@ -1274,6 +1274,7 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerGearEquipmentService? beforeRunGearService = null,
             bool localRosterMetadata = false,
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
+            bool careerAugmentationPurchases = false,
             ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null,
             Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null)
         {
@@ -1338,6 +1339,19 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     services.RemoveAll<FileSessionLedgerStore>();
                     services.AddSingleton(_ => new FileSessionLedgerStore(StateDirectory));
+                }
+                if (careerAugmentationPurchases)
+                {
+                    services.AddSingleton(provider => new CareerCommerceOwnerAdmission(
+                        (IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>()));
+                    services.AddSingleton<ISr5CareerAugmentationWorkspaceStore, AndroidSr5CareerCyberwareWorkspaceStore>();
+                    services.AddSingleton<ISr5CareerCyberwareWorkspaceStore, AndroidSr5CareerCyberwareWorkspaceStore>();
+                    services.AddSingleton<ISr5CareerCyberwarePurchaseCheckpointStore, PreferencesSr5CareerCyberwarePurchaseCheckpointStore>();
+                    services.AddSingleton<Sr5CareerCyberwarePurchaseService>();
+                    services.AddSingleton<ISr5CareerAugmentationOwnerContext, AndroidSr5CareerAugmentationOwnerContext>();
+                    services.AddSingleton<ISr5CareerAugmentationPurchaseJournal>(new Sr5CareerAugmentationPurchaseJournal(
+                        Path.Combine(StateDirectory, "career-bioware-purchases")));
+                    services.AddSingleton<Sr5CareerAugmentationPurchaseService>();
                 }
                 _provider = services.BuildServiceProvider();
                 if (beforeRunGear)
@@ -1510,6 +1524,12 @@ internal static partial class AfterRunAuthorityHarness
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>() : null,
                     completionCustody: CompletionCustody,
                     continuationRoaming: persistenceRoaming as AndroidWorkspaceContinuationRoamingSync,
+                    careerAugmentationPurchaseService: careerAugmentationPurchases
+                        ? _provider.GetRequiredService<Sr5CareerAugmentationPurchaseService>() : null,
+                    careerCyberwarePurchaseService: careerAugmentationPurchases
+                        ? _provider.GetRequiredService<Sr5CareerCyberwarePurchaseService>() : null,
+                    commerceOwnerAdmission: careerAugmentationPurchases
+                        ? _provider.GetRequiredService<CareerCommerceOwnerAdmission>() : null,
                     careerGearPurchases: careerGearPurchases
                         ? _provider.GetRequiredService<ICharacterCareerGearPurchaseService>() : null,
                     careerGearPurchaseJournal: careerGearPurchases
@@ -1648,9 +1668,15 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    internal sealed class RuntimePreferences : IPreferences
+    internal sealed class RuntimePreferences : IPreferences, ISr5CareerCyberwareCheckpointKeys
     {
         private readonly Dictionary<(string?, string), object> _values = new();
+        public IEnumerable<string> CyberwareCheckpointKeys()
+        {
+            lock (_values) return _values.Keys.Where(key => key.Item1 is null
+                && key.Item2.StartsWith("chummer.android.sr5-career-cyberware-purchase.v1.", StringComparison.Ordinal))
+                .Select(key => key.Item2).ToArray();
+        }
         public bool FailSelectedWorkspaceWrite { get; set; }
         public int RejectedWrites { get; private set; }
         public bool ContainsKey(string key, string? sharedName = null)

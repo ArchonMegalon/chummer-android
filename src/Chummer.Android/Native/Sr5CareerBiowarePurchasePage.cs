@@ -4,18 +4,25 @@ using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
 
-/// <summary>Bioware only. The UI renders typed Core choices and consequences; it never reads source XML.</summary>
-public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
+/// <summary>Cyberware and bioware. The UI renders typed Core choices and consequences; it never reads source XML.</summary>
+public sealed class Sr5CareerBiowarePurchasePage(RunnerSessionCoordinator coordinator)
+    : Sr5CareerAugmentationPurchasePage(coordinator, CharacterAugmentationKind.Bioware);
+
+public class Sr5CareerAugmentationPurchasePage : NativePageBase
 {
+    private readonly CharacterAugmentationKind _kind;
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
     private CancellationTokenSource? _work;
     private long _generation;
     private bool _busy;
 
-    public Sr5CareerBiowarePurchasePage(RunnerSessionCoordinator coordinator) : base(coordinator)
+    public Sr5CareerAugmentationPurchasePage(RunnerSessionCoordinator coordinator, CharacterAugmentationKind kind) : base(coordinator)
     {
-        Title = Text("Buy bioware");
-        AutomationId = "sr5-career-bioware-purchase-page";
+        if (kind is not (CharacterAugmentationKind.Cyberware or CharacterAugmentationKind.Bioware))
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        _kind = kind;
+        Title = PurchaseText("Buy bioware");
+        AutomationId = Id("sr5-career-bioware-purchase-page");
         Content = new ScrollView { Content = _body };
     }
 
@@ -24,7 +31,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
         if (!_busy) _ = LoadAsync();
     }
 
-    private Task LoadAsync() => ExecuteAsync((token, current) => Coordinator.LoadCareerBiowarePurchaseAsync(token, current));
+    private Task LoadAsync() => ExecuteAsync((token, current) => Coordinator.LoadCareerAugmentationPurchaseAsync(token, current, _kind));
 
     protected override void OnDisappearing()
     {
@@ -47,11 +54,11 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
         bool Visible() => generation == _generation && IsCurrentAppearanceGeneration(appearance);
         bool Current() => Visible() && !lifetime.IsCancellationRequested;
         _body.Clear();
-        _body.Add(NativeTheme.Title(Text("Checking bioware purchase")));
-        _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "bioware-purchase-progress" });
+        _body.Add(NativeTheme.Title(PurchaseText("Checking bioware purchase")));
+        _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = Id("bioware-purchase-progress") });
         _body.Add(NativeTheme.Body(Text("Checking the saved runner, purchase options and any pending result."), NativeTheme.Muted));
         var cancel = NativeTheme.SecondaryButton(Text("Stop waiting"));
-        cancel.AutomationId = "bioware-purchase-cancel-wait";
+        cancel.AutomationId = Id("bioware-purchase-cancel-wait");
         cancel.Clicked += (_, _) =>
         {
             if (Visible() && ReferenceEquals(_work, lifetime)) { lifetime.Cancel(); cancel.IsEnabled = false; }
@@ -80,7 +87,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
     private void ShowRecoveryReload(string message)
     {
         _body.Clear();
-        _body.Add(NativeTheme.Body(Text(message), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(PurchaseText(message), NativeTheme.Muted));
         long generation = _generation;
         long appearance = CaptureAppearanceGeneration();
         AddAction("Reload bioware purchases", "bioware-purchase-reload", () => LoadAsync(),
@@ -92,11 +99,13 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
         bool Current() => generation == _generation && IsCurrentAppearanceGeneration(appearance);
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career")));
-        _body.Add(NativeTheme.Title(Text("Buy bioware")));
-        if (!string.IsNullOrWhiteSpace(snapshot.Notice)) _body.Add(NativeTheme.Body(Text(snapshot.Notice), NativeTheme.Muted));
+        _body.Add(NativeTheme.Title(PurchaseText("Buy bioware")));
+        if (!string.IsNullOrWhiteSpace(snapshot.Notice)) _body.Add(NativeTheme.Body(PurchaseText(snapshot.Notice), NativeTheme.Muted));
         foreach (var blocker in snapshot.Blockers) _body.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         if (snapshot.Pending is not null)
         {
+            _body.Add(NativeTheme.Body(Text(snapshot.Pending.Command.Selection.Kind == CharacterAugmentationKind.Cyberware
+                ? "Cyberware" : "Bioware"), NativeTheme.Muted));
             if (snapshot.Receipt is { } receipt)
             {
                 _body.Add(NativeTheme.Metric(Text("Nuyen change"), Number(receipt.NuyenDelta)));
@@ -105,7 +114,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
             }
             if (snapshot.CanAcknowledge)
                 AddAction("Choose another purchase", "bioware-purchase-acknowledge",
-                    () => ExecuteAsync((token, current) => Coordinator.AcknowledgeCareerBiowarePurchaseAsync(snapshot, current, token)), Current);
+                    () => ExecuteAsync((token, current) => Coordinator.AcknowledgeCareerAugmentationPurchaseAsync(snapshot, current, token, _kind)), Current);
             else
                 AddAction("Check bioware purchase", "bioware-purchase-recover", () => LoadAsync(), Current);
             return;
@@ -117,17 +126,17 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
         {
             AddQuote(snapshot);
             AddAction("Confirm purchase", "bioware-purchase-confirm",
-                () => ExecuteAsync((token, current) => Coordinator.ConfirmCareerBiowarePurchaseAsync(snapshot, current, token)),
+                () => ExecuteAsync((token, current) => Coordinator.ConfirmCareerAugmentationPurchaseAsync(snapshot, current, token)),
                 Current, snapshot.CanConfirm);
             AddAction("Back to options", "bioware-purchase-cancel-review",
-                () => ExecuteAsync((token, current) => Coordinator.CancelCareerBiowareReviewAsync(snapshot, current, token)), Current);
+                () => ExecuteAsync((token, current) => Coordinator.CancelCareerAugmentationReviewAsync(snapshot, current, token)), Current);
             return;
         }
-        var entries = preparation.Entries.Where(row => row.Kind == CharacterAugmentationKind.Bioware
+        var entries = preparation.Entries.Where(row => row.Kind == _kind
             && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating).ToArray();
         if (entries.Length == 0 || snapshot.Selection is not { } selected)
         {
-            _body.Add(NativeTheme.Body(Text("No supported Bioware purchases are available for this runner."), NativeTheme.Muted));
+            _body.Add(NativeTheme.Body(PurchaseText("No supported Bioware purchases are available for this runner."), NativeTheme.Muted));
             AddExclusions(preparation);
             return;
         }
@@ -158,7 +167,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
         AddQuote(snapshot, quoteBody);
         bool edited = false;
         var review = AddAction("Review purchase", "bioware-purchase-review",
-            () => ExecuteAsync((token, current) => Coordinator.ReviewCareerBiowarePurchaseAsync(snapshot, current, token)),
+            () => ExecuteAsync((token, current) => Coordinator.ReviewCareerAugmentationPurchaseAsync(snapshot, current, token)),
             () => Current() && !edited, snapshot.CanReview);
         void Invalidate()
         {
@@ -180,7 +189,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
             if (!Current() || sourcePicker.SelectedIndex < 0 || sourcePicker.SelectedIndex >= entries.Length) return;
             Invalidate();
             var selection = Sr5CareerAugmentationSelection.ForSource(entries[sourcePicker.SelectedIndex]);
-            await ExecuteAsync((token, current) => Coordinator.SelectCareerBiowarePurchaseAsync(snapshot, selection, current, token));
+            await ExecuteAsync((token, current) => Coordinator.SelectCareerAugmentationPurchaseAsync(snapshot, selection, current, token));
         };
         AddAction("Update quote", "bioware-purchase-quote", async () =>
         {
@@ -194,7 +203,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
             var selection = selected with { GradeId = grades[gradePicker.SelectedIndex].Id, Rating = level,
                 Quantity = count, EssenceDiscountPercent = discount, MarkupPercent = adjustment,
                 BlackMarketDiscount = blackMarket.IsToggled, FreeCost = free.IsToggled };
-            await ExecuteAsync((token, current) => Coordinator.SelectCareerBiowarePurchaseAsync(snapshot, selection, current, token));
+            await ExecuteAsync((token, current) => Coordinator.SelectCareerAugmentationPurchaseAsync(snapshot, selection, current, token));
         }, Current);
         AddExclusions(preparation);
     }
@@ -251,8 +260,8 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
 
     private Picker Picker(string label, string id, string[] names, int index)
     {
-        _body.Add(NativeTheme.FieldLabel(Text(label)));
-        var picker = NativeTheme.WithColors(new Picker { Title = Text(label), AutomationId = id, ItemsSource = names, SelectedIndex = index,
+        _body.Add(NativeTheme.FieldLabel(PurchaseText(label)));
+        var picker = NativeTheme.WithColors(new Picker { Title = PurchaseText(label), AutomationId = Id(id), ItemsSource = names, SelectedIndex = index,
             BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _body.Add(picker);
         return picker;
@@ -261,7 +270,7 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
     private Entry Input(string label, string id, decimal value)
     {
         _body.Add(NativeTheme.FieldLabel(Text(label)));
-        var input = NativeTheme.WithColors(new Entry { Text = Number(value), AutomationId = id, Keyboard = Keyboard.Numeric,
+        var input = NativeTheme.WithColors(new Entry { Text = Number(value), AutomationId = Id(id), Keyboard = Keyboard.Numeric,
             BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _body.Add(input);
         return input;
@@ -270,20 +279,28 @@ public sealed class Sr5CareerBiowarePurchasePage : NativePageBase
     private Switch Toggle(string label, string id, bool value)
     {
         _body.Add(NativeTheme.FieldLabel(Text(label)));
-        var toggle = NativeTheme.WithColors(new Switch { IsToggled = value, AutomationId = id, OnColor = NativeTheme.Signal }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
+        var toggle = NativeTheme.WithColors(new Switch { IsToggled = value, AutomationId = Id(id), OnColor = NativeTheme.Signal }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
         _body.Add(toggle);
         return toggle;
     }
 
     private Button AddAction(string label, string id, Func<Task> action, Func<bool> current, bool enabled = true)
     {
-        var button = NativeTheme.PrimaryButton(Text(label));
-        button.AutomationId = id;
+        var button = NativeTheme.PrimaryButton(PurchaseText(label));
+        button.AutomationId = Id(id);
         button.IsEnabled = enabled;
         button.Clicked += async (_, _) => { if (!_busy && current() && button.IsEnabled) await action(); };
         _body.Add(button);
         return button;
     }
+
+    private string Id(string value) => _kind == CharacterAugmentationKind.Cyberware
+        ? value.Replace("bioware", "cyberware", StringComparison.Ordinal) : value;
+
+    private string PurchaseText(string value) => Text(_kind == CharacterAugmentationKind.Cyberware && value == "Buy bioware"
+        ? "Cyberware grades and Adapsin" : _kind == CharacterAugmentationKind.Cyberware
+        ? value.Replace("Bioware", "Cyberware", StringComparison.Ordinal)
+            .Replace("bioware", "cyberware", StringComparison.Ordinal) : value);
 
     private static string Number(decimal? value) => value?.ToString(CultureInfo.InvariantCulture) ?? Text("Unavailable");
 }

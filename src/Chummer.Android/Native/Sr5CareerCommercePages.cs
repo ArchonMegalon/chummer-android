@@ -69,10 +69,16 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
             automationId: "sr5-career-purchase-gear"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Purchase cyberware"),
-            Text("Source-bound catalog → configuration → Core quote → durable receipt"),
+            Text("Choose an implant, review its cost and effects, then confirm."),
             () => Navigation.PushAsync(new Sr5CareerCyberwarePurchasePage(Coordinator)),
             enabled: Coordinator.CanEnterCareerCyberwarePurchase,
             automationId: "sr5-career-purchase-cyberware"));
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Cyberware grades and Adapsin"),
+            Text("Choose grades including Adapsin when available. Purchases here cannot be undone."),
+            () => Navigation.PushAsync(new Sr5CareerAugmentationPurchasePage(Coordinator, CharacterAugmentationKind.Cyberware)),
+            enabled: Coordinator.CanEnterCareerCyberwareAugmentationPurchase,
+            automationId: "sr5-career-purchase-cyberware-grades"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Buy bioware"),
             Text("Choose an implant, review its cost and effects, then confirm."),
@@ -223,13 +229,6 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             Text("Select one exact top-level Cyberware source and grade, review Core's current Nuyen and Essence quote, then confirm separately."),
             NativeTheme.Muted));
 
-        if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
-        {
-            AddBlockers(snapshot.Blockers);
-            return;
-        }
-
-        AddBinding(preparation);
         AddNotice(_operationNotice ?? snapshot.Notice);
         if (snapshot.IsRecoveryUnknown)
         {
@@ -242,6 +241,18 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             return;
         }
 
+        if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
+        {
+            AddBlockers(snapshot.Blockers);
+            return;
+        }
+        AddBinding(preparation);
+
+        if (Coordinator.CareerCyberwarePurchaseBlocker(snapshot) is { } blocker)
+        {
+            _body.Add(NativeTheme.Body(Text(blocker), NativeTheme.Muted));
+            return;
+        }
         AddSelection(snapshot);
         AddConfiguration(snapshot);
         _body.Add(_quoteAndActions);
@@ -498,7 +509,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             if (!preview.CanConfirm)
                 throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
             Sr5CareerCyberwarePurchaseSnapshot result =
-                await Coordinator.ConfirmCareerCyberwarePurchaseAsync(snapshot);
+                await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot);
             _operationNotice = result.Notice;
         });
         _quoteAndActions.Add(confirm);
@@ -556,6 +567,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         card.Add(NativeTheme.Metric(Text("Receipt"), ShortDigest(receipt.ReceiptDigest)));
 
         Button undo = NativeTheme.SecondaryButton(Text("Undo this purchase"));
+        string? blocker = Coordinator.CareerCyberwarePurchaseBlocker(snapshot);
+        undo.IsEnabled = snapshot.IsReady && blocker is null;
         undo.AutomationId = "career-cyberware-purchase-undo";
         undo.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -567,12 +580,13 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             if (!accepted)
                 return;
             Sr5CareerCyberwarePurchaseSnapshot result =
-                await Coordinator.UndoCareerCyberwarePurchaseAsync(snapshot);
+                await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot, undo: true);
             _operationNotice = result.Notice;
         });
         card.Add(undo);
 
         Button next = NativeTheme.SecondaryButton(Text("Finish receipt and start another purchase"));
+        next.IsEnabled = snapshot.IsReady && blocker is null;
         next.AutomationId = "career-cyberware-purchase-reopen";
         next.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -583,10 +597,12 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 Text("Keep receipt"));
             if (!accepted)
                 return;
-            Sr5CareerCyberwarePurchaseSnapshot result = Coordinator.ReopenCareerCyberwarePurchase(snapshot);
+            Sr5CareerCyberwarePurchaseSnapshot result = await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot, reopen: true);
             _operationNotice = result.Notice;
         });
         card.Add(next);
+        if (blocker is not null) card.Add(NativeTheme.Body(Text(blocker), NativeTheme.Muted));
+        if (!snapshot.IsReady) AddBlockers(snapshot.Blockers);
 
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-cyberware-purchase-receipt";

@@ -5487,4 +5487,15 @@ Configuración {3}</value>
   <data name="Ingested toxin resistance" xml:space="preserve"><value>Resistencia a toxinas ingeridas</value></data>
   <data name="Inhaled toxin resistance" xml:space="preserve"><value>Resistencia a toxinas inhaladas</value></data>
   <data name="Injected toxin resistance" xml:space="preserve"><value>Resistencia a toxinas inyectadas</value></data>
+  <data name="Checking cyberware purchase" xml:space="preserve"><value>Comprobando la compra de ciberware</value></data>
+  <data name="Check cyberware purchase" xml:space="preserve"><value>Comprobar la compra de ciberware</value></data>
+  <data name="Reload cyberware purchases" xml:space="preserve"><value>Volver a cargar las compras de ciberware</value></data>
+  <data name="Cyberware purchases could not be loaded. Reload to check the current runner and any pending purchase." xml:space="preserve"><value>No se pudieron cargar las compras de ciberware. Vuelve a cargar para comprobar el runner actual y cualquier compra pendiente.</value></data>
+  <data name="No supported Cyberware purchases are available for this runner." xml:space="preserve"><value>No hay compras de ciberware compatibles disponibles para este runner.</value></data>
+  <data name="The selected Cyberware source changed. Reload the purchase options." xml:space="preserve"><value>La fuente de ciberware seleccionada ha cambiado. Vuelve a cargar las opciones de compra.</value></data>
+  <data name="Implant purchase verified in the saved runner." xml:space="preserve"><value>Compra del implante verificada en el runner guardado.</value></data>
+  <data name="Cyberware grades and Adapsin" xml:space="preserve"><value>Grados de ciberware y Adapsin</value></data>
+  <data name="Choose grades including Adapsin when available. Purchases here cannot be undone." xml:space="preserve"><value>Elige grados, incluido Adapsin cuando esté disponible. Estas compras no se pueden deshacer.</value></data>
+  <data name="Check the pending implant purchase with its original account before starting another purchase." xml:space="preserve"><value>Comprueba la compra de implantes pendiente con la cuenta original antes de iniciar otra compra.</value></data>
+  <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Comprueba la compra anterior de ciberware con la cuenta original antes de iniciar otra compra.</value></data>
 </root>
