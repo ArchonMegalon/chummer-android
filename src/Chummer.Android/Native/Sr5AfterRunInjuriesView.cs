@@ -46,6 +46,12 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Spacing = 8;
     }
 
+    // Canceling the page does not retire a synchronous Core observation or
+    // release its credential lease. Play awaits this signal before admission;
+    // canceling that wait must not release another reader's lease either.
+    internal Task WaitForReadToDrainAsync(CancellationToken token)
+        => _coordinator.WaitForConditionMonitorReadsAsync(token);
+
     internal async Task LoadAsync(CancellationToken token)
     {
         // One observation at a time, including when a canceled appearance's
