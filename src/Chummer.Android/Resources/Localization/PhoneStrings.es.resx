@@ -459,6 +459,7 @@ Todavía no se ha guardado ningún cambio.</value></data>
   <data name="HomeImportRecoveryRecorded" xml:space="preserve"><value>La importación o restauración anterior está resuelta. Abre tu runner desde Inicio.</value></data>
   <data name="HomeImportRecoveryUnresolved" xml:space="preserve"><value>La importación o restauración anterior sigue sin resolverse. Conserva los datos guardados en este dispositivo e intenta recuperarla en el modo local o la cuenta original. No vuelvas a importar el archivo.</value></data>
   <data name="HomeImportRecoveryFailed" xml:space="preserve"><value>La recuperación no pudo terminar. Conserva los datos guardados en este dispositivo e inténtalo de nuevo en el modo local o la cuenta original.</value></data>
+  <data name="PlaytimeDamagePreparingReview" xml:space="preserve"><value>Preparando la revisión del daño…</value></data>
   <data name="SavingRunnerSync" xml:space="preserve"><value>Guardando runner…</value></data>
   <data name="SyncSavedLocal" xml:space="preserve"><value>Guardado en este dispositivo.</value></data>
   <data name="SyncSavedOnline" xml:space="preserve"><value>Guardado en este dispositivo. Guardado en línea confirmado en tu cuenta.</value></data>
