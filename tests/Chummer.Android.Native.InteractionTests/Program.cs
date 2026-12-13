@@ -27,6 +27,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["--career-magic-owned-effects", var effectsContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunCareerMagicOwnedEffectsAsync(effectsContentRoot);
+            return;
+        }
+
         if (args is ["--collection-toggle-labels"])
         {
             CollectionToggleLabelRuntimeTests.Run();

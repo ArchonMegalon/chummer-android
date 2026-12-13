@@ -204,6 +204,8 @@ public sealed partial class CareerMagicPage : NativePageBase
             _ => "The result is not known yet. Check the original operation before making another change."
         };
         _body.Add(NativeTheme.Body(S(message)));
+        if (resolution?.Status == CareerMagicStatus.Saved && pending.Initiation is { } initiation)
+            RecompiledMetamagics(initiation.Quote, saved: true);
         if (resolution?.Status is CareerMagicStatus.Saved or CareerMagicStatus.NotApplied)
         {
             AddButton(resolution.Status == CareerMagicStatus.Saved ? "View character" : "Reload choices", "career-magic-forward",

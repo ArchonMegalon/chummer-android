@@ -4419,7 +4419,8 @@ internal static partial class AfterRunAuthorityHarness
         bool stopBeforeAttributes = false, string fixtureAlias = "Finalizer",
         string? attributeTalent = null, string attributeTalentRank = "C", bool stopBeforeGear = false,
         bool stopBeforeResources = false, bool stopBeforeSkills = false, string metatypeName = "Human",
-        bool omitSkillsBeforeGear = false, bool completionMagic = false, bool exactPartialManual = false)
+        bool omitSkillsBeforeGear = false, bool completionMagic = false, bool exactPartialManual = false,
+        bool includePerception = false)
     {
         Require(!exactPartialManual || stopBeforeAttributes && buildMethod == CharacterCreationBuildMethods.Priority
             && metatypeName == "Human" && attributeTalent is null && !completionMagic,
@@ -4526,6 +4527,13 @@ internal static partial class AfterRunAuthorityHarness
             var native = skillState.Authority.KnowledgeSkills.First(item => item.CanBeNativeLanguage);
             CharacterCreationSkillAllocation[] allocations =
                 [new(native.SourceSkillId, CharacterCreationSkillKinds.Knowledge, null, null, true)];
+            if (includePerception)
+            {
+                var perception = CreationSkillsPhoneAuthority.AvailableActiveSkills(skillState)
+                    .Single(item => item.Name == "Perception");
+                allocations = [.. allocations,
+                    new(perception.SourceSkillId, CharacterCreationSkillKinds.Active, 1, null, false)];
+            }
             var skillPreview = skills.Preview(new(skillState.Binding, allocations, [])).Value!;
             var skillReceipt = skills.Confirm(new(skillPreview.Binding, allocations, [], skillPreview.PreviewDigest,
                 "native-finalization-skills", true));

@@ -48,6 +48,8 @@
     <Compile Include="AccountAiPreferenceTests.cs" />
     <Compile Include="CareerMagicCorePersistenceRuntimeTests.cs" />
     <Compile Include="CareerMagicNativeRuntimeTests.cs" />
+    <Compile Include="CareerMagicOwnedEffectsRuntimeTests.cs" />
+    <EmbeddedResource Include="Fixtures/Sr5InitiationOwnedEffects.json" LogicalName="Sr5InitiationOwnedEffects.json" />
     <Compile Include="CareerMagic721VisibilityRuntimeTests.cs" />
     <Compile Include="CareerJournal729CodecTests.cs" />
     <Compile Include="CareerJournal729RecoveryTests.cs" />
