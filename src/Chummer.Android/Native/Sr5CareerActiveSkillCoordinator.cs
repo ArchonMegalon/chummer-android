@@ -20,6 +20,29 @@ public interface ISr5CareerActiveSkillPresenter
 internal sealed class RunnerSessionSr5CareerActiveSkillPresenter(
     RunnerSessionCoordinator coordinator) : ISr5CareerActiveSkillPresenter
 {
+    // Keep an acknowledgement tied to the issuing account and the saved
+    // purchase while retaining its receipt, including across asynchronous I/O.
+    internal static Func<bool> CaptureReceiptContext(
+        RunnerSessionCoordinator coordinator, Sr5CareerActiveSkillReceipt receipt)
+    {
+        var issued = coordinator.State;
+        var owner = issued.DisplayOwnerContext;
+        var session = issued.Session.OwnerContext;
+        bool issuedForReceipt = issued.WorkspaceId == receipt.WorkspaceId
+            && issued.ContentRevision == receipt.SavedContentRevision;
+        return () =>
+        {
+            var state = coordinator.State;
+            return issuedForReceipt && owner is not null && coordinator.IsCareerNavigationOwnerCurrent(owner)
+                && state.DisplayOwnerContext == owner && state.Session.OwnerContext == session
+                && state.WorkspaceId == receipt.WorkspaceId
+                && state.ContentRevision == receipt.SavedContentRevision
+                && state.SavedRevision == state.ContentRevision
+                && state.ConflictState is null && !state.IsDirty
+                && string.IsNullOrWhiteSpace(state.Error);
+        };
+    }
+
     public Sr5CareerRunnerBinding Binding => new(
         coordinator.State.Profile?.Created == true,
         coordinator.State.Rules?.GameEdition,
@@ -159,7 +182,8 @@ public sealed class Sr5CareerActiveSkillCoordinator(
             await presenter.LoadKarmaExpensesAsync(cancellationToken).ConfigureAwait(false);
         Sr5CareerRunnerBinding after = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(after);
-        if (before.WorkspaceId != after.WorkspaceId
+        if (ownerAuthority.CurrentOwnerId != checkpoint.OwnerId
+            || before.WorkspaceId != after.WorkspaceId
             || before.ContentRevision != after.ContentRevision
             || before.SavedRevision != after.SavedRevision)
         {
@@ -217,6 +241,9 @@ public sealed class Sr5CareerActiveSkillCoordinator(
             && loadedSkill.KarmaPoints == checkpoint.PreviousKarmaPoints + 1
             && loadedSkill.RatingMaximum == checkpoint.RatingMaximum
             && loadedSkill.AvailableKarma == checkpoint.SavedKarma;
+        // A retained Android receipt proves the earlier R+1 observation only.
+        // A later workspace can diverge under the same ID; these projections
+        // carry no Core operation/lineage proof. Do not relax this to >=.
         bool appliedRevision = checkpoint.ExpectedContentRevision < long.MaxValue
             && binding.ContentRevision == checkpoint.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision;

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
+import json
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,6 +139,65 @@ def complete_driver_arguments(root: Path, receipt: Path) -> list[str]:
 
 
 class Api36Sr5CareerActiveSkillWizardDriverTests(unittest.TestCase):
+    @staticmethod
+    def read_preferences(raw: str) -> driver.CheckpointSnapshot:
+        root = ET.Element("map")
+        ET.SubElement(root, "string", name=driver.CHECKPOINT_KEY).text = raw
+        device = mock.Mock()
+        device.shell.return_value = "shared_prefs/career.xml"
+        device.run.return_value = SimpleNamespace(stdout=ET.tostring(root, encoding="unicode"))
+        return driver.read_checkpoint(device)
+
+    @staticmethod
+    def applied_document() -> dict:
+        checkpoint = {**reviewed_checkpoint(), "Version": 3, "Phase": 2}
+        receipt = {key: value for key, value in checkpoint.items() if key not in {
+            "SchemaVersion", "Version", "Kind", "Phase", "ExpenseAmount",
+            "ExpectedContentRevision", "PreviousKarmaPoints", "TargetRating",
+        }}
+        receipt.update(
+            RouteId=driver.RECEIPT_ROUTE, WorkspaceId={"Value": "workspace-e2e"},
+            PreviousContentRevision=7, SavedContentRevision=8, SavedSkillKarmaPoints=2,
+            SavedRating=4, KarmaCost=8, NextKarmaCost=10, CanAdvanceAgain=True,
+            NextAdvanceBlocker=0, ExpenseId=checkpoint["ActionId"],
+            ReviewedRuleDigest=checkpoint["RuleDigest"], LogicalRevision="4" * 64,
+        )
+        return {"AppliedReceiptSchemaVersion": 1, "Checkpoint": checkpoint, "Receipt": receipt}
+
+    def test_applied_preferences_preserve_entire_document_hash_and_quote(self) -> None:
+        reviewed = reviewed_checkpoint()
+        self.assertEqual(self.read_preferences(json.dumps(reviewed)).payload, reviewed)
+        document = self.applied_document()
+        raw = json.dumps(document, indent=2)
+        snapshot = self.read_preferences(raw)
+        self.assertEqual(snapshot.payload, document["Checkpoint"])
+        self.assertEqual(snapshot.saved_quote, "4" * 64)
+        self.assertEqual(snapshot.serialized_sha256, hashlib.sha256(raw.encode()).hexdigest())
+        self.assertNotEqual(snapshot, self.read_preferences(json.dumps(document)))
+        driver.require_same_action(reviewed, snapshot.payload)
+
+    def test_fresh_applied_preferences_require_matching_receipt(self) -> None:
+        document = self.applied_document()
+        for bad in [
+            document["Checkpoint"],
+            {**document, "AppliedReceiptSchemaVersion": True},
+            {**document, "AppliedReceiptSchemaVersion": 2},
+            {**document, "Receipt": None},
+            {**document, "Checkpoint": reviewed_checkpoint()},
+            {**document, "Other": 1},
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                self.read_preferences(json.dumps(bad))
+        for field, value in (
+            ("OwnerId", "foreign"), ("SavedRating", 3), ("KarmaCost", 7),
+            ("WorkspaceId", {"Value": "other"}), ("SavedContentRevision", 9),
+            ("ExpenseId", "wrong"), ("LogicalRevision", "1" * 64),
+            ("NextAdvanceBlocker", False), ("Unknown", 3),
+        ):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                receipt = {**document["Receipt"], field: value}
+                self.read_preferences(json.dumps({**document, "Receipt": receipt}))
+
     def test_driver_is_syntax_valid_phone_only_physical_arm64_api36(self) -> None:
         source = DRIVER.read_text(encoding="utf-8")
         ast.parse(source)

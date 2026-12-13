@@ -40,10 +40,11 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
     private static Func<bool>? CaptureAccount(RunnerSessionCoordinator? coordinator)
     {
         if (coordinator is null) return null; // Explicit managed-test composition.
-        var issued = coordinator.State;
-        return () => issued.DisplayOwnerContext is not null
-            && coordinator.State.DisplayOwnerContext == issued.DisplayOwnerContext
-            && coordinator.State.Session.OwnerContext == issued.Session.OwnerContext
+        var displayOwner = coordinator.State.DisplayOwnerContext;
+        var sessionOwner = coordinator.State.Session.OwnerContext;
+        return () => displayOwner is not null
+            && coordinator.State.DisplayOwnerContext == displayOwner
+            && coordinator.State.Session.OwnerContext == sessionOwner
             && coordinator.State.ConflictState is null;
     }
 
@@ -107,13 +108,9 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
             Sr5CareerCheckpointPhase.Applying =>
                 binding.ContentRevision == expected
                     && binding.SavedRevision == expected
-                || expected < long.MaxValue
-                    && binding.ContentRevision == expected + 1
-                    && binding.SavedRevision == binding.ContentRevision,
+                || OwnsAppliedRevision(checkpoint, binding),
             Sr5CareerCheckpointPhase.Applied =>
-                expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
-                && binding.SavedRevision == binding.ContentRevision,
+                OwnsAppliedRevision(checkpoint, binding),
             _ => false
         };
     }
@@ -140,14 +137,27 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
         return status switch
         {
             Sr5CareerAttributeRecoveryStatus.AppliedVerified =>
-                expected < long.MaxValue
-                && binding.ContentRevision == expected + 1
-                && binding.SavedRevision == expected + 1,
+                OwnsAppliedRevision(checkpoint, binding),
             Sr5CareerAttributeRecoveryStatus.NotAppliedVerified =>
                 binding.ContentRevision == expected
                 && binding.SavedRevision == expected,
             _ => false
         };
+    }
+
+    private bool OwnsAppliedRevision(
+        Sr5CareerAttributeCheckpoint checkpoint,
+        Sr5CareerRunnerBinding binding)
+    {
+        long expected = checkpoint.Draft.ExpectedContentRevision;
+        return expected < long.MaxValue
+            && binding.ContentRevision >= expected + 1
+            && binding.SavedRevision == binding.ContentRevision
+            // The issuing review can finish R+1. Later recovery/acknowledgement
+            // must bind a fresh projection that proves the original operation.
+            && (binding.ContentRevision == expected + 1
+                || Sr5CareerAttributeCoordinator.Resolve(checkpoint, binding, _editor).Status
+                    == Sr5CareerAttributeRecoveryStatus.AppliedVerified);
     }
 }
 
@@ -588,9 +598,16 @@ public sealed class Sr5CareerAttributeCheckpointStore
                     }
                     // Keep the Applied checkpoint until the corresponding device-local
                     // training plan, if any, has durably accepted the same receipt.
-                    if (retainTrainingReceipt is not null
-                        && (!retainTrainingReceipt() || !_authority.OwnsCurrentRunner(current)))
+                    if (retainTrainingReceipt is null
+                        || !retainTrainingReceipt() || !_authority.OwnsCurrentRunner(current))
                         return (false, "The receipt is still saved in Career. Reopen the original runner and check its training plan.");
+                    // Retention is an external callback. Recheck the journal as
+                    // well as live authority before deleting the Applied payload.
+                    if (!TryRequireCasLocked(expected, out var retained, out casBlocker)
+                        || !DurablyEquivalent(current, retained))
+                        return (false, string.IsNullOrWhiteSpace(casBlocker)
+                            ? "The attribute checkpoint changed while retaining its training receipt."
+                            : casBlocker);
                     bool deleted = TryDeleteAndReadBackLocked(current, out string deleteBlocker);
                     return (deleted, deleteBlocker);
                 }

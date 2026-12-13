@@ -141,8 +141,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private void AcknowledgeKnowledgeSkillReceipt(Sr5TrainingKnowledgeAdvancementLink link)
     {
-        if (ReadMatchingKnowledgeSkill(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied)
-            _knowledgeCheckpoints!.TryDeleteApplied(Sr5CareerKnowledgeSkillCheckpointCas.From(current), link.Receipt!, out _);
+        if (ReadMatchingKnowledgeSkill(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied
+            && !_knowledgeCheckpoints!.TryDeleteApplied(Sr5CareerKnowledgeSkillCheckpointCas.From(current), link.Receipt!,
+                out var blocker, ConfirmLinkedReceipt))
+            throw new InvalidOperationException(blocker);
     }
 
     private async Task CancelKnowledgeSkillAsync()

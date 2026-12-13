@@ -150,7 +150,8 @@ public sealed class Sr5CareerAttributeCoordinator(
             await presenter.LoadAttributesAsync(cancellationToken).ConfigureAwait(false);
         Sr5CareerRunnerBinding after = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(after);
-        if (before.WorkspaceId != after.WorkspaceId
+        if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+            || before.WorkspaceId != after.WorkspaceId
             || before.ContentRevision != after.ContentRevision
             || before.SavedRevision != after.SavedRevision)
         {
@@ -202,6 +203,33 @@ public sealed class Sr5CareerAttributeCoordinator(
                 "Fresh typed attribute and persisted receipt projections verify the exact saved advancement.");
         }
 
+        // A later unrelated save may change the runner's Karma balance. Keep
+        // the R+1 contract above intact: later recovery needs a current complete
+        // projection, the original receipt, and the exact saved attribute result.
+        // Count expense aliases too; an ambiguous ledger cannot prove success.
+        bool laterSavedRevision = checkpoint.Draft.ExpectedContentRevision < long.MaxValue
+            && binding.ContentRevision > checkpoint.Draft.ExpectedContentRevision + 1
+            && binding.SavedRevision == binding.ContentRevision;
+        if (laterSavedRevision
+            && checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && editor.OmittedAttributeCount == 0
+            && editor.OmittedReceiptCount == 0
+            && matchingReceipts.Length == 1
+            && ReceiptMatchesDraft(checkpoint.Draft, matchingReceipts[0])
+            && editor.RecoverableReceipts.Count(candidate =>
+                candidate.TransactionId == checkpoint.Draft.Plan.ExpenseId
+                || candidate.ExpenseId == checkpoint.Draft.Plan.ExpenseId) == 1
+            && matchingQuotes.Length == 1
+            && SavedAttributeMatchesDraft(checkpoint.Draft, matchingQuotes[0], requireOriginalBalance: false))
+        {
+            return Sr5CareerAttributeRecoveryProof.Create(
+                checkpoint,
+                Sr5CareerAttributeRecoveryStatus.AppliedVerified,
+                matchingReceipts[0],
+                "A fresh saved projection verifies the original attribute receipt and its attribute result after a later save.");
+        }
+
         bool originalQuoteStillExact = matchingQuotes.Length == 1
             && QuotesMatchExactly(matchingQuotes[0], checkpoint.Draft.Quote);
         bool notAppliedRevision = binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision
@@ -244,10 +272,11 @@ public sealed class Sr5CareerAttributeCoordinator(
 
     private static bool SavedAttributeMatchesDraft(
         Sr5CareerAttributeDraft draft,
-        CharacterCareerAttributeAdvanceQuote current)
+        CharacterCareerAttributeAdvanceQuote current,
+        bool requireOriginalBalance = true)
         // A receipt alone cannot establish that the fresh projection still
-        // contains the saved attribute and balance. Do not require CanAdvance:
-        // this purchase may reach the natural maximum or spend the last Karma.
+        // contains the saved attribute. At R+1 the balance must also match.
+        // Do not require CanAdvance: this purchase may reach the maximum or spend the last Karma.
         => CharacterCareerAttributeAdvanceRules.IsCoherent(current)
             && current.Identity == draft.Quote.Identity
             && current.BasePoints == draft.Quote.BasePoints
@@ -255,7 +284,7 @@ public sealed class Sr5CareerAttributeCoordinator(
             && current.EffectiveValue == draft.Quote.TargetValue
             && current.NaturalMaximum == draft.Quote.NaturalMaximum
             && current.MetatypeMinimum == draft.Quote.MetatypeMinimum
-            && current.AvailableKarma == draft.Plan.SavedCharacterKarma
+            && (!requireOriginalBalance || current.AvailableKarma == draft.Plan.SavedCharacterKarma)
             && current.BurnedEdgePoints == draft.Plan.SavedBurnedEdgePoints;
 
     private static bool QuotesMatchExactly(

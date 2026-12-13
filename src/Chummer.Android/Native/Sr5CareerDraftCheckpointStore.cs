@@ -162,6 +162,15 @@ public sealed record Sr5CareerCheckpointCas(
 
 public sealed class Sr5CareerDraftCheckpointStore
 {
+    // Keep the original checkpoint shape for review/training comparisons. New
+    // Applied writes atomically retain the exact verified R+1 receipt alongside
+    // it. This local evidence does not establish lineage of a later workspace.
+    private sealed record AppliedCheckpointDocument(
+        int AppliedReceiptSchemaVersion,
+        Sr5CareerDraftCheckpoint Checkpoint,
+        Sr5CareerActiveSkillReceipt Receipt);
+
+    private const int AppliedReceiptSchemaVersion = 1;
     private static readonly object Gate = new();
     private readonly ISr5CareerCheckpointBackend _backend;
     private readonly ISr5CareerReviewedCheckpointAuthority? _reviewedAuthority;
@@ -203,11 +212,19 @@ public sealed class Sr5CareerDraftCheckpointStore
             Sr5CareerMutationOwnerStore.CreateDefault());
 
     public bool TryRead(out Sr5CareerDraftCheckpoint checkpoint, out string blocker)
+        => TryRead(out checkpoint, out _, out blocker);
+
+    // A retained receipt is historical evidence only, not a recovery resolution
+    // or authority to acknowledge at a later revision.
+    internal bool TryRead(
+        out Sr5CareerDraftCheckpoint checkpoint,
+        out Sr5CareerActiveSkillReceipt? receipt,
+        out string blocker)
     {
         bool found;
         lock (Gate)
         {
-            found = TryReadLocked(out checkpoint, out blocker);
+            found = TryReadLocked(out checkpoint, out receipt, out blocker);
         }
         if (found)
         {
@@ -435,7 +452,8 @@ public sealed class Sr5CareerDraftCheckpointStore
                         next,
                         current,
                         out Sr5CareerDraftCheckpoint written,
-                        out string writeBlocker);
+                        out string writeBlocker,
+                        resolution.Receipt);
                     if (wrote)
                     {
                         durable = written;
@@ -486,7 +504,8 @@ public sealed class Sr5CareerDraftCheckpointStore
         Sr5CareerCheckpointCas expected,
         Sr5CareerActiveSkillReceipt receipt,
         out string blocker,
-        Func<bool>? retainTrainingReceipt = null)
+        Func<bool>? retainTrainingReceipt = null,
+        Func<bool>? isCurrentReceiptContext = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(receipt);
@@ -500,10 +519,15 @@ public sealed class Sr5CareerDraftCheckpointStore
                         || !TryRequireCasLocked(
                             expected,
                             out Sr5CareerDraftCheckpoint current,
+                            out Sr5CareerActiveSkillReceipt? retainedReceipt,
                             out casBlocker)
                         || _reviewedAuthority is null
                         || !_reviewedAuthority.OwnsCurrentRunner(current)
-                        || !ReceiptMatchesCheckpoint(current, receipt))
+                        || !ReceiptMatchesCheckpoint(current, receipt)
+                        || (retainedReceipt is not null
+                            && (retainedReceipt != receipt || retainTrainingReceipt is null
+                                || isCurrentReceiptContext is null))
+                        || (isCurrentReceiptContext is not null && !isCurrentReceiptContext()))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
                             ? "Only the current authenticated SR5 owner may acknowledge this exact Applied receipt checkpoint."
@@ -514,6 +538,13 @@ public sealed class Sr5CareerDraftCheckpointStore
                     if (retainTrainingReceipt is not null
                         && (!retainTrainingReceipt() || !_reviewedAuthority.OwnsCurrentRunner(current)))
                         return (false, "The receipt is still saved in Career. Reopen the original runner and check its training plan.");
+                    // Retention can perform I/O. Recheck the exact durable document
+                    // and live authority before deleting anything, even on re-entry.
+                    if (!TryRequireCasLocked(expected, out var latest, out var latestReceipt, out casBlocker)
+                        || latest != current || latestReceipt != retainedReceipt
+                        || !_reviewedAuthority.OwnsCurrentRunner(latest)
+                        || (isCurrentReceiptContext is not null && !isCurrentReceiptContext()))
+                        return (false, "The Career checkpoint or runner changed while retaining its receipt.");
                     bool deleted = TryDeleteAndReadBackLocked(out string deleteBlocker);
                     return (deleted, deleteBlocker);
                 }
@@ -607,8 +638,15 @@ public sealed class Sr5CareerDraftCheckpointStore
         Sr5CareerCheckpointCas expected,
         out Sr5CareerDraftCheckpoint current,
         out string blocker)
+        => TryRequireCasLocked(expected, out current, out _, out blocker);
+
+    private bool TryRequireCasLocked(
+        Sr5CareerCheckpointCas expected,
+        out Sr5CareerDraftCheckpoint current,
+        out Sr5CareerActiveSkillReceipt? receipt,
+        out string blocker)
     {
-        if (!TryReadLocked(out current, out blocker))
+        if (!TryReadLocked(out current, out receipt, out blocker))
         {
             blocker = string.IsNullOrWhiteSpace(blocker)
                 ? "The expected Career checkpoint no longer exists."
@@ -627,14 +665,25 @@ public sealed class Sr5CareerDraftCheckpointStore
         Sr5CareerDraftCheckpoint checkpoint,
         Sr5CareerDraftCheckpoint? rollback,
         out Sr5CareerDraftCheckpoint stored,
-        out string blocker)
+        out string blocker,
+        Sr5CareerActiveSkillReceipt? receipt = null)
     {
         stored = null!;
         try
         {
-            _backend.Write(JsonSerializer.Serialize(checkpoint));
-            if (!TryReadLocked(out Sr5CareerDraftCheckpoint readBack, out string readBlocker)
-                || readBack != checkpoint)
+            if ((checkpoint.Phase == Sr5CareerCheckpointPhase.Applied) != (receipt is not null)
+                || (receipt is not null && !ReceiptMatchesCheckpoint(checkpoint, receipt)))
+            {
+                blocker = "A new Applied checkpoint must retain its exact verified receipt.";
+                return false;
+            }
+            string payload = receipt is null
+                ? JsonSerializer.Serialize(checkpoint)
+                : JsonSerializer.Serialize(new AppliedCheckpointDocument(
+                    AppliedReceiptSchemaVersion, checkpoint, receipt));
+            _backend.Write(payload);
+            if (!TryReadLocked(out Sr5CareerDraftCheckpoint readBack, out var readReceipt, out string readBlocker)
+                || readBack != checkpoint || readReceipt != receipt)
             {
                 blocker = string.IsNullOrWhiteSpace(readBlocker)
                     ? "The Career checkpoint write did not survive exact read-back."
@@ -678,8 +727,15 @@ public sealed class Sr5CareerDraftCheckpointStore
     private bool TryReadLocked(
         out Sr5CareerDraftCheckpoint checkpoint,
         out string blocker)
+        => TryReadLocked(out checkpoint, out _, out blocker);
+
+    private bool TryReadLocked(
+        out Sr5CareerDraftCheckpoint checkpoint,
+        out Sr5CareerActiveSkillReceipt? receipt,
+        out string blocker)
     {
         checkpoint = null!;
+        receipt = null;
         try
         {
             string payload = _backend.Read();
@@ -688,7 +744,28 @@ public sealed class Sr5CareerDraftCheckpointStore
                 blocker = string.Empty;
                 return false;
             }
-            checkpoint = JsonSerializer.Deserialize<Sr5CareerDraftCheckpoint>(payload)!;
+            using JsonDocument document = JsonDocument.Parse(payload);
+            if (document.RootElement.TryGetProperty(nameof(AppliedReceiptSchemaVersion), out _))
+            {
+                AppliedCheckpointDocument? applied = document.RootElement.Deserialize<AppliedCheckpointDocument>();
+                if (applied is null || applied.AppliedReceiptSchemaVersion != AppliedReceiptSchemaVersion
+                    || applied.Checkpoint is null || applied.Receipt is null
+                    || applied.Checkpoint.Phase != Sr5CareerCheckpointPhase.Applied
+                    || applied.Checkpoint.Version < 3
+                    || !ReceiptMatchesCheckpoint(applied.Checkpoint, applied.Receipt))
+                {
+                    blocker = "The saved Applied checkpoint receipt is unreadable or incomplete.";
+                    return false;
+                }
+                checkpoint = applied.Checkpoint;
+                receipt = applied.Receipt;
+            }
+            else
+            {
+                // Existing flat checkpoints keep their original recovery behavior.
+                // Never synthesize a receipt for an Applying or legacy Applied lock.
+                checkpoint = document.RootElement.Deserialize<Sr5CareerDraftCheckpoint>()!;
+            }
             if (checkpoint is null || !checkpoint.IsStructurallyValid())
             {
                 checkpoint = null!;

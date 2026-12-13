@@ -8,7 +8,8 @@ namespace Chummer.Android.Native;
 internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerActiveSkillAdvanceEditorState editor,
-    Func<Sr5CareerRunnerBinding> currentBinding) :
+    Func<Sr5CareerRunnerBinding> currentBinding,
+    Func<bool>? isAccountCurrent = null) :
     ISr5CareerReviewedCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -18,7 +19,8 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
-    public Guid CurrentOwnerId => _ownerAuthority.CurrentOwnerId;
+    public Guid CurrentOwnerId =>
+        isAccountCurrent is null || isAccountCurrent() ? _ownerAuthority.CurrentOwnerId : Guid.Empty;
 
     public bool Owns(Sr5CareerDraftCheckpoint checkpoint)
     {
@@ -142,10 +144,13 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(editor);
         PreferencesSr5CareerCheckpointOwnerAuthority ownerAuthority = new();
+        var account = coordinator.State.DisplayOwnerContext;
         Sr5CareerLiveReviewedCheckpointAuthority reviewedAuthority = new(
             ownerAuthority,
             editor,
-            () => new RunnerSessionSr5CareerActiveSkillPresenter(coordinator).Binding);
+            () => new RunnerSessionSr5CareerActiveSkillPresenter(coordinator).Binding,
+            () => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
+                && coordinator.State.ConflictState is null);
         return new(
             Sr5CareerDraftCheckpointStore.CreateDefault(reviewedAuthority),
             reviewedAuthority);
@@ -892,6 +897,7 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
+        var isCurrent = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(coordinator, receipt);
         acknowledge.AutomationId = "sr5-career-active-skill-receipt-acknowledge";
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -899,7 +905,8 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
             var expected = Sr5CareerCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
+                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure,
+                    retainTrainingReceipt, isCurrent);
                 return (Success: success, Blocker: failure);
             });
             if (!IsCurrentAppearanceGeneration(appearance)) return;
