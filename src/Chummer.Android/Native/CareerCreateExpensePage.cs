@@ -77,6 +77,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
     private readonly Switch _refund;
     private readonly Switch _exchange;
     private readonly Switch _forceCareerVisible;
+    private readonly Label _entryFeedback;
     private readonly Button _ok;
     private readonly ActivityIndicator _progress;
     private readonly Label _saveStatus;
@@ -183,7 +184,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
         body.Add(_time);
 
         _refund = ToggleRow(body, "Refund", "career-create-expense-refund");
-        _exchange = ToggleRow(body, "Karma/Nuyen exchange", "career-create-expense-exchange");
+        _exchange = ToggleRow(body, Sr5CareerFlowStrings.Text("Karma/Nuyen exchange"), "career-create-expense-exchange");
         _forceCareerVisible = ToggleRow(
             body,
             "Show in Career Karma/Nuyen",
@@ -211,7 +212,12 @@ public sealed class CareerCreateExpensePage : NativePageBase
             RefreshEnabledState();
         };
 
-        _ok = NativeTheme.PrimaryButton("OK");
+        _entryFeedback = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _entryFeedback.AutomationId = "career-create-expense-feedback";
+        _entryFeedback.IsVisible = false;
+        body.Add(_entryFeedback);
+
+        _ok = NativeTheme.PrimaryButton(Sr5CareerFlowStrings.Text("OK"));
         _ok.AutomationId = "career-create-expense-ok";
         _ok.Clicked += async (_, _) => await RunAsync(ApplyAsync);
         body.Add(_ok);
@@ -220,13 +226,13 @@ public sealed class CareerCreateExpensePage : NativePageBase
             AutomationId = "career-create-expense-save-progress",
             IsVisible = false, IsRunning = false, Color = NativeTheme.Signal
         }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
-        _saveStatus = NativeTheme.Body("Saving entry…", NativeTheme.Muted);
+        _saveStatus = NativeTheme.Body(Sr5CareerFlowStrings.Text("Saving entry…"), NativeTheme.Muted);
         _saveStatus.AutomationId = "career-create-expense-save-status";
         _saveStatus.IsVisible = false;
         body.Add(_progress);
         body.Add(_saveStatus);
         body.Add(NativeTheme.Body(
-            "Back cancels and discards this draft. An integral Nuyen exchange deliberately remains open without a save, matching canonical Chummer5.",
+            Sr5CareerFlowStrings.Text("Back cancels and discards this draft."),
             NativeTheme.Muted));
 
         Content = new ScrollView { Content = body };
@@ -283,10 +289,11 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _progress.IsVisible = _saving;
         _progress.IsRunning = _saving;
         _saveStatus.IsVisible = _attempted || !MatchesRunner();
-        _saveStatus.Text = _saving ? "Saving entry…"
+        _saveStatus.Text = Sr5CareerFlowStrings.Text(_saving ? "Saving entry…"
             : _recorded ? "Entry saved. Return to Career to continue."
-            : "Reopen the runner and check the balance before trying again.";
-        _ok.Text = _saving ? "Saving entry…" : "OK";
+            : "Reopen the runner and check the balance before trying again.");
+        _ok.Text = Sr5CareerFlowStrings.Text(_saving ? "Saving entry…" : "OK");
+        CharacterCareerCreateExpenseDialogOutcome outcome = default;
         bool valid = TryReadInputs(out int amount, out decimal percent)
             && CharacterCareerCreateExpenseRules.TryEvaluateDialog(
                 _editor.Expense,
@@ -294,7 +301,9 @@ public sealed class CareerCreateExpensePage : NativePageBase
                 amount,
                 percent,
                 _exchange.IsToggled,
-                out _);
+                out outcome);
+        _entryFeedback.Text = revisionMatches && valid ? OutcomeFeedback(outcome) : string.Empty;
+        _entryFeedback.IsVisible = !string.IsNullOrEmpty(_entryFeedback.Text);
         _amount.IsEnabled = revisionMatches;
         _percent.IsEnabled = revisionMatches && !_exchange.IsToggled;
         _percentValidation.IsVisible = revisionMatches && CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation)
@@ -307,6 +316,21 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _forceCareerVisible.IsEnabled = revisionMatches && _exchange.IsToggled;
         _ok.IsEnabled = revisionMatches && valid;
     }
+
+    private string? OutcomeFeedback(CharacterCareerCreateExpenseDialogOutcome outcome)
+        => outcome switch
+        {
+            CharacterCareerCreateExpenseDialogOutcome.NuyenExchangeCanonicalNoOp => Sr5CareerFlowStrings.Text(
+                "This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed."),
+            CharacterCareerCreateExpenseDialogOutcome.NuyenExchangeValidationRejected => Sr5CareerFlowStrings.Format(
+                "The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed.",
+                _editor.Expense.NuyenPerKarmaWorkingForPeople),
+            CharacterCareerCreateExpenseDialogOutcome.CallerBalanceValidationRejected => Sr5CareerFlowStrings.Text(
+                CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation)
+                    ? "The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed."
+                    : "The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed."),
+            _ => null
+        };
 
     private bool TryReadAmount(out int amount)
         => int.TryParse(
@@ -347,32 +371,34 @@ public sealed class CareerCreateExpensePage : NativePageBase
                 _exchange.IsToggled,
                 out CharacterCareerCreateExpenseDialogOutcome outcome))
         {
-            await DisplayAlertAsync("Invalid expense", "The expense values are outside Chummer5's rules.", "OK");
+            await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Invalid expense"),
+                Sr5CareerFlowStrings.Text("This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed."),
+                Sr5CareerFlowStrings.Text("OK"));
             return;
         }
         if (outcome == CharacterCareerCreateExpenseDialogOutcome.NuyenExchangeValidationRejected)
         {
             await DisplayAlertAsync(
-                "Invalid Karma/Nuyen exchange",
-                $"Enter an exact multiple of {_editor.Expense.NuyenPerKarmaWorkingForPeople.ToString(CultureInfo.InvariantCulture)} Nuyen.",
-                "OK");
+                Sr5CareerFlowStrings.Text("Invalid Karma/Nuyen exchange"),
+                OutcomeFeedback(outcome)!,
+                Sr5CareerFlowStrings.Text("OK"));
             return;
         }
         if (outcome == CharacterCareerCreateExpenseDialogOutcome.NuyenExchangeCanonicalNoOp)
         {
             // fe4355d CreateExpense.cmdOK_Click has no success branch here: do not save,
             // do not close, and leave the editor draft untouched.
+            await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Entry not recorded"),
+                OutcomeFeedback(outcome)!, Sr5CareerFlowStrings.Text("OK"));
             return;
         }
         if (outcome == CharacterCareerCreateExpenseDialogOutcome.CallerBalanceValidationRejected)
         {
-            string resource = CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation)
-                ? "Nuyen"
-                : "Karma";
             await DisplayAlertAsync(
-                $"Not enough {resource}",
-                $"The runner does not have enough {resource} for this expense.",
-                "OK");
+                Sr5CareerFlowStrings.Text(CharacterCareerCreateExpenseRules.IsNuyen(_editor.Operation)
+                    ? "Not enough Nuyen" : "Not enough Karma"),
+                OutcomeFeedback(outcome)!,
+                Sr5CareerFlowStrings.Text("OK"));
             if (CanReturn(appearance)) await Navigation.PopAsync();
             return;
         }
