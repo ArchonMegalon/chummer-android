@@ -966,41 +966,20 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public Sr5CareerCyberwarePurchaseSnapshot ReviewCareerCyberwarePurchase(Sr5CareerCyberwarePurchaseSnapshot expected)
         => WithCyberwareSnapshot(expected, id => _careerCyberwarePurchaseService!.Review(id));
 
-    public async Task<Sr5CareerCyberwarePurchaseSnapshot> ConfirmCareerCyberwarePurchaseAsync(
+    public Task<Sr5CareerCyberwarePurchaseSnapshot> ConfirmCareerCyberwarePurchaseAsync(
         Sr5CareerCyberwarePurchaseSnapshot expected,
         CancellationToken cancellationToken = default)
-        => await WithWorkspaceActivationGateAsync(async () =>
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        CharacterOverviewState original = RequireCommerceIssuance(expected);
-        Sr5CareerCyberwarePurchaseSnapshot result =
-            WithCyberwareSnapshot(expected, id => _careerCyberwarePurchaseService!.Confirm(id));
-        if (result.HasAppliedReceipt || result.IsRecoveryUnknown)
-            await RefreshCommerceReceiptAsync(original, cancellationToken);
-        return result;
-    }, cancellationToken);
+        => RunOrdinaryCyberwarePurchaseAsync(expected, cancellationToken: cancellationToken);
 
-    public async Task<Sr5CareerCyberwarePurchaseSnapshot> UndoCareerCyberwarePurchaseAsync(
+    public Task<Sr5CareerCyberwarePurchaseSnapshot> UndoCareerCyberwarePurchaseAsync(
         Sr5CareerCyberwarePurchaseSnapshot expected,
         CancellationToken cancellationToken = default)
-        => await WithWorkspaceActivationGateAsync(async () =>
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        CharacterOverviewState original = RequireCommerceIssuance(expected);
-        Sr5CareerCyberwarePurchaseSnapshot result =
-            WithCyberwareSnapshot(expected, id => _careerCyberwarePurchaseService!.Undo(id));
-        if (string.Equals(
-                result.Notice,
-                Sr5CareerCyberwarePurchaseNotices.UndoApplied,
-                StringComparison.Ordinal)
-            || result.IsRecoveryUnknown)
-            await RefreshCommerceReceiptAsync(original, cancellationToken);
-        return result;
-    }, cancellationToken);
+        => RunOrdinaryCyberwarePurchaseAsync(expected, undo: true, cancellationToken: cancellationToken);
 
     public Sr5CareerCyberwarePurchaseSnapshot ReopenCareerCyberwarePurchase(Sr5CareerCyberwarePurchaseSnapshot expected)
         => WithCyberwareSnapshot(expected, id =>
         {
+            _careerAugmentationPurchaseService?.RequirePurchaseAdmission(id, ordinary: true);
             if (!expected.HasAppliedReceipt)
                 throw new InvalidOperationException("Only a verified applied receipt can be closed.");
             return _careerCyberwarePurchaseService!.Reopen(id);
