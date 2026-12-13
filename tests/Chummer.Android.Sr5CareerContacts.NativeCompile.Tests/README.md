@@ -1,4 +1,4 @@
-Focused managed regression harness for Android SR5 Career Contacts and Lifestyle maintenance.
+Focused managed regression harness for Android SR5 Career Contacts, Lifestyle maintenance and payments.
 
 The executable links the production `CareerContactsPage.cs`,
 `CareerContactsPage.Mutations.cs`, `CareerContactsModel.cs`, localization helper,
@@ -59,3 +59,23 @@ They check confirmed, pending and refused outcomes after a failed list refresh, 
 a successful read-only reload and stale callbacks on owner, runner, revision or page changes.
 The lifecycle and coordinator doubles supply outcomes. Native device behavior and durable writes
 require separate verification.
+
+The host also links `CareerLifestylesPage.cs` and `CareerLifestylePaymentModel.cs`
+through `LifestyleSourceRoot`. Its 35 payment cases click real MAUI review,
+confirmation, recovery and reload controls. English, German and Spanish cases
+cover a saved confirmation followed by a failed list read, saved recovery followed
+by a failed payment-state read, NotApplied followed by either failed read, an
+uncertain confirmation retaining its pending command, and an initially unknown
+payment state. Reload must preserve a same-revision outcome, clear load errors,
+and perform no preview, confirmation, recovery or write. Detached buttons must
+remain inactive after rerender.
+
+Additional cases hold either read across owner, workspace, revision or page
+lifecycle changes, then return a stale result or exception. A newer revision
+adopted during reload must retire the previous receipt. Payment coordinator and
+journal boundaries use doubles. The Core DTOs and production payment interaction
+models are reused. Projection and receipt fixtures describe UI outcomes and do
+not establish Core transaction coherence, persistence, or owner-lease admission.
+The payment cases exercise the visible outcome and count reads and writes at
+the coordinator boundary. Native payment and recovery across a process restart
+still need device verification.

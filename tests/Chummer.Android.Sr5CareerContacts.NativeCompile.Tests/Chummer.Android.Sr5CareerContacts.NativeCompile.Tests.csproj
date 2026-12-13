@@ -21,10 +21,14 @@
     <Compile Include="Program.cs" />
     <Compile Include="ContactsPageBoundary.cs" />
     <Compile Include="LifestyleMaintenanceTests.cs" />
+    <Compile Include="LifestylePaymentBoundary.cs" />
+    <Compile Include="LifestylePaymentTests.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5PlayDecimalInput.cs" Link="Native/Sr5PlayDecimalInput.cs" />
     <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.cs" Link="Native/CareerLifestyleMaintenancePage.cs" />
     <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.SourceOptions.cs" Link="Native/CareerLifestyleMaintenancePage.SourceOptions.cs" />
     <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenanceModel.cs" Link="Native/CareerLifestyleMaintenanceModel.cs" />
+    <Compile Include="$(LifestyleSourceRoot)/CareerLifestylesPage.cs" Link="Native/CareerLifestylesPage.cs" />
+    <Compile Include="$(LifestyleSourceRoot)/CareerLifestylePaymentModel.cs" Link="Native/CareerLifestylePaymentModel.cs" />
     <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.cs" Link="Native/CareerContactsPage.cs" />
     <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.Mutations.cs" Link="Native/CareerContactsPage.Mutations.cs" />
     <Compile Include="../../src/Chummer.Android/Native/CareerContactsModel.cs" Link="Native/CareerContactsModel.cs" />
