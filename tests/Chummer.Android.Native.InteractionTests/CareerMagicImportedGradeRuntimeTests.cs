@@ -88,8 +88,9 @@ internal static partial class AfterRunAuthorityHarness
         WorkspaceCurrentRuleEnvironmentBinding committedEnvironment;
         var owners = new ControlledLinkedOwner();
         var originalOwner = owners.Capture();
+        // Match MauiProgram on both launches. Roster labels alone never authorize the purchase.
         await using (var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
-            retainedStateDirectory: directory, retainedRuleSources: true))
+            retainedStateDirectory: directory, retainedRuleSources: true, localRosterMetadata: true))
         {
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
@@ -225,7 +226,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         var freshOwners = new ControlledLinkedOwner();
         await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners,
-            retainedStateDirectory: directory, retainedRuleSources: true);
+            retainedStateDirectory: directory, retainedRuleSources: true, localRosterMetadata: true);
         await fresh.Coordinator.InitializeAsync();
         await AccountStartupTask(fresh.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
         fresh.Id = fixture.Workspace;
