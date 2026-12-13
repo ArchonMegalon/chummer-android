@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">../../../chummer-core-engine</ChummerCoreEngineRoot>
+    <LifestyleSourceRoot Condition="'$(LifestyleSourceRoot)' == ''">../../src/Chummer.Android/Native</LifestyleSourceRoot>
     <ContactsSourceRoot Condition="'$(ContactsSourceRoot)' == ''">../../src/Chummer.Android/Native</ContactsSourceRoot>
     <ContactsResourcesRoot Condition="'$(ContactsResourcesRoot)' == ''">../../src/Chummer.Android/Resources/Localization</ContactsResourcesRoot>
   </PropertyGroup>
@@ -19,10 +20,18 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="ContactsPageBoundary.cs" />
+    <Compile Include="LifestyleMaintenanceTests.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5PlayDecimalInput.cs" Link="Native/Sr5PlayDecimalInput.cs" />
+    <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.cs" Link="Native/CareerLifestyleMaintenancePage.cs" />
+    <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.SourceOptions.cs" Link="Native/CareerLifestyleMaintenancePage.SourceOptions.cs" />
+    <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenanceModel.cs" Link="Native/CareerLifestyleMaintenanceModel.cs" />
     <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.cs" Link="Native/CareerContactsPage.cs" />
     <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.Mutations.cs" Link="Native/CareerContactsPage.Mutations.cs" />
     <Compile Include="../../src/Chummer.Android/Native/CareerContactsModel.cs" Link="Native/CareerContactsModel.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/PhoneStrings.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.resources" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/PhoneStrings.de.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.de.resources" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/PhoneStrings.es.resx" LogicalName="Chummer.Android.Resources.Localization.PhoneStrings.es.resources" />
     <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.resources" />
     <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.de.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.de.resources" />
     <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.es.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.es.resources" />

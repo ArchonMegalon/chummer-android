@@ -16,7 +16,9 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     private long _readAppearance, _render;
     private Task? _read;
     private bool _busy;
+    private CareerLifestyleMaintenanceStatus? _completion;
     private string? _notice;
+    private string? _readError;
     private readonly VerticalStackLayout _feedback = new() { Padding = new Thickness(20, 18, 20, 0), Spacing = 8 };
     private readonly ActivityIndicator _progress = NativeTheme.WithColors(new ActivityIndicator()
     {
@@ -41,8 +43,8 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         close.Clicked += async (_, _) =>
         {
             long appearance = CaptureAppearanceGeneration();
-            if (closing || !IsCurrentAppearanceGeneration(appearance) || !Top()
-                || !Coordinator.IsCareerLifestyleMaintenanceIdentityCurrent(_entry)) return;
+            // A retired page can still be closed. Edits require a current entry.
+            if (closing || !IsCurrentAppearanceGeneration(appearance) || !Top()) return;
             closing = true;
             try { await Navigation.PopAsync(); }
             finally { closing = false; }
@@ -65,9 +67,10 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         SetFeedback(loading: true);
         _lifetime?.Cancel(); _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        ClearState();
         if (Coordinator.IsCareerLifestyleMaintenanceIdentityCurrent(_entry) && Coordinator.CaptureCareerSocialEntry() is { } fresh)
             _entry = fresh;
-        _screen = null; _draft = null; _review = null; _read = null;
+        _read = null;
         _readAppearance = CaptureAppearanceGeneration();
         return EnsureReadAsync(_readAppearance);
     }
@@ -91,23 +94,38 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
 
     private async Task LoadAsync(Func<bool> current, CancellationToken token)
     {
+        if (!current() || token.IsCancellationRequested) return;
+        var entry = _entry;
         _screen = null;
+        _readError = null;
         try
         {
-            var screen = await Coordinator.LoadCareerLifestyleMaintenanceAsync(_entry, current, token);
-            if (current() && !token.IsCancellationRequested) _screen = screen;
+            var screen = await Coordinator.LoadCareerLifestyleMaintenanceAsync(entry, current, token);
+            if (!current() || token.IsCancellationRequested) return;
+            if (!Coordinator.IsCareerSocialEntryCurrent(entry)) { ClearState(); return; }
+            _screen = screen;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (current()) _notice = "The saved change could not be checked. Reopen Lifestyle maintenance to recover it."; }
+        {
+            if (current() && !token.IsCancellationRequested && Coordinator.IsCareerSocialEntryCurrent(entry))
+                _readError = PhoneStrings.Get("CareerLifestylesLoadFailed", "The saved lifestyles could not be loaded.");
+        }
+    }
+
+    private void ClearState()
+    {
+        if (_review is { } review) Coordinator.CancelCareerLifestyleMaintenance(review);
+        _review = null; _draft = null; _screen = null;
+        _completion = null; _notice = null; _readError = null;
     }
 
     protected override void OnDisappearing()
     {
         SetFeedback();
         _lifetime?.Cancel();
-        if (_review is { } review) Coordinator.CancelCareerLifestyleMaintenance(review);
-        _review = null; _draft = null; _screen = null; _body.Clear(); ++_render;
+        ClearState();
+        _body.Clear(); ++_render;
         base.OnDisappearing();
     }
 
@@ -119,15 +137,41 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _render && Top()
             && Coordinator.IsCareerLifestyleMaintenanceIdentityCurrent(entry);
         _body.Clear(); _body.Add(NativeTheme.Title(Title));
-        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
         if (!Coordinator.IsCareerSocialEntryCurrent(entry))
         {
-            if (_review is { } stale) Coordinator.CancelCareerLifestyleMaintenance(stale);
-            _screen = null; _draft = null; _review = null;
+            ClearState();
+            var changed = NativeTheme.Body(PhoneStrings.Get("CareerLifestyleMaintenanceChanged",
+                "The runner or account changed. Go back and reopen Lifestyles to check your saved changes."), NativeTheme.Muted);
+            changed.AutomationId = "sr5-career-lifestyle-maintenance-changed";
+            _body.Add(changed);
+            return;
+        }
+        var status = _screen?.Pending is null ? _completion : CareerLifestyleMaintenanceStatus.Pending;
+        if (status is { } completion)
+        {
+            var outcome = NativeTheme.Body(completion switch
+            {
+                CareerLifestyleMaintenanceStatus.Saved => PhoneStrings.Get("CareerLifestyleMaintenanceSaved", "Lifestyle saved. Nuyen and expenses are unchanged."),
+                CareerLifestyleMaintenanceStatus.NotApplied => PhoneStrings.Get("CareerLifestyleMaintenanceNotApplied", "No lifestyle change was saved."),
+                _ => PhoneStrings.Get("CareerLifestyleMaintenancePending", "The original change is pending. Check its result before making another change.")
+            }, NativeTheme.Muted);
+            outcome.AutomationId = completion switch
+            {
+                CareerLifestyleMaintenanceStatus.Saved => "sr5-career-lifestyle-maintenance-saved",
+                CareerLifestyleMaintenanceStatus.NotApplied => "sr5-career-lifestyle-maintenance-not-applied",
+                _ => "sr5-career-lifestyle-maintenance-pending"
+            };
+            _body.Add(outcome);
+        }
+        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
+        if (_readError is not null)
+        {
+            var error = NativeTheme.Body(_readError, NativeTheme.Muted);
+            error.AutomationId = "sr5-career-lifestyle-maintenance-read-error";
+            _body.Add(error);
         }
         if (_screen?.Pending is not null)
         {
-            _body.Add(NativeTheme.Body("A lifestyle change is pending. Check the original result before making another change."));
             var screen = _screen;
             AddAction("Check saved change", "sr5-career-lifestyle-maintenance-recover", Current,
                 async token => await CompleteAsync(await Coordinator.RecoverCareerLifestyleMaintenanceAsync(screen, Current, token), Current, token),
@@ -193,9 +237,10 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
             SetFeedback(loading: true);
         else
         {
-            _body.Add(NativeTheme.Body(Message(_screen?.Error ?? Coordinator.CareerLifestyleMaintenanceUnavailableReason), NativeTheme.Muted));
-            AddAction("Recheck saved lifestyles", "sr5-career-lifestyle-maintenance-reload", Current,
-                token => LoadAsync(Current, token), "Loading lifestyles and checking saved changes…");
+            if (_readError is null)
+                _body.Add(NativeTheme.Body(Message(_screen?.Error ?? Coordinator.CareerLifestyleMaintenanceUnavailableReason), NativeTheme.Muted));
+            AddAction(PhoneStrings.Get("CareerLifestylesReload", "Reload lifestyles"), "sr5-career-lifestyle-maintenance-reload", Current,
+                token => LoadAsync(Current, token), PhoneStrings.Get("CareerLifestylesReloading", "Loading saved lifestyles…"), preserveCompletion: true);
         }
     }
 
@@ -254,7 +299,7 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     }
 
     private void AddAction(string title, string id, Func<bool> current, Func<CancellationToken, Task> action,
-        string? busyText = null)
+        string? busyText = null, bool preserveCompletion = false)
     {
         var button = NativeTheme.SecondaryButton(title); button.AutomationId = id;
         button.Clicked += async (_, _) =>
@@ -267,6 +312,8 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
                 {
                     if (current())
                     {
+                        if (!preserveCompletion) _completion = null;
+                        _notice = null; _readError = null;
                         if (busyText is not null) SetFeedback(busyText: busyText);
                         await action(lifetime.Token);
                     }
@@ -277,7 +324,9 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
                     if (current())
                     {
                         SetFeedback(busyText: "Checking the saved lifestyle change…");
-                        _review = null; _notice = "The result could not be checked. Recover the original saved change before trying again."; await LoadAsync(current, lifetime.Token);
+                        _review = null;
+                        _notice = PhoneStrings.Get("CareerLifestyleMaintenanceUnverified", "The result could not be checked. Check the original change before making another change.");
+                        await LoadAsync(current, lifetime.Token);
                     }
                 }
                 finally { _busy = false; if (current()) SetFeedback(); }
@@ -298,14 +347,11 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
 
     private async Task CompleteAsync(CareerLifestyleMaintenanceResolution? result, Func<bool> current, CancellationToken token)
     {
-        if (!current() || result is null) return;
+        if (!current() || token.IsCancellationRequested) return;
+        if (result is null || !Coordinator.IsCareerSocialEntryCurrent(result.Entry)) { ClearState(); return; }
         _entry = result.Entry; _review = null; _draft = null;
-        _notice = result.Status switch
-        {
-            CareerLifestyleMaintenanceStatus.Saved => "Lifestyle saved. Nuyen and expenses are unchanged.",
-            CareerLifestyleMaintenanceStatus.NotApplied => "No lifestyle change was saved.",
-            _ => "The original change is pending. Check its result before making another change."
-        };
+        _completion = result.Status;
+        _notice = null;
         SetFeedback(busyText: "Loading saved lifestyles…");
         await LoadAsync(current, token);
     }

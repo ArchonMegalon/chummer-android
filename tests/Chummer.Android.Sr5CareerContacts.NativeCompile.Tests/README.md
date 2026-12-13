@@ -1,4 +1,4 @@
-Focused managed regression harness for the Android SR5 Career Contacts page.
+Focused managed regression harness for Android SR5 Career Contacts and Lifestyle maintenance.
 
 The executable links the production `CareerContactsPage.cs`,
 `CareerContactsPage.Mutations.cs`, `CareerContactsModel.cs`, localization helper,
@@ -15,7 +15,7 @@ are narrow doubles. This harness does not exercise the production coordinator,
 action coalescer, Core persistence/rules, Android lifecycle/handlers, or devices.
 Receipt deltas are fixtures, not a rules assertion.
 
-The 24 cases cover:
+The The 24 Contacts cases cover:
 
 - Confirmed save followed by a list exception, actions exception, or unavailable
   actions, in English, German, and Spanish. Saved Karma/nuyen feedback survives;
@@ -51,3 +51,11 @@ three localization resources compiled with zero warnings and errors, then
 exited 0 with **24/24 passing**. Builds and runs used retained managed assemblies.
 No Android build, native/device test, full host/coordinator suite, network,
 GitHub write, or publication was executed.
+
+
+The same managed test host also runs 16 Lifestyle maintenance cases. They use the production page,
+source options and model with MAUI controls and the English, German and Spanish phone resources.
+They check confirmed, pending and refused outcomes after a failed list refresh, an initial failed read,
+a successful read-only reload and stale callbacks on owner, runner, revision or page changes.
+The lifecycle and coordinator doubles supply outcomes. Native device behavior and durable writes
+require separate verification.
