@@ -319,6 +319,44 @@ internal static class Program
             out string blocker), blocker);
         Require(applied.Receipt == recovered.Receipt,
             "The validated Core receipt must survive in the durable Applied checkpoint.");
+
+        // Acknowledge in Career before Downtime reopens the original training plan.
+        var linkedReview = Sr5CareerSkillGroupCheckpoint.FromDraft(draft);
+        Require(store.TryDeleteApplied(Sr5CareerSkillGroupCheckpointCas.From(applied),
+            recovered.Receipt!, out blocker), blocker);
+        Require(!store.TryRead(out _, out blocker) && string.IsNullOrEmpty(blocker), blocker);
+        var owner = new MutableOwner(OwnerId);
+        var training = new Sr5CareerSkillGroupCoordinator(presenter, owner);
+        Require(await training.LookupTrainingReceiptAsync(linkedReview) == recovered.Receipt,
+            "The reviewed training command must recover the original acknowledged receipt.");
+        Require(presenter.LookupCalls == 2 && presenter.AdvanceCalls == 1,
+            "Training recovery must be read-only.");
+        owner.OwnerId = Guid.NewGuid();
+        Require(await training.LookupTrainingReceiptAsync(linkedReview) is null && presenter.LookupCalls == 2,
+            "A different account may not look up the original training command.");
+        owner.OwnerId = OwnerId;
+        Require(await training.LookupTrainingReceiptAsync(applying) is null && presenter.LookupCalls == 2,
+            "Applying checkpoints must use the leased recovery path.");
+        var saved = presenter.BindingValue;
+        presenter.BindingValue = FakePresenter.Before(draft).Binding;
+        Require(await training.LookupTrainingReceiptAsync(linkedReview) is null && presenter.LookupCalls == 2,
+            "The unchanged runner cannot provide a saved training receipt.");
+        presenter.BindingValue = saved;
+        presenter.LookupHandler = command => Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(
+            SuccessResult(draft, command, CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed)
+                with { CommandDigest = new string('0', 64) });
+        Require(await training.LookupTrainingReceiptAsync(linkedReview) is null,
+            "A result for a different command cannot fill the training receipt.");
+        presenter.LookupHandler = command =>
+        {
+            owner.OwnerId = Guid.NewGuid();
+            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(
+                SuccessResult(draft, command, CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed));
+        };
+        Require(await training.LookupTrainingReceiptAsync(linkedReview) is null,
+            "Do not attach a receipt after the active owner changes.");
+        Require(presenter.AdvanceCalls == 1 && presenter.LookupCalls == 4 && !store.TryRead(out _, out _),
+            "No recovery attempt may buy again or recreate the acknowledged checkpoint.");
     }
 
     private static void CheckpointCasRejectsForgedResolutionAndWrongOwner()
