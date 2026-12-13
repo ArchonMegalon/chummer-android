@@ -5394,4 +5394,28 @@ Configuración {3}</value>
   <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Intercambio de Karma/Nuyen no válido</value></data>
   <data name="Entry not recorded" xml:space="preserve"><value>Entrada no registrada</value></data>
   <data name="Not enough Nuyen" xml:space="preserve"><value>Nuyen insuficientes</value></data>
+  <data name="Check saved damage result" xml:space="preserve">
+    <value>Comprobar el resultado de daño guardado</value>
+  </data>
+  <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
+    <value>Hay una confirmación de daño guardada pendiente. Comprueba su resultado antes de otra corrección. Esto no vuelve a enviar daño.</value>
+  </data>
+  <data name="A pending action belongs to another runner. Open that runner and resolve its pending action before correcting injuries." xml:space="preserve">
+    <value>Una acción pendiente pertenece a otro runner. Abre ese runner y resuelve su acción pendiente antes de corregir las heridas.</value>
+  </data>
+  <data name="Open {0} in Career to resolve the pending action before correcting injuries." xml:space="preserve">
+    <value>Abre {0} en Carrera para resolver la acción pendiente antes de corregir las heridas.</value>
+  </data>
+  <data name="The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction." xml:space="preserve">
+    <value>La confirmación de daño pendiente no pudo asociarse a un único monitor guardado. No se envió ninguna acción. Conserva el runner guardado y resuelve el resultado pendiente antes de otra corrección.</value>
+  </data>
+  <data name="The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent." xml:space="preserve">
+    <value>El monitor de daño guardado no está disponible. Vuelve a abrir este runner en Playtime para comprobar el resultado pendiente. No se envió ninguna acción.</value>
+  </data>
+  <data name="The pending damage result changed. Return to Playtime and check the current pending action. No action was sent." xml:space="preserve">
+    <value>El resultado de daño pendiente ha cambiado. Vuelve a Playtime y comprueba la acción pendiente actual. No se envió ninguna acción.</value>
+  </data>
+  <data name="Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries." xml:space="preserve">
+    <value>No se pudo leer la titularidad de la acción pendiente. Vuelve a abrir este runner y comprueba su acción pendiente antes de corregir las heridas.</value>
+  </data>
 </root>

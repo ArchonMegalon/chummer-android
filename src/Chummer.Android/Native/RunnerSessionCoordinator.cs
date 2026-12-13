@@ -3775,6 +3775,28 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         RefreshSurface();
     }
 
+    internal WorkspaceSurfaceActionDefinition? ResolveSr5ConditionMonitorAction()
+    {
+        CharacterOverviewState state = State;
+        ShellState shell = _shellPresenter.State;
+        if (state.WorkspaceId is null || state.DisplayOwnerContext is not { IsValid: true } owner
+            || state.Session.OwnerContext != owner || shell.OwnerContext != owner)
+            return null;
+
+        // Resolve the destination through the injected catalog without loading
+        // a tab's unrelated default section (Combat defaults to weapons).
+        var actions = state.NavigationTabs
+            .Where(tab => string.Equals(tab.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)
+                && _availability.IsNavigationTabEnabled(tab, state))
+            .SelectMany(tab => _surfaceResolver.Resolve(state, shell with { ActiveTabId = tab.Id }).WorkspaceActions)
+            .Where(action => action.Kind == WorkspaceSurfaceActionKind.Section
+                && action.TargetId == "conditionmonitor"
+                && string.Equals(action.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase))
+            .Distinct().Take(2).ToArray();
+        return ReferenceEquals(State, state) && ReferenceEquals(_shellPresenter.State, shell)
+            && actions.Length == 1 ? actions[0] : null;
+    }
+
     public async Task ExecuteCommandAsync(string commandId, CancellationToken cancellationToken = default)
         => await WithWorkspaceActivationGateAsync(
             () => ExecuteCommandCoreAsync(commandId, cancellationToken),

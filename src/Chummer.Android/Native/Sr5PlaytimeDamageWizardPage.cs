@@ -25,6 +25,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     private string? _notice;
     private bool _loading;
     private readonly bool _preserveDraftOnContextChange;
+    private Sr5CareerMutationOwner? _recoveryOwner;
+    private Sr5PlaytimeDamageJournal? _recoveryJournal;
 
     public Sr5PlaytimeDamageWizardPage(
         RunnerSessionCoordinator coordinator,
@@ -47,7 +49,9 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         WorkspaceConditionMonitorTrack track,
         CharacterWorkspaceId workspaceId,
         Sr5PlaytimeDamageJournalStore store,
-        bool preserveDraftOnContextChange = false) : base(coordinator)
+        bool preserveDraftOnContextChange = false,
+        Sr5CareerMutationOwner? recoveryOwner = null,
+        Sr5PlaytimeDamageJournal? recoveryJournal = null) : base(coordinator)
     {
         if (!Sr5PlaytimeDamageIntegrity.IsSupportedTrack(track))
             throw new ArgumentOutOfRangeException(nameof(track));
@@ -55,6 +59,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             throw new ArgumentException("A loaded runner workspace is required.", nameof(workspaceId));
         _track = track;
         _preserveDraftOnContextChange = preserveDraftOnContextChange;
+        _recoveryOwner = recoveryOwner;
+        _recoveryJournal = recoveryJournal;
         _originalOwner = coordinator.State.DisplayOwnerContext;
         _workspaceId = workspaceId;
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -197,6 +203,11 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             _snapshot = loaded.Snapshot;
             _journal = loaded.Journal;
             _notice = loaded.Notice;
+            if (loaded.Snapshot is not null && loaded.Journal is { Phase: not Sr5PlaytimeDamageTransactionPhase.Applying })
+            {
+                _recoveryOwner = null;
+                _recoveryJournal = null;
+            }
         }
         finally
         {
@@ -229,6 +240,14 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 if (snapshot is null)
                 {
                     journalResult = null;
+                    return Result();
+                }
+                if (_recoveryOwner is { } recoveryOwner
+                    && (!_store.TryInspectRecovery(recoveryOwner, out var recoveryJournal)
+                        || recoveryJournal != _recoveryJournal))
+                {
+                    snapshot = null;
+                    notice = Text("The pending damage result changed. Return to Playtime and check the current pending action. No action was sent.");
                     return Result();
                 }
                 if (!_store.TryRead(out Sr5PlaytimeDamageJournal? journal, out string blocker))
