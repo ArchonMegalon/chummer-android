@@ -81,7 +81,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
                 {
                     _playDamageEntry!.Refresh();
                     _body.Add(_playDamageEntry);
-                });
+                },
+                waitForSavedDamageRead: token => _playDamageEntry!.WaitForReadToDrainAsync(token));
             _playDamageEntry = new Sr5AfterRunInjuriesView(coordinator,
                 () => _durablePlay.CanReviewSavedDamage, RunAsync,
                 page => Navigation.PushAsync(page),

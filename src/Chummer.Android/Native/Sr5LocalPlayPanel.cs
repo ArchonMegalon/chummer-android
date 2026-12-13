@@ -11,7 +11,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
     Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null,
     Func<string, string, Task>? showQuickActionExplanation = null,
-    Action? renderSavedDamage = null)
+    Action? renderSavedDamage = null, Func<CancellationToken, Task>? waitForSavedDamageRead = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;
@@ -102,6 +102,15 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             }
             _initialEdgeReview = null;
             _initialEdgeContext = null;
+            // The previous appearance's canceled injury observation may still
+            // own the credential lease. Keep auxiliary refresh suspended while
+            // it drains; await only that read, never retry a command or relax
+            // owner admission. The current appearance still owns cancellation.
+            var admission = _admission;
+            if (waitForSavedDamageRead is not null)
+                await waitForSavedDamageRead(ct);
+            ct.ThrowIfCancellationRequested();
+            if (Capture() != admission) return false;
             if (!openAllActions && _admission is { CleanSaved: true } initialContext)
             {
                 _presenter = null;
