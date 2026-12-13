@@ -26,7 +26,7 @@ internal static partial class AfterRunAuthorityHarness
                 throw;
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
-                "departure", "old-render", "duplicate", "private-save"];
+                "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -122,6 +122,7 @@ internal static partial class AfterRunAuthorityHarness
         bool gateHeld = false, unjoined = false;
         Exception? actionFailure = null;
         Page expectedTop = page;
+        Button? reenteredConfirm = null;
         string? applyingBytes = null, applyingReservation = null;
         int clicks = 0;
         var deliveries = new List<string>();
@@ -165,7 +166,7 @@ internal static partial class AfterRunAuthorityHarness
                             button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled,
                     "SETUP: actual Refresh did not replace only the original confirmation render.");
             }
-            if (scenario is "queued-b" or "queued-aba" or "departure" or "duplicate")
+            if (scenario is "queued-b" or "queued-aba" or "departure" or "duplicate" or "saving-refresh" or "saving-reentry")
             {
                 await activation.WaitAsync();
                 gateHeld = true;
@@ -182,7 +183,9 @@ internal static partial class AfterRunAuthorityHarness
                             label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm."))
                         && !originalButton.IsEnabled && !IssuedElements(page).OfType<Button>().Single(button =>
                             button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
-                        && saving.IsVisible && saving.IsRunning,
+                        && originalButton.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…")
+                        && saving.IsVisible && saving.IsRunning
+                        && SemanticProperties.GetDescription(saving) == originalButton.Text,
                     "Paused confirmation did not immediately replace pre-confirm guidance while preserving disabled controls and the spinner.");
                 // Applying now commits off the UI thread. Join that boundary
                 // before changing the owner while Core is queued behind activation.
@@ -191,12 +194,14 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     bool ready = await Task.Run(() => store.TryRead(out var pendingJournal, out _)
                         && pendingJournal?.Phase == Sr5PlaytimeDamageTransactionPhase.Applying);
-                    if (ready && owners.ActiveLeases == 0) break;
+                    if (ready && owners.ActiveLeases == 0
+                        && ReadReviewJournal().Phase == Sr5PlaytimeDamageTransactionPhase.Applying) break;
                     await Task.Delay(1);
                 }
                 Require(store.TryRead(out var applying, out blocker)
                         && applying is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying }
-                        && applying.Quote == quote && applying.IsExact(),
+                        && applying.Quote == quote && applying.IsExact()
+                        && ReadReviewJournal() == applying,
                     "SETUP: durable Applying was not written before queued mutation admission: " + blocker);
                 applyingBytes = aBackend.Read();
                 applyingReservation = reservationBackend.Read();
@@ -223,28 +228,108 @@ internal static partial class AfterRunAuthorityHarness
                             && originalIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait."),
                         "A duplicate Confirm changed the pending guidance, journal/reservation or navigation.");
                 }
+                if (scenario is "saving-refresh" or "saving-reentry")
+                {
+                    // This still retires the queued mutation's render guard.
+                    // Saving UI must remain accurate until that callback joins.
+                    typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
+                        BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                        binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+                    Button redrawnConfirm = IssuedElements(page).OfType<Button>().Single(button =>
+                        button.AutomationId == "sr5-playtime-damage-physical-confirm");
+                    Label redrawnIdentity = IssuedElements(page).OfType<Label>().Single(label =>
+                        label.AutomationId == "sr5-playtime-damage-review-identity");
+                    ActivityIndicator redrawnSaving = IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
+                        indicator.AutomationId == "sr5-playtime-damage-physical-saving");
+                    Require(!pending.IsCompleted && actionGate.IsClaimed
+                            && ReferenceEquals(runtime.Coordinator.State, issuedFrame)
+                            && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                            && !IssuedElements(page).Contains(originalButton)
+                            && !IssuedElements(page).Contains(originalIdentity)
+                            && !IssuedElements(page).Contains(saving)
+                            && !saving.IsRunning && !saving.IsVisible,
+                        "SETUP: mid-save Refresh did not replace the controls on the same queued review.");
+                    DamageReviewDispatchRequire(redrawnIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")
+                            && redrawnConfirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…")
+                            && !redrawnConfirm.IsEnabled && !IssuedElements(page).OfType<Button>().Single(button =>
+                                button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
+                            && redrawnSaving.IsVisible && redrawnSaving.IsRunning
+                            && SemanticProperties.GetDescription(redrawnSaving) == redrawnConfirm.Text
+                            && !IssuedElements(page).OfType<Label>().Any(label =>
+                                label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm.")),
+                        "A mid-save redraw lost saving guidance, disabled buttons, localized text or the accessible running indicator.");
+                    Deliver(redrawnConfirm);
+                    DamageReviewDispatchRequire(actionGate.IsClaimed && !pending.IsCompleted
+                            && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation
+                            && navigationObserver.PopCalls == 0 && alerts.Titles.Count == 0
+                            && IssuedElements(page).Contains(redrawnConfirm)
+                            && redrawnIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")
+                            && !redrawnConfirm.IsEnabled && redrawnSaving.IsVisible && redrawnSaving.IsRunning,
+                        "A duplicate redrawn Confirm changed the pending review, durable state or navigation.");
+                    if (scenario == "saving-reentry")
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        // The existing UI pump joins this real appearance together
+                        // with the pending Clicked callback, without a second tracker.
+                        IssuedPageLifecycle(page, "OnAppearing");
+                        var appearanceDeadline = DateTime.UtcNow.AddSeconds(10);
+                        while (IssuedPageField<int>(page, "_appearanceRefreshActive") != 0
+                               && DateTime.UtcNow < appearanceDeadline) await Task.Delay(1);
+                        Require(IssuedPageField<long>(page, "_appearanceGeneration") > appearance
+                                && IssuedPageField<int>(page, "_subscribed") == 1
+                                && IssuedPageField<int>(page, "_appearanceRefreshActive") == 0
+                                && !pending.IsCompleted && actionGate.IsClaimed,
+                            "SETUP: the real re-entry did not render while the original save was queued.");
+                        reenteredConfirm = IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-confirm");
+                        DamageReviewDispatchRequire(!IssuedElements(page).Contains(redrawnConfirm)
+                                && reenteredConfirm.Text == Sr5CareerFlowStrings.Text("Confirm and save")
+                                && !reenteredConfirm.IsEnabled
+                                && IssuedElements(page).OfType<Button>().Single(button =>
+                                    button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
+                                && IssuedElements(page).OfType<Label>().Single(label =>
+                                    label.AutomationId == "sr5-playtime-damage-review-identity").Text
+                                    == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
+                                && IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
+                                    indicator.AutomationId == "sr5-playtime-damage-physical-saving")
+                                    is { IsVisible: false, IsRunning: false },
+                            "A new appearance inherited progress or retry controls from the departed save.");
+                    }
+                }
                 activation.Release();
                 gateHeld = false;
             }
             await JoinPendingAsync();
-            if (scenario is "same" or "duplicate" or "departure" or "private-save")
+            if (scenario is "same" or "duplicate" or "departure" or "private-save" or "saving-refresh" or "saving-reentry")
             {
-                // Render the joined original-owner result, including the departure
-                // case's retained Applying journal, without issuing another save.
-                typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
-                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
-                    binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
-                string expectedGuidance = scenario is "departure" or "private-save"
+                // Only the retired departure view needs an explicit render. All
+                // other checks observe the visible tree left by the joined callback.
+                if (scenario == "departure")
+                    typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
+                        BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                        binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+                string expectedGuidance = scenario is "departure" or "private-save" or "saving-refresh" or "saving-reentry"
                     ? PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed", "Missing damage recovery copy")
                     : Sr5CareerFlowStrings.Text("Damage saved");
                 DamageReviewDispatchRequire(IssuedElements(page).OfType<Label>().Single(label =>
                             label.AutomationId == "sr5-playtime-damage-review-identity").Text == expectedGuidance
                         && !IssuedElements(page).OfType<Button>().Single(button =>
                             button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled
+                        && IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-confirm").Text
+                            == Sr5CareerFlowStrings.Text("Confirm and save")
+                        && IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
+                        && IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
+                            indicator.AutomationId == "sr5-playtime-damage-physical-saving") is { IsVisible: false, IsRunning: false }
                         && !IssuedElements(page).OfType<Label>().Any(label =>
                             label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm.")
                             || label.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")),
-                    "A joined Applied/Applying render showed pre-confirm/pending guidance or offered another save.");
+                    "A joined Applied/Applying review retained progress, lost final guidance or offered another save.");
+                if (scenario is "saving-refresh" or "saving-reentry")
+                    DamageReviewDispatchRequire(alerts.Titles.Count == 0
+                            && (reenteredConfirm is null || IssuedElements(page).Contains(reenteredConfirm)),
+                        "A retired render presented a stale alert or replaced the re-entered review on completion.");
                 if (privacyBackend is not null)
                 {
                     DamageReviewDispatchRequire(privacyBackend.WriteFailures == 1
@@ -344,12 +429,16 @@ internal static partial class AfterRunAuthorityHarness
             : scenario == "departure" ? [rootPage, page, expectedTop] : [rootPage, page];
         DamageReviewDispatchRequire(ReferenceEquals(navigation.CurrentPage, expectedTop)
                 && navigation.Navigation.NavigationStack.SequenceEqual(expectedStack)
-                && clicks == (scenario == "duplicate" ? 2 : 1),
+                && clicks == (scenario is "duplicate" or "saving-refresh" or "saving-reentry" ? 2 : 1),
             "An old review replaced a newer route or did not exercise the intended callback count.");
         Require(owners.TryAcquire(owners.Capture(), out var releasedLease),
             "SETUP: live owner admission unavailable after joined review.");
         releasedLease!.Dispose();
         DamageReviewDispatchRequire(owners.ActiveLeases == 0, "Post-review owner admission leaked its lease.");
+
+        Sr5PlaytimeDamageJournal ReadReviewJournal()
+            => (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
+                .GetField("_journal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
 
         async Task JoinPendingAsync()
         {
