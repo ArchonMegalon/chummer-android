@@ -558,10 +558,42 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         Button confirm = NativeTheme.PrimaryButton(Text("Confirm and save"));
         confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
         confirm.IsEnabled = current;
-        confirm.Clicked += async (_, _) => await RunAsync(
-            () => ConfirmAsync(renderGeneration, appearanceGeneration));
-        _body.Add(confirm);
         Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
+        string saving = PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+        var progress = new ActivityIndicator
+        {
+            AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving",
+            IsVisible = false
+        };
+        SemanticProperties.SetDescription(progress, saving);
+        confirm.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
+                return;
+            confirm.IsEnabled = false;
+            cancel.IsEnabled = false;
+            confirm.Text = saving;
+            progress.IsVisible = true;
+            progress.IsRunning = true;
+            try
+            {
+                await ConfirmAsync(renderGeneration, appearanceGeneration);
+            }
+            finally
+            {
+                progress.IsRunning = false;
+                progress.IsVisible = false;
+                if (renderGeneration == _renderGeneration && IsCurrentAppearanceGeneration(appearanceGeneration))
+                {
+                    confirm.Text = Text("Confirm and save");
+                    confirm.IsEnabled = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
+                                        && ProjectCurrent() == quote.Original;
+                    cancel.IsEnabled = true;
+                }
+            }
+        });
+        _body.Add(confirm);
+        _body.Add(progress);
         cancel.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-cancel";
         cancel.Clicked += async (_, _) => await RunAsync(async () =>
         {
