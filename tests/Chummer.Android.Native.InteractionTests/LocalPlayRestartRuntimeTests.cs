@@ -390,13 +390,15 @@ internal static partial class AfterRunAuthorityHarness
                         && lastActionMessages[0].Contains("Perception", StringComparison.Ordinal),
                         "Ordinary Playtime lost its quick-dice explanation callback.");
                     await ReadWounds();
+                    bool physicalReviewEnabled = Find(play, "sr5-table-playtime-damage-physical").IsEnabled;
+                    bool stunReviewEnabled = Find(play, "sr5-table-playtime-damage-stun").IsEnabled;
+                    bool canStartCorrection = acceptedWounds is null;
                     Require(IssuedElements(play).OfType<Label>().Count(l => l.AutomationId is
                         "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun") == 2
-                        && Find(play, "sr5-table-playtime-damage-physical").IsEnabled
-                        && Find(play, "sr5-table-playtime-damage-stun").IsEnabled,
-                        "Ordinary Playtime lost its saved-damage rendering/review callback.");
+                        && physicalReviewEnabled == canStartCorrection && stunReviewEnabled == canStartCorrection,
+                        "Playtime must display both tracks and reserve corrections while the original outcome is pending.");
                     SaveEvidence("merged-callbacks", new { explanation = lastActionMessages[0],
-                        physicalReview = true, stunReview = true });
+                        physicalReview = physicalReviewEnabled, stunReview = stunReviewEnabled });
                     Console.WriteLine("PASS merged Playtime callbacks: actual Why dialog and saved-damage controls coexist.");
                     if (acceptedWounds is null)
                     {
