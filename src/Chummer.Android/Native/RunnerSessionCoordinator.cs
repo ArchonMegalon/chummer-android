@@ -8634,6 +8634,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void RestorePlayState()
     {
+        Interlocked.Increment(ref _quickDiceContext);
+        LastSr5QuickDiceRoll = null;
         _play = new NativePlaySnapshot(
             Preferences.Default.Get(PlayPreferenceKey("physical"), 0),
             Preferences.Default.Get(PlayPreferenceKey("stun"), 0),
