@@ -52,6 +52,7 @@ internal static partial class Checks
         IdentityAndAvailability();
         await StaleAndDoubleTap();
         await ReaderFences();
+        await DeferredFavorites();
         await ProductPanel();
         RangedAvailability();
         await RangedProductPanel();
@@ -164,6 +165,68 @@ internal static partial class Checks
         Check(await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None) is null, "final current runtime check blocks old amend");
     }
 
+    private static async Task DeferredFavorites()
+    {
+        Preferences.Default.Data.Clear();
+        var frame = Frame(Context());
+        var (coordinator, client) = Coordinator(frame);
+        var panel = new Sr5LocalPlayPanel(coordinator);
+        int reads = 0;
+        client.OnRead = () => reads++;
+        await panel.Open(frame);
+        Check(reads == 0, "Opening Play without favorites skips the equipment projection.");
+        panel.Button("sr5-quick-perception-pin").Tap();
+        await panel.Open(frame);
+        Check(reads == 0 && panel.Label("sr5-quick-perception-pool").Text.Contains("7"),
+            "Perception alone opens with its current pool without an equipment read.");
+
+        var hold = new TaskCompletionSource();
+        client.HoldRead = hold.Task;
+        var manage = panel.Button("sr5-quick-manage");
+        manage.Tap();
+        manage.Tap();
+        Check(reads == 1 && !manage.IsEnabled && manage.Description == manage.Text
+            && manage.Text == Sr5QuickActionsText.Text("Loading equipment…"), "Repeated Manage taps start one visible load.");
+        panel.Leave();
+        Check(client.LastToken.IsCancellationRequested, "Leaving the panel cancels the equipment read.");
+        client.HoldRead = null;
+        await panel.Open(Frame(Context("runner-b")));
+        hold.SetResult();
+        Check(reads == 1 && !panel.Views.OfType<Picker>().Any() && Preferences.Default.Data.Count == 1,
+            "A late read cannot open the previous runner's picker or write another favorite.");
+        await panel.Open(frame);
+        client.OnRead = () => { reads++; throw new IOException("Synthetic read failure"); };
+        panel.Button("sr5-quick-manage").Tap();
+        Check(reads == 2 && panel.Button("sr5-quick-manage").IsEnabled && !panel.Views.OfType<Picker>().Any(),
+            "Failed reads allow another explicit attempt without an empty picker.");
+        client.OnRead = () => reads++;
+        panel.Button("sr5-quick-manage").Tap();
+        Check(reads == 3 && panel.Primary.SelectedIndex == -1, "Successful retry does not select an arbitrary item.");
+        panel.Primary.SelectedIndex = 1;
+        panel.Button("sr5-quick-primary-pin").Tap();
+        await panel.Open(frame);
+        Check(reads == 4 && panel.Label("sr5-quick-primary-pool").Text.Contains("Club"),
+            "A pinned primary still loads once on reopen.");
+        panel.Button("sr5-quick-manage").Tap();
+        Check(reads == 4 && panel.Primary.SelectedIndex == 1, "Managing reuses only this frame's loaded choices.");
+        await panel.Open(frame, pending: new object());
+        Check(reads == 4 && panel.Views.Count == 0, "A pending Play action suppresses even a pinned equipment read.");
+        await panel.Open(Frame(Context("runner-b")));
+        var pickerRequest = panel.Button("sr5-quick-manage");
+        client.OnRead = () => { reads++; coordinator.RevisionRead++; };
+        pickerRequest.Tap();
+        Check(reads == 5 && !panel.Views.OfType<Picker>().Any() && Preferences.Default.Data.Count == 1,
+            "A revision change during the read cannot publish choices or save a preference.");
+        pickerRequest.Tap();
+        Check(reads == 5, "The retired button cannot reopen the selector.");
+        client.OnRead = () => reads++;
+        client.Section = Weapons();
+        panel.Button("sr5-quick-manage").Tap();
+        Check(reads == 6 && !panel.Views.OfType<Picker>().Any()
+            && panel.Views.OfType<Label>().Any(l => l.Text == Sr5QuickActionsText.Text("No equipped weapons available.")),
+            "Empty equipment is explained without an inactive picker.");
+    }
+
     private static async Task ProductPanel()
     {
         Preferences.Default.Data.Clear(); Sr5QuickDiceRollView.Calls = 0;
@@ -171,7 +234,7 @@ internal static partial class Checks
         string? explanation = null;
         var panel = new Sr5LocalPlayPanel(coordinator, (_, detail) => { explanation = detail; return Task.CompletedTask; });
         await panel.Open(frame);
-        Check(Sr5QuickDiceRollView.Calls == 0 && panel.Primary.SelectedIndex == -1, "opening/refresh neither rolls nor selects a first weapon");
+        Check(Sr5QuickDiceRollView.Calls == 0 && !panel.Views.OfType<Picker>().Any(), "opening/refresh neither rolls nor selects a first weapon");
         panel.Button("sr5-quick-perception-pin").Tap();
         Check(panel.Label("sr5-quick-perception-pool").Text.Contains("7"), "ordinary panel shows pinned pool");
         panel.Button("sr5-quick-perception-why").Tap();
@@ -222,6 +285,7 @@ internal static partial class Checks
         Check(Sr5QuickActionsText.Text("Perception", new("es")) == "Percepción", "Spanish action label");
         Check(Sr5QuickActionsText.Text("Perception", new("en")) == "Perception", "English action label");
         foreach (var source in new[] { "Favorites", "Choose primary weapon", "Why {0}?", "Pin {0}", "Unpin {0}",
+            "Loading equipment…", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
             "The current pool is unknown.", "The current pool is zero. Use the advanced dice and Edge flow.",
             "A current attack pool is unavailable for this weapon.", "The runner or rules changed. Reload Play before rolling." })
             foreach (var culture in new[] { "de", "es" })
@@ -244,13 +308,16 @@ internal sealed class LocalWeapons : IOwnerBoundWorkspaceProjectionClient, IOwne
 {
     public CharacterWeaponsSection Section = null!;
     public Action? OnRead;
+    public Task? HoldRead;
+    public CancellationToken LastToken;
     public OwnerContextStamp LastOwner;
     public CharacterWorkspaceId LastWorkspace;
-    public Task<JsonNode> GetSectionAsync(OwnerContextStamp owner, CharacterWorkspaceId id, string section, CancellationToken token)
+    public async Task<JsonNode> GetSectionAsync(OwnerContextStamp owner, CharacterWorkspaceId id, string section, CancellationToken token)
     {
         if (section != "weapons") throw new Exception("Unexpected section read");
-        LastOwner = owner; LastWorkspace = id; OnRead?.Invoke();
-        return Task.FromResult(JsonSerializer.SerializeToNode(Section, new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
+        LastOwner = owner; LastWorkspace = id; LastToken = token; OnRead?.Invoke();
+        if (HoldRead is { } held) await held;
+        return JsonSerializer.SerializeToNode(Section, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
     public Task<T> ObserveWorkspaceDisplayAsync<T>(OwnerContextStamp owner, CharacterWorkspaceId id, Func<CancellationToken, Task<T>> project, CancellationToken token) => project(token);
 }

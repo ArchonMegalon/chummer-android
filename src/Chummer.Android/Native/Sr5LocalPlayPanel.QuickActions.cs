@@ -16,20 +16,32 @@ internal sealed partial class Sr5LocalPlayPanel
     private Sr5QuickActionsSource? _quickFreshSource;
     private Sr5LocalPlayFrame? _quickFreshForFrame;
     private bool _manageQuickFavorites;
+    private CancellationTokenSource? _quickChoiceRead;
     private bool _quickExplanationBusy;
     private string? _quickNotice;
     private Sr5QuickRangedReview? _quickRangedReview;
 
+    private void CancelQuickChoiceRead()
+    {
+        var old = _quickChoiceRead;
+        _quickChoiceRead = null;
+        old?.Cancel();
+    }
+
     private async Task LoadQuickActionWeaponsAsync(Sr5LocalPlayPresenter presenter, CancellationToken token)
     {
+        CancelQuickChoiceRead();
+        _manageQuickFavorites = false;
         _quickWeapons = null;
         _quickWeaponsContext = null;
         _quickFreshSource = null;
         _quickFreshForFrame = null;
         _quickRangedReview = null;
-        if (presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
+        if (presenter.Screen.Pending is not null || presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
         try
         {
+            // Only a pinned card needs equipment before the first Play render.
+            if (!_quickFavorites.Read(frame.Context).PrimaryPinned) return;
             var weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context,
                 () => _visible && ReferenceEquals(_presenter, presenter) && presenter.IsCurrent(frame), token);
             if (token.IsCancellationRequested || !_visible || !ReferenceEquals(_presenter, presenter)
@@ -37,12 +49,13 @@ internal sealed partial class Sr5LocalPlayPanel
             _quickWeapons = weapons;
             _quickWeaponsContext = frame.Context;
         }
-        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or JsonException)
         { /* Weapon availability fails closed; Perception remains independently usable. */ }
     }
 
     private void RenderQuickActions(Sr5LocalPlayPresenter presenter)
     {
+        CancelQuickChoiceRead();
         if (presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)
             || presenter.Screen.Pending is not null) return;
         long generation = _renderGeneration;
@@ -56,7 +69,7 @@ internal sealed partial class Sr5LocalPlayPanel
         body.Add(NativeTheme.Body(Q.Text("Rolls do not spend ammunition or Edge and do not apply damage."), NativeTheme.Muted));
         Sr5QuickActionFavorites favorites;
         try { favorites = _quickFavorites.Read(frame.Context); }
-        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or JsonException)
         {
             body.Add(NativeTheme.Body(Q.Text("Favorites could not be read or saved on this device."), NativeTheme.Muted));
             return;
@@ -66,12 +79,68 @@ internal sealed partial class Sr5LocalPlayPanel
         if (empty) body.Add(NativeTheme.Body(Q.Text("No favorites yet. Pin Perception or choose an equipped primary weapon.")));
         if (favorites.PerceptionPinned) Card(Sr5QuickActionKind.Perception);
         if (favorites.PrimaryPinned) Card(Sr5QuickActionKind.PrimaryWeapon);
-        var manage = QuickButton(Q.Text(_manageQuickFavorites ? "Done" : "Manage favorites"), "sr5-quick-manage");
-        manage.Clicked += (_, _) => { if (!Current()) return; _manageQuickFavorites = !_manageQuickFavorites; Render(); };
+        var manage = QuickButton(Q.Text(_manageQuickFavorites ? "Done" : empty ? "Choose primary weapon" : "Manage favorites"), "sr5-quick-manage");
+        manage.Clicked += async (_, _) =>
+        {
+            if (!Current() || _quickRoll.IsBusy || _quickChoiceRead is not null) return;
+            if (!_manageQuickFavorites && source.Weapons is null)
+            {
+                using var read = new CancellationTokenSource();
+                _quickChoiceRead = read;
+                string original = manage.Text;
+                manage.IsEnabled = false;
+                manage.Text = Q.Text("Loading equipment…");
+                SemanticProperties.SetDescription(manage, manage.Text);
+                bool StillHere() => !read.IsCancellationRequested && ReferenceEquals(_quickChoiceRead, read)
+                    && Current() && !_quickRoll.IsBusy;
+                CharacterWeaponsSection? choices = null;
+                try
+                {
+                    choices = await coordinator.ReadQuickActionWeaponsAsync(frame.Context, StillHere, read.Token);
+                }
+                catch (OperationCanceledException) when (read.IsCancellationRequested) { return; }
+                catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException
+                    or UnauthorizedAccessException or JsonException or OperationCanceledException)
+                { /* Keep saved favorites unchanged and allow an explicit retry. */ }
+                finally
+                {
+                    if (ReferenceEquals(_quickChoiceRead, read))
+                    {
+                        _quickChoiceRead = null;
+                        if (OwnsView())
+                        {
+                            manage.Text = original;
+                            SemanticProperties.SetDescription(manage, original);
+                            manage.IsEnabled = true;
+                        }
+                    }
+                }
+                if (read.IsCancellationRequested || !Current() || _quickRoll.IsBusy) return;
+                if (choices is null)
+                {
+                    _quickNotice = "Equipment could not be loaded. Try again.";
+                    Render();
+                    return;
+                }
+                _quickWeapons = choices;
+                _quickWeaponsContext = frame.Context;
+                if (ReferenceEquals(_quickFreshForFrame, frame))
+                    _quickFreshSource = source with { Weapons = choices };
+                _quickNotice = null;
+            }
+            _manageQuickFavorites = !_manageQuickFavorites;
+            Render();
+        };
         body.Add(manage);
         if (!_manageQuickFavorites && !empty) return;
         if (!favorites.PerceptionPinned) PinControl(Sr5QuickActionKind.Perception);
+        if (!_manageQuickFavorites) return;
         var choices = source.EquippedWeapons;
+        if (choices.Count == 0)
+        {
+            body.Add(NativeTheme.Body(Q.Text("No equipped weapons available."), NativeTheme.Muted));
+            return;
+        }
         var picker = new Picker { Title = Q.Text("Choose primary weapon"), AutomationId = "sr5-quick-primary-picker", MinimumHeightRequest = 48 };
         foreach (var weapon in choices)
             picker.Items.Add((string.IsNullOrWhiteSpace(weapon.CustomName) ? weapon.Name : weapon.CustomName + " · " + weapon.Name)
