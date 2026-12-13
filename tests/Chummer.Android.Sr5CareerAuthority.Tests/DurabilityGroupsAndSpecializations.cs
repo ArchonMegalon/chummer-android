@@ -63,7 +63,107 @@ internal static partial class Program
         public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command, CancellationToken token)
         { Calls++; try { Dispatch?.Invoke(command); } catch (Exception e) { Failure = e; } return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null); }
         public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command, CancellationToken token)
-        { Lookups++; return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null); }
+        {
+            Lookups++;
+            LastLookup = command;
+            return LookupReply?.Task ?? Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+        }
+        public TaskCompletionSource<CharacterCareerSkillGroupAdvanceResult?>? LookupReply;
+        public CharacterCareerSkillGroupAdvanceCommand? LastLookup;
+    }
+
+    private static async Task GroupRecoveryPageAsync(string mode)
+    {
+        var draft = GroupDraft();
+        var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
+        var owner = new MutableOwnerAuthority(OwnerId);
+        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner,
+            new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding);
+        var store = Sr5CareerSkillGroupCheckpointStore.CreateDefault(authority);
+        Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out var review, out var error), error);
+        Require(store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(review), out var applying, out error), error);
+        presenter.Binding = Changed(presenter.Binding, "revision");
+        var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, authority);
+        var next = GroupSuccessor(draft);
+        var editor = new CareerSkillGroupAdvanceEditorState(WorkspaceId, 42,
+            mode == "concurrent-save" ? [] : [next], 0);
+        var page = new Sr5CareerSkillGroupWizardPage(Session(presenter.Binding), editor, coordinator, store, authority);
+        var check = Field<Button>(page, "_resolve");
+        if (mode == "concurrent-save")
+        {
+            // The chooser captured Applying, but a departed confirmation finished first.
+            await page.ModelAppearance();
+            Require(check.IsEnabled && presenter.Lookups == 1, "The original result was still unknown.");
+
+            var saved = SavedGroupResult(draft, next);
+            var outcome = Sr5CareerSkillGroupCoordinator.ResolveServiceResult(applying, presenter.Binding, saved);
+            Require(store.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(applying), outcome,
+                out var applied, out error), error);
+            presenter.LookupReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            presenter.LookupReply.SetResult(saved);
+            ((IButtonController)check).SendClicked();
+            await page.LastAction.WaitAsync(TimeSpan.FromSeconds(10));
+            var current = Field<Sr5CareerSkillGroupCheckpoint>(page, "_checkpoint");
+            Require(current.Phase == Sr5CareerCheckpointPhase.Applied && current.Receipt == applied.Receipt,
+                "The chooser kept the outdated Applying checkpoint.");
+            Require(page.Navigation.NavigationStack.LastOrDefault() is Sr5CareerSkillGroupReceiptPage,
+                "The already committed advancement did not reach its original receipt.");
+        }
+        else
+        {
+            presenter.LookupReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task showing = page.ModelAppearance();
+            await Until(() => presenter.Lookups == 1);
+            var summary = Field<Label>(page, "_pendingSummary");
+            Require(summary.IsVisible && summary.Text == $"Stealth · 3 → 4 · {draft.Quote.KarmaCost} Karma"
+                && !Field<VerticalStackLayout>(page, "_choices").IsVisible && !Field<Button>(page, "_review").IsVisible,
+                "The original request was replaced by the next quote.");
+            Require(!check.IsEnabled && check.Text == "Checking saved advancement…", "Missing pending feedback.");
+            if (mode == "owner-left") owner.CurrentOwnerId = Guid.NewGuid();
+            presenter.LookupReply.SetResult(null);
+            await showing.WaitAsync(TimeSpan.FromSeconds(10));
+            if (mode == "owner-left")
+                Require(!summary.IsVisible && string.IsNullOrEmpty(summary.Text) && !check.IsVisible,
+                    "Old owner details remained on screen.");
+            else
+                Require(check.IsVisible && check.IsEnabled && check.Text == "Check whether the group advanced",
+                    "An unknown outcome must allow another read.");
+            Require(store.TryRead(out var pending, out error) && pending.Phase == Sr5CareerCheckpointPhase.Applying,
+                "An uncertain result consumed the pending request.");
+        }
+        Require(presenter.Lookups == (mode == "concurrent-save" ? 2 : 1)
+            && presenter.LastLookup == draft.ToCommand() && presenter.Calls == 0,
+            "Each check must look up the original operation once and never advance.");
+        Console.WriteLine($"PASS group {mode}");
+    }
+
+    private static CharacterCareerSkillGroupAdvanceQuote GroupSuccessor(Sr5CareerSkillGroupDraft draft)
+    {
+        var input = new CharacterCareerSkillGroupAdvanceInput(draft.Quote.Identity, true, "sr5", true, true,
+            "Stealth", 2, draft.Plan.SavedGroupKarmaPoints, 6, draft.Plan.SavedCharacterKarma, false, false, new(5, 5),
+            [new(SkillId, 4, true, "Physical Active"), new(SourceSkillId, 4, true, "Physical Active")],
+            [], "<skills><group name='Stealth' karma='2' /></skills>", "<settings />");
+        Require(CharacterCareerSkillGroupAdvanceRules.TryCreateQuote(input, out var next), "Invalid successor quote.");
+        return next;
+    }
+
+    private static CharacterCareerSkillGroupAdvanceResult SavedGroupResult(
+        Sr5CareerSkillGroupDraft draft, CharacterCareerSkillGroupAdvanceQuote next)
+    {
+        var p = draft.Plan;
+        var expense = new CharacterCareerSkillGroupExpenseObservation(1, p.ExpenseId, p.ExpenseDateLocal,
+            p.ExpenseAmount, p.ExpenseReason, "Karma", false, true, p.KarmaUndoType, p.NuyenUndoType,
+            p.UndoObjectId, p.UndoQuantity, p.UndoExtra);
+        Require(CharacterCareerSkillGroupAdvanceRules.TryCreateReceipt(p.ExpenseId, draft.Quote, p, next, expense,
+            out var receipt), "Could not create the saved group receipt.");
+        Require(CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeCommandDigest(draft.ToCommand(), out var digest),
+            "Could not bind the original command.");
+        var result = new CharacterCareerSkillGroupAdvanceResult(CharacterCareerSkillGroupAdvanceServiceSchemas.ResultV1,
+            CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed, WorkspaceId, 41, 42, draft.Quote.Identity,
+            p.TransactionId, digest, draft.Quote, receipt, [], string.Empty);
+        Require(CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeResultDigest(result, out var proof),
+            "Could not verify the saved result.");
+        return result with { ResultDigest = proof };
     }
 
     private static CharacterCareerSkillSpecializationInput SpecializationInput()

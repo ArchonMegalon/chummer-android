@@ -19,7 +19,10 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
     private readonly Sr5CareerSkillGroupCoordinator _authority;
     private readonly Sr5CareerSkillGroupCheckpointStore _store;
     private readonly ISr5CareerSkillGroupCheckpointAuthority _checkpointAuthority;
+    private readonly VerticalStackLayout _choices;
+    private readonly Label _pendingSummary;
     private readonly Picker _groups;
+    private bool _checkingAdvancement;
     private readonly Label _rating;
     private readonly Label _cost;
     private readonly Label _blocker;
@@ -104,12 +107,14 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             Spacing = 14
         };
         body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 1 of 3")));
-        body.Add(NativeTheme.Title(Text("Choose a skill group")));
-        body.Add(NativeTheme.Body(
-            Text("Only exact skill groups projected from this saved SR5 revision are shown. Core owns the internal identity, exact member projection, group integrity, rating maximum, modifiers, Karma cost and expense semantics."),
+        _choices = new VerticalStackLayout { Spacing = 14 };
+        body.Add(_choices);
+        _choices.Add(NativeTheme.Title(Text("Choose a skill group")));
+        _choices.Add(NativeTheme.Body(
+            Text("Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm."),
             NativeTheme.Muted));
 
-        body.Add(NativeTheme.FieldLabel(Text("Skill group")));
+        _choices.Add(NativeTheme.FieldLabel(Text("Skill group")));
         _groups = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-skill-group-picker",
@@ -120,20 +125,19 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _groups.SelectedIndexChanged += (_, _) => SelectSkillGroup();
-        body.Add(_groups);
+        _choices.Add(_groups);
 
         _rating = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _rating.AutomationId = "sr5-career-skill-group-rating";
-        body.Add(_rating);
+        _choices.Add(_rating);
         _cost = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _cost.AutomationId = "sr5-career-skill-group-cost";
-        body.Add(_cost);
+        _choices.Add(_cost);
         _blocker = NativeTheme.Body(string.Empty, NativeTheme.Danger);
         _blocker.AutomationId = "sr5-career-skill-group-blocker";
-        body.Add(_blocker);
+        _choices.Add(_blocker);
         _recovery = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _recovery.AutomationId = "sr5-career-skill-group-recovery";
-        body.Add(_recovery);
 
         if (editor.OmittedSkillGroupCount > 0)
         {
@@ -143,10 +147,14 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                     editor.OmittedSkillGroupCount.ToString(CultureInfo.InvariantCulture)),
                 NativeTheme.Danger);
             omitted.AutomationId = "sr5-career-skill-group-omitted";
-            body.Add(NativeTheme.Card(omitted));
+            _choices.Add(NativeTheme.Card(omitted));
         }
 
-        _review = NativeTheme.PrimaryButton(Text("Review exact advancement"));
+        _pendingSummary = NativeTheme.Body(string.Empty, NativeTheme.Text);
+        _pendingSummary.AutomationId = "sr5-career-skill-group-pending";
+        body.Add(_pendingSummary);
+        body.Add(_recovery);
+        _review = NativeTheme.PrimaryButton(Text("Review advancement"));
         _review.AutomationId = "sr5-career-skill-group-review";
         _review.Clicked += async (_, _) => await RunAsync(OpenReviewAsync);
         body.Add(_review);
@@ -154,7 +162,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         _resume.AutomationId = "sr5-career-skill-group-resume";
         _resume.Clicked += async (_, _) => await RunAsync(ResumeReviewAsync);
         body.Add(_resume);
-        _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted apply"));
+        _resolve = NativeTheme.PrimaryButton(Text("Check whether the group advanced"));
         _resolve.AutomationId = "sr5-career-skill-group-resolve-outcome";
         _resolve.Clicked += async (_, _) => await RunAsync(ResolveCheckpointAsync);
         body.Add(_resolve);
@@ -221,7 +229,17 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             && _recoveryDraft is not null
             && _checkpoint.MatchesActionDraft(_recoveryDraft)
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
-        _groups.IsEnabled = revisionMatches && _checkpoint is null && _editor.SkillGroups.Count > 0;
+        // A newly loaded editor may quote a different group or the next rank.
+        // Show only the original, owner-bound request while looking up its outcome.
+        bool checkingPrior = _checkpoint?.Phase is Sr5CareerCheckpointPhase.Applying
+            or Sr5CareerCheckpointPhase.Applied;
+        bool canCheck = _checkpointLoaded && checkingPrior && _checkpoint is not null
+            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        _choices.IsVisible = _checkpointLoaded && !checkingPrior;
+        _review.IsVisible = _choices.IsVisible;
+        _pendingSummary.Text = canCheck ? SkillGroupLabel(_checkpoint!.Draft.Quote) : string.Empty;
+        _pendingSummary.IsVisible = canCheck;
+        _groups.IsEnabled = _checkpointLoaded && revisionMatches && _checkpoint is null && _editor.SkillGroups.Count > 0;
         _rating.Text = _selected is null
             ? Text("No exact skill-group quote is available.")
             : Format(
@@ -252,11 +270,11 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             && CharacterCareerSkillGroupAdvanceRules.IsCoherent(_selected);
         _resume.IsVisible = reviewedOwned;
         _resume.IsEnabled = _checkpointLoaded && revisionMatches && reviewedOwned;
-        _resolve.IsVisible = _checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
-            or Sr5CareerCheckpointPhase.Applied);
-        _resolve.IsEnabled = _checkpointLoaded && _resolve.IsVisible
-            && _checkpoint is not null
-            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        _resolve.IsVisible = canCheck;
+        _resolve.IsEnabled = canCheck && !_checkingAdvancement;
+        _resolve.Text = _checkingAdvancement
+            ? Text("Checking saved advancement…")
+            : Text("Check whether the group advanced");
         _abandon.IsVisible = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed;
         _abandon.IsEnabled = _checkpointLoaded && _abandon.IsVisible && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
@@ -350,13 +368,40 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             return;
         }
 
-        var original = _checkpoint;
-        Sr5CareerSkillGroupRecoveryResolution resolution =
-            await _authority.ResolveAsync(original, _store);
-        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
-        if (resolution.Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown)
+        if (_checkingAdvancement) return;
+        _checkingAdvancement = true;
+        RefreshEnabledState();
+        try
         {
-            _recovery.Text = resolution.Message;
+            await CheckSavedAdvancementAsync(_checkpoint, appearance);
+        }
+        finally
+        {
+            _checkingAdvancement = false;
+            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+        }
+    }
+
+    private async Task CheckSavedAdvancementAsync(Sr5CareerSkillGroupCheckpoint original, long appearance)
+    {
+        Sr5CareerSkillGroupRecoveryResolution resolution;
+        try
+        {
+            resolution = await _authority.ResolveAsync(original, _store);
+        }
+        catch (InvalidOperationException) when (original.Phase == Sr5CareerCheckpointPhase.Applying)
+        {
+            // The departing review may have recorded the outcome before we acquired its lease.
+            await RefreshAfterConcurrentSaveAsync(original, appearance);
+            return;
+        }
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        if (resolution.Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown
+            || (original.Phase == Sr5CareerCheckpointPhase.Applied
+                && (resolution.Status != Sr5CareerSkillGroupRecoveryStatus.AppliedVerified
+                    || original.Receipt != resolution.Receipt)))
+        {
+            _recovery.Text = Text("The result is still unknown. Check again to see whether the group advanced. This check costs no Karma.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
@@ -367,23 +412,22 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             var recorded = await Task.Run(() =>
             {
                 bool success = _store.TryRecordAuthoritativeResolution(
-                    Sr5CareerSkillGroupCheckpointCas.From(original), resolution, out var saved, out var failure);
-                return (Success: success, Saved: saved, Blocker: failure);
+                    Sr5CareerSkillGroupCheckpointCas.From(original), resolution, out var saved, out _);
+                return (Success: success, Saved: saved);
             });
             if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
             if (!recorded.Success)
             {
-                _recovery.Text = recorded.Blocker;
-                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                await RefreshAfterConcurrentSaveAsync(original, appearance);
                 return;
             }
             stored = recorded.Saved;
         }
         _checkpoint = stored;
         if (resolution.Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified
-            && resolution.Receipt is { } receipt)
+            && resolution.Receipt is { } receipt && receipt == stored.Receipt)
         {
-            _recovery.Text = Text("The interrupted skill-group apply was verified from the saved receipt ledger.");
+            _recovery.Text = Text("The saved receipt confirms this advancement.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
             await Navigation.PushAsync(new Sr5CareerSkillGroupReceiptPage(
                 Coordinator,
@@ -397,8 +441,31 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
 
         await LoadRecoveryCheckpointAsync();
         if (!IsCurrentAppearanceGeneration(appearance)) return;
-        _recovery.Text = Text("Fresh typed projections prove the action was not saved. The reviewed draft may be resumed.");
+        if (resolution.Status != Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified
+            || _checkpoint is null || !_checkpoint.MatchesActionDraft(original.Draft)
+            || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
+        _recovery.Text = Text("This advancement was not saved. Resume the review to confirm it.");
         NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+    }
+
+    private async Task RefreshAfterConcurrentSaveAsync(Sr5CareerSkillGroupCheckpoint original, long appearance)
+    {
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        await LoadRecoveryCheckpointAsync();
+        if (!IsCurrentAppearanceGeneration(appearance) || _checkpoint is not { } current
+            || !current.MatchesActionDraft(original.Draft) || !_checkpointAuthority.OwnsCurrentRunner(current)) return;
+
+        // Only a matching Applied successor permits one more read. Applied cannot
+        // enter the Applying lease or recording path, and never resends advancement.
+        if (current.Phase == Sr5CareerCheckpointPhase.Applied && current.Version - 1 == original.Version)
+        {
+            await CheckSavedAdvancementAsync(current, appearance);
+        }
+        else if (current.Phase == Sr5CareerCheckpointPhase.Applying)
+        {
+            _recovery.Text = Text("The result is still unknown. Check again to see whether the group advanced. This check costs no Karma.");
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+        }
     }
 
     private async Task AbandonReviewedAsync()
@@ -441,6 +508,8 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         _checkpointLoaded = false;
+        _recovery.Text = Text("Checking for a saved skill group advancement…");
+        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         RefreshEnabledState();
         var loaded = await Task.Run(() =>
         {
@@ -471,13 +540,13 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                     out _)
                 || !_checkpointAuthority.OwnsReviewed(checkpoint))
             {
-                _recovery.Text = Text("A saved skill-group review is not authorized for this owner and runner revision.");
+                _recovery.Text = Text("Open the original runner and account to review this advancement. If the runner changed, discard the old review first.");
                 NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
                 return;
             }
             _checkpoint = checkpoint;
             _recoveryDraft = draft;
-            _recovery.Text = Text("A durable reviewed skill-group advancement can be resumed.");
+            _recovery.Text = Text("You can resume your review. No Karma has been spent.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
             int index = _editor.SkillGroups
                 .Select((candidate, candidateIndex) => (candidate, candidateIndex))
@@ -488,14 +557,14 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         }
         if (!_checkpointAuthority.OwnsCurrentRunner(checkpoint))
         {
-            _recovery.Text = Text("A saved skill-group apply lock is not authorized for this owner and SR5 runner.");
+            _recovery.Text = Text("Reopen the original runner with the same account to check the saved advancement.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
         _checkpoint = checkpoint;
         _recovery.Text = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
-            ? Text("An interrupted apply is locked and will be resolved only by the exact idempotent Core command.")
-            : Text("A verified saved skill-group receipt is awaiting acknowledgement.");
+            ? Text("Check whether this advancement was saved. Checking will not spend Karma again.")
+            : Text("This advancement was saved. Open the receipt to see the new rating and Karma balance.");
         NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
     }
 }
@@ -616,7 +685,7 @@ public sealed class Sr5CareerSkillGroupReviewPage : NativePageBase
         _blocker.Text = !current
             ? Text("The runner revision, owner, quote, or durable checkpoint changed. This preview cannot apply.")
             : attempted
-                ? Text("The one-shot apply is running or awaiting authoritative recovery.")
+                ? Text("Saving the skill group advancement…")
                 : string.Empty;
     }
 
@@ -666,7 +735,7 @@ public sealed class Sr5CareerSkillGroupReviewPage : NativePageBase
             if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(applying)) return;
             await DisplayAlertAsync(
                 Text("Outcome unresolved"),
-                Format("{0} The Applying checkpoint cannot be cleared or replaced by a compatibility mutation.", result.Message),
+                Format("{0} Go back to Skill Groups to check whether the advancement was saved. Checking will not spend Karma again.", result.Message),
                 Text("OK"));
             return;
         }
@@ -796,7 +865,7 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         correct.IsEnabled = false;
         body.Add(correct);
         body.Add(NativeTheme.Body(
-            Text("Correction stays unavailable until Core exposes an atomic compensating service with persisted receipt authority. The original receipt remains immutable."),
+            Text("You cannot undo a saved skill group advancement here."),
             NativeTheme.Danger));
         Content = new ScrollView { Content = body };
         Refresh();

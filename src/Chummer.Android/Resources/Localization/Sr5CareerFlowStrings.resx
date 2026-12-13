@@ -144,7 +144,7 @@
   <data name="The SR5 SkillGroup route requires the current exact runner revision." xml:space="preserve"><value>The SR5 SkillGroup route requires the current exact runner revision.</value></data>
   <data name="Advance skill group" xml:space="preserve"><value>Advance skill group</value></data>
   <data name="Choose a skill group" xml:space="preserve"><value>Choose a skill group</value></data>
-  <data name="Only exact skill groups projected from this saved SR5 revision are shown. Core owns the internal identity, exact member projection, group integrity, rating maximum, modifiers, Karma cost and expense semantics." xml:space="preserve"><value>Only exact skill groups projected from this saved SR5 revision are shown. Core owns the internal identity, exact member projection, group integrity, rating maximum, modifiers, Karma cost and expense semantics.</value></data>
+  <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Skill group</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Saved skill group</value></data>
   <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} skill-group quote(s) were omitted because exact authority could not be reproduced.</value></data>
@@ -153,13 +153,13 @@
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>This runner changed. Reopen skill-group advancement.</value></data>
   <data name="No exact skill-group projection is available." xml:space="preserve"><value>No exact skill-group projection is available.</value></data>
   <data name="Reopen skill-group advancement." xml:space="preserve"><value>Reopen skill-group advancement.</value></data>
-  <data name="The interrupted skill-group apply was verified from the saved receipt ledger." xml:space="preserve"><value>The interrupted skill-group apply was verified from the saved receipt ledger.</value></data>
+  <data name="The saved receipt confirms this advancement." xml:space="preserve"><value>The saved receipt confirms this advancement.</value></data>
   <data name="Abandon reviewed skill group?" xml:space="preserve"><value>Abandon reviewed skill group?</value></data>
-  <data name="A saved skill-group review is not authorized for this owner and runner revision." xml:space="preserve"><value>A saved skill-group review is not authorized for this owner and runner revision.</value></data>
-  <data name="A durable reviewed skill-group advancement can be resumed." xml:space="preserve"><value>A durable reviewed skill-group advancement can be resumed.</value></data>
-  <data name="A saved skill-group apply lock is not authorized for this owner and SR5 runner." xml:space="preserve"><value>A saved skill-group apply lock is not authorized for this owner and SR5 runner.</value></data>
-  <data name="An interrupted apply is locked and will be resolved only by the exact idempotent Core command." xml:space="preserve"><value>An interrupted apply is locked and will be resolved only by the exact idempotent Core command.</value></data>
-  <data name="A verified saved skill-group receipt is awaiting acknowledgement." xml:space="preserve"><value>A verified saved skill-group receipt is awaiting acknowledgement.</value></data>
+  <data name="Open the original runner and account to review this advancement. If the runner changed, discard the old review first." xml:space="preserve"><value>Open the original runner and account to review this advancement. If the runner changed, discard the old review first.</value></data>
+  <data name="You can resume your review. No Karma has been spent." xml:space="preserve"><value>You can resume your review. No Karma has been spent.</value></data>
+  <data name="Reopen the original runner with the same account to check the saved advancement." xml:space="preserve"><value>Reopen the original runner with the same account to check the saved advancement.</value></data>
+  <data name="Check whether this advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>Check whether this advancement was saved. Checking will not spend Karma again.</value></data>
+  <data name="This advancement was saved. Open the receipt to see the new rating and Karma balance." xml:space="preserve"><value>This advancement was saved. Open the receipt to see the new rating and Karma balance.</value></data>
   <data name="The skill-group preview does not own its durable review checkpoint." xml:space="preserve"><value>The skill-group preview does not own its durable review checkpoint.</value></data>
   <data name="Review skill group" xml:space="preserve"><value>Review skill group</value></data>
   <data name="Group rating" xml:space="preserve"><value>Group rating</value></data>
@@ -174,14 +174,14 @@
   <data name="Content authority" xml:space="preserve"><value>Content authority</value></data>
   <data name="Runtime authority" xml:space="preserve"><value>Runtime authority</value></data>
   <data name="The exact checkpoint moves to Applying before mutation. Success is shown only after the atomic Core service returns a digest-verified persisted receipt for the reviewed identity, costs and revisions." xml:space="preserve"><value>The exact checkpoint moves to Applying before mutation. Success is shown only after the atomic Core service returns a digest-verified persisted receipt for the reviewed identity, costs and revisions.</value></data>
-  <data name="{0} The Applying checkpoint cannot be cleared or replaced by a compatibility mutation." xml:space="preserve"><value>{0} The Applying checkpoint cannot be cleared or replaced by a compatibility mutation.</value></data>
+  <data name="{0} Go back to Skill Groups to check whether the advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>{0} Go back to Skill Groups to check whether the advancement was saved. Checking will not spend Karma again.</value></data>
   <data name="Core rejected the exact command and the runner stayed at the reviewed revision. Return and resume the review before retrying." xml:space="preserve"><value>Core rejected the exact command and the runner stayed at the reviewed revision. Return and resume the review before retrying.</value></data>
   <data name="The typed skill-group receipt does not own the resolved checkpoint." xml:space="preserve"><value>The typed skill-group receipt does not own the resolved checkpoint.</value></data>
   <data name="Skill-group receipt" xml:space="preserve"><value>Skill-group receipt</value></data>
   <data name="Group Karma" xml:space="preserve"><value>Group Karma</value></data>
   <data name="receipt {0} · reviewed source {1} · rule {2} · content {3} · runtime {4} · owner {5}" xml:space="preserve"><value>receipt {0} · reviewed source {1} · rule {2} · content {3} · runtime {4} · owner {5}</value></data>
   <data name="Correct this advancement" xml:space="preserve"><value>Correct this advancement</value></data>
-  <data name="Correction stays unavailable until Core exposes an atomic compensating service with persisted receipt authority. The original receipt remains immutable." xml:space="preserve"><value>Correction stays unavailable until Core exposes an atomic compensating service with persisted receipt authority. The original receipt remains immutable.</value></data>
+  <data name="You cannot undo a saved skill group advancement here." xml:space="preserve"><value>You cannot undo a saved skill group advancement here.</value></data>
   <data name="Correct skill-group advancement" xml:space="preserve"><value>Correct skill-group advancement</value></data>
   <data name="Enter the reason recorded with this compensating transaction." xml:space="preserve"><value>Enter the reason recorded with this compensating transaction.</value></data>
   <data name="Review correction" xml:space="preserve"><value>Review correction</value></data>
@@ -5508,4 +5508,10 @@ Setup {3}</value>
   <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Check the earlier cyberware purchase with its original account before starting another purchase.</value></data>
   <data name="Reload contacts" xml:space="preserve"><value>Reload contacts</value></data>
   <data name="The saved contact list is unavailable." xml:space="preserve"><value>The saved contact list is unavailable.</value></data>
+  <data name="Check whether the group advanced" xml:space="preserve"><value>Check whether the group advanced</value></data>
+  <data name="Checking saved advancement…" xml:space="preserve"><value>Checking saved advancement…</value></data>
+  <data name="Checking for a saved skill group advancement…" xml:space="preserve"><value>Checking for a saved skill group advancement…</value></data>
+  <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>This advancement was not saved. Resume the review to confirm it.</value></data>
+  <data name="Saving the skill group advancement…" xml:space="preserve"><value>Saving the skill group advancement…</value></data>
+  <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>The result is still unknown. Check again to see whether the group advanced. This check costs no Karma.</value></data>
 </root>
