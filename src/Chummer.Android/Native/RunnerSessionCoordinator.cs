@@ -4052,7 +4052,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return false;
         CommandResult<WorkspaceRevisionReceipt> result = await bound.ApplyConditionMonitorEditAsync(
             request, owner, workspaceId, original.ContentRevision, cancellationToken);
-        if (!result.Success || result.Value is not { } receipt
+        if (!result.Success || result.Outcome != WorkspaceOperationOutcome.Success
+            || result.Value is not { } receipt
             || receipt.Id != workspaceId || original.ContentRevision == long.MaxValue
             || receipt.ContentRevision != original.ContentRevision + 1
             || (receipt.SavedRevision != original.SavedRevision
@@ -4064,7 +4065,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // original-owner read as the wizard; never Save again or infer a
             // checkpoint from the refreshed monitor.
             var saved = await ReadConditionCheckpointAsync(owner, workspaceId, receipt, cancellationToken);
-            if (!saved.Success || saved.Value is not { } checkpoint) return Unverified();
+            if (!saved.Success || saved.Outcome != WorkspaceOperationOutcome.Success
+                || saved.Value is not { } checkpoint) return Unverified();
             await PublishConditionCheckpointAsync(original, owner, checkpoint);
             return true;
         }
@@ -4149,7 +4151,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // queue nor a postcommit continuation may recapture the current user.
             CommandResult<WorkspaceRevisionReceipt> mutation = await bound.ApplyConditionMonitorEditAsync(
                 request, owner, workspaceId, expected.ContentRevision, cancellationToken);
-            if (!mutation.Success || mutation.Value is not { } committed
+            if (!mutation.Success || mutation.Outcome != WorkspaceOperationOutcome.Success
+                || mutation.Value is not { } committed
                 || committed.Id != workspaceId
                 || committed.ContentRevision != expected.ContentRevision + 1
                 || (committed.SavedRevision != expected.SavedRevision
@@ -4163,7 +4166,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             CommandResult<WorkspaceSaveReceipt> saved = committed.SavedRevision == committed.ContentRevision
                 ? await ReadConditionCheckpointAsync(owner, workspaceId, committed, cancellationToken)
                 : await persistence.SaveAsync(owner, workspaceId, committed.ContentRevision, cancellationToken);
-            if (!saved.Success || saved.Value is not { } receipt
+            if (!saved.Success || saved.Outcome != WorkspaceOperationOutcome.Success
+                || saved.Value is not { } receipt
                 || receipt.Id != workspaceId
                 || receipt.ContentRevision != committed.ContentRevision
                 || receipt.SavedRevision != committed.ContentRevision)
@@ -4204,7 +4208,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         if (_client is not IOwnerBoundWorkspaceMutationClient client)
             return new(false, null, "Condition checkpoint read is unavailable.", WorkspaceOperationOutcome.Unavailable);
         var observed = await client.GetWorkspaceAsync(owner, id, token);
-        if (!observed.Success || observed.Value is not { } saved || saved.Id != id
+        if (!observed.Success || observed.Outcome != WorkspaceOperationOutcome.Success
+            || observed.Value is not { } saved || saved.Id != id
             || saved.ContentRevision != committed.ContentRevision || saved.SavedRevision != committed.ContentRevision)
             return new(false, null, "The committed condition checkpoint could not be read.", WorkspaceOperationOutcome.Unavailable);
         return new(true, new(id, saved.Document.Content.Length, saved.Document.RulesetId,

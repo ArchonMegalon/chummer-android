@@ -20,7 +20,9 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             string[] cases = ["phone-apply", "phone-clear", "phone-read-denied", "notification-throws",
-                "owner-switch", "legacy-dirty", "wizard-atomic"];
+                "owner-switch", "legacy-dirty", "wizard-atomic",
+                "phone-unverified-mutation", "wizard-unverified-mutation",
+                "phone-unverified-read", "wizard-unverified-read"];
             int passed = 0;
             foreach (string scenario in cases)
             {
@@ -63,12 +65,15 @@ internal static partial class AfterRunAuthorityHarness
         var presenter = DispatchProxy.Create<ICorrectionPresenterProbe, CorrectionPresenterProbe>();
         var writes = (CorrectionPresenterProbe)presenter;
         writes.Inner = runtime.Presenter;
+        writes.Unverified = scenario.EndsWith("-unverified-mutation", StringComparison.Ordinal);
         var client = DispatchProxy.Create<ICorrectionClientProbe, CorrectionClientProbe>();
         var reads = (CorrectionClientProbe)client;
         reads.Inner = runtime.Client;
         reads.ExpectedOwner = owner;
         reads.ExpectedId = runtime.Id;
         reads.Deny = scenario == "phone-read-denied";
+        reads.Unverified = scenario.EndsWith("-unverified-read", StringComparison.Ordinal);
+        bool unverified = reads.Deny || reads.Unverified || writes.Unverified;
         void Inject(string name, object value) => typeof(RunnerSessionCoordinator)
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(runtime.Coordinator, value);
         Inject("_presenter", presenter);
@@ -108,7 +113,7 @@ internal static partial class AfterRunAuthorityHarness
                     (filled == 0 ? "condition-monitor-clear-physical" : "condition-monitor-save-physical"));
                 IssuedElements(page).OfType<Picker>().Single().SelectedIndex = filled;
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
-                string expectedNotice = reads.Deny
+                string expectedNotice = unverified
                     ? "The damage change could not be verified for the original runner. Reopen it to review the outcome before retrying."
                     : "Damage saved.";
                 string? expectedLabel = PhoneStrings.RunnerNotice(expectedNotice);
@@ -123,13 +128,15 @@ internal static partial class AfterRunAuthorityHarness
                 // A delayed callback from the old rendered control cannot repeat a write.
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
                 Require(writes.Applies == 1, "A detached correction button replayed its mutation.");
-                accepted = !reads.Deny;
+                accepted = !unverified;
             }
-            else if (scenario == "wizard-atomic")
+            else if (scenario.StartsWith("wizard-", StringComparison.Ordinal))
             {
                 var receipt = await runtime.Coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
                     new(JournalAccountTrack, filled), original, () => true);
                 accepted = receipt is { ContentRevision: 2, SavedRevision: 2 } && receipt.Id == runtime.Id;
+                if (unverified) Require(receipt is null && runtime.Coordinator.Notice != "Damage saved.",
+                    "The wizard treated an unavailable result as a verified save.");
             }
             else
             {
@@ -151,9 +158,9 @@ internal static partial class AfterRunAuthorityHarness
             var actual = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
             var expectedXml = XDocument.Parse(initialXml);
             expectedXml.Root!.Element("physicalcmfilled")!.Value = filled.ToString();
-            bool expectedAccepted = scenario is not ("phone-read-denied" or "owner-switch");
+            bool expectedAccepted = !unverified && scenario != "owner-switch";
             Require(accepted == expectedAccepted && writes.Applies == 1 && writes.Saves == 0
-                && reads.Reads == (legacy ? 0 : 1), "Correction did not join exactly one mutation/read with no second save.");
+                && reads.Reads == (legacy || writes.Unverified ? 0 : 1), "Correction did not join exactly one mutation/read with no second save.");
             Require(actual.ContentRevision == 2 && actual.SavedRevision == (legacy ? 1 : 2)
                 && after["b"].Complete == before["b"].Complete
                 && XDocument.Parse(actual.Document.Content).ToString(SaveOptions.DisableFormatting)
@@ -191,12 +198,28 @@ public class CorrectionPresenterProbe : DispatchProxy
 {
     public object Inner = null!;
     public int Applies, Saves;
+    public bool Unverified;
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.Name == "ApplyConditionMonitorEditAsync") Applies++;
+        if (method!.Name == "ApplyConditionMonitorEditAsync")
+        {
+            Applies++;
+            if (Unverified)
+                return MissingOutcome((Task<CommandResult<WorkspaceRevisionReceipt>>)method.Invoke(Inner, args)!);
+        }
         if (method.Name == "SaveAsync") Saves++;
         try { return method.Invoke(Inner, args); }
         catch (TargetInvocationException error) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException!).Throw(); throw; }
+    }
+    // A real write can finish before the adapter loses its authoritative outcome.
+    // Keep the genuine payload and success bit to exercise both admission checks.
+    internal static async Task<CommandResult<T>> MissingOutcome<T>(Task<CommandResult<T>> response)
+        where T : class
+    {
+        var actual = await response;
+        if (!actual.Success || actual.Outcome != WorkspaceOperationOutcome.Success || actual.Value is null)
+            throw new InvalidOperationException("The underlying operation did not succeed.");
+        return actual with { OperationOutcome = WorkspaceOperationOutcome.Unavailable };
     }
 }
 public interface ICorrectionClientProbe : IChummerClient, IOwnerBoundWorkspaceMutationClient, IOwnerBoundShellStateClient { }
@@ -205,7 +228,7 @@ public class CorrectionClientProbe : DispatchProxy
     public object Inner = null!;
     public OwnerContextStamp ExpectedOwner;
     public CharacterWorkspaceId ExpectedId;
-    public bool Deny;
+    public bool Deny, Unverified;
     public int Reads;
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
@@ -213,6 +236,8 @@ public class CorrectionClientProbe : DispatchProxy
         {
             Reads++;
             if (owner != ExpectedOwner || id != ExpectedId) throw new InvalidOperationException("Checkpoint read recaptured an owner or runner.");
+            if (Unverified)
+                return CorrectionPresenterProbe.MissingOutcome((Task<CommandResult<WorkspaceDocumentSnapshot>>)method.Invoke(Inner, args)!);
             if (Deny) return Task.FromResult(new CommandResult<WorkspaceDocumentSnapshot>(false, null,
                 "Synthetic unavailable checkpoint read", WorkspaceOperationOutcome.Unavailable));
         }
