@@ -244,6 +244,11 @@ public sealed class Sr5AfterRunRewardView : ContentView
         return _runAction(async () =>
         {
             if (_actionActive || token.IsCancellationRequested) return;
+            if (!_model.HasCurrentSelection)
+            {
+                Refresh();
+                return;
+            }
             _actionActive = true;
             _activeButton = button;
             _activeButtonText = button.Text;
@@ -283,37 +288,40 @@ public sealed class Sr5AfterRunRewardView : ContentView
         _rendering = true;
         try
         {
+            bool current = _model.HasCurrentSelection;
             bool busy = _actionActive || _model.IsBusy;
             bool editable = !busy && _model.CanEdit;
             bool canReviewHistory = !busy && _model.CanReviewHistory;
-            _reloadPreparation.IsVisible = _model.HasCurrentSelection
+            _reloadPreparation.IsVisible = current
                 && _model.Status == Sr5AfterRunRewardPhoneStatus.PreparationUnavailable;
             _reloadPreparation.IsEnabled = !busy && _reloadPreparation.IsVisible;
             // Keep the exact confirmed review and its disabled action in place
             // while saving/reloading, including the durable-save progress render.
-            bool reviewing = _model.Review is not null && _model.HasCurrentSelection
+            bool reviewing = current && _model.Review is not null
                 && (!_model.HasRetainedIntent || _model.IsBusy && _activeButton == _confirm);
-            bool saved = _model.CanContinue;
-            _inputSection.IsVisible = !reviewing && !_model.HasRetainedIntent && _model.HasCurrentSelection;
+            bool saved = current && _model.CanContinue;
+            _inputSection.IsVisible = current && !reviewing && !_model.HasRetainedIntent;
             _reviewSection.IsVisible = reviewing;
             _savedSection.IsVisible = saved;
-            if (!ReferenceEquals(_optionsHandoff, _model.Handoff))
+            var handoff = saved ? _model.Handoff : null;
+            if (!ReferenceEquals(_optionsHandoff, handoff))
             {
                 _optionsExpanded = false;
-                _optionsHandoff = _model.Handoff;
+                _optionsHandoff = handoff;
             }
             _working.IsVisible = _working.IsRunning = busy || _model.Status == Sr5AfterRunRewardPhoneStatus.Loading;
             _status.Text = StatusText(busy);
             SemanticProperties.SetDescription(_working, _status.Text);
             _status.IsVisible = busy || !saved;
-            // Assign only changed values. Coordinator refreshes cannot replace
-            // the native editor or normalize partial user input while typing.
-            if (_karma.Text != _model.Draft.Karma) _karma.Text = _model.Draft.Karma;
-            if (_nuyen.Text != _model.Draft.Nuyen) _nuyen.Text = _model.Draft.Nuyen;
-            if (_reason.Text != _model.Draft.Reason) _reason.Text = _model.Draft.Reason;
-            if (_date.Date != _model.Draft.Date) _date.Date = _model.Draft.Date;
-            if (_time.Time != _model.Draft.Time) _time.Time = _model.Draft.Time;
-            _noAward.IsChecked = _model.Draft.NoAward;
+            // The model keeps its original draft and any uncertain intent. Hidden
+            // native controls must not keep the previous runner's values.
+            var draft = current ? _model.Draft : null;
+            if (_karma.Text != draft?.Karma) _karma.Text = draft?.Karma;
+            if (_nuyen.Text != draft?.Nuyen) _nuyen.Text = draft?.Nuyen;
+            if (_reason.Text != draft?.Reason) _reason.Text = draft?.Reason;
+            if (_date.Date != draft?.Date) _date.Date = draft?.Date;
+            if (_time.Time != draft?.Time) _time.Time = draft?.Time;
+            _noAward.IsChecked = draft?.NoAward == true;
             _karma.IsEnabled = _nuyen.IsEnabled = editable;
             _reason.IsEnabled = _date.IsEnabled = _time.IsEnabled = _noAward.IsEnabled = editable;
             _preview.IsEnabled = editable;
@@ -323,8 +331,8 @@ public sealed class Sr5AfterRunRewardView : ContentView
             _change.IsVisible = reviewing;
             _change.IsEnabled = !busy && _model.CanChangeReview;
             _review.IsVisible = reviewing;
-            _review.Text = _model.Review is { } review ? PreviewText(review.Preview) : string.Empty;
-            _recover.IsVisible = _retry.IsVisible = _model.HasRetainedIntent && !_model.CanContinue;
+            _review.Text = reviewing && _model.Review is { } review ? PreviewText(review.Preview) : string.Empty;
+            _recover.IsVisible = _retry.IsVisible = current && _model.HasRetainedIntent && !saved;
             _recover.IsEnabled = !busy && _model.CanRecover;
             _retry.IsEnabled = !busy && _model.CanRetry;
             _done.IsVisible = saved;
@@ -345,11 +353,21 @@ public sealed class Sr5AfterRunRewardView : ContentView
             _receipt.IsVisible = saved;
             _savedSync.Text = saved ? _savedSyncHint?.Invoke() ?? string.Empty : string.Empty;
             _savedSync.IsVisible = !string.IsNullOrEmpty(_savedSync.Text);
-            _receipt.Text = _model.Handoff is { } handoff
+            _receipt.Text = handoff is not null
                 ? PhoneStrings.Format("AfterRunRewardSaved", "Saved. Current balance: {0} Karma · {1} Nuyen.",
                     handoff.Snapshot.AvailableKarma.ToString("N0", CultureInfo.CurrentCulture),
                     handoff.Snapshot.AvailableNuyen.ToString("N2", CultureInfo.CurrentCulture)) : string.Empty;
-            BindHistory();
+            if (current)
+                BindHistory();
+            else
+            {
+                _historyPage = 0;
+                _historySource = [];
+                _historyItems = [];
+                _history.SelectedIndex = -1;
+                _history.ItemsSource = Array.Empty<string>();
+                _historyPosition.Text = string.Empty;
+            }
             _historySection.IsVisible = _historySource.Count > 0 && _inputSection.IsVisible;
             _history.IsEnabled = canReviewHistory;
             _previous.IsEnabled = canReviewHistory && _historyPage > 0;
@@ -396,7 +414,7 @@ public sealed class Sr5AfterRunRewardView : ContentView
 
     private string StatusText(bool busy)
     {
-        if (busy && _model.Status == Sr5AfterRunRewardPhoneStatus.RefreshRequired
+        if (busy && _model.HasCurrentSelection && _model.Status == Sr5AfterRunRewardPhoneStatus.RefreshRequired
             && _model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied)
             return T("AfterRunRewardSavedRefreshing", "Reward saved. Refreshing the runner…");
         if (busy) return T("AfterRunRewardWorking", "Working… Please wait.");
