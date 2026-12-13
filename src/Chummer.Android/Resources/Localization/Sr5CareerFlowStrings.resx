@@ -5497,4 +5497,6 @@ Setup {3}</value>
   <data name="Choose grades including Adapsin when available. Purchases here cannot be undone." xml:space="preserve"><value>Choose grades including Adapsin when available. Purchases here cannot be undone.</value></data>
   <data name="Check the pending implant purchase with its original account before starting another purchase." xml:space="preserve"><value>Check the pending implant purchase with its original account before starting another purchase.</value></data>
   <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Check the earlier cyberware purchase with its original account before starting another purchase.</value></data>
+  <data name="Reload contacts" xml:space="preserve"><value>Reload contacts</value></data>
+  <data name="The saved contact list is unavailable." xml:space="preserve"><value>The saved contact list is unavailable.</value></data>
 </root>

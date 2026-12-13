@@ -5498,4 +5498,6 @@ Configuración {3}</value>
   <data name="Choose grades including Adapsin when available. Purchases here cannot be undone." xml:space="preserve"><value>Elige grados, incluido Adapsin cuando esté disponible. Estas compras no se pueden deshacer.</value></data>
   <data name="Check the pending implant purchase with its original account before starting another purchase." xml:space="preserve"><value>Comprueba la compra de implantes pendiente con la cuenta original antes de iniciar otra compra.</value></data>
   <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Comprueba la compra anterior de ciberware con la cuenta original antes de iniciar otra compra.</value></data>
+  <data name="Reload contacts" xml:space="preserve"><value>Volver a cargar los contactos</value></data>
+  <data name="The saved contact list is unavailable." xml:space="preserve"><value>La lista de contactos guardada no está disponible.</value></data>
 </root>

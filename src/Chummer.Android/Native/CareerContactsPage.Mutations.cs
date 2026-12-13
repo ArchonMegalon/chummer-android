@@ -191,11 +191,7 @@ public sealed partial class CareerContactsPage
                 result.Receipt!.Quote.KarmaDelta.ToString(CultureInfo.CurrentCulture),
                 result.Receipt.Quote.NuyenDelta.ToString(CultureInfo.CurrentCulture))
             : Sr5CareerFlowStrings.Text("No contact change was applied.");
-        var screen = await Coordinator.LoadCareerContactsAsync(_entry,
-            () => ContactsPageCurrent(appearance), ContactsToken);
-        if (!ContactsPageCurrent(appearance)) return;
-        _screen = screen;
-        await ReloadContactsActionsSafelyAsync(appearance);
+        await ReloadSavedContactsAsync(appearance);
     }
 
     private static string ContactFlagText(bool value) => Sr5CareerFlowStrings.Text(value ? "True" : "False");

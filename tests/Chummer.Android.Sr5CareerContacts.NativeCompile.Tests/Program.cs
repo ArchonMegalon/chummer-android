@@ -1,0 +1,268 @@
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using Chummer.Android.Native;
+
+internal static class Bootstrap
+{
+    private static Task<int> Main()
+    {
+        // Optional retained assemblies let this exact-page harness run without rebuilding Core/Android.
+        if (Environment.GetEnvironmentVariable("CHUMMER_MANAGED_REFERENCES") is { Length: > 0 } root)
+            AssemblyLoadContext.Default.Resolving += (_, name) =>
+            {
+                string path = Path.Combine(root, name.Name + ".dll");
+                return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
+            };
+        return StartAsync();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<int> StartAsync() => Program.RunAsync();
+}
+
+internal static class Program
+{
+    internal static async Task<int> RunAsync()
+    {
+        int failures = 0;
+        foreach (string culture in new[] { "en", "de", "es" })
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            foreach (string failure in new[] { "list", "actions", "actions-null" })
+                await Case($"{culture}: saved mutation / {failure} failure / read-only retry",
+                    () => SavedReadFailureAsync(failure));
+            await Case($"{culture}: initial list read failure / retry", () => InitialReadFailureAsync(false));
+            await Case($"{culture}: initial actions read failure / retry", () => InitialReadFailureAsync(true));
+        }
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+        foreach (string change in new[] { "owner", "workspace" })
+        {
+            foreach (bool actionsRead in new[] { false, true })
+            {
+                string read = actionsRead ? "actions" : "list";
+                await Case($"{change} switch while {read} reload is pending", () => IdentityChangeAsync(change, false, actionsRead));
+                await Case($"{change} switch then failing {read} reload", () => IdentityChangeAsync(change, true, actionsRead));
+            }
+        }
+        await Case("departure during reload rejects late completion", DepartureAsync);
+        Console.WriteLine($"RESULT: {24 - failures}/24 passed; {failures} failed.");
+        return failures == 0 ? 0 : 1;
+
+        async Task Case(string name, Func<Task> run)
+        {
+            try { await run(); Console.WriteLine("PASS " + name); }
+            catch (Exception error) { ++failures; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+        }
+    }
+
+    private static async Task<CareerContactsPage> OpenAsync(RunnerSessionCoordinator coordinator)
+    {
+        var page = new CareerContactsPage(coordinator, coordinator.Current);
+        _ = new Microsoft.Maui.Controls.NavigationPage(page);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+        Equal(1, coordinator.ListReadCount, "initial appearance/navigation must share one list read");
+        return page;
+    }
+
+    private static async Task<Microsoft.Maui.Controls.Button> SaveAsync(CareerContactsPage page,
+        RunnerSessionCoordinator coordinator, string failure)
+    {
+        await ClickAsync(page, Button(page, "sr5-career-contact-edit-0"));
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text = "Saved contact";
+        await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+        Equal(1, coordinator.Previews, "one Core preview");
+        SetFailure(coordinator, failure);
+        var confirm = Button(page, "sr5-career-contact-confirm");
+        await ClickAsync(page, confirm);
+        Equal(1, coordinator.Writes.Count, "exactly one confirmed write");
+        Check(coordinator.Writes[0].ExplicitlyConfirmed, "write must be explicitly confirmed");
+        return confirm;
+    }
+
+    private static void SetFailure(RunnerSessionCoordinator coordinator, string failure)
+    {
+        if (failure == "list") coordinator.ListReads.Enqueue(() => throw new IOException("private read error"));
+        else coordinator.ActionsReads.Enqueue(() => failure == "actions-null"
+            ? null : throw new IOException("private actions error"));
+    }
+
+    private static async Task SavedReadFailureAsync(string failure)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        var staleEdit = Button(page, "sr5-career-contact-edit-0");
+        var confirm = await SaveAsync(page, coordinator, failure);
+        AssertSaved(page);
+        AssertEditingUnavailable(page);
+        if (failure == "list") Check(!VisibleText(page).Contains("Before save"), "failed read cannot show old list");
+        else Check(VisibleText(page).Contains("Saved contact"), "successful saved-list read survives actions failure");
+
+        var reload = Button(page, "sr5-career-contacts-reload");
+        Check(reload.IsVisible && reload.IsEnabled, "Reload contacts must be visible and enabled");
+        Equal(Sr5CareerFlowStrings.Text("Reload contacts"), reload.Text!, "localized reload label");
+        if (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName is "de" or "es")
+            Check(reload.Text != "Reload contacts", "localized reload resource must not fall back to English");
+        int listReads = coordinator.ListReadCount;
+        int actionReads = coordinator.ActionsReadCount;
+        int callsBefore = coordinator.Calls.Count;
+        await ClickAsync(page, reload);
+        Equal(listReads + 1, coordinator.ListReadCount, "reload reads saved list once");
+        Equal(actionReads + 1, coordinator.ActionsReadCount, "reload reads current actions once");
+        Check(coordinator.Calls.Skip(callsBefore).SequenceEqual(new[] { "list", "actions" }),
+            "reload must only perform list/actions reads");
+        Check(VisibleText(page).Contains("Saved contact"), "recovered saved contact must be visible");
+        Check(!VisibleText(page).Contains("Before save"), "recovery cannot show pre-save details");
+        Check(Button(page, "sr5-career-contacts-add").IsEnabled, "current actions allow add");
+        Check(Button(page, "sr5-career-contact-edit-0").IsEnabled, "current actions allow edit");
+        Check(Button(page, "sr5-career-contact-remove-0").IsEnabled, "current actions allow remove");
+        AssertSaved(page);
+
+        int readsAfter = coordinator.ListReadCount + coordinator.ActionsReadCount;
+        await ClickAsync(page, reload); // detached controls must not replay even reads
+        await ClickAsync(page, confirm); // nor the confirmed command
+        await ClickAsync(page, staleEdit);
+        Equal(readsAfter, coordinator.ListReadCount + coordinator.ActionsReadCount, "detached controls are inert");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-draft-name"), "stale edit cannot open a draft");
+        AssertSingleWrite(coordinator);
+    }
+
+    private static async Task InitialReadFailureAsync(bool actionsFailure)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        SetFailure(coordinator, actionsFailure ? "actions" : "list");
+        var page = await OpenAsync(coordinator);
+        AssertEditingUnavailable(page);
+        if (actionsFailure) Check(VisibleText(page).Contains("Before save"), "initial successful list survives actions failure");
+        else Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-empty"), "read failure is not an empty list");
+        SetFailure(coordinator, "list");
+        await ClickAsync(page, Button(page, "sr5-career-contacts-reload"));
+        AssertEditingUnavailable(page);
+        await ClickAsync(page, Button(page, "sr5-career-contacts-reload"));
+        Check(VisibleText(page).Contains("Before save"), "retry recovers initial saved contacts");
+        Check(Button(page, "sr5-career-contact-edit-0").IsEnabled, "retry recovers current actions");
+        Equal(3, coordinator.ListReadCount, "one initial read and two explicit retries");
+        Equal(0, coordinator.Writes.Count, "initial recovery performs no writes");
+        Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Cancels + coordinator.Recoveries,
+            "initial recovery performs no command operations");
+    }
+
+    private static async Task IdentityChangeAsync(string change, bool failRead, bool actionsRead)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        await SaveAsync(page, coordinator, "actions");
+        AssertSaved(page);
+        var previousScreen = coordinator.Screen();
+        var delayed = new TaskCompletionSource<CareerContactsScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayedActions = new TaskCompletionSource<CareerContactsActions?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (actionsRead) coordinator.AsyncActionsReads.Enqueue(() => delayedActions.Task);
+        else coordinator.AsyncListReads.Enqueue(() => delayed.Task);
+        var reload = Button(page, "sr5-career-contacts-reload");
+        ((Microsoft.Maui.Controls.IButtonController)reload).SendClicked();
+        var pending = page.LastAction;
+        Check(!pending.IsCompleted, "controlled reload must remain pending");
+        Check(!VisibleText(page).Contains("Saved contact"), "pending read hides prior contact details");
+        Check(!VisibleText(page).Contains("Prior runner notes"), "pending read hides prior notes");
+        int listReads = coordinator.ListReadCount;
+        ((Microsoft.Maui.Controls.IButtonController)reload).SendClicked();
+        Equal(listReads, coordinator.ListReadCount, "double reload cannot issue a second read");
+
+        coordinator.Current = change == "owner"
+            ? coordinator.Current with { Owner = "owner-b" }
+            : coordinator.Current with { Workspace = "workspace-b" };
+        page.NotifyCoordinatorChanged();
+        Check(!VisibleText(page).Contains("Saved contact"), "identity change hides previous contact immediately");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-status"), "identity change clears previous receipt feedback");
+        int actionReads = coordinator.ActionsReadCount;
+        if (actionsRead)
+        {
+            if (failRead) delayedActions.SetException(new IOException("private old-owner details"));
+            else delayedActions.SetResult(new(previousScreen, null));
+        }
+        else if (failRead) delayed.SetException(new IOException("private old-owner details"));
+        else delayed.SetResult(previousScreen);
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!VisibleText(page).Contains("Saved contact"), "late completion cannot restore old contact");
+        Check(!VisibleText(page).Contains("private"), "late completion cannot expose private diagnostics/details");
+        Equal(actionReads, coordinator.ActionsReadCount, "stale list cannot request actions");
+        Check(!Views(page).OfType<Microsoft.Maui.Controls.Button>().Any(x => x.AutomationId == "sr5-career-contacts-reload" && x.IsEnabled),
+            "stale page cannot offer reload for previous identity");
+        AssertSingleWrite(coordinator);
+    }
+
+    private static async Task DepartureAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        await SaveAsync(page, coordinator, "list");
+        var delayed = new TaskCompletionSource<CareerContactsScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.AsyncListReads.Enqueue(() => delayed.Task);
+        ((Microsoft.Maui.Controls.IButtonController)Button(page, "sr5-career-contacts-reload")).SendClicked();
+        var pending = page.LastAction;
+        Lifecycle(page, "OnDisappearing");
+        delayed.SetResult(coordinator.Screen());
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!Views(page).OfType<Microsoft.Maui.Controls.Label>().Any(), "departed page stays cleared");
+        AssertSingleWrite(coordinator);
+    }
+
+    private static void AssertSaved(CareerContactsPage page)
+    {
+        string expected = Sr5CareerFlowStrings.Format("Contact change saved. Karma change: {0}; nuyen change: {1}.",
+            (-2).ToString(CultureInfo.CurrentCulture), (-125m).ToString(CultureInfo.CurrentCulture));
+        Equal(expected, Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contacts-status").Text!,
+            "saved result including Karma and nuyen must remain visible after read failure/reload");
+        Check(!VisibleText(page).Contains("private"), "read exception cannot leak into feedback");
+    }
+
+    private static void AssertEditingUnavailable(CareerContactsPage page)
+    {
+        Check(!Button(page, "sr5-career-contacts-add").IsEnabled, "add requires current actions");
+        foreach (var button in Views(page).OfType<Microsoft.Maui.Controls.Button>().Where(x =>
+            x.AutomationId?.StartsWith("sr5-career-contact-edit-") == true ||
+            x.AutomationId?.StartsWith("sr5-career-contact-remove-") == true))
+            Check(!button.IsEnabled, "edit/remove require current actions");
+    }
+
+    private static void AssertSingleWrite(RunnerSessionCoordinator coordinator)
+    {
+        Equal(1, coordinator.Writes.Count, "reload must not write or duplicate command");
+        Equal(1, coordinator.Writes.Select(x => x.Request.OperationId).Distinct().Count(), "original operation retained");
+        Equal(1, coordinator.Previews, "reload must not create another preview command");
+        Equal(1, coordinator.Confirms, "reload must not confirm again");
+        Equal(0, coordinator.Recoveries + coordinator.Cancels, "reload must not recover/cancel a mutation");
+    }
+
+    private static async Task ClickAsync(CareerContactsPage page, Microsoft.Maui.Controls.Button button)
+    {
+        ((Microsoft.Maui.Controls.IButtonController)button).SendClicked();
+        await page.LastAction.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    private static Microsoft.Maui.Controls.Button Button(CareerContactsPage page, string id)
+        => Find<Microsoft.Maui.Controls.Button>(page, id);
+    private static void Lifecycle(CareerContactsPage page, string method)
+        => page.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+    private static T Find<T>(CareerContactsPage page, string id) where T : Microsoft.Maui.Controls.Element
+        => Views(page).OfType<T>().SingleOrDefault(x => x.AutomationId == id)
+            ?? throw new InvalidOperationException("Missing " + id);
+    private static string VisibleText(CareerContactsPage page)
+        => string.Join("\n", Views(page).OfType<Microsoft.Maui.Controls.Label>().Where(x => x.IsVisible).Select(x => x.Text));
+    private static IEnumerable<Microsoft.Maui.Controls.Element> Views(Microsoft.Maui.Controls.Element element)
+    {
+        yield return element;
+        foreach (var child in ((Microsoft.Maui.IVisualTreeElement)element).GetVisualChildren())
+            if (child is Microsoft.Maui.Controls.Element nested)
+                foreach (var descendant in Views(nested)) yield return descendant;
+    }
+    private static void Check(bool condition, string message)
+    { if (!condition) throw new InvalidOperationException(message); }
+    private static void Equal<T>(T expected, T actual, string message)
+    { Check(EqualityComparer<T>.Default.Equals(expected, actual), $"{message}; expected {expected}, got {actual}"); }
+}
