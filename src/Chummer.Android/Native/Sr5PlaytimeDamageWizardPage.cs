@@ -559,6 +559,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private readonly CharacterOverviewState _reviewFrame;
     private readonly OwnerContextStamp? _originalOwner;
     private long _renderGeneration;
+    private bool _confirmationInProgress;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -595,16 +596,17 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         var displayed = ProjectCurrent();
         bool current = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                        && displayed == quote.Original;
+        Label? identity = null;
         _body.Add(NativeTheme.Eyebrow(Text("Review damage change")));
         if (displayed is not null)
         {
             _body.Add(NativeTheme.Title(Format("{0} condition track", quote.Original.Label)));
             _body.Add(NativeTheme.Card(NativeTheme.Body(Sr5PlaytimeDamageWizardPage.Detail(quote))));
-            Label identity = NativeTheme.Body(Text("Nothing is saved until you confirm."), NativeTheme.Muted);
+            identity = NativeTheme.Body(ReviewGuidance(), NativeTheme.Muted);
             identity.AutomationId = "sr5-playtime-damage-review-identity";
             _body.Add(NativeTheme.Card(identity));
         }
-        if (!current)
+        if (!current && _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed)
         {
             Label stale = NativeTheme.Body(
                 Text("The saved runner changed after review. This damage action cannot be applied."),
@@ -627,6 +629,9 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         {
             if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
                 return;
+            _confirmationInProgress = true;
+            if (identity is not null && ProjectCurrent() is not null)
+                identity.Text = ReviewGuidance();
             confirm.IsEnabled = false;
             cancel.IsEnabled = false;
             confirm.Text = saving;
@@ -638,10 +643,13 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             }
             finally
             {
+                _confirmationInProgress = false;
                 progress.IsRunning = false;
                 progress.IsVisible = false;
                 if (renderGeneration == _renderGeneration && IsCurrentAppearanceGeneration(appearanceGeneration))
                 {
+                    if (identity is not null && ProjectCurrent() is not null)
+                        identity.Text = ReviewGuidance();
                     confirm.Text = Text("Confirm and save");
                     confirm.IsEnabled = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                                         && ProjectCurrent() == quote.Original;
@@ -660,6 +668,15 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         });
         _body.Add(cancel);
     }
+
+    private string ReviewGuidance()
+        => _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applied
+            ? Text("Damage saved")
+            : _confirmationInProgress
+                ? Text("Saving your damage change. Please wait.")
+                : _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applying
+                    ? Text("The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again.")
+                    : Text("Nothing is saved until you confirm.");
 
     private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration)
     {
