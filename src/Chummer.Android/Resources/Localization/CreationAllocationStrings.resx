@@ -1085,4 +1085,21 @@ Karma remaining: {1}</value></data>
   <data name="Completion.PrimarySkill.Title" xml:space="preserve"><value>Primary skill</value></data>
   <data name="Completion.PrimarySkill.None" xml:space="preserve"><value>No preference</value></data>
   <data name="Completion.PrimarySkill.Help" xml:space="preserve"><value>Optional focus for AI suggestions. Your existing choices and the rules take priority.</value></data>
+  <data name="Sr6.CareerAttribute.Title" xml:space="preserve"><value>Advance SR6 attributes</value></data>
+  <data name="Sr6.CareerAttribute.Choose" xml:space="preserve"><value>Choose a natural attribute to review its advancement.</value></data>
+  <data name="Sr6.CareerAttribute.Quote" xml:space="preserve"><value>{0}: natural {1} → {2}; natural maximum {3}. Augmentation bonus {4}; current effective rating {5}. Cost: {6} Karma; available: {7}.</value></data>
+  <data name="Sr6.CareerAttribute.Review" xml:space="preserve"><value>Confirm to save this advancement and spend the quoted Karma.</value></data>
+  <data name="Sr6.CareerAttribute.Select" xml:space="preserve"><value>Review advancement</value></data>
+  <data name="Sr6.CareerAttribute.Confirm" xml:space="preserve"><value>Confirm advancement</value></data>
+  <data name="Sr6.CareerAttribute.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Sr6.CareerAttribute.Saved" xml:space="preserve"><value>Saved: {0} natural rating {1}. Karma remaining: {2}.</value></data>
+  <data name="Sr6.CareerAttribute.NaturalLimit" xml:space="preserve"><value>This attribute has reached its natural maximum. Augmentations do not raise this purchase limit.</value></data>
+  <data name="Sr6.CareerAttribute.KarmaLimit" xml:space="preserve"><value>Not enough Karma for this advancement.</value></data>
+  <data name="Sr6.CareerAttribute.Unavailable" xml:space="preserve"><value>Advancement is unavailable for this runner. Its saved creation choices and current rules must support a natural attribute quote.</value></data>
+  <data name="Sr6.CareerAttribute.Stale" xml:space="preserve"><value>The runner changed. Reopen its saved Career sheet before reviewing an advancement.</value></data>
+  <data name="Sr6.CareerAttribute.Rejected" xml:space="preserve"><value>The advancement was not saved. Review a fresh quote before confirming again.</value></data>
+  <data name="Sr6.CareerAttribute.Unknown" xml:space="preserve"><value>An earlier confirmation needs checking. Check its saved result before starting another advancement. No additional Karma will be spent by this check.</value></data>
+  <data name="Sr6.CareerAttribute.Check" xml:space="preserve"><value>Check saved result</value></data>
+  <data name="Sr6.CareerAttribute.Reload" xml:space="preserve"><value>Reload attributes</value></data>
+  <data name="Sr6.CareerAttribute.RefreshNeeded" xml:space="preserve"><value>The advancement was saved. Reload the sheet to see its current values.</value></data>
 </root>

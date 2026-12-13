@@ -387,6 +387,7 @@ public static class MauiProgram
         services.AddSingleton<IShellSurfaceResolver, ShellSurfaceResolver>();
         services.AddSingleton<WorkspaceContinuationCompletionReader>();
         services.AddAndroidCareerMagic(statePath);
+        services.AddSingleton(new Sr6CareerAttributePendingStore(Path.Combine(statePath, "sr6-career-attributes")));
         services.AddSingleton<Chummer.Application.Characters.ICharacterCareerSpecializationService,
             Chummer.Infrastructure.Workspaces.WorkspaceCharacterCareerSpecializationService>();
         services.AddSingleton(Sr5CareerSpecializationJournal.CreateForStateDirectory(statePath));

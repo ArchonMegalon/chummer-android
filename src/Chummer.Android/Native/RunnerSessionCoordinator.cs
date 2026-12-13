@@ -539,8 +539,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         IWorkspaceService? runContactWorkspaces = null,
         Sr5RunContactsJournal? runContactsJournal = null,
         Chummer.Application.Session.ISessionDroneManeuverReader? droneManeuverReader = null,
-        Sr5DrugDoseJournal? drugDoseJournal = null)
+        Sr5DrugDoseJournal? drugDoseJournal = null,
+        ISr6CareerAttributeAdvancementService? sr6CareerAttributes = null,
+        Sr6CareerAttributePendingStore? sr6CareerAttributePending = null)
     {
+        _sr6CareerAttributes = sr6CareerAttributes;
+        _sr6CareerAttributePending = sr6CareerAttributePending;
         _runContactWorkspaces = runContactWorkspaces as IWorkspaceWizardMutationCapability;
         _runContactsJournal = runContactsJournal;
         _drugDoseJournal = drugDoseJournal;
