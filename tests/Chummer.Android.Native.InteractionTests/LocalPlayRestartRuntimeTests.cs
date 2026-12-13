@@ -116,7 +116,7 @@ internal static partial class AfterRunAuthorityHarness
                 // ConditionReceipt5412 tests. Core creates/finalizes its own
                 // trusted runner; no imported authority or Play result is forged.
                 Progress("Preparing existing canonical finalization fixture");
-                PrepareActualFinalizationReadyContext(runtime);
+                PrepareActualFinalizationReadyContext(runtime, includePerception: woundsPhase);
                 await runtime.Shell.InitializeAsync(default);
                 await runtime.Presenter.InitializeAsync(default);
                 await runtime.Presenter.LoadAsync(runtime.Id, default);
@@ -239,9 +239,17 @@ internal static partial class AfterRunAuthorityHarness
                 // the presentation-only alert adapter for every actual click,
                 // including the damage review's informational save receipt.
                 using var actionAlerts = new IssuedPageAlerts(page, application.Window, args =>
-                    { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); });
+                    { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); },
+                    informationalDismiss: button.AutomationId == "sr5-quick-perception-why" ? "Close" : null);
                 Progress("Clicking " + button.AutomationId);
-                try { await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())); }
+                try
+                {
+                    var click = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    if (button.AutomationId is "sr5-playtime-damage-physical-confirm" or "sr5-playtime-damage-stun-confirm")
+                        await click.WaitAsync(TimeSpan.FromSeconds(110));
+                    else
+                        await JoinIssuedPageAsync(click);
+                }
                 catch (Exception error)
                 {
                     object Field(object target, string name) => target.GetType().GetField(name,
@@ -270,7 +278,20 @@ internal static partial class AfterRunAuthorityHarness
             Progress("Opening Play through rendered row");
             await Click(familyPage, Find(familyPage, route.AutomationId));
             var play = navigation.CurrentPage as Sr5TableWizardPage ?? throw new InvalidOperationException("Career did not issue Play.");
-            await Appear(play);
+            // Navigation already issued OnAppearing. Join that actual entry;
+            // forcing a second appearance here measures hot reentry instead.
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var actualAppearance = typeof(NativePageBase).GetField("_appearanceRefreshActive",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var opening = Stopwatch.StartNew();
+            while ((int)actualAppearance.GetValue(play)! != 0)
+            {
+                Require(opening.Elapsed < TimeSpan.FromSeconds(45), "Ordinary Play entry did not finish.");
+                await Task.Delay(20);
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            Require(ReferenceEquals(navigation.CurrentPage, play)
+                && pageAlerts.All(a => a.Messages.Count == 0), "Ordinary Play entry left its page or reported an alert.");
             Progress("Normal Play entry loaded");
             await pageAlerts.Last().PreflightAsync();
             // Preflight verified this informational transport message. Later
@@ -287,6 +308,13 @@ internal static partial class AfterRunAuthorityHarness
             {
                 if (woundsPhase)
                 {
+                    var ordinaryFrame = Presenter()?.Screen.Frame
+                        ?? throw new InvalidOperationException("Ordinary Play entry has no current frame.");
+                    Require(Presenter().IsCurrent(ordinaryFrame), "Ordinary Play entry returned a stale frame.");
+                    var perception = new Sr5QuickActionsSource(ordinaryFrame, null)
+                        .Resolve(Sr5QuickActionKind.Perception, new Sr5QuickActionFavorites());
+                    Require(perception.Skill is not null,
+                        "The callback fixture requires a current source-backed Perception skill.");
                     // This route uses the issued Play damage picker, review and
                     // confirmation. Accepted expectations come from its receipts,
                     // never from editing a saved document or supplying a screen.
@@ -340,6 +368,36 @@ internal static partial class AfterRunAuthorityHarness
                                 l.AutomationId is "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun")
                                 .Select(l => new { l.AutomationId, l.Text }).ToArray() });
                     }
+                    // The Playtime constructor must retain both optional callbacks:
+                    // the actual Why action opens its dialog while the saved-damage
+                    // renderer still issues its loaded tracks and correction controls.
+                    await ReadWounds();
+                    if (!IssuedElements(play).OfType<Button>().Any(b =>
+                        b.AutomationId == "sr5-quick-perception-why"))
+                    {
+                        var pin = Find(play, "sr5-quick-perception-pin");
+                        Require(pin.IsEnabled && pin.IsVisible && IssuedElements(play).Contains(pin)
+                            && ReferenceEquals(play.GetParentWindow(), application.Window)
+                            && ReferenceEquals(navigation.CurrentPage, play), "Pin must be actionable on the attached Play page.");
+                        ((IButtonController)pin).SendClicked();
+                        Require(IssuedElements(play).OfType<Button>().Any(b =>
+                            b.AutomationId == "sr5-quick-perception-why" && b.IsVisible && b.IsEnabled),
+                            "Pinning Perception must immediately expose its explanation.");
+                    }
+                    await Click(play, Find(play, "sr5-quick-perception-why"));
+                    Require(lastActionTitles.SequenceEqual(new[] { "Why Perception?" })
+                        && lastActionMessages.Length == 1
+                        && lastActionMessages[0].Contains("Perception", StringComparison.Ordinal),
+                        "Ordinary Playtime lost its quick-dice explanation callback.");
+                    await ReadWounds();
+                    Require(IssuedElements(play).OfType<Label>().Count(l => l.AutomationId is
+                        "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun") == 2
+                        && Find(play, "sr5-table-playtime-damage-physical").IsEnabled
+                        && Find(play, "sr5-table-playtime-damage-stun").IsEnabled,
+                        "Ordinary Playtime lost its saved-damage rendering/review callback.");
+                    SaveEvidence("merged-callbacks", new { explanation = lastActionMessages[0],
+                        physicalReview = true, stunReview = true });
+                    Console.WriteLine("PASS merged Playtime callbacks: actual Why dialog and saved-damage controls coexist.");
                     if (acceptedWounds is null)
                     {
                         Require(Operations().Length == 0 && observer.Requests.Count == 0,
