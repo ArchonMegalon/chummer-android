@@ -1,0 +1,30 @@
+{
+  "RecompiledMetamagics": [
+    {
+      "InstanceId": "3401833d-33db-32eb-05f1-2f7c7aa30239",
+      "SourceId": "e021b9ba-2cbe-4c17-865d-0ebc9a2df4cc",
+      "InstanceXml": "<metamagic><sourceid>e021b9ba-2cbe-4c17-865d-0ebc9a2df4cc</sourceid><guid>3401833d-33db-32eb-05f1-2f7c7aa30239</guid><name>Centering (grade-effects fixture)</name><source>SR5</source><page>325</page><grade>1</grade><paidwithkarma>false</paidwithkarma><bonus><specificskill><name>Perception</name><bonus>Rating</bonus></specificskill></bonus><improvementsource>Metamagic</improvementsource><notes></notes><notesColor>#000000</notesColor></metamagic>",
+      "SourceXml": "<metamagic>\n      <id>e021b9ba-2cbe-4c17-865d-0ebc9a2df4cc</id>\n      <name>Centering (grade-effects fixture)</name>\n      <adept>False</adept>\n      <magician>True</magician>\n      <required>\n        <allof>\n          <art>Centering</art>\n        </allof>\n      </required>\n      <source>SR5</source>\n      <page>325</page>\n    <bonus><specificskill><name>Perception</name><bonus>Rating</bonus></specificskill></bonus></metamagic>",
+      "EffectsBefore": [
+        "<improvement><target /><improvedname>Perception</improvedname><sourcename>3401833d-33db-32eb-05f1-2f7c7aa30239</sourcename><min>0</min><max>0</max><aug>0</aug><augmax>0</augmax><val>1</val><rating>1</rating><exclude /><condition></condition><improvementttype>Skill</improvementttype><improvementsource>Metamagic</improvementsource><custom>False</custom><customname /><customid /><customgroup /><addtorating>0</addtorating><enabled>1</enabled><order>0</order><notes /><notesColor>#000000</notesColor></improvement>"
+      ],
+      "EffectsAfter": [
+        "<improvement><target /><improvedname>Perception</improvedname><sourcename>3401833d-33db-32eb-05f1-2f7c7aa30239</sourcename><min>0</min><max>0</max><aug>0</aug><augmax>0</augmax><val>2</val><rating>1</rating><exclude /><condition></condition><improvementttype>Skill</improvementttype><improvementsource>Metamagic</improvementsource><custom>False</custom><customname /><customid /><customgroup /><addtorating>0</addtorating><enabled>1</enabled><order>0</order><notes /><notesColor>#000000</notesColor></improvement>"
+      ]
+    }
+  ],
+  "CurrentGrade": 1,
+  "NextGrade": 2,
+  "KarmaBefore": 87,
+  "KarmaCost": 16,
+  "SelectedBenefit": {
+    "SourceId": "505d9fe3-852c-459b-8f9e-3e22c1b91b9a",
+    "Name": "Masking",
+    "Book": "SR5",
+    "Page": "326",
+    "SourceXml": "<metamagic>\n      <id>505d9fe3-852c-459b-8f9e-3e22c1b91b9a</id>\n      <name>Masking</name>\n      <adept>True</adept>\n      <magician>True</magician>\n      <required>\n        <oneof>\n          <art>Masking</art>\n          <quality>Adept</quality>\n          <quality>Mystic Adept</quality>\n        </oneof>\n      </required>\n      <source>SR5</source>\n      <page>326</page>\n    </metamagic>",
+    "Kind": 0,
+    "PowerPoints": 0,
+    "Blockers": []
+  }
+}

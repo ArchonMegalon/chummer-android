@@ -728,6 +728,7 @@ internal static partial class AfterRunAuthorityHarness
         public Guid Operation;
         public readonly List<Guid> Lookups = [];
         public readonly List<CharacterCareerInitiationSelection> InitiationSelections = [];
+        public Func<CharacterCareerInitiationQuote, CharacterCareerInitiationQuote>? InitiationPresentation;
         private Chummer.Application.Workspaces.WorkspaceStoredDocument Saved => _store.Get(runtime.Id).Value!;
         private CharacterCareerMagicBinding Binding(OwnerContextStamp owner) => new(owner.Owner.NormalizedValue, runtime.Id.Value,
             owner.AuthorityInstanceId, owner.TransitionRevision, Saved.ContentRevision, Saved.SavedRevision,
@@ -775,12 +776,13 @@ internal static partial class AfterRunAuthorityHarness
             CharacterCareerInitiationAdjustment Adjustment(string id, bool selected) => scenario == "initiation-reentry"
                 ? new(id, selected, 0, 0, "", [])
                 : new(id, false, 0, 0, "", ["unavailable"]);
-            return new(new(b.OwnerId, b.WorkspaceId, b.OwnerAuthorityInstanceId, b.OwnerTransitionRevision,
+            var quote = new CharacterCareerInitiationQuote(new(b.OwnerId, b.WorkspaceId, b.OwnerAuthorityInstanceId, b.OwnerTransitionRevision,
                 b.WorkspaceRevision, b.SavedRevision, b.CharacterDigest, b.AuxiliaryDigest, _digest), selection,
                 0, 1, 6, null, false, scenario == "insufficient-karma" ? 5 : 30, 1000, 13, 0, _digest,
                 [Adjustment("group", selection.Group), Adjustment("ordeal", selection.Ordeal), Adjustment("schooling", selection.Schooling)],
                 [new(_benefit, "Power Point", "SR5", "325", "<metamagic/>", CharacterCareerInitiationBenefitKind.PowerPoint, 1, [])],
                 ["Attend agreed training."], blockers);
+            return InitiationPresentation?.Invoke(quote) ?? quote;
         }
         public void AdvanceFixtureRevision()
         {
