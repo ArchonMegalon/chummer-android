@@ -8,9 +8,12 @@ public sealed class CyberwareModularMountPage : NativePageBase
 {
     private readonly CyberwareModularMountEditorState _editor;
     private readonly Picker _target;
-    private readonly Button _save;
-    private bool _departed;
-    private bool _working;
+    private readonly Button _review;
+    private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
+    private CharacterModularCyberwareTarget? _reviewedTarget;
+    private bool _visible;
+    private bool _submitted;
+    private bool _saving;
 
     public CyberwareModularMountPage(RunnerSessionCoordinator coordinator, CyberwareModularMountEditorState editor)
         : base(coordinator)
@@ -18,9 +21,6 @@ public sealed class CyberwareModularMountPage : NativePageBase
         _editor = editor;
         Title = Text("Modular cyberlimb");
         AutomationId = "cyberware-modular-mount-page";
-        var body = new VerticalStackLayout { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
-        body.Add(NativeTheme.Title(editor.Review.Name));
-        body.Add(NativeTheme.Body(Text("Choose a connector or detach the limb to inventory. Replacing an installed limb returns it and its fitted accessories to inventory.")));
         var targets = editor.Review.Targets.ToArray();
         _target = new Picker
         {
@@ -29,28 +29,99 @@ public sealed class CyberwareModularMountPage : NativePageBase
             SelectedIndex = Array.FindIndex(targets, t => !t.ReplacedModuleId.HasValue),
             AutomationId = "cyberware-modular-mount-target"
         };
-        body.Add(_target);
-        if (targets.Length == 0) body.Add(NativeTheme.Body(Text("No compatible mount change is available.")));
-        _save = NativeTheme.PrimaryButton(Text("Review mount change"));
-        _save.AutomationId = "cyberware-modular-mount-review";
-        _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
-        _target.SelectedIndexChanged += (_, _) => Refresh();
-        body.Add(_save);
-        Content = new ScrollView { Content = body };
-        Refresh();
+        _review = NativeTheme.PrimaryButton(Text("Review mount change"));
+        _review.AutomationId = "cyberware-modular-mount-review";
+        _review.Clicked += (_, _) =>
+        {
+            if (!_visible || _submitted || !Current() || _target.SelectedIndex < 0 ||
+                _target.SelectedIndex >= targets.Length) return;
+            _reviewedTarget = targets[_target.SelectedIndex];
+            Refresh();
+        };
+        _target.SelectedIndexChanged += (_, _) => _review.IsEnabled =
+            !_submitted && Current() && _target.SelectedIndex >= 0;
+        Content = new ScrollView { Content = _body };
     }
 
-    private bool Current() => !_departed && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-        && Coordinator.State.ContentRevision == _editor.ContentRevision
-        && Coordinator.State.DisplayOwnerContext == _editor.OriginalOwner;
+    private bool Current() => Coordinator.IsCurrentModularMountRunner(_editor) &&
+        Coordinator.State.ContentRevision == _editor.ContentRevision;
+
+    protected override void OnAppearing()
+    {
+        _visible = true;
+        Coordinator.Changed -= OnViewChanged;
+        Coordinator.Changed += OnViewChanged;
+        Refresh();
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _visible = false;
+        Coordinator.Changed -= OnViewChanged;
+        _reviewedTarget = null;
+        _body.Clear();
+        base.OnDisappearing();
+    }
+
+    private void OnViewChanged(object? sender, EventArgs args)
+    {
+        void ClearIfStale()
+        {
+            if (_visible && !Current()) Refresh();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(ClearIfStale);
+        else ClearIfStale();
+    }
 
     protected override void Refresh()
     {
-        _target.IsEnabled = Current() && !_working;
-        _save.IsEnabled = Current() && !_working && _target.SelectedIndex >= 0;
+        if (!_visible) return;
+        _body.Clear();
+        if (!Coordinator.IsCurrentModularMountRunner(_editor))
+        {
+            _reviewedTarget = null;
+            _body.Add(NativeTheme.Body(Text("The runner or account changed. Reopen modular cyberlimbs.")));
+            return;
+        }
+        if (_saving)
+        {
+            string status = Text("Saving the mount change…");
+            _body.Add(NativeTheme.LoadingIndicator("cyberware-modular-mount-progress", status));
+            _body.Add(NativeTheme.Body(status));
+            return;
+        }
+        if (_submitted)
+        {
+            _body.Add(NativeTheme.Body(Text("Check the saved mount in equipment before making another change.")));
+            return;
+        }
+        if (!Current())
+        {
+            _reviewedTarget = null;
+            _body.Add(NativeTheme.Body(Text("The runner or account changed. Reopen modular cyberlimbs.")));
+            return;
+        }
+        _body.Add(NativeTheme.Title(_editor.Review.Name));
+        if (_reviewedTarget is { } reviewed)
+        {
+            _body.Add(NativeTheme.Body(ReviewDetails(reviewed)));
+            var confirm = NativeTheme.PrimaryButton(Text("Confirm and save"));
+            confirm.AutomationId = "cyberware-modular-mount-confirm";
+            confirm.Clicked += async (_, _) => await RunAsync(() => SaveAsync(reviewed));
+            var cancel = NativeTheme.SecondaryButton(Text("Cancel"));
+            cancel.AutomationId = "cyberware-modular-mount-cancel";
+            cancel.Clicked += (_, _) => { _reviewedTarget = null; Refresh(); };
+            _body.Add(confirm);
+            _body.Add(cancel);
+            return;
+        }
+        _body.Add(NativeTheme.Body(Text("Choose a connector or detach the limb to inventory. Replacing an installed limb returns it and its fitted accessories to inventory.")));
+        _body.Add(_target);
+        _review.IsEnabled = _target.SelectedIndex >= 0;
+        if (_editor.Review.Targets.Count == 0) _body.Add(NativeTheme.Body(Text("No compatible mount change is available.")));
+        _body.Add(_review);
     }
-
-    protected override void OnDisappearing() { _departed = true; base.OnDisappearing(); }
 
     private static string TargetLabel(CharacterModularCyberwareTarget target)
     {
@@ -72,38 +143,41 @@ public sealed class CyberwareModularMountPage : NativePageBase
             : connector;
     }
 
-    private async Task SaveAsync()
+    private string ReviewDetails(CharacterModularCyberwareTarget target)
     {
-        if (!Current() || _working || _target.SelectedIndex < 0
-            || _target.SelectedIndex >= _editor.Review.Targets.Count) return;
-        var target = _editor.Review.Targets[_target.SelectedIndex];
-        _working = true;
+        var lines = new List<string> { _editor.Review.Name, TargetLabel(target) };
+        if (_editor.Review.FittedAccessoryCount > 0)
+            lines.Add(Format("Fitted accessories moving with the limb: {0}.", _editor.Review.FittedAccessoryCount));
+        if (target.ReplacedModuleId.HasValue)
+        {
+            lines.Add(Format("Return to inventory: {0}.", target.ReplacedModuleName));
+            if (target.ReplacedAccessoryCount > 0)
+                lines.Add(Format("Fitted accessories returned with it: {0}.", target.ReplacedAccessoryCount));
+        }
+        if (target.PhysicalMonitorBoxChange != 0)
+            lines.Add(Format("Physical Condition Monitor (boxes): {0:+0;-0}.", target.PhysicalMonitorBoxChange));
+        else if (target.ReplacedModuleId.HasValue)
+            lines.Add(Text("Physical Condition Monitor: unchanged."));
+        lines.Add(Text("No purchase charge."));
+        return string.Join("\n", lines);
+    }
+
+    private async Task SaveAsync(CharacterModularCyberwareTarget target)
+    {
+        if (!_visible || _submitted || !Current() || !ReferenceEquals(_reviewedTarget, target) ||
+            Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+        _submitted = _saving = true;
+        _reviewedTarget = null;
         Refresh();
         try
         {
-            var lines = new List<string> { _editor.Review.Name, TargetLabel(target) };
-            if (_editor.Review.FittedAccessoryCount > 0)
-                lines.Add(Format("Fitted accessories moving with the limb: {0}.", _editor.Review.FittedAccessoryCount));
-            if (target.ReplacedModuleId.HasValue)
-            {
-                lines.Add(Format("Return to inventory: {0}.", target.ReplacedModuleName));
-                if (target.ReplacedAccessoryCount > 0)
-                    lines.Add(Format("Fitted accessories returned with it: {0}.", target.ReplacedAccessoryCount));
-            }
-            if (target.PhysicalMonitorBoxChange != 0)
-                lines.Add(Format("Physical Condition Monitor (boxes): {0:+0;-0}.", target.PhysicalMonitorBoxChange));
-            else if (target.ReplacedModuleId.HasValue)
-                lines.Add(Text("Physical Condition Monitor: unchanged."));
-            lines.Add(Text("No purchase charge."));
-            if (!await DisplayAlertAsync(Text("Review modular cyberlimb"), string.Join("\n", lines),
-                    Text("Confirm and save"), Text("Cancel"))
-                || !Current() || Navigation.ModalStack.Count != 0
-                || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
             bool saved = await Coordinator.ApplyCyberwareModularMountAsync(new(_editor.WorkspaceId,
                 _editor.ContentRevision, _editor.Review.ModuleId, target.MountId, _editor.Review.Revision)
                 { OriginalOwner = _editor.OriginalOwner, ReplacedModuleId = target.ReplacedModuleId });
-            if (saved && !_departed) await Navigation.PopAsync();
+            if (saved && _visible && Coordinator.IsCurrentModularMountRunner(_editor) &&
+                ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                await Navigation.PopAsync();
         }
-        finally { _working = false; if (!_departed) Refresh(); }
+        finally { _saving = false; if (_visible) Refresh(); }
     }
 }

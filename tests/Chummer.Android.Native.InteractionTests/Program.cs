@@ -27,6 +27,31 @@ internal static class Program
             return;
         }
 
+        if (args is ["--collection-toggle-labels"])
+        {
+            CollectionToggleLabelRuntimeTests.Run();
+            return;
+        }
+        if (args is ["--spirit-fettered-save-feedback", var spiritContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunSpiritFetteredSaveFeedbackAsync(spiritContentRoot);
+            return;
+        }
+        if (args is ["--spirit-fettered-save-feedback", var filteredSpiritRoot, var spiritCase])
+        {
+            await AfterRunAuthorityHarness.RunSpiritFetteredSaveFeedbackAsync(filteredSpiritRoot, spiritCase);
+            return;
+        }
+        if (args is ["--sr5-modular-mount-review", _])
+        {
+            await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
+            return;
+        }
+        if (args is ["--local-play-hot-reentry", _, _])
+        {
+            await AfterRunAuthorityHarness.RunLocalPlayHotReentryAsync(args[1], args[2]);
+            return;
+        }
         if (args is ["--local-play-restart", _, _])
         {
             await AfterRunAuthorityHarness.RunLocalPlayRestartAsync(args[1], args[2]);
@@ -109,6 +134,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunAutomaticSavedRunnerSyncAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--career-create-expense-outcomes-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerCreateExpenseOutcomesAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-numeric-input-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerNumericInputAsync(args[1]);
@@ -143,6 +173,16 @@ internal static class Program
         if (args is ["--before-run-weapon-swap", var swapContentRoot, var swapFixture])
         {
             await AfterRunAuthorityHarness.RunOwnedWeaponSwap10858Async(swapContentRoot, File.ReadAllText(swapFixture));
+            return;
+        }
+        if (args is ["--before-run-drone-autosoft", var autosoftContentRoot, var autosoftFixture])
+        {
+            await AfterRunAuthorityHarness.RunDroneAutosoft10888Async(autosoftContentRoot, File.ReadAllText(autosoftFixture));
+            return;
+        }
+        if (args is ["--before-run-drone-autosoft-loadout", var loadoutContentRoot, var loadoutFixture])
+        {
+            await AfterRunAuthorityHarness.RunDroneAutosoftLoadout10928Async(loadoutContentRoot, File.ReadAllText(loadoutFixture));
             return;
         }
         if (args is ["--before-run-gear-recovery"])
@@ -1417,6 +1457,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             throw new ArgumentException("Expected --after-run-runtime-content-root followed by an explicit Core content directory.");
         (string Name, Func<Task> Run)[] tests =
         [
+            (nameof(CollectionToggleLabelRuntimeTests.Run), () =>
+            {
+                CollectionToggleLabelRuntimeTests.Run();
+                return Task.CompletedTask;
+            }),
             (nameof(AfterRunAuthorityHarness.RunNativeActionDepartureAsync), AfterRunAuthorityHarness.RunNativeActionDepartureAsync),
             (nameof(WizardMetricsReserveSpaceForLabelsAndWrapExactValuesAsync), WizardMetricsReserveSpaceForLabelsAndWrapExactValuesAsync),
             (nameof(TabletInspectorBindingTests.RunAsync), TabletInspectorBindingTests.RunAsync),

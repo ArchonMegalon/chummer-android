@@ -5367,4 +5367,54 @@ Setup {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karma purchase</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Connection {2} · Loyalty {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Remove contact {0}: {1}</value></data>
+  <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Reviewing the autosoft allocation…</value></data>
+  <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Recording the confirmed autosoft change…</value></data>
+  <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Checking the earlier saved autosoft result…</value></data>
+  <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Reviewing saved RCC autosoft applicability…</value></data>
+  <data name="Saving the mount change…" xml:space="preserve"><value>Saving the mount change…</value></data>
+  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Check the saved mount in equipment before making another change.</value></data>
+  <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
+    <value>Review the runner's saved wounds. Changing damage requires a separate review and confirmation.</value>
+  </data>
+  <data name="The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed." xml:space="preserve">
+    <value>The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed.</value>
+  </data>
+  <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
+    <value>The current injury correction could not be opened. Reopen Playtime to review the saved runner.</value>
+  </data>
+  <data name="Nuyen" xml:space="preserve"><value>Nuyen</value></data>
+  <data name="Back cancels and discards this draft." xml:space="preserve"><value>Back cancels and discards this draft.</value></data>
+  <data name="This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed.</value></data>
+  <data name="The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed.</value></data>
+  <data name="The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="Invalid expense" xml:space="preserve"><value>Invalid expense</value></data>
+  <data name="This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Invalid Karma/Nuyen exchange</value></data>
+  <data name="Entry not recorded" xml:space="preserve"><value>Entry not recorded</value></data>
+  <data name="Not enough Nuyen" xml:space="preserve"><value>Not enough Nuyen</value></data>
+  <data name="Check whether the damage was saved" xml:space="preserve">
+    <value>Check whether the damage was saved</value>
+  </data>
+  <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
+    <value>A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again.</value>
+  </data>
+  <data name="A pending action belongs to another runner. Open that runner and resolve its pending action before correcting injuries." xml:space="preserve">
+    <value>A pending action belongs to another runner. Open that runner and resolve its pending action before correcting injuries.</value>
+  </data>
+  <data name="Open {0} in Career to resolve the pending action before correcting injuries." xml:space="preserve">
+    <value>Open {0} in Career to resolve the pending action before correcting injuries.</value>
+  </data>
+  <data name="The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction." xml:space="preserve">
+    <value>The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction.</value>
+  </data>
+  <data name="The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent." xml:space="preserve">
+    <value>The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent.</value>
+  </data>
+  <data name="The pending damage result changed. Return to Playtime and check the current pending action. No action was sent." xml:space="preserve">
+    <value>The pending damage result changed. Return to Playtime and check the current pending action. No action was sent.</value>
+  </data>
+  <data name="Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries." xml:space="preserve">
+    <value>Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries.</value>
+  </data>
 </root>

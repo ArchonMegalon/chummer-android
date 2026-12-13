@@ -5369,4 +5369,54 @@ Konfiguration {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karmakauf</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Einfluss {2} · Loyalität {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Kontakt {0} entfernen: {1}</value></data>
+  <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Autosoft-Zuweisung wird geprüft…</value></data>
+  <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Bestätigte Autosoft-Änderung wird gespeichert…</value></data>
+  <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Früheres gespeichertes Autosoft-Ergebnis wird geprüft…</value></data>
+  <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Anwendbarkeit der gespeicherten RCC-Autosoft wird geprüft…</value></data>
+  <data name="Saving the mount change…" xml:space="preserve"><value>Änderung der Halterung wird gespeichert …</value></data>
+  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Prüfe die gespeicherte Halterung unter Ausrüstung, bevor du sie erneut änderst.</value></data>
+  <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
+    <value>Hier siehst du die gespeicherten Verletzungen des Runners. Änderungen am Schaden prüfst und bestätigst du in einem eigenen Schritt.</value>
+  </data>
+  <data name="The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed." xml:space="preserve">
+    <value>Ein anderer Runner oder ein anderes Konto ist aktiv. Öffne die Spielzeit erneut, um die aktuellen Verletzungen zu sehen. Die gespeicherten Verletzungen sind unverändert.</value>
+  </data>
+  <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
+    <value>Die Schadenskorrektur konnte nicht geöffnet werden. Öffne die Spielzeit erneut, um den gespeicherten Runner zu prüfen.</value>
+  </data>
+  <data name="Nuyen" xml:space="preserve"><value>Nuyen</value></data>
+  <data name="Back cancels and discards this draft." xml:space="preserve"><value>Zurück verwirft diesen Entwurf.</value></data>
+  <data name="This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>Dieser Tausch erstellt keine Buchung. Schalte Karma/Nuyen-Tausch aus, um eine normale Buchung zu erfassen. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Tausch erfordert ein genaues Vielfaches von {0} Nuyen. Schalte Karma/Nuyen-Tausch aus, um eine normale Buchung zu erfassen. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Runner hat nicht genug Nuyen für diese Ausgabe. Verringere den Betrag oder Prozentsatz und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Runner hat nicht genug Karma für diese Ausgabe. Verringere den Betrag und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="Invalid expense" xml:space="preserve"><value>Ungültige Buchung</value></data>
+  <data name="This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Diese Buchung kann mit dem aktuellen Betrag, Prozentsatz oder Tauschkurs nicht berechnet werden. Prüfe diese Werte und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Ungültiger Karma/Nuyen-Tausch</value></data>
+  <data name="Entry not recorded" xml:space="preserve"><value>Buchung nicht erfasst</value></data>
+  <data name="Not enough Nuyen" xml:space="preserve"><value>Nicht genug Nuyen</value></data>
+  <data name="Check whether the damage was saved" xml:space="preserve">
+    <value>Prüfen, ob der Schaden gespeichert wurde</value>
+  </data>
+  <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
+    <value>Eine gespeicherte Schadensbestätigung ist offen. Prüfe ihr gespeichertes Ergebnis vor einer weiteren Korrektur. Dabei wird kein Schaden erneut gesendet.</value>
+  </data>
+  <data name="A pending action belongs to another runner. Open that runner and resolve its pending action before correcting injuries." xml:space="preserve">
+    <value>Eine offene Aktion gehört zu einem anderen Runner. Öffne diesen Runner und kläre seine offene Aktion vor einer Wundenkorrektur.</value>
+  </data>
+  <data name="Open {0} in Career to resolve the pending action before correcting injuries." xml:space="preserve">
+    <value>Öffne {0} in der Karriere und kläre die offene Aktion vor einer Wundenkorrektur.</value>
+  </data>
+  <data name="The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction." xml:space="preserve">
+    <value>Die offene Schadensbestätigung konnte keiner eindeutigen gespeicherten Schadensleiste zugeordnet werden. Es wurde keine Aktion gesendet. Bewahre den gespeicherten Runner auf und kläre das offene Ergebnis vor einer weiteren Korrektur.</value>
+  </data>
+  <data name="The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent." xml:space="preserve">
+    <value>Die gespeicherte Schadensleiste ist nicht verfügbar. Öffne diesen Runner erneut in Playtime, um das offene Ergebnis zu prüfen. Es wurde keine Aktion gesendet.</value>
+  </data>
+  <data name="The pending damage result changed. Return to Playtime and check the current pending action. No action was sent." xml:space="preserve">
+    <value>Das offene Schadensergebnis hat sich geändert. Kehre zu Playtime zurück und prüfe die aktuelle offene Aktion. Es wurde keine Aktion gesendet.</value>
+  </data>
+  <data name="Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries." xml:space="preserve">
+    <value>Die Zuordnung der offenen Aktion konnte nicht gelesen werden. Öffne diesen Runner erneut und prüfe seine offene Aktion vor einer Wundenkorrektur.</value>
+  </data>
 </root>

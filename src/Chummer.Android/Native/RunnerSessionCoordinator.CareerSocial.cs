@@ -118,20 +118,45 @@ public sealed partial class RunnerSessionCoordinator
         return new(entry, section);
     }
 
+    private readonly object _conditionMonitorReadsGate = new();
+    private readonly HashSet<Task> _conditionMonitorReads = [];
+
+    // The coordinator outlives issued pages. A newly issued Play page must also
+    // drain an old page's canceled observation before attempting session admission.
+    internal Task WaitForConditionMonitorReadsAsync(CancellationToken token)
+    {
+        Task drained;
+        lock (_conditionMonitorReadsGate)
+            drained = Task.WhenAll(_conditionMonitorReads);
+        return drained.WaitAsync(token);
+    }
+
     // Display admission only; alternate Core/Matrix tracks do not require damage-edit permission.
-    internal Task<CharacterConditionMonitorSection?> LoadBeforeRunConditionMonitorAsync(
+    internal async Task<CharacterConditionMonitorSection?> LoadBeforeRunConditionMonitorAsync(
         CareerSocialEntry entry, Func<bool> isPageCurrent, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!isPageCurrent() || !IsBeforeRunEntryCurrent(entry))
-            return Task.FromResult<CharacterConditionMonitorSection?>(null);
+            return null;
         // Reuse only immutable evaluation across these three awaited display reads.
         // Each read retains its live owner/record/source fences. Return detached
         // tracks only after the observation has completed and retired.
-        return _client is IOwnerBoundWorkspaceDisplayObservationClient display
-            ? display.ObserveWorkspaceDisplayAsync(entry.Owner, entry.Runner.WorkspaceId,
-                current => ReadBeforeRunConditionMonitorAsync(entry, isPageCurrent, current), token)
-            : ReadBeforeRunConditionMonitorAsync(entry, isPageCurrent, token);
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_conditionMonitorReadsGate) _conditionMonitorReads.Add(drained.Task);
+        try
+        {
+            return await (_client is IOwnerBoundWorkspaceDisplayObservationClient display
+                ? display.ObserveWorkspaceDisplayAsync(entry.Owner, entry.Runner.WorkspaceId,
+                    current => ReadBeforeRunConditionMonitorAsync(entry, isPageCurrent, current), token)
+                : ReadBeforeRunConditionMonitorAsync(entry, isPageCurrent, token));
+        }
+        finally
+        {
+            // Completion, not cancellation of a waiter, retires the observation.
+            // Its original caller still owns errors and stale-result handling.
+            lock (_conditionMonitorReadsGate) _conditionMonitorReads.Remove(drained.Task);
+            drained.TrySetResult();
+        }
     }
 
     private async Task<CharacterConditionMonitorSection?> ReadBeforeRunConditionMonitorAsync(

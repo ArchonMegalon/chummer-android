@@ -20,6 +20,8 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
     private Guid? _consoleCopy;
     private CharacterRccAutosoftReview? _rccReview;
     private bool _working;
+    private string? _workingStatus;
+    private string? _workingActionId;
     private bool _loading;
     private bool _reloadFailed;
     private long _callbackVersion;
@@ -103,6 +105,8 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
         _rccConfiguration?.Dispose();
         _rccConfiguration = null;
         _working = false;
+        _workingStatus = null;
+        _workingActionId = null;
         _loading = false;
         // Leaving does not cancel or retire a potentially executed operation.
         base.OnDisappearing();
@@ -123,14 +127,18 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
             _body.Add(NativeTheme.Body(Text("The runner or account changed. Return to Before the run and reopen gear.")));
             return;
         }
-        if (_loading)
+        string? status = _workingStatus ?? (_loading
+            ? Text(_frame.Catalog is null ? "Loading owned gear." : "Refreshing owned gear.") : null);
+        if (status is not null)
         {
-            string status = Text(_frame.Catalog is null ? "Loading owned gear." : "Refreshing owned gear.");
             _body.Add(NativeTheme.LoadingIndicator("drone-autosoft-progress", status));
-            _body.Add(NativeTheme.Body(status));
-            return;
+            var label = NativeTheme.Body(status);
+            label.AutomationId = "drone-autosoft-status";
+            SemanticProperties.SetDescription(label, status);
+            _body.Add(label);
         }
-        if (_message is not null) _body.Add(NativeTheme.Body(_message));
+        if (_loading) return;
+        if (_workingStatus is null && _message is not null) _body.Add(NativeTheme.Body(_message));
         if (!Coordinator.IsBeforeRunGearCurrent(_frame))
         {
             InvalidateReview();
@@ -151,7 +159,7 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
                     || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 _message = Sr5BeforeRunGearRecoveryText.RecoveryResult(result.Resolved, result.Applied, result.Message);
                 await ReloadAsync();
-            });
+            }, workingStatus: "Checking the earlier saved autosoft result…");
             return;
         }
         if (_reloadFailed)
@@ -228,7 +236,7 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
                     _ => "Autosoft assigned and saved. Nuyen and Karma are unchanged."
                 }) : result.Message;
                 await ReloadAsync();
-            });
+            }, workingStatus: "Recording the confirmed autosoft change…");
             AddButton(Text("Cancel review"), "drone-autosoft-cancel", () =>
             {
                 InvalidateReview();
@@ -362,7 +370,7 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
             long version = _callbackVersion;
             var review = await Coordinator.ReviewBeforeRunRccAsync(_frame, new(console.Id, drone.Id, copy.Id, weaponId), PageToken);
             if (version == _callbackVersion && CanUsePage() && Coordinator.IsBeforeRunGearCurrent(_frame)) _rccReview = review;
-        });
+        }, workingStatus: "Reviewing saved RCC autosoft applicability…");
         if (_rccReview is { } reviewed)
         {
             var label = NativeTheme.Body(Text(reviewed.CompatibilityBlocker
@@ -410,7 +418,7 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
             var command = await Coordinator.ReviewBeforeRunAutosoftAsync(_frame, selection, PageToken);
             if (version == _callbackVersion && CanUsePage() && Coordinator.IsBeforeRunGearCurrent(_frame))
                 _review = command;
-        }, enabled: blocker is null);
+        }, enabled: blocker is null, workingStatus: "Reviewing the autosoft allocation…");
     }
 
     private Task ReloadAsync() => ReloadSameSelectionAsync();
@@ -460,8 +468,10 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
     private CancellationToken PageToken => _pageLifetime?.Token ?? new CancellationToken(canceled: true);
     private bool CanUsePage() => _pageLifetime is { IsCancellationRequested: false }
         && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-    private void AddButton(string title, string id, Func<Task> action, bool enabled = true, bool requireRevision = true)
+    private void AddButton(string title, string id, Func<Task> action, bool enabled = true, bool requireRevision = true,
+        string? workingStatus = null)
     {
+        if (id == _workingActionId && _workingStatus is not null) title = _workingStatus;
         var button = NativeTheme.SecondaryButton(title);
         button.AutomationId = id;
         button.HeightRequest = -1;
@@ -482,6 +492,8 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
             }
             long appearance = CaptureAppearanceGeneration();
             _working = true;
+            _workingStatus = workingStatus is null ? null : Text(workingStatus);
+            _workingActionId = id;
             Refresh();
             try { await action(); }
             catch (OperationCanceledException) when (!IsCurrentAppearanceGeneration(appearance) || !CanUsePage()) { }
@@ -497,6 +509,8 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
                 if (IsCurrentAppearanceGeneration(appearance))
                 {
                     _working = false;
+                    _workingStatus = null;
+                    _workingActionId = null;
                     Interlocked.Increment(ref _callbackVersion);
                     if (CanUsePage()) Refresh();
                 }
