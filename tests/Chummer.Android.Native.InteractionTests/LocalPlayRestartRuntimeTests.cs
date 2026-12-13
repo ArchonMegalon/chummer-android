@@ -375,17 +375,17 @@ internal static partial class AfterRunAuthorityHarness
                             picker = IssuedElements(damage).OfType<Picker>().Single(p =>
                                 p.AutomationId == "sr5-playtime-damage-" + token + "-filled");
                             Require(picker.SelectedIndex == filled, "The active editor lost the chosen box count.");
-                            Button open = Find(damage, openId);
+                            Button openReview = Find(damage, openId);
                             ActivityIndicator preparing = IssuedElements(damage).OfType<ActivityIndicator>().Single(indicator =>
                                 indicator.AutomationId == "sr5-playtime-damage-" + token + "-preparing");
                             bool observedPreparing = false;
                             preparing.PropertyChanged += (_, change) =>
                             {
                                 if (change.PropertyName == nameof(ActivityIndicator.IsRunning) && preparing.IsRunning)
-                                    observedPreparing = preparing.IsVisible && !picker.IsEnabled && !open.IsEnabled
-                                        && open.Text == SemanticProperties.GetDescription(preparing);
+                                    observedPreparing = preparing.IsVisible && !picker.IsEnabled && !openReview.IsEnabled
+                                        && openReview.Text == SemanticProperties.GetDescription(preparing);
                             };
-                            await Click(damage, open);
+                            await Click(damage, openReview);
                             Require(observedPreparing && !preparing.IsRunning && !preparing.IsVisible,
                                 "The damage editor must announce review preparation and freeze the selected boxes.");
                             var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
