@@ -189,10 +189,10 @@ public sealed class Sr5CareerKnowledgeSkillCoordinator(
             .Take(2)
             .ToArray();
         bool appliedRevision = checkpoint.Draft.ExpectedContentRevision < long.MaxValue
-            && (binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision + 1
-                || checkpoint.Draft.LearningIntent is not null
-                    && binding.ContentRevision > checkpoint.Draft.ExpectedContentRevision + 1)
+            && binding.ContentRevision >= checkpoint.Draft.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision;
+        // A later saved edit may change ratings or Karma again. Only the exact
+        // original Core receipt identifies this operation; it still describes R+1.
         if (appliedRevision
             && matchingReceipts.Length == 1
             && ReceiptMatchesDraft(checkpoint.Draft, matchingReceipts[0]))
