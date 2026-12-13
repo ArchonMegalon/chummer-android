@@ -144,7 +144,7 @@
   <data name="The SR5 SkillGroup route requires the current exact runner revision." xml:space="preserve"><value>La ruta de grupo de habilidades SR5 requiere la revisión exacta actual del runner.</value></data>
   <data name="Advance skill group" xml:space="preserve"><value>Mejorar un grupo de habilidades</value></data>
   <data name="Choose a skill group" xml:space="preserve"><value>Elige un grupo de habilidades</value></data>
-  <data name="Only exact skill groups projected from this saved SR5 revision are shown. Core owns the internal identity, exact member projection, group integrity, rating maximum, modifiers, Karma cost and expense semantics." xml:space="preserve"><value>Solo se muestran los grupos de habilidades exactos proyectados desde esta revisión SR5 guardada. Core posee la identidad interna, la proyección exacta de miembros, la integridad del grupo, el máximo de nivel, los modificadores y la semántica de coste de Karma y gastos.</value></data>
+  <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Elige un grupo para revisar el siguiente nivel y su coste en karma. Solo gastarás karma al confirmar.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Grupo de habilidades</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Grupo de habilidades guardado</value></data>
   <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>Se omitieron {0} cotización(es) de grupo de habilidades porque no se pudo reproducir la autoridad exacta.</value></data>
@@ -153,13 +153,13 @@
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>Este runner cambió. Vuelve a abrir la mejora de grupo de habilidades.</value></data>
   <data name="No exact skill-group projection is available." xml:space="preserve"><value>No hay ninguna proyección exacta de grupo de habilidades disponible.</value></data>
   <data name="Reopen skill-group advancement." xml:space="preserve"><value>Vuelve a abrir la mejora de grupo de habilidades.</value></data>
-  <data name="The interrupted skill-group apply was verified from the saved receipt ledger." xml:space="preserve"><value>La aplicación interrumpida del grupo de habilidades se verificó en el registro de recibos guardado.</value></data>
+  <data name="The saved receipt confirms this advancement." xml:space="preserve"><value>El recibo guardado confirma la mejora.</value></data>
   <data name="Abandon reviewed skill group?" xml:space="preserve"><value>¿Descartar el grupo de habilidades revisado?</value></data>
-  <data name="A saved skill-group review is not authorized for this owner and runner revision." xml:space="preserve"><value>Una revisión de grupo de habilidades guardada no está autorizada para este propietario y esta revisión del runner.</value></data>
-  <data name="A durable reviewed skill-group advancement can be resumed." xml:space="preserve"><value>Se puede reanudar una mejora de grupo de habilidades revisada y duradera.</value></data>
-  <data name="A saved skill-group apply lock is not authorized for this owner and SR5 runner." xml:space="preserve"><value>Un bloqueo de aplicación de grupo de habilidades guardado no está autorizado para este propietario y runner SR5.</value></data>
-  <data name="An interrupted apply is locked and will be resolved only by the exact idempotent Core command." xml:space="preserve"><value>Una aplicación interrumpida está bloqueada y solo la resolverá el comando idempotente exacto de Core.</value></data>
-  <data name="A verified saved skill-group receipt is awaiting acknowledgement." xml:space="preserve"><value>Un recibo de grupo de habilidades guardado y verificado espera confirmación.</value></data>
+  <data name="Open the original runner and account to review this advancement. If the runner changed, discard the old review first." xml:space="preserve"><value>Abre el runner original con su cuenta para revisar la mejora. Si el runner ha cambiado, descarta primero la revisión anterior.</value></data>
+  <data name="You can resume your review. No Karma has been spent." xml:space="preserve"><value>Puedes reanudar la revisión. Todavía no se ha gastado karma.</value></data>
+  <data name="Reopen the original runner with the same account to check the saved advancement." xml:space="preserve"><value>Vuelve a abrir el runner original con la misma cuenta para comprobar la mejora guardada.</value></data>
+  <data name="Check whether this advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>Comprueba si se guardó la mejora. La consulta no volverá a gastar karma.</value></data>
+  <data name="This advancement was saved. Open the receipt to see the new rating and Karma balance." xml:space="preserve"><value>Se guardó la mejora. Abre el recibo para ver el nuevo nivel y el karma restante.</value></data>
   <data name="The skill-group preview does not own its durable review checkpoint." xml:space="preserve"><value>La vista previa del grupo de habilidades no posee su punto de control de revisión duradero.</value></data>
   <data name="Review skill group" xml:space="preserve"><value>Revisar grupo de habilidades</value></data>
   <data name="Group rating" xml:space="preserve"><value>Nivel de grupo</value></data>
@@ -174,14 +174,14 @@
   <data name="Content authority" xml:space="preserve"><value>Autoridad de contenido</value></data>
   <data name="Runtime authority" xml:space="preserve"><value>Autoridad de ejecución</value></data>
   <data name="The exact checkpoint moves to Applying before mutation. Success is shown only after the atomic Core service returns a digest-verified persisted receipt for the reviewed identity, costs and revisions." xml:space="preserve"><value>El punto de control exacto pasa a Applying antes de la mutación. El éxito solo se muestra cuando el servicio atómico de Core devuelve un recibo persistido verificado por resumen para la identidad, los costes y las revisiones examinados.</value></data>
-  <data name="{0} The Applying checkpoint cannot be cleared or replaced by a compatibility mutation." xml:space="preserve"><value>{0} El punto de control Applying no puede borrarse ni sustituirse por una mutación de compatibilidad.</value></data>
+  <data name="{0} Go back to Skill Groups to check whether the advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>{0} Vuelve a Grupos de habilidades para comprobar si se guardó la mejora. La consulta no volverá a gastar karma.</value></data>
   <data name="Core rejected the exact command and the runner stayed at the reviewed revision. Return and resume the review before retrying." xml:space="preserve"><value>Core rechazó el comando exacto y el runner se quedó en la revisión examinada. Vuelve y reanuda la revisión antes de reintentar.</value></data>
   <data name="The typed skill-group receipt does not own the resolved checkpoint." xml:space="preserve"><value>El recibo tipado de grupo de habilidades no posee el punto de control resuelto.</value></data>
   <data name="Skill-group receipt" xml:space="preserve"><value>Recibo de grupo de habilidades</value></data>
   <data name="Group Karma" xml:space="preserve"><value>Karma de grupo</value></data>
   <data name="receipt {0} · reviewed source {1} · rule {2} · content {3} · runtime {4} · owner {5}" xml:space="preserve"><value>recibo {0} · fuente revisada {1} · regla {2} · contenido {3} · ejecución {4} · propietario {5}</value></data>
   <data name="Correct this advancement" xml:space="preserve"><value>Corregir esta mejora</value></data>
-  <data name="Correction stays unavailable until Core exposes an atomic compensating service with persisted receipt authority. The original receipt remains immutable." xml:space="preserve"><value>La corrección sigue no disponible hasta que Core exponga un servicio compensatorio atómico con autoridad de recibo persistida. El recibo original permanece inmutable.</value></data>
+  <data name="You cannot undo a saved skill group advancement here." xml:space="preserve"><value>Aquí no puedes deshacer una mejora de grupo ya guardada.</value></data>
   <data name="Correct skill-group advancement" xml:space="preserve"><value>Corregir la mejora de grupo de habilidades</value></data>
   <data name="Enter the reason recorded with this compensating transaction." xml:space="preserve"><value>Introduce el motivo registrado con esta transacción compensatoria.</value></data>
   <data name="Review correction" xml:space="preserve"><value>Revisar corrección</value></data>
@@ -5509,4 +5509,10 @@ Configuración {3}</value>
   <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Comprueba la compra anterior de ciberware con la cuenta original antes de iniciar otra compra.</value></data>
   <data name="Reload contacts" xml:space="preserve"><value>Volver a cargar los contactos</value></data>
   <data name="The saved contact list is unavailable." xml:space="preserve"><value>La lista de contactos guardada no está disponible.</value></data>
+  <data name="Check whether the group advanced" xml:space="preserve"><value>Comprobar si mejoró el grupo</value></data>
+  <data name="Checking saved advancement…" xml:space="preserve"><value>Comprobando la mejora guardada…</value></data>
+  <data name="Checking for a saved skill group advancement…" xml:space="preserve"><value>Buscando una mejora de grupo guardada…</value></data>
+  <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>La mejora no se guardó. Reanuda la revisión para confirmarla.</value></data>
+  <data name="Saving the skill group advancement…" xml:space="preserve"><value>Guardando la mejora del grupo…</value></data>
+  <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>El resultado sigue sin confirmarse. Vuelve a comprobar si mejoró el grupo. La consulta no cuesta karma.</value></data>
 </root>

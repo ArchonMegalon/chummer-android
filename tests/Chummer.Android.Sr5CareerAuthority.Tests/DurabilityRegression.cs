@@ -26,6 +26,11 @@ internal static partial class Program
             await CheckKnowledgeScopeAsync(mode);
             return;
         }
+        if (feature == "group" && mode is "pending-display" or "concurrent-save" or "owner-left")
+        {
+            await GroupRecoveryPageAsync(mode);
+            return;
+        }
         if (feature == "specialization")
         {
             await SpecializationDurabilityAsync(mode);

@@ -144,7 +144,7 @@
   <data name="The SR5 SkillGroup route requires the current exact runner revision." xml:space="preserve"><value>Die SR5-Fertigkeitsgruppenroute erfordert die aktuelle exakte Runner-Revision.</value></data>
   <data name="Advance skill group" xml:space="preserve"><value>Fertigkeitsgruppe steigern</value></data>
   <data name="Choose a skill group" xml:space="preserve"><value>Fertigkeitsgruppe wählen</value></data>
-  <data name="Only exact skill groups projected from this saved SR5 revision are shown. Core owns the internal identity, exact member projection, group integrity, rating maximum, modifiers, Karma cost and expense semantics." xml:space="preserve"><value>Angezeigt werden nur exakte Fertigkeitsgruppen aus dieser gespeicherten SR5-Revision. Core besitzt die interne Identität, die exakte Mitgliederprojektion, die Gruppenintegrität, das Stufenmaximum, Modifikatoren sowie Karma-Kosten und Ausgabesemantik.</value></data>
+  <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Wähle eine Gruppe, um die nächste Stufe und die Karmakosten zu prüfen. Du gibst erst beim Bestätigen Karma aus.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Fertigkeitsgruppe</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Gespeicherte Fertigkeitsgruppe</value></data>
   <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} Fertigkeitsgruppenangebot(e) wurden ausgelassen, weil die exakte Instanz nicht reproduziert werden konnte.</value></data>
@@ -153,13 +153,13 @@
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Fertigkeitsgruppensteigerung erneut öffnen.</value></data>
   <data name="No exact skill-group projection is available." xml:space="preserve"><value>Es ist keine exakte Fertigkeitsgruppenprojektion verfügbar.</value></data>
   <data name="Reopen skill-group advancement." xml:space="preserve"><value>Fertigkeitsgruppensteigerung erneut öffnen.</value></data>
-  <data name="The interrupted skill-group apply was verified from the saved receipt ledger." xml:space="preserve"><value>Das unterbrochene Anwenden der Fertigkeitsgruppe wurde anhand des gespeicherten Belegjournals geprüft.</value></data>
+  <data name="The saved receipt confirms this advancement." xml:space="preserve"><value>Der gespeicherte Beleg bestätigt diese Steigerung.</value></data>
   <data name="Abandon reviewed skill group?" xml:space="preserve"><value>Geprüfte Fertigkeitsgruppe verwerfen?</value></data>
-  <data name="A saved skill-group review is not authorized for this owner and runner revision." xml:space="preserve"><value>Eine gespeicherte Fertigkeitsgruppenprüfung ist für diesen Besitzer und diese Runner-Revision nicht autorisiert.</value></data>
-  <data name="A durable reviewed skill-group advancement can be resumed." xml:space="preserve"><value>Eine dauerhaft geprüfte Fertigkeitsgruppensteigerung kann fortgesetzt werden.</value></data>
-  <data name="A saved skill-group apply lock is not authorized for this owner and SR5 runner." xml:space="preserve"><value>Eine gespeicherte Anwenden-Sperre der Fertigkeitsgruppe ist für diesen Besitzer und SR5-Runner nicht autorisiert.</value></data>
-  <data name="An interrupted apply is locked and will be resolved only by the exact idempotent Core command." xml:space="preserve"><value>Ein unterbrochenes Anwenden ist gesperrt und wird nur durch den exakten idempotenten Core-Befehl aufgelöst.</value></data>
-  <data name="A verified saved skill-group receipt is awaiting acknowledgement." xml:space="preserve"><value>Ein geprüfter gespeicherter Fertigkeitsgruppenbeleg wartet auf Bestätigung.</value></data>
+  <data name="Open the original runner and account to review this advancement. If the runner changed, discard the old review first." xml:space="preserve"><value>Öffne den ursprünglichen Runner mit dem zugehörigen Konto. Falls sich der Runner geändert hat, verwirf zuerst die alte Vorschau.</value></data>
+  <data name="You can resume your review. No Karma has been spent." xml:space="preserve"><value>Du kannst die Prüfung fortsetzen. Es wurde noch kein Karma ausgegeben.</value></data>
+  <data name="Reopen the original runner with the same account to check the saved advancement." xml:space="preserve"><value>Öffne den ursprünglichen Runner mit demselben Konto, um die Steigerung zu prüfen.</value></data>
+  <data name="Check whether this advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>Prüfe, ob die Steigerung gespeichert wurde. Die Prüfung kostet kein weiteres Karma.</value></data>
+  <data name="This advancement was saved. Open the receipt to see the new rating and Karma balance." xml:space="preserve"><value>Die Steigerung wurde gespeichert. Öffne den Beleg, um die neue Stufe und dein verbleibendes Karma zu sehen.</value></data>
   <data name="The skill-group preview does not own its durable review checkpoint." xml:space="preserve"><value>Die Fertigkeitsgruppenvorschau besitzt ihren dauerhaften Prüfungs-Checkpoint nicht.</value></data>
   <data name="Review skill group" xml:space="preserve"><value>Fertigkeitsgruppe prüfen</value></data>
   <data name="Group rating" xml:space="preserve"><value>Gruppenstufe</value></data>
@@ -174,14 +174,14 @@
   <data name="Content authority" xml:space="preserve"><value>Inhaltsinstanz</value></data>
   <data name="Runtime authority" xml:space="preserve"><value>Laufzeitinstanz</value></data>
   <data name="The exact checkpoint moves to Applying before mutation. Success is shown only after the atomic Core service returns a digest-verified persisted receipt for the reviewed identity, costs and revisions." xml:space="preserve"><value>Der exakte Checkpoint wechselt vor der Mutation zu Applying. Erfolg wird erst angezeigt, wenn der atomare Core-Dienst einen digestgeprüften dauerhaften Beleg für die geprüfte Identität, die Kosten und die Revisionen zurückgibt.</value></data>
-  <data name="{0} The Applying checkpoint cannot be cleared or replaced by a compatibility mutation." xml:space="preserve"><value>{0} Der Applying-Checkpoint kann nicht gelöscht oder durch eine Kompatibilitätsmutation ersetzt werden.</value></data>
+  <data name="{0} Go back to Skill Groups to check whether the advancement was saved. Checking will not spend Karma again." xml:space="preserve"><value>{0} Gehe zurück zu den Fertigkeitsgruppen und prüfe, ob die Steigerung gespeichert wurde. Die Prüfung kostet kein weiteres Karma.</value></data>
   <data name="Core rejected the exact command and the runner stayed at the reviewed revision. Return and resume the review before retrying." xml:space="preserve"><value>Core hat den exakten Befehl abgelehnt, und der Runner blieb bei der geprüften Revision. Zurückkehren und die Prüfung fortsetzen, bevor erneut versucht wird.</value></data>
   <data name="The typed skill-group receipt does not own the resolved checkpoint." xml:space="preserve"><value>Der typisierte Fertigkeitsgruppenbeleg besitzt den aufgelösten Checkpoint nicht.</value></data>
   <data name="Skill-group receipt" xml:space="preserve"><value>Fertigkeitsgruppenbeleg</value></data>
   <data name="Group Karma" xml:space="preserve"><value>Gruppen-Karma</value></data>
   <data name="receipt {0} · reviewed source {1} · rule {2} · content {3} · runtime {4} · owner {5}" xml:space="preserve"><value>Beleg {0} · geprüfte Quelle {1} · Regel {2} · Inhalt {3} · Laufzeit {4} · Besitzer {5}</value></data>
   <data name="Correct this advancement" xml:space="preserve"><value>Diese Steigerung korrigieren</value></data>
-  <data name="Correction stays unavailable until Core exposes an atomic compensating service with persisted receipt authority. The original receipt remains immutable." xml:space="preserve"><value>Die Korrektur bleibt nicht verfügbar, bis Core einen atomaren Kompensationsdienst mit dauerhafter Beleginstanz bereitstellt. Der Originalbeleg bleibt unveränderlich.</value></data>
+  <data name="You cannot undo a saved skill group advancement here." xml:space="preserve"><value>Gespeicherte Gruppensteigerungen lassen sich hier nicht rückgängig machen.</value></data>
   <data name="Correct skill-group advancement" xml:space="preserve"><value>Fertigkeitsgruppensteigerung korrigieren</value></data>
   <data name="Enter the reason recorded with this compensating transaction." xml:space="preserve"><value>Den Grund eingeben, der mit dieser kompensierenden Transaktion gespeichert wird.</value></data>
   <data name="Review correction" xml:space="preserve"><value>Korrektur prüfen</value></data>
@@ -5510,4 +5510,10 @@ Konfiguration {3}</value>
   <data name="Check the earlier cyberware purchase with its original account before starting another purchase." xml:space="preserve"><value>Prüfe den früheren Cyberware-Kauf mit dem ursprünglichen Konto, bevor du einen weiteren Kauf beginnst.</value></data>
   <data name="Reload contacts" xml:space="preserve"><value>Kontakte neu laden</value></data>
   <data name="The saved contact list is unavailable." xml:space="preserve"><value>Die gespeicherte Kontaktliste ist nicht verfügbar.</value></data>
+  <data name="Check whether the group advanced" xml:space="preserve"><value>Gruppensteigerung prüfen</value></data>
+  <data name="Checking saved advancement…" xml:space="preserve"><value>Gespeicherte Steigerung wird geprüft…</value></data>
+  <data name="Checking for a saved skill group advancement…" xml:space="preserve"><value>Gespeicherte Gruppensteigerung wird gesucht…</value></data>
+  <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>Die Steigerung wurde nicht gespeichert. Setze die Prüfung fort, um sie zu bestätigen.</value></data>
+  <data name="Saving the skill group advancement…" xml:space="preserve"><value>Gruppensteigerung wird gespeichert…</value></data>
+  <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>Das Ergebnis ist noch unklar. Prüfe erneut, ob die Gruppe gesteigert wurde. Die Prüfung kostet kein Karma.</value></data>
 </root>

@@ -167,6 +167,8 @@ foreach (var (source, de, es) in new[]
     ("The purchase result is unknown. Check the saved result again. The purchase will not be repeated.",
         "Das Kaufergebnis ist unklar. Prüfe den gespeicherten Stand erneut. Der Kauf wird nicht wiederholt.",
         "Se desconoce el resultado de la compra. Vuelve a comprobar el estado guardado. La compra no se repetirá."),
+    ("Check whether the group advanced", "Gruppensteigerung prüfen", "Comprobar si mejoró el grupo"),
+    ("Checking saved advancement…", "Gespeicherte Steigerung wird geprüft…", "Comprobando la mejora guardada…"),
     ("Check whether settlement was saved", "Prüfen, ob die Abrechnung gespeichert wurde", "Comprobar si se guardó la liquidación"),
     ("Checking whether settlement was saved…", "Gespeicherte Abrechnung wird geprüft…", "Comprobando si se guardó la liquidación…"),
     ("No owned programs on this RCC.", "Keine eigenen Programme auf dieser Riggerkonsole.", "No hay programas propios en esta RCC."),
