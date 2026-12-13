@@ -24,10 +24,20 @@ internal static partial class AfterRunAuthorityHarness
         WorkspaceCurrentRuleEnvironmentBinding Binding, Dictionary<string, string> Archives, int AdvanceProcess = 0,
         CharacterCareerInitiationPlan? Second = null);
 
+    private sealed record GradeExpectation(int Pid, Guid Operation, long Revision,
+        string PlanDigest, string DocumentDigest, string EnvironmentDigest);
+
+    private static string SavedGradeDigest(WorkspaceStoredDocument saved)
+        => CharacterCareerInitiationRules.Digest(new
+        {
+            saved.Id, saved.ContentRevision, saved.SavedRevision,
+            saved.Document.Content, saved.Document.AuxiliaryStateDigest, saved.Document.AuxiliaryState
+        });
+
     private static readonly Guid ImportedGradeMasking = new("505d9fe3-852c-459b-8f9e-3e22c1b91b9a");
     private static readonly Guid ImportedGradeMaskingArt = new("04e9d62d-3e45-45b5-8743-0fc8c74ee69b");
 
-    internal static async Task RunCareerMagicImportedGradeAsync(string contentRoot, string privateCaseDirectory)
+    internal static async Task RunCareerMagicImportedGradeAsync(string contentRoot, string privateCaseDirectory, bool reopen)
     {
         if (!Path.IsPathFullyQualified(contentRoot) || !Directory.Exists(Path.Combine(contentRoot, "data")))
             throw new ArgumentException("Supply an explicit sealed Chummer directory containing data/.", nameof(contentRoot));
@@ -53,15 +63,25 @@ internal static partial class AfterRunAuthorityHarness
         try
         {
             using var ui = new IssuedPageUiContext();
-            Console.WriteLine("RUN CareerMagic.ImportedGrade");
-            await ui.RunAsync(() => RunImportedGradeCaseAsync(contentRoot, directory, fixture, ui));
-            Console.WriteLine("PASS CareerMagic.ImportedGrade (managed native interaction and Core persistence)");
+            string record = Path.Combine(privateCaseDirectory, "phone-grade.json");
+            if (reopen)
+            {
+                var expected = JsonSerializer.Deserialize<GradeExpectation>(File.ReadAllText(record))
+                    ?? throw new InvalidDataException("Missing original grade expectation.");
+                Require(expected.Pid != Environment.ProcessId, "A new process must verify the saved grade.");
+                await ui.RunAsync(() => ReopenImportedGradeAsync(contentRoot, directory, fixture, expected));
+                Console.WriteLine("PASS CareerMagic.ImportedGrade.Reopen");
+                return;
+            }
+            Require(!File.Exists(record), "This fixture has already been used for a purchase.");
+            await ui.RunAsync(() => RunImportedGradeCaseAsync(contentRoot, directory, fixture, ui, record));
+            Console.WriteLine("PASS CareerMagic.ImportedGrade.Purchase");
         }
         finally { CultureInfo.CurrentUICulture = priorCulture; }
     }
 
     private static async Task RunImportedGradeCaseAsync(string contentRoot, string directory,
-        ImportedGradeFixture fixture, IssuedPageUiContext ui)
+        ImportedGradeFixture fixture, IssuedPageUiContext ui, string record)
     {
         CharacterCareerInitiationPlan purchased;
         WorkspaceStoredDocument committed;
@@ -192,25 +212,41 @@ internal static partial class AfterRunAuthorityHarness
             Require(owners.ActiveLeases == 0, "Purchase graph retained an owner lease.");
         }
 
-        // A fresh managed graph opens the same store; no reimport, replay commit, or device restart.
+        var expected = new GradeExpectation(Environment.ProcessId, purchased.TransactionId, purchased.TargetWorkspaceRevision,
+            CharacterCareerInitiationRules.Digest(purchased), SavedGradeDigest(committed),
+            CharacterCareerInitiationRules.Digest(committedEnvironment));
+        using var output = File.Open(record, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(output, expected);
+        output.Flush(flushToDisk: true);
+    }
+
+    private static async Task ReopenImportedGradeAsync(string contentRoot, string directory,
+        ImportedGradeFixture fixture, GradeExpectation expected)
+    {
         var freshOwners = new ControlledLinkedOwner();
-        Require(freshOwners.Capture().AuthorityInstanceId != originalOwner.AuthorityInstanceId, "Reopen reused the original owner authority.");
         await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners,
             retainedStateDirectory: directory, retainedRuleSources: true);
         await fresh.Coordinator.InitializeAsync();
         await AccountStartupTask(fresh.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
         fresh.Id = fixture.Workspace;
-        await ActivateSavedOwnedRuntimeAsync(fresh, freshOwners, purchased.TargetWorkspaceRevision);
+        await ActivateSavedOwnedRuntimeAsync(fresh, freshOwners, expected.Revision);
         using var freshServices = MagicCoreServices(fresh, freshOwners);
         var freshTransactions = freshServices.GetRequiredService<ICareerMagicTransactions>();
         var reopened = ImportedGradeSaved(fresh, freshOwners);
-        MagicCoreSameSaved(committed, reopened, "Fresh graph changed the stored purchase");
+        Require(SavedGradeDigest(reopened) == expected.DocumentDigest,
+            "The saved character, revisions, or history changed across restart.");
+        var purchased = reopened.Document.AuxiliaryState.CharacterCareerInitiationTransactions!
+            .Single(x => x.Plan.TransactionId == expected.Operation).Plan;
+        Require(CharacterCareerInitiationRules.Digest(purchased) == expected.PlanDigest,
+            "Reopen did not retain the exact confirmed plan.");
+        Require(freshServices.GetRequiredService<CareerMagicPendingStore>().Read(freshOwners.Capture(), fixture.Workspace) is null,
+            "The settled initiation reappeared as a pending operation.");
         ImportedGradeAssertPurchased(fixture, purchased, reopened);
         ImportedGradeAssertArchives(fixture, directory);
-        Require(CharacterCareerInitiationRules.Same(committedEnvironment, ImportedGradeEnvironment(directory, fixture.Workspace))
+        Require(expected.EnvironmentDigest == CharacterCareerInitiationRules.Digest(ImportedGradeEnvironment(directory, fixture.Workspace))
             && freshTransactions.Read(freshOwners.Capture(), fixture.Workspace) is { Applicable: true, AllowsOwnerManagedTransactions: true }
             && freshTransactions.LookupInitiation(freshOwners.Capture(), purchased).Outcome == CharacterCareerInitiationOutcome.Replayed,
-            "Fresh owner-bound graph lost the imported environment, Magic catalog or durable receipt.");
+            "Fresh process lost the imported environment, Magic catalog or durable receipt.");
         var beforeForeignRead = ImportedGradeFiles(directory);
         freshOwners.Set(new OwnerScope("career-magic-imported-grade-other-owner"));
         Require(freshTransactions.QuoteInitiation(freshOwners.Capture(), fixture.Workspace, purchased.Quote.Selection) is null

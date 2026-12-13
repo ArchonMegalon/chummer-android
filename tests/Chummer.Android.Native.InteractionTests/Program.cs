@@ -32,9 +32,11 @@ internal static class Program
             return;
         }
 
-        if (args is ["--career-magic-imported-grade", var importedGradeContentRoot, var privateGradeCaseDirectory])
+        if (args is ["--career-magic-imported-grade" or "--career-magic-imported-grade-reopen",
+            var importedGradeContentRoot, var privateGradeCaseDirectory])
         {
-            await AfterRunAuthorityHarness.RunCareerMagicImportedGradeAsync(importedGradeContentRoot, privateGradeCaseDirectory);
+            await AfterRunAuthorityHarness.RunCareerMagicImportedGradeAsync(importedGradeContentRoot, privateGradeCaseDirectory,
+                reopen: args[0] == "--career-magic-imported-grade-reopen");
             return;
         }
 
