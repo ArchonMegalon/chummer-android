@@ -193,6 +193,34 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         }
     }
 
+    // A standalone receipt acknowledgement can remove the Career checkpoint
+    // before Downtime records the purchase. The plan retains the exact reviewed
+    // command. It can recover a positive receipt, never authorize apply or cancel.
+    internal async Task<CharacterCareerSkillGroupAdvanceReceipt?> LookupTrainingReceiptAsync(
+        Sr5CareerSkillGroupCheckpoint review, CancellationToken cancellationToken = default)
+    {
+        if (review.Phase != Sr5CareerCheckpointPhase.Reviewed || !review.IsStructurallyValid())
+            return null;
+        var draft = review.Draft;
+        bool CanRead(Sr5CareerRunnerBinding binding) =>
+            draft.OwnerId != Guid.Empty && ownerAuthority.CurrentOwnerId == draft.OwnerId
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId == draft.WorkspaceId
+            && binding.ContentRevision > draft.ExpectedContentRevision
+            && binding.SavedRevision == binding.ContentRevision
+            && !binding.IsDirty && string.IsNullOrWhiteSpace(binding.Error);
+
+        var before = presenter.Binding;
+        if (!CanRead(before)) return null;
+        var result = await presenter.LookupAsync(draft.ToCommand(), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var after = presenter.Binding;
+        if (!CanRead(after) || after.ContentRevision != before.ContentRevision) return null;
+        var resolution = ResolveServiceResult(review, after, result);
+        return resolution.Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified
+            ? resolution.Receipt : null;
+    }
+
     public async Task<CharacterCareerSkillGroupCorrectionPlan> CorrectAsync(
         Sr5CareerSkillGroupCheckpoint checkpoint,
         CharacterCareerSkillGroupAdvanceReceipt receipt,

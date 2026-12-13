@@ -135,6 +135,15 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         if (!retained)
         {
             _attempted = true;
+            var saved = await _groupCareer.LookupTrainingReceiptAsync(link.Checkpoint);
+            RequireEntry();
+            if (saved is not null)
+            {
+                _plan = _plans.LinkSkillGroup(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId,
+                    link with { Receipt = saved });
+                _status.Text = Text("Original saved advancement linked. This receipt is historical; it does not assert the runner's current rating.");
+                return;
+            }
             _status.Text = Text("The original skill-group checkpoint is missing or different. Core recovery requires its durable checkpoint. Preserve the plan and resolve the original Career operation; no action will be replayed.");
             return;
         }
