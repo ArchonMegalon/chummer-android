@@ -5487,4 +5487,6 @@ Configuración {3}</value>
   <data name="Ingested toxin resistance" xml:space="preserve"><value>Resistencia a toxinas ingeridas</value></data>
   <data name="Inhaled toxin resistance" xml:space="preserve"><value>Resistencia a toxinas inhaladas</value></data>
   <data name="Injected toxin resistance" xml:space="preserve"><value>Resistencia a toxinas inyectadas</value></data>
+  <data name="Reload contacts" xml:space="preserve"><value>Volver a cargar los contactos</value></data>
+  <data name="The saved contact list is unavailable." xml:space="preserve"><value>La lista de contactos guardada no está disponible.</value></data>
 </root>

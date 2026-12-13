@@ -73,19 +73,15 @@ public sealed partial class CareerContactsPage : NativePageBase
             var screen = await Coordinator.LoadCareerContactsAsync(_entry, Current, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!Current()) return;
+            _screen = screen;
             var actions = screen is null ? null
                 : await Coordinator.LoadCareerContactsActionsAsync(screen, Current, cancellationToken);
-            if (Current())
-            {
-                _screen = screen;
-                _actions = actions;
-            }
+            if (Current()) _actions = actions;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // Never retain another appearance's list or present a failed read as empty.
-            if (Current()) { _actions = null; _message = Sr5CareerFlowStrings.Text("Contact changes are unavailable. Reopen Contacts to retry."); }
+            if (Current()) _actions = null;
         }
     }
 
@@ -101,18 +97,42 @@ public sealed partial class CareerContactsPage : NativePageBase
         base.OnDisappearing();
     }
 
+    private async Task ReloadSavedContactsAsync(long appearance)
+    {
+        if (_appearanceRead is { IsCompleted: false } || !ContactsPageCurrent(appearance)
+            || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+        _screen = null;
+        _actions = null;
+        var read = ReadAppearanceAsync(appearance, ContactsToken);
+        _appearanceRead = read;
+        if (!read.IsCompleted) Refresh();
+        await read;
+    }
+
     protected override void Refresh()
     {
         long render = ++_renderGeneration;
         long appearance = CaptureAppearanceGeneration();
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
-        if (_screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
+        if (!Coordinator.IsCareerContactsIdentityCurrent(_entry)
+            || _screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
         { _screen = null; _actions = null; _draft = null; _review = null; _message = null; }
         if (_message is not null) AddNotice(_message, "sr5-career-contacts-status");
         if (_actions is null)
+        {
+            if (_appearanceRead is { IsCompleted: false })
+            {
+                _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-career-contacts-loading" });
+                AddClose(render, appearance);
+                return;
+            }
             AddNotice(Sr5CareerFlowStrings.Text("Contact changes are unavailable. Viewing contacts does not change your runner."),
                 "sr5-career-contacts-mutations-unavailable");
+            if (Coordinator.IsCareerSocialEntryCurrent(_entry))
+                _body.Add(ContactAction("Reload contacts", "sr5-career-contacts-reload", true, render, appearance,
+                    () => ReloadSavedContactsAsync(appearance)));
+        }
 
         if (_review is not null) { RenderContactReview(render, appearance); AddClose(render, appearance); return; }
         if (_draft is not null) { RenderContactDraft(render, appearance); AddClose(render, appearance); return; }
@@ -122,7 +142,7 @@ public sealed partial class CareerContactsPage : NativePageBase
 
         if (_screen is not { } screen)
         {
-            AddNotice(Sr5CareerFlowStrings.Text("The saved contact list is unavailable. Return to Career and reopen it for the current runner."),
+            AddNotice(Sr5CareerFlowStrings.Text("The saved contact list is unavailable."),
                 "sr5-career-contacts-unavailable");
         }
         else if (screen.Section.Contacts.Count == 0)

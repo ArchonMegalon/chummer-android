@@ -1,0 +1,168 @@
+global using Microsoft.Maui;
+global using Microsoft.Maui.Controls;
+global using Microsoft.Maui.Graphics;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+
+namespace Chummer.Android.Native;
+
+// Test-only adapter boundary: page and draft/render/command decisions are production source.
+// The coordinator records every read and command and permits reads to fail or remain pending.
+internal sealed record CareerSocialEntry(string Owner, string Workspace, int Revision);
+internal sealed record CareerContactsScreen(CareerSocialEntry Entry, CharacterContactsSection Section);
+public sealed record CareerContactsPending(CharacterCareerContactsCommand Command,
+    string CommandDigest, bool WasTrustedLocalSingleUser);
+
+public sealed class RunnerSessionCoordinator
+{
+    internal CareerSocialEntry Current { get; set; } = new("owner-a", "workspace-a", 1);
+    internal List<string> Calls { get; } = [];
+    internal List<CharacterCareerContactsCommand> Writes { get; } = [];
+    internal Queue<Func<CareerContactsScreen?>> ListReads { get; } = [];
+    internal Queue<Func<Task<CareerContactsScreen?>>> AsyncListReads { get; } = [];
+    internal Queue<Func<CareerContactsActions?>> ActionsReads { get; } = [];
+    internal Queue<Func<Task<CareerContactsActions?>>> AsyncActionsReads { get; } = [];
+    internal CharacterContactSummary SavedContact { get; private set; } = Contact("Before save");
+    internal int Previews { get; private set; }
+    internal int Confirms { get; private set; }
+    internal int Recoveries { get; private set; }
+    internal int Cancels { get; private set; }
+    internal int ListReadCount => Calls.Count(x => x == "list");
+    internal int ActionsReadCount => Calls.Count(x => x == "actions");
+
+    internal static readonly Guid ContactId = Guid.Parse("d3a36a59-cb54-4ccb-9340-e3fc8aa66acf");
+    internal static CharacterContactSummary Contact(string name) => new(name, "Broker", "Seattle", 3, 2,
+        Guid: ContactId.ToString(), Notes: "Prior runner notes");
+    internal CareerContactsScreen Screen() => new(Current, new(1, [SavedContact]));
+    internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => entry == Current;
+    internal bool IsCareerContactsIdentityCurrent(CareerSocialEntry entry)
+        => entry.Owner == Current.Owner && entry.Workspace == Current.Workspace;
+    internal bool IsCareerContactsScreenCurrent(CareerContactsScreen screen)
+        => IsCareerSocialEntryCurrent(screen.Entry);
+
+    internal Task<CareerContactsScreen?> LoadCareerContactsAsync(CareerSocialEntry entry,
+        Func<bool> isCurrent, CancellationToken token)
+    {
+        Calls.Add("list");
+        // Intentionally do not suppress a late answer: the page must reject stale completion too.
+        if (AsyncListReads.TryDequeue(out var delayed)) return delayed();
+        return Task.FromResult(ListReads.TryDequeue(out var read) ? read() : Screen());
+    }
+
+    internal Task<CareerContactsActions?> LoadCareerContactsActionsAsync(CareerContactsScreen screen,
+        Func<bool> isCurrent, CancellationToken token)
+    {
+        Calls.Add("actions");
+        if (AsyncActionsReads.TryDequeue(out var delayed)) return delayed();
+        return Task.FromResult(ActionsReads.TryDequeue(out var read) ? read() : new(screen, null));
+    }
+
+    internal Task<CareerContactsReview?> PreviewCareerContactsAsync(CareerContactsActions actions,
+        CharacterCareerContactChange change, Func<bool> isCurrent, CancellationToken token)
+    {
+        Calls.Add("preview");
+        ++Previews;
+        var request = new CharacterCareerContactsRequest(default(CharacterWorkspaceId), Guid.NewGuid(), change);
+        var binding = new CharacterCareerContactsBinding(Current.Owner, request.WorkspaceId,
+            Current.Revision, "source", "auxiliary", "rules", "runtime", "target");
+        var command = new CharacterCareerContactsCommand(request, binding, ExpectedPreviewDigest: "preview");
+        var authority = new CharacterContactEditSemantics(3, 6, 2, false, false, false, false,
+            true, true, true, true, true, true, true, true);
+        var before = new CharacterCareerContactState(ContactId, new(Name: SavedContact.Name),
+            CharacterCareerContactEntityType.Contact, 3, 2, false, false, false, false);
+        var after = before with { Identity = change.Identity ?? before.Identity };
+        var quote = new CharacterCareerContactsQuote(before, after, authority, authority, [], -2, -125m);
+        var preview = new CharacterCareerContactsPreview(command, quote, "preview");
+        return Task.FromResult<CareerContactsReview?>(new(actions, preview, new(command, "command", true)));
+    }
+
+    internal Task<CareerContactsResolution?> ConfirmCareerContactsAsync(CareerContactsReview review,
+        Func<bool> isCurrent, CancellationToken token)
+    {
+        Calls.Add("confirm");
+        ++Confirms;
+        var command = review.Preview.Command with { ExplicitlyConfirmed = true };
+        Writes.Add(command);
+        Current = Current with { Revision = Current.Revision + 1 };
+        SavedContact = Contact(command.Request.Change.Identity?.Name ?? "Saved contact");
+        var receipt = new CharacterCareerContactsReceipt(command, review.Preview.Quote, "command",
+            Current.Revision, "payload-after", "previous", "receipt");
+        return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.Saved, Current, null, receipt));
+    }
+
+    internal Task<bool> CancelCareerContactsReviewAsync(CareerContactsReview review,
+        Func<bool> isCurrent, CancellationToken token)
+    { Calls.Add("cancel"); ++Cancels; return Task.FromResult(true); }
+
+    internal Task<CareerContactsResolution?> RecoverCareerContactsAsync(CareerContactsActions actions,
+        Func<bool> isCurrent, CancellationToken token)
+    { Calls.Add("recover"); ++Recoveries; return Task.FromResult<CareerContactsResolution?>(null); }
+}
+
+// Minimal lifecycle/action gate, deliberately not the production NativePageBase/host.
+// Uses real MAUI NavigationPage, buttons, entries, labels and Clicked dispatch.
+public abstract class NativePageBase(RunnerSessionCoordinator coordinator) : ContentPage
+{
+    protected RunnerSessionCoordinator Coordinator { get; } = coordinator;
+    private long _appearance;
+    private bool _visible;
+    private bool _busy;
+    private CancellationTokenSource? _lifetime;
+    internal Task AppearanceRead { get; private set; } = Task.CompletedTask;
+    internal Task LastAction { get; private set; } = Task.CompletedTask;
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        ++_appearance;
+        _visible = true;
+        _lifetime = new();
+        AppearanceRead = AppearAsync();
+    }
+    private async Task AppearAsync()
+    {
+        await PrepareForAppearanceRefreshAsync(_lifetime!.Token);
+        if (_visible) Refresh();
+    }
+    protected override void OnDisappearing()
+    {
+        _visible = false;
+        _lifetime?.Cancel();
+        base.OnDisappearing();
+    }
+    protected long CaptureAppearanceGeneration() => _appearance;
+    protected bool IsCurrentAppearanceGeneration(long appearance) => _visible && appearance == _appearance;
+    protected Task RunAsync(Func<Task> action)
+    {
+        if (_busy) return Task.CompletedTask;
+        return LastAction = ActAsync(action);
+    }
+    private async Task ActAsync(Func<Task> action)
+    {
+        _busy = true;
+        try { await action(); if (_visible) Refresh(); }
+        finally { _busy = false; }
+    }
+    protected Task RefreshAfterBackgroundReadAsync(long appearance)
+    {
+        if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+        return Task.CompletedTask;
+    }
+    internal void NotifyCoordinatorChanged() => Refresh();
+    protected virtual Task PrepareForAppearanceRefreshAsync(CancellationToken token) => Task.CompletedTask;
+    protected abstract void Refresh();
+}
+
+internal static class NativeTheme
+{
+    internal static readonly Color Muted = Colors.Gray;
+    internal static Label Title(string? text) => new() { Text = text };
+    internal static Label FieldLabel(string text) => new() { Text = text };
+    internal static Label Body(string text, Color? color = null) => new() { Text = text, TextColor = color };
+    internal static Button SecondaryButton(string text) => new() { Text = text };
+    internal static View Card(View content) => new ContentView { Content = content };
+}
+
+internal static class PhoneStrings
+{
+    internal static string Get(string key, string fallback) => fallback;
+}

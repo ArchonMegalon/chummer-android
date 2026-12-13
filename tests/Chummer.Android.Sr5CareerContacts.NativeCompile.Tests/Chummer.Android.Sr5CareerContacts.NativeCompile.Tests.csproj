@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">../../../chummer-core-engine</ChummerCoreEngineRoot>
+    <ContactsSourceRoot Condition="'$(ContactsSourceRoot)' == ''">../../src/Chummer.Android/Native</ContactsSourceRoot>
+    <ContactsResourcesRoot Condition="'$(ContactsResourcesRoot)' == ''">../../src/Chummer.Android/Resources/Localization</ContactsResourcesRoot>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ManagedReferencesRoot)' == ''">
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+    <ProjectReference Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/Chummer.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ManagedReferencesRoot)' != ''">
+    <Reference Include="$(ManagedReferencesRoot)/Microsoft.Maui.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Controls.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Graphics.dll;$(ManagedReferencesRoot)/Chummer.Engine.Contracts.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="ContactsPageBoundary.cs" />
+    <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.cs" Link="Native/CareerContactsPage.cs" />
+    <Compile Include="$(ContactsSourceRoot)/CareerContactsPage.Mutations.cs" Link="Native/CareerContactsPage.Mutations.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CareerContactsModel.cs" Link="Native/CareerContactsModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.resources" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.de.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.de.resources" />
+    <EmbeddedResource Include="$(ContactsResourcesRoot)/Sr5CareerFlowStrings.es.resx" LogicalName="Chummer.Android.Resources.Localization.Sr5CareerFlowStrings.es.resources" />
+  </ItemGroup>
+</Project>

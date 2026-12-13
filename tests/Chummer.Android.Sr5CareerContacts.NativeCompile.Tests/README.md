@@ -1,0 +1,53 @@
+Focused managed regression harness for the Android SR5 Career Contacts page.
+
+The executable links the production `CareerContactsPage.cs`,
+`CareerContactsPage.Mutations.cs`, `CareerContactsModel.cs`, localization helper,
+and English/German/Spanish resources. Tests click real MAUI buttons, edit real
+entries, and inspect the rendered controls. It follows the repository's existing
+console-test and native-compile conventions; no test framework is added.
+
+The coordinator double supplies a successful preview/confirmation receipt and
+records every list/actions read, preview, confirmation, recovery, cancellation,
+and write. Either read can throw; either can be held pending across an identity
+change. The page itself decides which controls to render and which operations to
+request. `NativePageBase`, theme, phone strings, and coordinator/identity records
+are narrow doubles. This harness does not exercise the production coordinator,
+action coalescer, Core persistence/rules, Android lifecycle/handlers, or devices.
+Receipt deltas are fixtures, not a rules assertion.
+
+The 24 cases cover:
+
+- Confirmed save followed by a list exception, actions exception, or unavailable
+  actions, in English, German, and Spanish. Saved Karma/nuyen feedback survives;
+  editing requires recovered actions. Reload issues exactly one list read and
+  one actions read, reveals the saved contact, and issues no mutation command.
+- Initial list/actions failure, a failed retry, and successful retry in all three
+  languages. An unavailable list is not presented as an empty list.
+- Owner/workspace changes while either read is pending, with successful and
+  failing stale completions. Prior contact details and receipt feedback stay
+  cleared. Double clicks and detached controls do not repeat reads or writes.
+- Departure during reload rejects the late result.
+
+Run with the usual sibling Core checkout:
+
+```sh
+dotnet run --project tests/Chummer.Android.Sr5CareerContacts.NativeCompile.Tests
+```
+
+`ChummerCoreEngineRoot` can point at another Chummer6 Core checkout.
+For bounded offline verification, set `ManagedReferencesRoot` to retained MAUI
+and `Chummer.Engine.Contracts.dll` assemblies, and set
+`CHUMMER_MANAGED_REFERENCES` to that same directory when running the executable.
+`ContactsSourceRoot` and `ContactsResourcesRoot` select read-only source/resource
+snapshots; default values use this checkout's production files. These overrides
+avoid rebuilding Core and Android and require no network package source.
+
+Execution evidence, 2026-12-13: the pre-fix snapshot compiled with zero warnings
+and errors, then exited 1 with **0/24 passing**. A post-save list exception lost
+`sr5-career-contacts-status`; actions failures lacked
+`sr5-career-contacts-reload`; initial actions failure discarded the readable
+saved list. Read-only copies of the controller's two changed page files and
+three localization resources compiled with zero warnings and errors, then
+exited 0 with **24/24 passing**. Builds and runs used retained managed assemblies.
+No Android build, native/device test, full host/coordinator suite, network,
+GitHub write, or publication was executed.

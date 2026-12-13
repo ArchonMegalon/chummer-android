@@ -5486,4 +5486,6 @@ Setup {3}</value>
   <data name="Ingested toxin resistance" xml:space="preserve"><value>Ingested toxin resistance</value></data>
   <data name="Inhaled toxin resistance" xml:space="preserve"><value>Inhaled toxin resistance</value></data>
   <data name="Injected toxin resistance" xml:space="preserve"><value>Injected toxin resistance</value></data>
+  <data name="Reload contacts" xml:space="preserve"><value>Reload contacts</value></data>
+  <data name="The saved contact list is unavailable." xml:space="preserve"><value>The saved contact list is unavailable.</value></data>
 </root>
