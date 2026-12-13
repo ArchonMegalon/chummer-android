@@ -5514,4 +5514,19 @@ Setup {3}</value>
   <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>This advancement was not saved. Resume the review to confirm it.</value></data>
   <data name="Saving the skill group advancement…" xml:space="preserve"><value>Saving the skill group advancement…</value></data>
   <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>The result is still unknown. Check again to see whether the group advanced. This check costs no Karma.</value></data>
+  <data name="Advance an active skill" xml:space="preserve"><value>Advance an active skill</value></data>
+  <data name="Advance an attribute" xml:space="preserve"><value>Advance an attribute</value></data>
+  <data name="Advance Knowledge or Language" xml:space="preserve"><value>Advance Knowledge or Language</value></data>
+  <data name="Advancement" xml:space="preserve"><value>Advancement</value></data>
+  <data name="Calendar" xml:space="preserve"><value>Calendar</value></data>
+  <data name="Career" xml:space="preserve"><value>Career</value></data>
+  <data name="Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first." xml:space="preserve"><value>Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first.</value></data>
+  <data name="Original-account damage history is unavailable." xml:space="preserve"><value>Original-account damage history is unavailable.</value></data>
+  <data name="Preparing damage review…" xml:space="preserve"><value>Preparing damage review…</value></data>
+  <data name="Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again." xml:space="preserve"><value>Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again.</value></data>
+  <data name="The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again." xml:space="preserve"><value>The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again.</value></data>
+  <data name="Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved." xml:space="preserve"><value>Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved.</value></data>
+  <data name="The damage quote belongs to another account, runner or track." xml:space="preserve"><value>The damage quote belongs to another account, runner or track.</value></data>
+  <data name="The damage resolution belongs to another account, runner or track." xml:space="preserve"><value>The damage resolution belongs to another account, runner or track.</value></data>
+  <data name="Resolve the existing Playtime damage transaction first." xml:space="preserve"><value>Resolve the existing Playtime damage transaction first.</value></data>
 </root>

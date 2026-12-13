@@ -5515,4 +5515,19 @@ Configuración {3}</value>
   <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>La mejora no se guardó. Reanuda la revisión para confirmarla.</value></data>
   <data name="Saving the skill group advancement…" xml:space="preserve"><value>Guardando la mejora del grupo…</value></data>
   <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>El resultado sigue sin confirmarse. Vuelve a comprobar si mejoró el grupo. La consulta no cuesta karma.</value></data>
+  <data name="Advance an active skill" xml:space="preserve"><value>Mejorar una habilidad activa</value></data>
+  <data name="Advance an attribute" xml:space="preserve"><value>Mejorar un atributo</value></data>
+  <data name="Advance Knowledge or Language" xml:space="preserve"><value>Mejorar un conocimiento o un idioma</value></data>
+  <data name="Advancement" xml:space="preserve"><value>Mejoras</value></data>
+  <data name="Calendar" xml:space="preserve"><value>Calendario</value></data>
+  <data name="Career" xml:space="preserve"><value>Carrera</value></data>
+  <data name="Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first." xml:space="preserve"><value>Resuelve la acción pendiente antes de corregir las heridas. Primero revisa y guarda los cambios de la partida en «Después del run».</value></data>
+  <data name="Original-account damage history is unavailable." xml:space="preserve"><value>El historial de daño de la cuenta original no está disponible.</value></data>
+  <data name="Preparing damage review…" xml:space="preserve"><value>Preparando la revisión del daño…</value></data>
+  <data name="Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again." xml:space="preserve"><value>El historial de daño guardado no está disponible. Vuelve a abrir el mismo runner y comprueba su daño guardado. Si ya confirmaste un cambio, comprueba el resultado original antes de volver a guardar.</value></data>
+  <data name="The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again." xml:space="preserve"><value>No se pudo confirmar el resultado del guardado. Vuelve a abrir el mismo runner y comprueba el resultado original. No vuelvas a guardar este cambio.</value></data>
+  <data name="Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved." xml:space="preserve"><value>El historial antiguo de daño de Playtime sin cuenta asignada está aislado. No se asignó ninguna cuenta y sigue sin determinarse a quién corresponde la modificación.</value></data>
+  <data name="The damage quote belongs to another account, runner or track." xml:space="preserve"><value>El cálculo de daño corresponde a otra cuenta, runner o monitor de estado.</value></data>
+  <data name="The damage resolution belongs to another account, runner or track." xml:space="preserve"><value>La resolución del daño corresponde a otra cuenta, runner o monitor de estado.</value></data>
+  <data name="Resolve the existing Playtime damage transaction first." xml:space="preserve"><value>Resuelve primero la operación de daño de Playtime pendiente.</value></data>
 </root>

@@ -20,6 +20,14 @@ Dictionary<string, string> german = ReadResource(
 Dictionary<string, string> spanish = ReadResource(
     Path.Combine(localization, "Sr5CareerFlowStrings.es.resx"));
 
+HashSet<string> purchaseKeys = AugmentationPurchaseTextTests.Run(workspace, neutral, german, spanish,
+    ReadCoverageDeclaration(workspace).SourceProducers.Single(producer => producer.File == "Sr5CareerAugmentationPurchaseService.cs"));
+if (args is ["--augmentation-purchase-text"])
+{
+    Console.WriteLine($"Augmentation purchase wrapper passed in EN/DE/ES ({purchaseKeys.Count} proven keys, missing-resource and Render-call regressions).");
+    return;
+}
+
 ExpenseFeedbackTests.Run(workspace, neutral, german, spanish);
 if (args is ["--expense-feedback"])
 {
@@ -34,7 +42,15 @@ foreach (var (culture, catalog) in new[] { ("en-GB", neutral), ("de-AT", german)
     {
         "Review the runner's saved wounds. Changing damage requires a separate review and confirmation.",
         "The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed.",
-        "The current injury correction could not be opened. Reopen Playtime to review the saved runner."
+        "The current injury correction could not be opened. Reopen Playtime to review the saved runner.",
+        "Advance an active skill",
+        "Advance an attribute",
+        "Advance Knowledge or Language",
+        "Advancement",
+        "Calendar",
+        "Career",
+        "Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first.",
+        "Original-account damage history is unavailable."
     })
     {
         Assert(catalog.TryGetValue(key, out string? expected) && !string.IsNullOrWhiteSpace(expected),
@@ -315,6 +331,7 @@ if (args is ["--coverage-regression"])
 if (args is ["--diagnose-usage"])
 {
     var diagnosticUsage = CatalogUsage.Read(NativeRoot(workspace));
+    diagnosticUsage.Keys.UnionWith(purchaseKeys);
     AddDeclaredSources(diagnosticUsage);
     AddDeclaredProducers(workspace, diagnosticUsage, ReadCoverageDeclaration(workspace));
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {
@@ -326,6 +343,7 @@ if (args is ["--diagnose-usage"])
 }
 CatalogUsageTests.Run(NativeRoot(workspace));
 CatalogUsage usage = CatalogUsage.Read(NativeRoot(workspace));
+usage.Keys.UnionWith(purchaseKeys);
 HashSet<string> usedKeys = usage.Keys;
 AddDeclaredSources(usage);
 var declaration = ReadCoverageDeclaration(workspace);

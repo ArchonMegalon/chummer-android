@@ -7,6 +7,15 @@ Run the default suite with:
 dotnet run --project tests/Chummer.Android.Sr5CareerFlowLocalization.Tests --no-restore -p:UseSharedCompilation=false
 ```
 
+`--augmentation-purchase-text` executes the extracted production `PurchaseText`
+wrapper for Bioware and Cyberware in EN/DE/ES, including the special Cyberware
+grades title. It checks all 15 current wrapper label/recovery inputs and five
+declared service notices, and rejects missing translations and a Render that
+bypasses the notice wrapper. These checks also run with `--coverage-regression`,
+`--diagnose-usage` and the default suite. Only the 28 keys proven by those cases
+are added to catalog usage; the obsolete Bioware success translation is retained
+without a proven consumer. Arbitrary snapshot notices remain unresolved.
+
 `--coverage-regression` exercises helper ownership, aliases, local helper
 shadowing, complete concatenated templates, named/culture arguments, finite
 parameters, a genuinely unused fixture key and a missing fixture key. The

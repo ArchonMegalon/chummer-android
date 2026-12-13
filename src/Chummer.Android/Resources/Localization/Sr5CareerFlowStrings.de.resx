@@ -5516,4 +5516,19 @@ Konfiguration {3}</value>
   <data name="This advancement was not saved. Resume the review to confirm it." xml:space="preserve"><value>Die Steigerung wurde nicht gespeichert. Setze die Prüfung fort, um sie zu bestätigen.</value></data>
   <data name="Saving the skill group advancement…" xml:space="preserve"><value>Gruppensteigerung wird gespeichert…</value></data>
   <data name="The result is still unknown. Check again to see whether the group advanced. This check costs no Karma." xml:space="preserve"><value>Das Ergebnis ist noch unklar. Prüfe erneut, ob die Gruppe gesteigert wurde. Die Prüfung kostet kein Karma.</value></data>
+  <data name="Advance an active skill" xml:space="preserve"><value>Aktive Fertigkeit steigern</value></data>
+  <data name="Advance an attribute" xml:space="preserve"><value>Attribut steigern</value></data>
+  <data name="Advance Knowledge or Language" xml:space="preserve"><value>Wissens- oder Sprachfertigkeit steigern</value></data>
+  <data name="Advancement" xml:space="preserve"><value>Steigerung</value></data>
+  <data name="Calendar" xml:space="preserve"><value>Kalender</value></data>
+  <data name="Career" xml:space="preserve"><value>Karriere</value></data>
+  <data name="Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first." xml:space="preserve"><value>Schließe die offene Aktion ab, bevor du Wunden korrigierst. Prüfe und speichere zuerst unter „Nach dem Run“ die Änderungen aus dem Spiel.</value></data>
+  <data name="Original-account damage history is unavailable." xml:space="preserve"><value>Der Schadensverlauf des ursprünglichen Kontos ist nicht verfügbar.</value></data>
+  <data name="Preparing damage review…" xml:space="preserve"><value>Schadensprüfung wird vorbereitet…</value></data>
+  <data name="Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again." xml:space="preserve"><value>Der gespeicherte Schadensverlauf ist nicht verfügbar. Öffne denselben Runner erneut und prüfe seinen gespeicherten Schaden. Hast du eine Änderung bereits bestätigt, prüfe das ursprüngliche Ergebnis, bevor du erneut speicherst.</value></data>
+  <data name="The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again." xml:space="preserve"><value>Das Speicherergebnis konnte nicht bestätigt werden. Öffne denselben Runner erneut und prüfe das ursprüngliche Ergebnis. Speichere diese Änderung nicht erneut.</value></data>
+  <data name="Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved." xml:space="preserve"><value>Der ältere Playtime-Schadensverlauf ohne Kontozuordnung ist isoliert. Es wurde kein Konto zugewiesen, und der Eigentümer der Änderung ist weiterhin ungeklärt.</value></data>
+  <data name="The damage quote belongs to another account, runner or track." xml:space="preserve"><value>Die Schadensberechnung gehört zu einem anderen Konto, Runner oder Zustandsmonitor.</value></data>
+  <data name="The damage resolution belongs to another account, runner or track." xml:space="preserve"><value>Die Schadensauswertung gehört zu einem anderen Konto, Runner oder Zustandsmonitor.</value></data>
+  <data name="Resolve the existing Playtime damage transaction first." xml:space="preserve"><value>Schließe zuerst den laufenden Playtime-Schadensvorgang ab.</value></data>
 </root>
