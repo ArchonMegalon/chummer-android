@@ -131,6 +131,12 @@ internal static partial class AfterRunAuthorityHarness
                 Require(CurrentFrame() && projections == 1, "First ordinary entry did not produce one current frame.");
                 Require(!account.Owner.TryAcquire(owner, out _), "Fixture did not hold the real credential lease.");
                 Progress("first entry: current frame; saved-injury observation owns credential lease");
+                // A fresh view has no local read task, but shares the same
+                // coordinator and must still wait for the old page's observer.
+                var replacementView = new Sr5AfterRunInjuriesView(runtime.Coordinator,
+                    () => false, action => action(), _ => Task.CompletedTask, playtimeEntry: true);
+                var replacementDrain = replacementView.WaitForReadToDrainAsync(default);
+                Require(!replacementDrain.IsCompleted, "A new view forgot the previous view's active observation.");
 
                 Leave();
                 var hotReturn = Return();
@@ -140,7 +146,7 @@ internal static partial class AfterRunAuthorityHarness
                     && IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-status"),
                     "Quick return must wait with opening feedback before session dispatch.");
                 using var canceledLifetime = new CancellationTokenSource();
-                var canceledWait = injuries.WaitForReadToDrainAsync(canceledLifetime.Token);
+                var canceledWait = replacementView.WaitForReadToDrainAsync(canceledLifetime.Token);
                 canceledLifetime.Cancel();
                 bool canceled = false;
                 try { await canceledWait.WaitAsync(TimeSpan.FromSeconds(5)); }
@@ -156,6 +162,7 @@ internal static partial class AfterRunAuthorityHarness
                 first.Release.Set();
                 first.Deliver.TrySetResult();
                 Progress("released saved-injury observation; joining hot appearance");
+                await replacementDrain.WaitAsync(TimeSpan.FromSeconds(5));
                 await hotReturn.WaitAsync(TimeSpan.FromSeconds(45));
                 await Until(() => !(bool)Field(injuries, "_loading")!);
                 Require(CurrentFrame() && projections == 2 && account.Owner.Capture() == owner,
@@ -207,7 +214,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(alerts.All(a => a.Messages.Count == 0), "A page reported an unexpected failure.");
                 File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
                 { passed = true, projections, mutations = session.Requests.Count, firstEntry = true,
-                    quickReturn = true, canceledWait = true, changedOwnerSuppressed = true,
+                    quickReturn = true, crossViewDrain = true, canceledWait = true, changedOwnerSuppressed = true,
                     savedRunnerUnchanged = true, ledgerUnchanged = true, nativeDeviceTests = 0 }));
                 Progress("PASS: changed-owner stale suppression; zero mutations; saved runner and ledger unchanged");
             }
