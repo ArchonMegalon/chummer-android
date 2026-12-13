@@ -16,6 +16,10 @@ internal static partial class RewardPhoneTests
         (nameof(NativeRewardLostAcknowledgementRecoversWithoutSecondCredit), NativeRewardLostAcknowledgementRecoversWithoutSecondCredit),
         (nameof(NativeRewardHistorySelectionLooksUpWithoutCommit), NativeRewardHistorySelectionLooksUpWithoutCommit),
         (nameof(NativeRewardChangedRunnerCannotShowCompletedState), NativeRewardChangedRunnerCannotShowCompletedState),
+        ("NativeRewardHidesReviewOnOwnerChange", () => NativeRewardSelectionChange(owner: true)),
+        ("NativeRewardHidesReviewOnRunnerChange", () => NativeRewardSelectionChange(owner: false)),
+        (nameof(NativeRewardPendingStaysWithOriginalOwner), NativeRewardPendingStaysWithOriginalOwner),
+        (nameof(NativeRewardBusyRefreshRetainsDraft), NativeRewardBusyRefreshRetainsDraft),
         (nameof(NativeRewardResourcesResolveAllSupportedLanguages), NativeRewardResourcesResolveAllSupportedLanguages),
         (nameof(NativeRewardHistoryIsPagedAndSelectionIsExplicit), NativeRewardHistoryIsPagedAndSelectionIsExplicit),
         (nameof(NativeRewardBusyControlsRejectSecondConfirmation), NativeRewardBusyControlsRejectSecondConfirmation),
@@ -171,13 +175,172 @@ internal static partial class RewardPhoneTests
         ui.Enter("8", "0");
         await ui.Click("preview");
         await ui.Click("confirm");
+        Require(!string.IsNullOrWhiteSpace(ui.Find<Label>("receipt").Text),
+            "The fixture did not display a saved balance before switching runners.");
         host.Authority.Current = host.Authority.Current with { ActivationGeneration = 2 };
         ui.View.Refresh();
-        Require(!ui.Find<Button>("done").IsEnabled && !ui.Find<Label>("receipt").IsVisible,
-            "A different runner selection retained the completed receipt UI.");
-        Equal(PhoneStrings.Get("AfterRunRewardRunnerChanged", "missing"), ui.Find<Label>("status").Text);
+        AssertRewardPrivateControlsCleared(ui);
         await ui.Click("done");
         Equal(0, ui.Finishes);
+        Equal(1, host.Service.CommitCalls);
+    }
+
+    private static void AssertRewardPrivateControlsCleared(RewardView ui)
+    {
+        foreach (string id in new[] { "karma", "nuyen" })
+        {
+            var entry = ui.Find<Entry>(id);
+            Require(string.IsNullOrEmpty(entry.Text) && !entry.IsEnabled,
+                $"The {id} editor retained another selection's reward.");
+        }
+        Require(string.IsNullOrEmpty(ui.Find<Editor>("reason").Text)
+            && !ui.Find<Editor>("reason").IsEnabled, "The private reason remained in the native editor.");
+        Require(ui.Find<DatePicker>("date").Date is null && ui.Find<TimePicker>("time").Time is null,
+            "The private reward date or time remained in the native controls.");
+        foreach (string id in new[] { "input-section", "review-section", "saved-section" })
+            Require(!ui.Find<VerticalStackLayout>(id).IsVisible, $"The stale {id} remained visible.");
+        foreach (string id in new[] { "review", "receipt", "saved-sync", "history-position" })
+            Require(string.IsNullOrEmpty(ui.Find<Label>(id).Text), $"The {id} label retained private data.");
+        Require(!ui.Find<Label>("review").IsVisible && !ui.Find<Label>("receipt").IsVisible,
+            "A stale review or receipt remained visible.");
+        var history = ui.Find<Picker>("history");
+        Require(history.ItemsSource is not { Count: > 0 } && history.SelectedIndex == -1 && !history.IsEnabled,
+            "The history picker retained private rewards or a resumable selection.");
+        foreach (string id in new[]
+        {
+            "preview", "confirm", "change", "recover", "retry", "done", "history-resume",
+            "history-previous", "history-next", "options-toggle", "reload-preparation"
+        })
+            Require(!ui.Find<Button>(id).IsEnabled, $"The stale {id} action remained available.");
+        Require(!ui.Model.CanConfirm && !ui.Model.CanRecover && !ui.Model.CanContinue && !ui.Model.CanReviewHistory,
+            "The model still authorized an action for another selection.");
+        Equal(PhoneStrings.Get("AfterRunRewardRunnerChanged", "missing"), ui.Find<Label>("status").Text);
+    }
+
+    private static async Task NativeRewardSelectionChange(bool owner)
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var recorded = await RewardView.Create(host);
+        recorded.Enter("2", "300");
+        recorded.Find<Editor>("reason").Text = "Private recorded reward";
+        await recorded.Click("preview");
+        await recorded.Click("confirm");
+        Require(recorded.Model.CanContinue, "The history fixture was not saved through real Core.");
+
+        var ui = await RewardView.Create(host);
+        var history = ui.Find<Picker>("history");
+        Equal(1, history.ItemsSource.Count);
+        Require(history.ItemsSource[0]!.ToString()!.Contains("Private recorded reward"),
+            "The fixture did not populate native history with private data.");
+        history.SelectedIndex = 0;
+        Require(ui.Find<Button>("history-resume").IsEnabled, "The history fixture was not selectable.");
+        ui.Enter("0008", "01000");
+        ui.Find<Editor>("reason").Text = "Runner A private preview";
+        await ui.Click("preview");
+        Require(ui.Model.CanConfirm && ui.Find<Label>("review").Text.Contains("Runner A private preview"),
+            "The fixture did not display the private Core review.");
+        int writes = host.Journal.Writes;
+        ui.Defer = true;
+        ui.Send("confirm");
+        var original = host.Authority.Current;
+        host.Authority.Current = owner
+            ? original with { OwnerId = Guid.NewGuid() }
+            : original with { WorkspaceId = new("different-runner") };
+        // A queued click can arrive before the first page refresh for the new runner.
+        if (owner)
+        {
+            ui.View.Refresh();
+            AssertRewardPrivateControlsCleared(ui);
+        }
+        await ui.Release();
+        AssertRewardPrivateControlsCleared(ui);
+        Require(!ui.Model.HasRetainedIntent, "A queued stale confirmation acquired durable intent.");
+        Equal(writes, host.Journal.Writes);
+        Equal(1, host.Service.CommitCalls);
+
+        host.Authority.Current = original with { ActivationGeneration = original.ActivationGeneration + 2 };
+        ui.View.Refresh();
+        AssertRewardPrivateControlsCleared(ui);
+    }
+
+    private static async Task NativeRewardPendingStaysWithOriginalOwner()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var ui = await RewardView.Create(host);
+        ui.Enter("8", "1000");
+        ui.Find<Editor>("reason").Text = "Private uncertain reward";
+        await ui.Click("preview");
+        host.Service.AfterCommit = _ => throw new IOException("Lost response after real Commit.");
+        await ui.Click("confirm");
+        Equal(Sr5AfterRunRewardPhoneStatus.OutcomeUnknown, ui.Model.Status);
+        Require(ui.Model.HasRetainedIntent && ui.Model.CanRecover, "The fixture did not retain uncertain intent.");
+        var draft = ui.Model.Draft;
+        Guid operation = ui.Model.OperationId;
+        Guid reward = ui.Model.RewardId;
+        var original = host.Authority.Current;
+        int lookups = host.Service.LookupCalls;
+        int writes = host.Journal.Writes;
+        host.Authority.Current = original with { OwnerId = Guid.NewGuid(), ActivationGeneration = 2 };
+        ui.View.Refresh();
+        AssertRewardPrivateControlsCleared(ui);
+        foreach (string id in new[] { "recover", "retry", "confirm", "done" })
+            await ui.Click(id);
+        AssertRewardPrivateControlsCleared(ui);
+        Require(ui.Model.HasRetainedIntent, "Concealing foreign-owner data discarded the original pending intent.");
+        Equal(draft, ui.Model.Draft);
+        Equal(operation, ui.Model.OperationId);
+        Equal(reward, ui.Model.RewardId);
+        Equal(lookups, host.Service.LookupCalls);
+        Equal(writes, host.Journal.Writes);
+        Equal(0, ui.Finishes);
+
+        host.Authority.Current = original with { ActivationGeneration = 3 };
+        ui.View.Refresh();
+        AssertRewardPrivateControlsCleared(ui);
+        var reopened = await RewardView.Create(host);
+        Require(reopened.Model.CanRecover, "The original owner could not resume the retained operation.");
+        Equal(operation, reopened.Model.OperationId);
+        Equal(reward, reopened.Model.RewardId);
+        Equal(draft, reopened.Model.Draft);
+        await reopened.Click("recover");
+        Require(reopened.Model.CanContinue && reopened.Find<Label>("receipt").IsVisible,
+            "Read-only recovery did not display the original owner's receipt.");
+        Require(host.Service.LookupCalls > lookups, "The original reward was not verified through Core Lookup.");
+        Equal(1, host.Service.CommitCalls);
+        var saved = fixture.ColdReopenService().Read(fixture.WorkspaceId).Snapshot!;
+        Equal(38, saved.AvailableKarma);
+        Equal(2000m, saved.AvailableNuyen);
+    }
+
+    private static async Task NativeRewardBusyRefreshRetainsDraft()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var ui = await RewardView.Create(host);
+        ui.Enter("0008", "01000");
+        ui.Find<Editor>("reason").Text = "Keep this draft during refresh";
+        var draft = ui.Model.Draft;
+        Guid operation = ui.Model.OperationId;
+        var original = host.Authority.Current;
+        host.Authority.Current = original with { IsBusy = true };
+        ui.View.Refresh();
+        Require(!ui.Find<Entry>("karma").IsEnabled && !ui.Find<Button>("preview").IsEnabled,
+            "A busy runner allowed reward editing or review.");
+        Equal(draft, ui.Model.Draft);
+        host.Authority.Current = original;
+        ui.View.Refresh();
+        Equal(draft, ui.Model.Draft);
+        Equal(operation, ui.Model.OperationId);
+        Equal(draft.Karma, ui.Find<Entry>("karma").Text);
+        Equal(draft.Nuyen, ui.Find<Entry>("nuyen").Text);
+        Equal(draft.Reason, ui.Find<Editor>("reason").Text);
+        Require(ui.Find<DatePicker>("date").Date == draft.Date && ui.Find<TimePicker>("time").Time == draft.Time,
+            "A brief same-owner busy state lost the draft date or time.");
+        await ui.Click("preview");
+        Require(ui.Model.CanConfirm, "The retained same-owner draft could no longer be reviewed.");
+        Equal(0, host.Service.CommitCalls);
     }
 
     private static async Task NativeRewardResourcesResolveAllSupportedLanguages()
