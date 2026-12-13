@@ -8,14 +8,16 @@
     <ChummerCoreEngineRoot Condition="'$(ChummerCoreEngineRoot)' == ''">../../../chummer-core-engine</ChummerCoreEngineRoot>
     <LifestyleSourceRoot Condition="'$(LifestyleSourceRoot)' == ''">../../src/Chummer.Android/Native</LifestyleSourceRoot>
     <ContactsSourceRoot Condition="'$(ContactsSourceRoot)' == ''">../../src/Chummer.Android/Native</ContactsSourceRoot>
+    <GearSourceRoot Condition="'$(GearSourceRoot)' == ''">../../src/Chummer.Android/Native</GearSourceRoot>
     <ContactsResourcesRoot Condition="'$(ContactsResourcesRoot)' == ''">../../src/Chummer.Android/Resources/Localization</ContactsResourcesRoot>
   </PropertyGroup>
   <ItemGroup Condition="'$(ManagedReferencesRoot)' == ''">
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
     <ProjectReference Include="$(ChummerCoreEngineRoot)/Chummer.Contracts/Chummer.Contracts.csproj" />
+    <ProjectReference Include="$(ChummerCoreEngineRoot)/Chummer.Application/Chummer.Application.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(ManagedReferencesRoot)' != ''">
-    <Reference Include="$(ManagedReferencesRoot)/Microsoft.Maui.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Controls.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Graphics.dll;$(ManagedReferencesRoot)/Chummer.Engine.Contracts.dll" Private="false" />
+    <Reference Include="$(ManagedReferencesRoot)/Microsoft.Maui.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Controls.dll;$(ManagedReferencesRoot)/Microsoft.Maui.Graphics.dll;$(ManagedReferencesRoot)/Chummer.Engine.Contracts.dll;$(ManagedReferencesRoot)/Chummer.Application.dll" Private="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
@@ -23,6 +25,11 @@
     <Compile Include="LifestyleMaintenanceTests.cs" />
     <Compile Include="LifestylePaymentBoundary.cs" />
     <Compile Include="LifestylePaymentTests.cs" />
+    <Compile Include="GearSaleBoundary.cs" />
+    <Compile Include="GearSaleTests.cs" />
+    <Compile Include="$(GearSourceRoot)/CareerGearSalePage.cs" Link="Native/CareerGearSalePage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CareerGearSaleModel.cs" Link="Native/CareerGearSaleModel.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CareerGearSaleJournal.cs" Link="Native/CareerGearSaleJournal.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5PlayDecimalInput.cs" Link="Native/Sr5PlayDecimalInput.cs" />
     <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.cs" Link="Native/CareerLifestyleMaintenancePage.cs" />
     <Compile Include="$(LifestyleSourceRoot)/CareerLifestyleMaintenancePage.SourceOptions.cs" Link="Native/CareerLifestyleMaintenancePage.SourceOptions.cs" />

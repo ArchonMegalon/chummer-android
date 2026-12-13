@@ -3478,11 +3478,14 @@ Zielerfassungsquelle: {2:D}</value>
   <data name="Gear removal is unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>Ausrüstungsentfernung nicht verfügbar. Öffne diese Seite erneut mit dem aktuellen gespeicherten SR5-Karriere-Runner.</value>
   </data>
-  <data name="Gear removed. Current inventory is shown below." xml:space="preserve">
-    <value>Ausrüstung entfernt. Das aktuelle Inventar wird unten angezeigt.</value>
+  <data name="Gear removed." xml:space="preserve">
+    <value>Ausrüstung entfernt.</value>
   </data>
-  <data name="Gear sale saved. Current inventory is shown below." xml:space="preserve">
-    <value>Ausrüstungsverkauf gespeichert. Das aktuelle Inventar wird unten angezeigt.</value>
+  <data name="Gear sale saved." xml:space="preserve">
+    <value>Verkauf gespeichert.</value>
+  </data>
+  <data name="Couldn’t load your inventory. Refresh to see your saved gear." xml:space="preserve">
+    <value>Dein Inventar konnte nicht geladen werden. Aktualisiere die Ansicht, um deine gespeicherte Ausrüstung zu sehen.</value>
   </data>
   <data name="Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner." xml:space="preserve">
     <value>Ausrüstungsverkäufe nicht verfügbar. Öffne diese Seite erneut mit dem aktuellen gespeicherten SR5-Karriere-Runner.</value>

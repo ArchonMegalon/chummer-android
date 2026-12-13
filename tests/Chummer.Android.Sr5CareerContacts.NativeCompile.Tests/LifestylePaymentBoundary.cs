@@ -22,7 +22,7 @@ public sealed partial class RunnerSessionCoordinator
     private int _paidIntervals;
 
     internal bool IsCareerLifestylePaymentIdentityCurrent(CareerSocialEntry entry) =>
-        entry.Owner == Current.Owner && entry.Workspace == Current.Workspace;
+        entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
     internal string? CareerLifestylePaymentUnavailableReason => null;
 
     internal CareerLifestylePaymentScreen PaymentScreen() => new(Current,
@@ -36,7 +36,7 @@ public sealed partial class RunnerSessionCoordinator
             {
                 new
                 {
-                    name = "Payment home " + Current.Owner + "/" + Current.Workspace,
+                    name = "Payment home " + Current.OwnerKey + "/" + Current.Workspace,
                     baseLifestyle = "Low", customName = "Payment fixture",
                     incrementState = new
                     {
@@ -122,7 +122,7 @@ public sealed partial class RunnerSessionCoordinator
         var request = new CharacterCareerLifestylePaymentRequest(default, Guid.NewGuid(), LifestyleId,
             new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Unspecified));
         var command = new CharacterCareerLifestylePaymentCommand(request,
-            new(Current.Owner, default, Current.Revision, "source", "aux", "rules", "runtime") { IncarnationId = "instance" },
+            new(Current.OwnerKey, default, Current.Revision, "source", "aux", "rules", "runtime") { IncarnationId = "instance" },
             ExpectedPreviewDigest: "preview");
         return PaymentFixture<CharacterCareerLifestylePaymentPreview>(new
         {

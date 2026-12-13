@@ -3,12 +3,19 @@ global using Microsoft.Maui.Controls;
 global using Microsoft.Maui.Graphics;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using Chummer.Application.Owners;
 
 namespace Chummer.Android.Native;
 
 // Test-only adapter boundary: page and draft/render/command decisions are production source.
 // The coordinator records every read and command and permits reads to fail or remain pending.
-internal sealed record CareerSocialEntry(string Owner, string Workspace, int Revision);
+internal sealed record CareerSocialEntry(string OwnerKey, string Workspace, int Revision)
+{
+    // Synthetic identity for page tests only; Core owner admission is not exercised here.
+    internal OwnerContextStamp Owner => new(default, OwnerKey, 1);
+    internal (CharacterWorkspaceId WorkspaceId, long ContentRevision, long SavedRevision) Runner
+        => (default, Revision, Revision);
+}
 internal sealed record CareerContactsScreen(CareerSocialEntry Entry, CharacterContactsSection Section);
 public sealed record CareerContactsPending(CharacterCareerContactsCommand Command,
     string CommandDigest, bool WasTrustedLocalSingleUser);
@@ -36,7 +43,7 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerContactsScreen Screen() => new(Current, new(1, [SavedContact]));
     internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => entry == Current;
     internal bool IsCareerContactsIdentityCurrent(CareerSocialEntry entry)
-        => entry.Owner == Current.Owner && entry.Workspace == Current.Workspace;
+        => entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
     internal bool IsCareerContactsScreenCurrent(CareerContactsScreen screen)
         => IsCareerSocialEntryCurrent(screen.Entry);
 
@@ -63,7 +70,7 @@ public sealed partial class RunnerSessionCoordinator
         Calls.Add("preview");
         ++Previews;
         var request = new CharacterCareerContactsRequest(default(CharacterWorkspaceId), Guid.NewGuid(), change);
-        var binding = new CharacterCareerContactsBinding(Current.Owner, request.WorkspaceId,
+        var binding = new CharacterCareerContactsBinding(Current.OwnerKey, request.WorkspaceId,
             Current.Revision, "source", "auxiliary", "rules", "runtime", "target");
         var command = new CharacterCareerContactsCommand(request, binding, ExpectedPreviewDigest: "preview");
         var authority = new CharacterContactEditSemantics(3, 6, 2, false, false, false, false,
@@ -162,6 +169,7 @@ internal static class NativeTheme
     internal static Label Body(string text, Color? color = null) => new() { Text = text, TextColor = color };
     internal static Button SecondaryButton(string text) => new() { Text = text };
     internal static View Card(View content) => new ContentView { Content = content };
+    internal static View TechnicalDetails(View details, string id, Func<bool> current) => details;
 }
 
 internal static class PhoneStrings
