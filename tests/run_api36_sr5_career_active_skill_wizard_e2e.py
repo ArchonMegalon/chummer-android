@@ -135,6 +135,7 @@ CHECKPOINT_EXACT_VALUES = {
 class CheckpointSnapshot:
     payload: dict[str, object]
     serialized_sha256: str
+    saved_quote: str | None = None
 
 
 def object_without_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -413,6 +414,60 @@ def validate_checkpoint(
         raise RuntimeError("Career checkpoint idempotency digest is not exact")
 
 
+def applied_checkpoint(document: dict[str, object]) -> tuple[dict[str, object], str]:
+    """Check the stored purchase against this fixture before reading the UI."""
+    if (set(document) != {"AppliedReceiptSchemaVersion", "Checkpoint", "Receipt"}
+            or type(document["AppliedReceiptSchemaVersion"]) is not int
+            or document["AppliedReceiptSchemaVersion"] != 1):
+        raise RuntimeError("The Applied receipt envelope is missing or unsupported")
+    checkpoint, receipt = document["Checkpoint"], document["Receipt"]
+    if (not isinstance(checkpoint, dict) or set(checkpoint) != CHECKPOINT_FIELDS
+            or not isinstance(receipt, dict)
+            or not isinstance(checkpoint["WorkspaceId"], str)
+            or type(checkpoint["ExpectedContentRevision"]) is not int):
+        raise RuntimeError("The Applied checkpoint or receipt is malformed")
+    revision = checkpoint["ExpectedContentRevision"]
+    validate_checkpoint(
+        checkpoint, workspace_id=checkpoint["WorkspaceId"],
+        expected_content_revision=revision, phase=2, version=3,
+    )
+    quote = receipt.get("LogicalRevision")
+    if (not isinstance(quote, str) or LOWER_SHA256.fullmatch(quote) is None
+            or quote == checkpoint["LogicalRevision"]):
+        raise RuntimeError("The Applied receipt has no fresh saved quote")
+    shared_fields = (
+        "OwnerId", "ActionId", "IdempotencyKey", "SkillId", "SourceSkillId",
+        "SkillName", "SkillCategory", "BasePoints", "RatingMaximum", "PreviousRating",
+        "SavedKarma", "ExpenseDateLocal", "ExpenseReason", "ExpenseType", "ExpenseRefund",
+        "ExpenseForceCareerVisible", "KarmaUndoType", "NuyenUndoType", "UndoObjectId",
+        "UndoQuantity", "UndoExtra", "RuleDigest", "SourceRevision",
+    )
+    expected = {
+        **{key: checkpoint[key] for key in shared_fields},
+        "RouteId": RECEIPT_ROUTE,
+        "WorkspaceId": {"Value": checkpoint["WorkspaceId"]},
+        "PreviousContentRevision": revision,
+        "SavedContentRevision": revision + 1,
+        "SavedSkillKarmaPoints": checkpoint["PreviousKarmaPoints"] + 1,
+        "SavedRating": checkpoint["TargetRating"],
+        "KarmaCost": -checkpoint["ExpenseAmount"],
+        "ExpenseId": checkpoint["ActionId"],
+        "ReviewedRuleDigest": checkpoint["RuleDigest"],
+        "LogicalRevision": quote,
+        # The unmodified Pilot Ground Craft fixture advances from 3 to 4
+        # and has 12 Karma remaining for the next 10-Karma rating.
+        "NextKarmaCost": 10,
+        "CanAdvanceAgain": True,
+        "NextAdvanceBlocker": 0,
+    }
+    if set(receipt) != set(expected) or any(
+        type(receipt[key]) is not type(value) or receipt[key] != value
+        for key, value in expected.items()
+    ):
+        raise RuntimeError("The retained receipt does not match the reviewed purchase")
+    return checkpoint, quote
+
+
 def read_checkpoint(device: shared.Device, *, required: bool = True) -> CheckpointSnapshot | None:
     listing = device.shell(
         "run-as",
@@ -457,9 +512,15 @@ def read_checkpoint(device: shared.Device, *, required: bool = True) -> Checkpoi
         raise RuntimeError("The durable SR5 Career checkpoint is not strict JSON") from error
     if not isinstance(parsed, dict):
         raise RuntimeError("The durable SR5 Career checkpoint is not an object")
+    saved_quote = None
+    if "AppliedReceiptSchemaVersion" in parsed or parsed.get("Phase") == 2:
+        # This fresh purchase must retain the new receipt. Do not silently
+        # accept an old flat Applied record as proof of the new writer.
+        parsed, saved_quote = applied_checkpoint(parsed)
     return CheckpointSnapshot(
         parsed,
         hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+        saved_quote,
     )
 
 
@@ -1068,6 +1129,8 @@ def prove_staged_wizard(
     )
     require_same_action(reviewed.payload, applied.payload)
     receipt_projection = require_receipt_text(device, applied.payload)
+    if applied.saved_quote != receipt_projection["loaded_quote"]:
+        raise RuntimeError("The displayed skill quote differs from the retained receipt")
     device.capture("sr5-career-active-skill-typed-receipt")
 
     applied_restart = shared.force_stop_and_launch_new_process(

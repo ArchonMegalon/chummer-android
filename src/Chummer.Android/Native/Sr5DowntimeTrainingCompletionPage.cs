@@ -382,10 +382,16 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         }
     }
 
+    private bool ConfirmLinkedReceipt() =>
+        EntryCurrent() && _plans.HasLinkedReceipt(_plan) && EntryCurrent();
+
     private void AcknowledgeLinkedReceipt(Sr5TrainingAdvancementLink link)
     {
-        if (ReadMatching(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied)
-            _checkpoints!.TryDeleteApplied(Sr5CareerCheckpointCas.From(current), link.Receipt!, out _);
+        if (!ReadMatching(out var current) || current.Phase != Sr5CareerCheckpointPhase.Applied) return;
+        var currentReceipt = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(Coordinator, link.Receipt!);
+        if (!_checkpoints!.TryDeleteApplied(Sr5CareerCheckpointCas.From(current), link.Receipt!,
+                out var blocker, ConfirmLinkedReceipt, () => EntryCurrent() && currentReceipt()))
+            throw new InvalidOperationException(blocker);
     }
 
     private async Task CancelAsync()

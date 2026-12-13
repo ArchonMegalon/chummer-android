@@ -3,6 +3,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 internal static partial class Program
 {
@@ -25,14 +26,18 @@ internal static partial class Program
         await ApplyingCheckpointMustMatchCompleteReviewedDraftAsync();
         CheckpointStoreEnforcesOwnerActionCasAndReadBack();
         ReviewedCheckpointAccessRejectsForeignOwnerWorkspaceAndBindings();
+        SwitchingAccountInvalidatesTheOpenSkillReview();
         await AppliedCheckpointAcknowledgementRequiresLiveOwnerAndExactReceiptAsync();
+        await AppliedReceiptSurvivesRestartAndMalformedStorageFailsClosedAsync();
+        await AppliedReceiptWriteMustSurviveExactReadBackAsync();
+        await LaterActiveSkillRecoveryRequiresOperationLineageAsync();
         PriorSchemaCheckpointRemainsAReplayBlockingLock();
         await ApplyingCrashIsResolvedWithoutReplayAsync();
 #if AUTHORITY_LIGHTWEIGHT
         await SavedExpenseXmlProjectionIsPresenceAwareAndMalformedValuesFailClosedAsync();
-        Console.WriteLine("SR5 Career authority tests passed: 10");
+        Console.WriteLine("SR5 Career authority tests passed: 14");
 #else
-        Console.WriteLine("SR5 Career authority tests passed: 9");
+        Console.WriteLine("SR5 Career authority tests passed: 13");
 #endif
     }
 
@@ -193,6 +198,146 @@ internal static partial class Program
                 out blocker),
             blocker);
         Require(applied.Phase == Sr5CareerCheckpointPhase.Applied, "Verified apply must advance the checkpoint to Applied.");
+        Require(store.TryRead(out var retainedCheckpoint, out var retainedReceipt, out blocker)
+            && retainedCheckpoint == applied && retainedReceipt == receipt,
+            "The real apply result must survive exact durable checkpoint and receipt read-back.");
+    }
+
+    private static async Task<(FakePresenter Presenter, MemoryBackend Backend,
+        Sr5CareerDraftCheckpointStore Store, Sr5CareerDraftCheckpoint Applying,
+        Sr5CareerApplyResult Result)> ApplyForReceiptRetentionAsync()
+    {
+        var draft = Draft();
+        var presenter = FakePresenter.BeforeApply();
+        var backend = new MemoryBackend();
+        var reviewedAuthority = new Sr5CareerLiveReviewedCheckpointAuthority(
+            new FixedOwnerAuthority(OwnerId), presenter.Skills!, () => presenter.Binding);
+        var store = new Sr5CareerDraftCheckpointStore(backend, reviewedAuthority);
+        Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out var reviewed, out var blocker), blocker);
+        Require(store.TryBeginApply(Sr5CareerCheckpointCas.From(reviewed), out var applying, out blocker), blocker);
+        presenter.ApplyHandler = _ =>
+        {
+            presenter.PublishApplied(draft, includeExpense: true);
+            return Task.FromResult(true);
+        };
+        var result = await new Sr5CareerActiveSkillCoordinator(presenter, new FixedOwnerAuthority(OwnerId))
+            .ApplyAsync(draft, applying, store);
+        Require(result.Status == Sr5CareerApplyStatus.Applied && result.Receipt is not null, result.Message);
+        return (presenter, backend, store, applying, result);
+    }
+
+    private static async Task AppliedReceiptSurvivesRestartAndMalformedStorageFailsClosedAsync()
+    {
+        var run = await ApplyForReceiptRetentionAsync();
+        Require(run.Store.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(run.Applying),
+            run.Result.Resolution, out var applied, out var blocker), blocker);
+        string payload = run.Backend.Read();
+        var restarted = new Sr5CareerDraftCheckpointStore(new MemoryBackend(payload));
+        Require(restarted.TryRead(out var recovered, out var receipt, out blocker)
+            && recovered == applied && receipt == run.Result.Receipt, blocker);
+        Require((recovered with { Phase = Sr5CareerCheckpointPhase.Reviewed, Version = 1 })
+            == Sr5CareerDraftCheckpoint.FromDraft(Draft()),
+            "Receipt storage must preserve the exact checkpoint equality used by training retention.");
+
+        Action<JsonObject>[] corruptions =
+        [
+            document => { document.Remove("Receipt"); },
+            document => { document["Receipt"] = null; },
+            document => { document["Receipt"]!["ActionId"] = Guid.NewGuid().ToString(); },
+            document => { document["Receipt"]!["LogicalRevision"] = new string('0', 64); },
+            document => { document["AppliedReceiptSchemaVersion"] = 2; },
+            document => { document["Checkpoint"]!["Phase"] = (int)Sr5CareerCheckpointPhase.Applying; },
+            document => { document["Checkpoint"]!["Version"] = 1; }
+        ];
+        foreach (var corrupt in corruptions)
+        {
+            var document = JsonNode.Parse(payload)!.AsObject();
+            corrupt(document);
+            var backend = new MemoryBackend(document.ToJsonString());
+            var before = FakePresenter.BeforeApply();
+            var authority = new Sr5CareerLiveReviewedCheckpointAuthority(
+                new FixedOwnerAuthority(OwnerId), before.Skills!, () => before.Binding);
+            var store = new Sr5CareerDraftCheckpointStore(backend, authority);
+            Require(!store.TryRead(out _, out _, out blocker) && !string.IsNullOrWhiteSpace(blocker),
+                "An incomplete or foreign retained receipt must remain a replay-blocking storage error.");
+            Require(!store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(Draft()), out _, out _)
+                && backend.Read() == document.ToJsonString(),
+                "An unreadable receipt document must not be overwritten by a new review.");
+        }
+
+        var legacy = new Sr5CareerDraftCheckpointStore(new MemoryBackend(JsonSerializer.Serialize(applied)));
+        Require(legacy.TryRead(out recovered, out receipt, out blocker) && recovered == applied && receipt is null,
+            "An existing flat Applied checkpoint must remain readable without inventing a retained receipt.");
+        var resolution = await new Sr5CareerActiveSkillCoordinator(run.Presenter, new FixedOwnerAuthority(OwnerId))
+            .ResolveAsync(recovered);
+        Require(resolution.Status == Sr5CareerRecoveryStatus.AppliedVerified && run.Presenter.ApplyCalls == 1,
+            "Legacy immediate recovery must still verify fresh R+1 projections without replay.");
+    }
+
+    private static async Task AppliedReceiptWriteMustSurviveExactReadBackAsync()
+    {
+        foreach (bool flatten in new[] { true, false })
+        {
+            var run = await ApplyForReceiptRetentionAsync();
+            run.Backend.TransformWrite = payload =>
+            {
+                var document = JsonNode.Parse(payload)!.AsObject();
+                if (!document.ContainsKey("AppliedReceiptSchemaVersion")) return payload;
+                if (flatten) return document["Checkpoint"]!.ToJsonString();
+                document.Remove("Receipt");
+                return document.ToJsonString();
+            };
+            Require(!run.Store.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(run.Applying),
+                run.Result.Resolution, out _, out _),
+                "A write that preserves Applied but loses its receipt must not complete the mutation owner.");
+            Require(run.Store.TryRead(out var pending, out var receipt, out _) && pending == run.Applying
+                && receipt is null, "A damaged Applied write must restore the exact Applying lock.");
+            run.Backend.TransformWrite = null;
+            Require(run.Store.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(pending),
+                run.Result.Resolution, out var applied, out var blocker), blocker);
+            Require(run.Store.TryRead(out var saved, out receipt, out blocker) && saved == applied
+                && receipt == run.Result.Receipt && run.Presenter.ApplyCalls == 1,
+                "Recording a verified result after a failed storage write must not execute the purchase again.");
+        }
+    }
+
+    private static async Task LaterActiveSkillRecoveryRequiresOperationLineageAsync()
+    {
+        var run = await ApplyForReceiptRetentionAsync();
+        Require(run.Store.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(run.Applying),
+            run.Result.Resolution, out var applied, out var blocker), blocker);
+        var authority = new Sr5CareerActiveSkillCoordinator(run.Presenter, new FixedOwnerAuthority(OwnerId));
+        var originalSkills = run.Presenter.Skills!;
+        var originalExpenses = run.Presenter.Expenses!;
+        foreach (long revision in new long[] { 43, 47 })
+        {
+            run.Presenter.BindingValue = run.Presenter.BindingValue with
+            {
+                ContentRevision = revision,
+                SavedRevision = revision
+            };
+            // Even unchanged values and the exact expense ID could come from a
+            // divergent workspace restored under the same ID. They are not lineage.
+            run.Presenter.Skills = new(WorkspaceId, revision, originalSkills.Skills, 0);
+            run.Presenter.Expenses = new(WorkspaceId, revision, originalExpenses.AvailableKarma, originalExpenses.Expenses);
+            foreach (var checkpoint in new[] { applied, run.Applying })
+            {
+                var resolution = await authority.ResolveAsync(checkpoint);
+                Require(resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown && resolution.Receipt is null,
+                    "Later projections cannot resolve either a retained receipt or a lost response without lineage.");
+            }
+            // A later skill purchase or a removed expense must also remain unresolved.
+            run.Presenter.Skills = new(WorkspaceId, revision, [Quote(3, 5, 2)], 0);
+            run.Presenter.Expenses = new(WorkspaceId, revision, 2, []);
+            var divergent = await authority.ResolveAsync(applied);
+            Require(divergent.Status == Sr5CareerRecoveryStatus.OutcomeUnknown && divergent.Receipt is null,
+                "A divergent current workspace must not inherit the historical positive result.");
+            Require(!run.Store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), run.Result.Receipt!, out _,
+                    () => true, () => true)
+                && run.Store.TryRead(out var saved, out var receipt, out _) && saved == applied
+                && receipt == run.Result.Receipt && run.Presenter.ApplyCalls == 1,
+                "Later recovery must keep the original receipt and checkpoint without acknowledging or replaying it.");
+        }
     }
 
     private static async Task ApplyingCheckpointMustMatchCompleteReviewedDraftAsync()
@@ -458,6 +603,25 @@ internal static partial class Program
             conflictingDuplicateResult.Status == Sr5CareerRecoveryStatus.OutcomeUnknown
             && conflictingDuplicateResult.Receipt is null,
             "Conflicting duplicate saved expense identities must not produce a receipt.");
+    }
+
+    private static void SwitchingAccountInvalidatesTheOpenSkillReview()
+    {
+        var presenter = FakePresenter.BeforeApply();
+        bool originalAccount = true;
+        var authority = new Sr5CareerLiveReviewedCheckpointAuthority(
+            new FixedOwnerAuthority(OwnerId), presenter.Skills!, () => presenter.Binding,
+            () => originalAccount);
+        var backend = new MemoryBackend();
+        var store = new Sr5CareerDraftCheckpointStore(backend, authority);
+        Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(Draft()), out var reviewed, out var blocker), blocker);
+        var original = backend.Read();
+        originalAccount = false;
+        // The installation, workspace ID, revision and selected skill have not changed.
+        Require(authority.CurrentOwnerId == Guid.Empty && !authority.OwnsCurrentRunner(reviewed)
+            && !store.TryBeginApply(Sr5CareerCheckpointCas.From(reviewed), out _, out _)
+            && !store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(reviewed), out _)
+            && original == backend.Read(), "A stale account retained authority over the pending skill.");
     }
 
     private static void CheckpointStoreEnforcesOwnerActionCasAndReadBack()
@@ -782,13 +946,14 @@ internal static partial class Program
                 out blocker),
             blocker);
         Sr5CareerActiveSkillReceipt receipt = resolution.Receipt!;
+        bool receiptSessionCurrent = true;
 
         ownerAuthority.CurrentOwnerId = Guid.NewGuid();
         Require(
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt,
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A foreign local owner must not acknowledge or delete an Applied checkpoint.");
         Require(store.TryRead(out Sr5CareerDraftCheckpoint unchanged, out blocker), blocker);
         Require(unchanged == applied, "A foreign-owner acknowledgement must preserve the lock.");
@@ -803,7 +968,7 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt,
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A foreign workspace must not acknowledge or delete an Applied checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A foreign-workspace acknowledgement must preserve the lock.");
@@ -813,7 +978,7 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt,
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A dirty live runner must not acknowledge or delete an Applied checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A dirty-runner acknowledgement must preserve the lock.");
@@ -827,7 +992,7 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt,
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A later live revision must not acknowledge an older Applied checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A later-revision acknowledgement must preserve the lock.");
@@ -837,7 +1002,7 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt with { IdempotencyKey = new string('0', 64) },
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A receipt with a foreign action binding must not delete the checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A mismatched receipt acknowledgement must preserve the lock.");
@@ -846,7 +1011,7 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt with { LogicalRevision = new string('0', 64) },
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A receipt with forged loaded logical authority must not delete the checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A forged logical revision must preserve the lock.");
@@ -855,28 +1020,58 @@ internal static partial class Program
             !store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt with { RuleDigest = new string('0', 64) },
-                out _),
+                out _, () => true, () => receiptSessionCurrent),
             "A receipt with forged loaded rule authority must not delete the checkpoint.");
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A forged rule digest must preserve the lock.");
 
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _, () => true)
+            && !store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                isCurrentReceiptContext: () => receiptSessionCurrent),
+            "New receipt documents require both training retention and fresh receipt-session authority.");
+        receiptSessionCurrent = false;
+        bool staleRetentionCalled = false;
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                () => { staleRetentionCalled = true; return true; }, () => receiptSessionCurrent)
+            && !staleRetentionCalled,
+            "A stale receipt session must fail before touching a training plan.");
+        receiptSessionCurrent = true;
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                () => { receiptSessionCurrent = false; return true; }, () => receiptSessionCurrent)
+            && store.TryRead(out unchanged, out _) && unchanged == applied,
+            "A session switch during training retention must preserve the exact Applied checkpoint.");
+        receiptSessionCurrent = true;
+
         bool retained = false;
         Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
-                () => { retained = true; return false; }) && retained
+                () => { retained = true; return false; }, () => receiptSessionCurrent) && retained
             && store.TryRead(out unchanged, out _) && unchanged == applied,
             "A failed training receipt write must preserve the exact Applied checkpoint.");
         Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
-                () => { ownerAuthority.CurrentOwnerId = Guid.NewGuid(); return true; }),
+                () => { ownerAuthority.CurrentOwnerId = Guid.NewGuid(); return true; }, () => receiptSessionCurrent),
             "The live owner must be checked again after saving the training receipt.");
         ownerAuthority.CurrentOwnerId = OwnerId;
         Require(store.TryRead(out unchanged, out _) && unchanged == applied,
             "An owner switch during receipt saving must preserve the original checkpoint.");
 
+        string exactDocument = backend.Read();
+        foreach (bool changeVersion in new[] { true, false })
+        {
+            var replacement = JsonNode.Parse(exactDocument)!.AsObject();
+            replacement["Checkpoint"]!["Version"] = applied.Version + 1;
+            string replacementPayload = changeVersion ? replacement.ToJsonString() : JsonSerializer.Serialize(applied);
+            Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                    () => { backend.Write(replacementPayload); return true; }, () => receiptSessionCurrent)
+                && backend.Read() == replacementPayload,
+                "Acknowledgement must recheck both checkpoint CAS and receipt presence after retention.");
+            backend.Write(exactDocument);
+        }
+
         Require(
             store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),
                 receipt,
-                out blocker),
+                out blocker, () => true, () => receiptSessionCurrent),
             blocker);
         Require(
             !store.TryRead(out _, out blocker) && string.IsNullOrWhiteSpace(blocker),
@@ -1209,6 +1404,7 @@ internal static partial class Program
     {
         private string _payload;
         public bool DropWrites { get; init; }
+        public Func<string, string>? TransformWrite { get; set; }
 
         public MemoryBackend(string payload = "")
         {
@@ -1220,7 +1416,7 @@ internal static partial class Program
         {
             if (!DropWrites)
             {
-                _payload = payload;
+                _payload = TransformWrite?.Invoke(payload) ?? payload;
             }
         }
         public void Remove() => _payload = string.Empty;

@@ -243,8 +243,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private void AcknowledgeAttributeReceipt(Sr5TrainingAttributeAdvancementLink link)
     {
-        if (ReadMatchingAttribute(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied)
-            _attributeCheckpoints!.TryDeleteApplied(Sr5CareerAttributeCheckpointCas.From(current), link.Receipt!, out _);
+        if (ReadMatchingAttribute(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied
+            && !_attributeCheckpoints!.TryDeleteApplied(Sr5CareerAttributeCheckpointCas.From(current), link.Receipt!,
+                out var blocker, ConfirmLinkedReceipt))
+            throw new InvalidOperationException(blocker);
     }
 
     private async Task CancelAttributeAsync()

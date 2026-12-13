@@ -76,12 +76,19 @@ internal static partial class AfterRunAuthorityHarness
                     applied with { Draft = draft with { ExpectedContentRevision = binding.WorkspaceRevision + 1 } }, receipt)
                 && plans.Read(owner, binding.WorkspaceId).Single().Digest == linked.Digest,
                 "A stale, foreign or mismatched receipt changed the training link.");
+            Require(!plans.HasLinkedReceipt(linked), "An unpurchased review cannot release a Career checkpoint.");
             Require(plans.RetainReceipt(owner, () => true, applied, receipt), "Could not retain the exact receipt.");
             var reopened = Sr5DowntimeTrainingStore.CreateDefault(root.FullName);
             var saved = reopened.Read(owner, binding.WorkspaceId).Single();
             Require(saved.AttributeAdvancement?.Receipt == receipt && saved.OperationId == plan.OperationId
                 && saved.AttributeAdvancement.Checkpoint.Draft.ExpectedContentRevision == binding.WorkspaceRevision,
                 "A reopened training plan lost its historical receipt or original revision.");
+            Require(reopened.HasLinkedReceipt(saved)
+                && !reopened.HasLinkedReceipt(linked)
+                && !reopened.HasLinkedReceipt(saved with { OwnerId = "other-owner" })
+                && !reopened.HasLinkedReceipt(Sr5DowntimeTrainingPlan.Sign(saved with { OperationId = Guid.NewGuid() }))
+                && !reopened.HasLinkedReceipt(Sr5DowntimeTrainingPlan.Sign(saved with { Goal = "Changed goal" })),
+                "Only the original, exactly retained purchase can release the shared Career checkpoint.");
             Require(reopened.RetainReceipt(owner, () => true, applied, receipt)
                 && reopened.Read(owner, binding.WorkspaceId).Single().Digest == saved.Digest,
                 "An interrupted acknowledgement changed an already linked purchase.");

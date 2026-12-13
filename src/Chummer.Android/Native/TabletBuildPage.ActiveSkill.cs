@@ -236,8 +236,13 @@ public sealed partial class TabletBuildPage
             if (!ReferenceEquals(acknowledge.Parent, panel) || !IsTabletActiveSkillContextCurrent(review, true)) return;
             await RunWithConditionalRefreshAsync(() =>
             {
-                if (review.Receipt is null || !review.ReviewedAuthority.OwnsCurrentRunner(review.Checkpoint!)) return Task.FromResult(false);
-                bool removed = review.Store.TryDeleteApplied(Sr5CareerCheckpointCas.From(review.Checkpoint!), review.Receipt, out string blocker);
+                if (review.Receipt is not { } receipt || review.Checkpoint is not { } checkpoint
+                    || !review.ReviewedAuthority.OwnsCurrentRunner(checkpoint)) return Task.FromResult(false);
+                var retain = Sr5TrainingReceiptRetention.Capture(Coordinator,
+                    (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
+                var currentReceipt = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(Coordinator, receipt);
+                bool removed = review.Store.TryDeleteApplied(Sr5CareerCheckpointCas.From(checkpoint), receipt, out string blocker,
+                    retain, () => currentReceipt() && IsTabletActiveSkillContextCurrent(review, true));
                 if (!removed) status.Text = blocker;
                 return Task.FromResult(removed);
             });

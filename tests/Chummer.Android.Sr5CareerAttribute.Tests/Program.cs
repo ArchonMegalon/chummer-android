@@ -33,7 +33,17 @@ internal static class Program
             DurableSharedCareerMutationOwnerSurvivesStoreRestart);
         Run(nameof(CheckpointCasRejectsForgedResolutionAndWrongOwner),
             CheckpointCasRejectsForgedResolutionAndWrongOwner);
-        Console.WriteLine("SR5 Career Attribute authority tests passed: 10");
+        Run(nameof(ImmediateRecoveryKeepsExactAttributeAndBalanceContracts),
+            ImmediateRecoveryKeepsExactAttributeAndBalanceContracts);
+        await RunAsync(nameof(LaterSaveRecoversAttributeAndBurnedEdgeWithoutReplayAsync),
+            LaterSaveRecoversAttributeAndBurnedEdgeWithoutReplayAsync);
+        Run(nameof(LaterRecoveryRejectsIncompleteOrMismatchedEvidence),
+            LaterRecoveryRejectsIncompleteOrMismatchedEvidence);
+        await RunAsync(nameof(RecoveryRechecksOwnerAfterLookupAsync),
+            RecoveryRechecksOwnerAfterLookupAsync);
+        Run(nameof(LaterAcknowledgementRequiresRetentionFreshAuthorityAndCas),
+            LaterAcknowledgementRequiresRetentionFreshAuthorityAndCas);
+        Console.WriteLine("SR5 Career Attribute authority tests passed: 15");
     }
 
     private static void Run(string name, Action test)
@@ -486,7 +496,7 @@ internal static class Program
         Require(!deleteStore.TryDeleteApplied(
             Sr5CareerAttributeCheckpointCas.From(applied),
             receipt,
-            out _), "A failed delete read-back must not claim acknowledgement.");
+            out _, () => true), "A failed delete read-back must not claim acknowledgement.");
         Require(deleteStore.TryRead(
             out Sr5CareerAttributeCheckpoint restored,
             out blocker)
@@ -494,9 +504,286 @@ internal static class Program
             "A failed delete read-back must restore the exact replay-blocking Applied checkpoint.");
     }
 
-    private static Sr5CareerAttributeDraft Draft()
+    private static void ImmediateRecoveryKeepsExactAttributeAndBalanceContracts()
     {
-        CharacterCareerAttributeAdvanceQuote quote = Quote();
+        Sr5CareerAttributeDraft draft = Draft();
+        var applying = Sr5CareerAttributeCheckpoint.FromDraft(draft) with
+        {
+            Phase = Sr5CareerCheckpointPhase.Applying,
+            Version = 2
+        };
+        FakePresenter presenter = FakePresenter.Before(draft);
+        Require(Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding, presenter.Editor).Status
+                == Sr5CareerAttributeRecoveryStatus.NotAppliedVerified,
+            "R must still prove non-application from the exact original quote and absent receipt.");
+        Require(Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding,
+                Editor(41, Quote(availableKarma: 36))).Status
+                == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+            "A changed original balance must not prove non-application at R.");
+        Require(Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding,
+                Editor(41, draft.Quote, [Receipt(draft)])).Status
+                == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+            "A receipt at R must not prove either outcome.");
+
+        presenter.PublishApplied(draft);
+        Require(Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding, presenter.Editor).Status
+                == Sr5CareerAttributeRecoveryStatus.AppliedVerified,
+            "The exact receipt, attribute and original resulting balance must still verify R+1.");
+        foreach (var quote in new[] { draft.Quote, Successor(draft, availableKarma: 5) })
+            Require(Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding,
+                    Editor(42, quote, [Receipt(draft)])).Status
+                    == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+                "R+1 must still require the exact saved attribute and original resulting balance.");
+    }
+
+    private static async Task LaterSaveRecoversAttributeAndBurnedEdgeWithoutReplayAsync()
+    {
+        foreach (Sr5CareerAttributeDraft draft in RecoveryDrafts())
+        {
+            FakePresenter presenter = FakePresenter.Before(draft);
+            MemoryBackend backend = new();
+            MemoryBackend ownerBackend = new();
+            var (originalStore, applying) = ApplyingStore(draft, presenter,
+                backend, new Sr5CareerMutationOwnerStore(ownerBackend));
+            string applyingOwnerPayload = ownerBackend.Read();
+            Require(!string.IsNullOrWhiteSpace(applyingOwnerPayload), "Applying must retain a durable mutation owner.");
+            presenter.PublishApplied(draft);
+            presenter.BindingValue = presenter.BindingValue with { ContentRevision = 44, SavedRevision = 44 };
+            presenter.Editor = Editor(44, Successor(draft, availableKarma: 5), [Receipt(draft)]);
+            Sr5CareerAttributeCoordinator coordinator = new(presenter, new FixedOwner(OwnerId));
+            var resolution = await coordinator.ResolveAsync(applying);
+            Require(resolution.Status == Sr5CareerAttributeRecoveryStatus.AppliedVerified
+                && resolution.Receipt == Receipt(draft),
+                "A later unrelated save must recover the exact original receipt despite a changed current balance.");
+            Require(!originalStore.TryRecordAuthoritativeResolution(
+                    Sr5CareerAttributeCheckpointCas.From(applying), resolution, out _, out _),
+                "The original review projection must not authorize recovery at a later revision.");
+
+            Sr5CareerAttributeLiveCheckpointAuthority live = new(
+                new FixedOwner(OwnerId), presenter.Editor, () => presenter.Binding);
+            Sr5CareerAttributeCheckpointStore reopened = new(backend, live,
+                new Sr5CareerMutationOwnerStore(ownerBackend));
+            Require(live.OwnsCurrentRunner(applying)
+                && live.OwnsResolution(applying, Sr5CareerAttributeRecoveryStatus.AppliedVerified)
+                && !live.OwnsResolution(applying, Sr5CareerAttributeRecoveryStatus.NotAppliedVerified)
+                && !live.OwnsReviewed(Sr5CareerAttributeCheckpoint.FromDraft(draft)),
+                "Later authority must permit only positive recovery, never a new mutation or negative outcome.");
+            await RequireThrowsAsync<InvalidOperationException>(
+                () => coordinator.ApplyAsync(draft, applying, reopened),
+                "Later recovery authority must not widen ApplyAsync's original-revision precondition.");
+            Require(presenter.ApplyCalls == 0, "Recovery must never call ApplyAndSaveAsync.");
+            Require(!reopened.TryBeginApply(Sr5CareerAttributeCheckpointCas.From(applying), out _, out _),
+                "An Applying action must not become another attempt.");
+            Require(!reopened.TryRecordAuthoritativeResolution(
+                    Sr5CareerAttributeCheckpointCas.From(applying) with { Version = 1 }, resolution, out _, out _)
+                && !reopened.TryRecordAuthoritativeResolution(
+                    Sr5CareerAttributeCheckpointCas.From(applying), resolution with { Message = "forged" }, out _, out _),
+                "Later recovery must still require the exact CAS and signed proof.");
+            Require(reopened.TryRecordAuthoritativeResolution(
+                    Sr5CareerAttributeCheckpointCas.From(applying), resolution, out var applied, out string blocker), blocker);
+            Require(applied.Phase == Sr5CareerCheckpointPhase.Applied && applied.Version == applying.Version + 1,
+                "Positive later recovery must durably advance Applying exactly once.");
+            Require(!reopened.TryRecordAuthoritativeResolution(
+                    Sr5CareerAttributeCheckpointCas.From(applying), resolution, out _, out _),
+                "A consumed recovery proof must not advance the journal twice.");
+
+            // Reopen an already Applied checkpoint after yet another unrelated save.
+            presenter.BindingValue = presenter.BindingValue with { ContentRevision = 45, SavedRevision = 45 };
+            presenter.Editor = Editor(45, Successor(draft, availableKarma: 8), [Receipt(draft)]);
+            Require(!live.OwnsCurrentRunner(applied), "A retained page must lose authority when its projection becomes stale.");
+            live = new(new FixedOwner(OwnerId), presenter.Editor, () => presenter.Binding);
+            // Simulate process death after Applied was durable but before its
+            // shared mutation owner was released.
+            ownerBackend.Write(applyingOwnerPayload);
+            reopened = new(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
+            var appliedResolution = await coordinator.ResolveAsync(applied);
+            Require(appliedResolution.Status == Sr5CareerAttributeRecoveryStatus.AppliedVerified
+                && live.MayReconcileResolved(applied),
+                "An already Applied journal must also recover from a current exact historical receipt.");
+            Require(reopened.TryRead(out var recoveredApplied, out string readBlocker)
+                && Sr5CareerAttributeCheckpointCas.From(applied).Matches(recoveredApplied)
+                && ownerBackend.Read() == string.Empty,
+                "A fresh exact Applied recovery must reconcile the stranded mutation owner: " + readBlocker);
+            bool retained = false;
+            Require(reopened.TryDeleteApplied(Sr5CareerAttributeCheckpointCas.From(applied),
+                appliedResolution.Receipt!, out blocker, () =>
+                {
+                    retained = appliedResolution.Receipt == Receipt(draft);
+                    return retained;
+                }), blocker);
+            Require(retained && backend.Read() == string.Empty && presenter.ApplyCalls == 0,
+                "Acknowledgement must retain the original receipt before clearing the exact checkpoint without replay.");
+        }
+    }
+
+    private static void LaterRecoveryRejectsIncompleteOrMismatchedEvidence()
+    {
+        foreach (Sr5CareerAttributeDraft draft in RecoveryDrafts())
+        {
+            var applying = Sr5CareerAttributeCheckpoint.FromDraft(draft) with
+            {
+                Phase = Sr5CareerCheckpointPhase.Applying,
+                Version = 2
+            };
+            var binding = FakePresenter.Before(draft).Binding with { ContentRevision = 44, SavedRevision = 44 };
+            var receipt = Receipt(draft);
+            var editor = Editor(44, Successor(draft, availableKarma: 5), [receipt]);
+
+            void Reject(string name, CareerAttributeAdvanceEditorState? projection,
+                Sr5CareerRunnerBinding? current = null, Sr5CareerAttributeCheckpoint? checkpoint = null)
+            {
+                foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
+                {
+                    var candidate = checkpoint ?? applying with { Phase = phase, Version = phase == Sr5CareerCheckpointPhase.Applying ? 2 : 3 };
+                    Require(Sr5CareerAttributeCoordinator.Resolve(candidate, current ?? binding, projection).Status
+                            == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+                        $"{name} must remain unresolved for {phase}.");
+                    if (projection is null) continue;
+                    Sr5CareerAttributeLiveCheckpointAuthority live = new(
+                        new FixedOwner(OwnerId), projection, () => current ?? binding);
+                    Require(!live.OwnsCurrentRunner(candidate)
+                        && !live.OwnsResolution(candidate, Sr5CareerAttributeRecoveryStatus.AppliedVerified)
+                        && !live.MayReconcileResolved(candidate),
+                        $"{name} must not grant live recovery, acknowledgement or owner reconciliation authority.");
+                }
+            }
+
+            Reject("missing projection", null);
+            Reject("missing receipt", editor with { RecoverableReceipts = [] });
+            Reject("duplicate receipt", editor with { RecoverableReceipts = [receipt, receipt] });
+            Reject("duplicate expense alias", editor with
+            {
+                RecoverableReceipts = [receipt, receipt with { TransactionId = Guid.NewGuid() }]
+            });
+            Reject("incomplete receipt ledger", editor with { OmittedReceiptCount = 1 });
+            Reject("incomplete attribute projection", editor with { OmittedAttributeCount = 1 });
+            Reject("stale projection", editor with { ContentRevision = 42 });
+            Reject("foreign projection", editor with { WorkspaceId = new("another-runner") });
+            Reject("missing attribute", editor with { Attributes = [] });
+            Reject("duplicate attribute", editor with { Attributes = [editor.Attributes[0], editor.Attributes[0]] });
+            Reject("unsaved original attribute or unrepaired Edge", editor with { Attributes = [draft.Quote] });
+            Reject("dirty runner", editor, binding with { IsDirty = true });
+            Reject("save error", editor, binding with { Error = "save failed" });
+            Reject("unconfirmed saved revision", editor, binding with { SavedRevision = 43 });
+            Reject("foreign runner", editor, binding with { WorkspaceId = new CharacterWorkspaceId("another-runner") });
+            Reject("creation runner", editor, binding with { Created = false });
+            Reject("wrong edition", editor, binding with { GameEdition = "SR6" });
+            Reject("unconfirmed Reviewed checkpoint", editor, checkpoint: Sr5CareerAttributeCheckpoint.FromDraft(draft));
+            Reject("unknown phase", editor, checkpoint: applying with { Phase = (Sr5CareerCheckpointPhase)99 });
+            Reject("tampered checkpoint", editor, checkpoint: applying with { IdempotencyKey = new string('0', 64) });
+
+            CharacterCareerAttributeAdvanceReceipt[] mismatches =
+            [
+                receipt with { TransactionId = Guid.NewGuid() },
+                receipt with { ExpenseId = Guid.NewGuid() },
+                receipt with { Identity = new("AGI", CharacterCareerAttributeKind.Normal) },
+                receipt with { RepairsBurnedEdge = !receipt.RepairsBurnedEdge },
+                receipt with { AttributeKarmaBefore = receipt.AttributeKarmaBefore + 1 },
+                receipt with { AttributeKarmaAfter = receipt.AttributeKarmaAfter + 1 },
+                receipt with { CharacterKarmaBefore = receipt.CharacterKarmaBefore + 1 },
+                receipt with { CharacterKarmaAfter = receipt.CharacterKarmaAfter + 1 },
+                receipt with { BurnedEdgePointsBefore = receipt.BurnedEdgePointsBefore + 1 },
+                receipt with { BurnedEdgePointsAfter = receipt.BurnedEdgePointsAfter + 1 },
+                receipt with { ExpenseAmount = receipt.ExpenseAmount - 1 },
+                receipt with { LogicalRevision = new string('0', 64) },
+                receipt with { SourceRevision = new string('0', 64) },
+                receipt with { RuleDigest = new string('0', 64) },
+                receipt with { ReceiptDigest = new string('0', 64) }
+            ];
+            foreach (var mismatch in mismatches)
+                Reject("mismatched historical receipt", editor with { RecoverableReceipts = [mismatch] });
+        }
+
+        // A coherent receipt for a different reviewed balance still is not this action's receipt.
+        var normal = Draft();
+        var normalApplying = Sr5CareerAttributeCheckpoint.FromDraft(normal) with { Phase = Sr5CareerCheckpointPhase.Applying, Version = 2 };
+        var normalBinding = FakePresenter.Before(normal).Binding with { ContentRevision = 44, SavedRevision = 44 };
+        foreach (var foreign in new[] { Draft(Quote(availableKarma: 36)), Draft(Quote(abbreviation: "AGI")) })
+            Require(Sr5CareerAttributeCoordinator.Resolve(normalApplying, normalBinding,
+                    Editor(44, Successor(normal, availableKarma: 5), [Receipt(foreign)])).Status
+                    == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+                "A coherent receipt for another balance or attribute must not verify the original action.");
+    }
+
+    private static async Task RecoveryRechecksOwnerAfterLookupAsync()
+    {
+        Sr5CareerAttributeDraft draft = Draft();
+        var applying = Sr5CareerAttributeCheckpoint.FromDraft(draft) with { Phase = Sr5CareerCheckpointPhase.Applying, Version = 2 };
+        FakePresenter presenter = FakePresenter.Before(draft);
+        presenter.BindingValue = presenter.BindingValue with { ContentRevision = 44, SavedRevision = 44 };
+        presenter.Editor = Editor(44, Successor(draft, availableKarma: 5), [Receipt(draft)]);
+        MutableOwner owner = new(OwnerId);
+        Sr5CareerAttributeCoordinator coordinator = new(presenter, owner);
+        presenter.OnLoad = () => owner.OwnerId = Guid.NewGuid();
+        Require((await coordinator.ResolveAsync(applying)).Status == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown,
+            "An owner switch during lookup must not mint a positive recovery proof.");
+        await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ResolveAsync(applying),
+            "A foreign owner must be refused before lookup.");
+        Require(presenter.ApplyCalls == 0, "Failed recovery must never replay the action.");
+    }
+
+    private static void LaterAcknowledgementRequiresRetentionFreshAuthorityAndCas()
+    {
+        Sr5CareerAttributeDraft draft = Draft();
+        var applied = Sr5CareerAttributeCheckpoint.FromDraft(draft) with { Phase = Sr5CareerCheckpointPhase.Applied, Version = 3 };
+        var receipt = Receipt(draft);
+        var expected = Sr5CareerAttributeCheckpointCas.From(applied);
+        var binding = FakePresenter.Before(draft).Binding with { ContentRevision = 44, SavedRevision = 44 };
+        var editor = Editor(44, Successor(draft, availableKarma: 5), [receipt]);
+        MutableOwner owner = new(OwnerId);
+        Sr5CareerAttributeLiveCheckpointAuthority live = new(owner, editor, () => binding);
+        string payload = JsonSerializer.Serialize(applied);
+        MemoryBackend backend = new(payload);
+        Sr5CareerAttributeCheckpointStore store = new(backend, live);
+        Require(!store.TryDeleteApplied(expected, receipt, out _)
+            && !store.TryDeleteApplied(expected, receipt, out _, () => false)
+            && backend.Read() == payload,
+            "Absent or failed training retention must preserve the exact Applied checkpoint.");
+        bool retained = false;
+        bool Retain() { retained = true; return true; }
+        Require(!store.TryDeleteApplied(expected with { Version = 4 }, receipt, out _, Retain)
+            && !store.TryDeleteApplied(expected, receipt with { ReceiptDigest = new string('0', 64) }, out _, Retain)
+            && !retained && backend.Read() == payload,
+            "Wrong CAS or receipt must be refused before training retention.");
+        owner.OwnerId = Guid.NewGuid();
+        Require(!store.TryDeleteApplied(expected, receipt, out _, Retain) && !retained,
+            "A foreign owner must not acknowledge or retain the receipt.");
+        owner.OwnerId = OwnerId;
+        Require(!store.TryDeleteApplied(expected, receipt, out _, () => { owner.OwnerId = Guid.NewGuid(); return true; })
+            && backend.Read() == payload,
+            "An owner change during retention must prevent acknowledgement.");
+        owner.OwnerId = OwnerId;
+        Require(!store.TryDeleteApplied(expected, receipt, out _, () =>
+            {
+                binding = binding with { ContentRevision = 45, SavedRevision = 45 };
+                return true;
+            }) && backend.Read() == payload,
+            "A projection that becomes stale during retention must prevent acknowledgement.");
+        binding = binding with { ContentRevision = 44, SavedRevision = 44 };
+        string changed = JsonSerializer.Serialize(applied with { Version = 4 });
+        Require(!store.TryDeleteApplied(expected, receipt, out _, () => { backend.Write(changed); return true; })
+            && backend.Read() == changed,
+            "A checkpoint changed during retention must survive the final CAS check.");
+        backend.Write(payload);
+        Sr5CareerAttributeLiveCheckpointAuthority unboundSession = new(owner, editor, () => binding,
+            new RunnerSessionCoordinator());
+        Sr5CareerAttributeCheckpointStore unboundStore = new(backend, unboundSession);
+        Require(!unboundStore.TryDeleteApplied(expected, receipt, out _, Retain)
+            && !retained && backend.Read() == payload,
+            "A missing live session owner context must not authorize acknowledgement.");
+    }
+
+    private static Sr5CareerAttributeDraft[] RecoveryDrafts()
+    {
+        var edge = Draft(Quote(abbreviation: "EDG", kind: CharacterCareerAttributeKind.Edge, burnedEdgePoints: 1));
+        Require(edge.Quote.RepairsBurnedEdge && edge.Plan.SavedBurnedEdgePoints == 0,
+            "The recovery fixture must exercise an actual burned Edge repair.");
+        return [Draft(), edge];
+    }
+
+    private static Sr5CareerAttributeDraft Draft(CharacterCareerAttributeAdvanceQuote? quote = null)
+    {
+        quote ??= Quote();
         Require(Sr5CareerAttributeDraft.TryCreate(
             Editor(41, quote),
             quote,
@@ -512,13 +799,16 @@ internal static class Program
         Sr5CareerAttributeCheckpointStore Store,
         Sr5CareerAttributeCheckpoint Applying) ApplyingStore(
             Sr5CareerAttributeDraft draft,
-            FakePresenter presenter)
+            FakePresenter presenter,
+            MemoryBackend? backend = null,
+            Sr5CareerMutationOwnerStore? mutationOwners = null)
     {
         Sr5CareerAttributeLiveCheckpointAuthority liveAuthority = new(
             new FixedOwner(OwnerId),
             Editor(draft.ExpectedContentRevision, draft.Quote),
             () => presenter.Binding);
-        Sr5CareerAttributeCheckpointStore store = new(new MemoryBackend(), liveAuthority);
+        Sr5CareerAttributeCheckpointStore store = new(backend ?? new MemoryBackend(), liveAuthority,
+            mutationOwners ?? Sr5CareerMutationOwnerStore.CreateIsolated());
         Require(store.TryCreate(
             Sr5CareerAttributeCheckpoint.FromDraft(draft),
             out Sr5CareerAttributeCheckpoint reviewed,
@@ -536,7 +826,8 @@ internal static class Program
         int naturalMaximum = 6,
         string abbreviation = "BOD",
         CharacterCareerAttributeKind kind = CharacterCareerAttributeKind.Normal,
-        bool magicEnabled = true)
+        bool magicEnabled = true,
+        int burnedEdgePoints = 0)
     {
         CharacterCareerAttributeAdvanceInput input = new(
             new CharacterCareerAttributeIdentity(abbreviation, kind),
@@ -544,7 +835,7 @@ internal static class Program
             RulesetId: CharacterCareerAttributeAdvanceRules.RulesetId,
             DisplayName: abbreviation == "BOD" ? "Body" : abbreviation,
             BasePoints: 1,
-            KarmaPoints: Math.Max(0, effectiveValue - 1),
+            KarmaPoints: Math.Max(0, effectiveValue - 1) + burnedEdgePoints,
             EffectiveValue: effectiveValue,
             NaturalMaximum: naturalMaximum,
             MetatypeMinimum: 1,
@@ -553,7 +844,7 @@ internal static class Program
             MysticAdept: false,
             MysticAdeptSecondMagicAttributeEnabled: false,
             ResonanceEnabled: true,
-            BurnedEdgePoints: 0,
+            BurnedEdgePoints: burnedEdgePoints,
             Settings: new CharacterCareerAttributeAdvanceSettings(
                 5,
                 AlternateMetatypeAttributeKarma: false),
@@ -577,7 +868,7 @@ internal static class Program
             recoverable ?? [],
             OmittedReceiptCount: 0);
 
-    private static CharacterCareerAttributeAdvanceQuote Successor(Sr5CareerAttributeDraft draft)
+    private static CharacterCareerAttributeAdvanceQuote Successor(Sr5CareerAttributeDraft draft, int? availableKarma = null)
     {
         CharacterCareerAttributeAdvanceInput input = new(
             draft.Quote.Identity,
@@ -589,7 +880,7 @@ internal static class Program
             EffectiveValue: draft.Quote.TargetValue,
             NaturalMaximum: draft.Quote.NaturalMaximum,
             MetatypeMinimum: draft.Quote.MetatypeMinimum,
-            AvailableKarma: draft.Plan.SavedCharacterKarma,
+            AvailableKarma: availableKarma ?? draft.Plan.SavedCharacterKarma,
             MagicEnabled: true,
             MysticAdept: false,
             MysticAdeptSecondMagicAttributeEnabled: false,
@@ -696,6 +987,7 @@ internal static class Program
     {
         public required Sr5CareerRunnerBinding BindingValue { get; set; }
         public required CareerAttributeAdvanceEditorState Editor { get; set; }
+        public Action? OnLoad { get; set; }
         public Func<CareerAttributeAdvanceRequest, Task<bool>>? ApplyHandler { get; set; }
         public int ApplyCalls { get; private set; }
         public Sr5CareerRunnerBinding Binding => BindingValue;
@@ -716,7 +1008,10 @@ internal static class Program
 
         public Task<CareerAttributeAdvanceEditorState?> LoadAttributesAsync(
             CancellationToken cancellationToken)
-            => Task.FromResult<CareerAttributeAdvanceEditorState?>(Editor);
+        {
+            OnLoad?.Invoke();
+            return Task.FromResult<CareerAttributeAdvanceEditorState?>(Editor);
+        }
 
         public Task<bool> ApplyAndSaveAsync(
             CareerAttributeAdvanceRequest request,

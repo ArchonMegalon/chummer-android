@@ -13,14 +13,18 @@ internal static class Sr5TrainingReceiptRetention
         Func<Sr5DowntimeTrainingStore, string?, Func<bool>, bool> retain)
     {
         var issued = coordinator.State;
+        var displayOwner = issued.DisplayOwnerContext;
+        var session = issued.Session.OwnerContext;
+        var workspace = issued.WorkspaceId;
+        long revision = issued.ContentRevision;
         bool Current()
         {
             var state = coordinator.State;
-            return state.DisplayOwnerContext == issued.DisplayOwnerContext
-                && state.Session.OwnerContext == issued.Session.OwnerContext
-                && state.WorkspaceId is not null && state.WorkspaceId == issued.WorkspaceId
-                && state.ConflictState is null && !state.IsDirty
-                && state.ContentRevision == issued.ContentRevision && state.SavedRevision == state.ContentRevision;
+            return state.DisplayOwnerContext == displayOwner
+                && state.Session.OwnerContext == session
+                && workspace is not null && state.WorkspaceId == workspace
+                && state.ConflictState is null && !state.IsDirty && string.IsNullOrWhiteSpace(state.Error)
+                && state.ContentRevision == revision && state.SavedRevision == state.ContentRevision;
         }
 
         return () =>
@@ -29,7 +33,7 @@ internal static class Sr5TrainingReceiptRetention
             try
             {
                 var store = Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
-                string? owner = issued.DisplayOwnerContext is { IsValid: true } stamp
+                string? owner = displayOwner is { IsValid: true } stamp
                     ? stamp.Owner.NormalizedValue : null;
                 return retain(store, owner, Current);
             }
@@ -44,6 +48,20 @@ internal static class Sr5TrainingReceiptRetention
 
 public sealed partial class Sr5DowntimeTrainingStore
 {
+    // A training screen has already linked its receipt. Before releasing the
+    // Career checkpoint, read back that exact plan on the same device.
+    internal bool HasLinkedReceipt(Sr5DowntimeTrainingPlan expected)
+    {
+        if (!expected.IsExact() || (expected.Advancement?.Receipt is null
+            && expected.AttributeAdvancement?.Receipt is null
+            && expected.KnowledgeAdvancement?.Receipt is null)) return false;
+        lock (Gate)
+        {
+            var matches = ReadAll().Where(p => p.OperationId == expected.OperationId).Take(2).ToArray();
+            return matches.Length == 1 && matches[0].Digest == expected.Digest;
+        }
+    }
+
     internal bool RetainReceipt(string? owner, Func<bool> current,
         Sr5CareerDraftCheckpoint applied, Sr5CareerActiveSkillReceipt receipt)
         => applied.Phase == Sr5CareerCheckpointPhase.Applied && applied.Version >= 3
