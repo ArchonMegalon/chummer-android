@@ -36,6 +36,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-hot-reentry", _, _])
+        {
+            await AfterRunAuthorityHarness.RunLocalPlayHotReentryAsync(args[1], args[2]);
+            return;
+        }
         if (args is ["--local-play-restart", _, _])
         {
             await AfterRunAuthorityHarness.RunLocalPlayRestartAsync(args[1], args[2]);
