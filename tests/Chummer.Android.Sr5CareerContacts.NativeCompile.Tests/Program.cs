@@ -40,6 +40,12 @@ internal static partial class Program
             await Case($"{culture}: lifestyle initial read failure and reload", LifestyleReadAsync);
             await Case($"{culture}: lifestyle pending result never displays as saved", LifestylePendingAsync);
             await Case($"{culture}: lifestyle change did not apply", LifestyleNotAppliedAsync);
+            await Case($"{culture}: saved payment survives list failure and read-only reload", PaymentSavedConfirmAsync);
+            await Case($"{culture}: recovered payment survives payment-state failure", PaymentSavedRecoveryAsync);
+            foreach (string read in new[] { "payment", "list" })
+                await Case($"{culture}: refused payment survives {read} refresh failure", () => PaymentNotAppliedAsync(read));
+            await Case($"{culture}: uncertain payment stays pending without another write", PaymentPendingAsync);
+            await Case($"{culture}: unknown payment state clears after read-only reload", PaymentInitialReadFailureAsync);
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
@@ -55,6 +61,12 @@ internal static partial class Program
         await Case("departure during reload rejects late completion", DepartureAsync);
         foreach (var selection in new[] { "owner", "workspace", "revision", "departure" })
             await Case($"lifestyle {selection} change during reload", () => LifestyleStaleAsync(selection));
+        foreach (string selection in new[] { "owner", "workspace", "revision", "departure" })
+            foreach (string read in new[] { "payment", "list" })
+                foreach (bool failure in new[] { false, true })
+                    await Case($"payment {selection} change during {read} reload (failure={failure})",
+                        () => PaymentStaleReloadAsync(selection, read, failure));
+        await Case("payment receipt does not follow a newer runner revision on reload", PaymentRevisionReloadAsync);
         Console.WriteLine($"RESULT: {count - failures}/{count} passed; {failures} failed.");
         return failures == 0 ? 0 : 1;
 

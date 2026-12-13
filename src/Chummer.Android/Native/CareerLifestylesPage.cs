@@ -13,10 +13,13 @@ public sealed class CareerLifestylesPage : NativePageBase
     private CareerLifestylesScreen? _screen;
     private CareerLifestylePaymentScreen? _payment;
     private CareerLifestylePaymentReview? _review;
-    private CharacterCareerLifestylePaymentReceipt? _receipt;
+    // A verified payment and the following list read can succeed independently.
+    private CareerLifestylePaymentStatus? _paymentOutcome;
     private CancellationTokenSource? _lifetime;
     private long _renderGeneration;
     private string? _notice;
+    private static string UnknownPayment => Sr5CareerFlowStrings.Text(
+        "The payment result could not be checked. Reopen this page before starting a payment.");
     private readonly VerticalStackLayout _feedback = new() { Padding = new Thickness(20, 18, 20, 0), Spacing = 8 };
     private readonly ActivityIndicator _progress = NativeTheme.WithColors(new ActivityIndicator()
     {
@@ -42,7 +45,8 @@ public sealed class CareerLifestylesPage : NativePageBase
         close.Clicked += async (_, _) =>
         {
             long appearance = CaptureAppearanceGeneration();
-            if (closing || !IsCurrentAppearanceGeneration(appearance) || !Coordinator.IsCareerLifestylePaymentIdentityCurrent(_entry)
+            // Closing the top page is still safe after a runner or account change.
+            if (closing || !IsCurrentAppearanceGeneration(appearance)
                 || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
             closing = true;
             try { await Navigation.PopAsync(); }
@@ -68,31 +72,53 @@ public sealed class CareerLifestylesPage : NativePageBase
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // Returning from a saved maintenance change may advance revision, never owner or activation.
         if (Coordinator.IsCareerLifestylePaymentIdentityCurrent(_entry)
-            && Coordinator.CaptureCareerSocialEntry() is { } fresh) _entry = fresh;
+            && Coordinator.CaptureCareerSocialEntry() is { } fresh) AdoptEntry(fresh);
         long appearance = CaptureAppearanceGeneration();
         await LoadAsync(() => IsCurrentAppearanceGeneration(appearance)
             && Coordinator.IsCareerLifestylePaymentIdentityCurrent(_entry), cancellationToken);
     }
 
+    private void AdoptEntry(CareerSocialEntry fresh)
+    {
+        if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
+        {
+            _paymentOutcome = null;
+            _notice = null;
+        }
+        _entry = fresh;
+    }
+
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
     {
+        var entry = _entry;
+        bool StillCurrent() => !token.IsCancellationRequested && currentPage()
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
         _screen = null;
         _payment = null;
         _review = null;
+        if (!StillCurrent()) return;
         try
         {
-            var payment = await Coordinator.LoadCareerLifestylePaymentAsync(_entry, currentPage, token);
-            if (!currentPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+            var payment = await Coordinator.LoadCareerLifestylePaymentAsync(entry, currentPage, token);
+            if (!StillCurrent()) return;
             _payment = payment;
             // Pending recovery does not depend on a source/section read being available.
-            if (payment?.Pending is not null) return;
-            var screen = await Coordinator.LoadCareerLifestylesAsync(_entry, token);
-            if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+            if (payment?.Pending is not null)
+            {
+                _paymentOutcome = null;
+                _notice = null;
+                return;
+            }
+            var screen = await Coordinator.LoadCareerLifestylesAsync(entry, token);
+            if (StillCurrent()) _screen = screen;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (currentPage()) _notice = Sr5CareerFlowStrings.Text("The payment result could not be checked. Reopen this page before starting a payment.");
+            // The unavailable list already offers a read-only reload. Only an
+            // unresolved journal read can make a payment outcome unknown.
+            if (StillCurrent() && _payment is null && _paymentOutcome is null)
+                _notice = UnknownPayment;
         }
     }
 
@@ -105,7 +131,8 @@ public sealed class CareerLifestylesPage : NativePageBase
         if (_review is { } review) Coordinator.CancelCareerLifestylePayment(review);
         _review = null;
         _payment = null;
-        _receipt = null;
+        _paymentOutcome = null;
+        _notice = null;
         _screen = null;
         base.OnDisappearing();
     }
@@ -127,13 +154,24 @@ public sealed class CareerLifestylesPage : NativePageBase
             _screen = null;
             _payment = null;
             _review = null;
-            _receipt = null;
+            _paymentOutcome = null;
             _notice = null;
+            if (!Coordinator.IsCareerLifestylePaymentIdentityCurrent(_entry))
+            {
+                AddNotice(PhoneStrings.Get("CareerLifestyleMaintenanceChanged",
+                    "The runner or account changed. Go back and reopen Lifestyles to check your saved changes."),
+                    "sr5-career-lifestyles-runner-changed");
+                return;
+            }
         }
         if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
-        if (_receipt is not null)
+        if (_paymentOutcome == CareerLifestylePaymentStatus.Saved)
         {
             AddNotice("Lifestyle payment saved.", "sr5-career-lifestyle-payment-saved");
+        }
+        else if (_paymentOutcome == CareerLifestylePaymentStatus.NotApplied)
+        {
+            AddNotice("No payment was saved.", "sr5-career-lifestyle-payment-not-applied");
         }
         if (_payment?.Pending is not null)
         {
@@ -182,7 +220,7 @@ public sealed class CareerLifestylesPage : NativePageBase
                 async token =>
                 {
                     if (Coordinator.CaptureCareerSocialEntry() is not { } fresh || !Current()) return;
-                    _entry = fresh;
+                    AdoptEntry(fresh);
                     _notice = null;
                     await LoadAsync(Current, token);
                 }, PhoneStrings.Get("CareerLifestylesReloading", "Loading saved lifestyles…"));
@@ -242,7 +280,7 @@ public sealed class CareerLifestylesPage : NativePageBase
                         var result = await Coordinator.PreviewCareerLifestylePaymentAsync(payment,
                             state.LifestyleId, currentPage, _lifetime.Token);
                         if (!currentPage()) return;
-                        _receipt = null;
+                        _paymentOutcome = null;
                         _review = result;
                         _notice = result is null ? Sr5CareerFlowStrings.Text("The cost for one interval is unavailable. Reopen the saved list before trying again.") : null;
                     });
@@ -275,7 +313,7 @@ public sealed class CareerLifestylesPage : NativePageBase
                 {
                     if (!currentPage()) return;
                     SetFeedback(busyText: "Checking the saved payment result…");
-                    _notice = Sr5CareerFlowStrings.Text("The payment result could not be checked. Reopen this page before starting a payment.");
+                    if (_paymentOutcome is null) _notice = UnknownPayment;
                     await LoadAsync(currentPage, token);
                 }
             });
@@ -303,11 +341,15 @@ public sealed class CareerLifestylesPage : NativePageBase
 
     private async Task CompleteAsync(CareerLifestylePaymentResolution? resolution, Func<bool> currentPage, CancellationToken token)
     {
-        if (!currentPage() || resolution is null) return;
-        _entry = resolution.Entry;
-        _receipt = resolution.Receipt;
-        _notice = resolution.Status == CareerLifestylePaymentStatus.NotApplied
-            ? Sr5CareerFlowStrings.Text("No payment was saved.") : null;
+        if (!currentPage() || token.IsCancellationRequested) return;
+        if (resolution is not null) _entry = resolution.Entry;
+        _paymentOutcome = resolution switch
+        {
+            { Status: CareerLifestylePaymentStatus.Saved, Receipt: not null } => CareerLifestylePaymentStatus.Saved,
+            { Status: CareerLifestylePaymentStatus.NotApplied } => CareerLifestylePaymentStatus.NotApplied,
+            _ => null
+        };
+        _notice = _paymentOutcome is null ? UnknownPayment : null;
         SetFeedback(busyText: "Loading saved lifestyles…");
         await LoadAsync(currentPage, token);
     }
