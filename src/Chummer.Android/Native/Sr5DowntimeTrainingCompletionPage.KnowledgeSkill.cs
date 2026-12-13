@@ -31,8 +31,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             || load.Binding.WorkspaceRevision != _knowledgeEditor.ContentRevision)
             throw new InvalidOperationException("The exact saved knowledges and rule environment are unavailable.");
         _binding = load.Binding;
-        var owner = new GuardedKnowledgeSkillAuthority(new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
-            _localOwner, _knowledgeEditor, () => presenter.Binding), EntryCurrent);
+        var owner = new Sr5TrainingKnowledgeSkillAuthority(new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+            _localOwner, _knowledgeEditor, () => presenter.Binding, Coordinator), EntryCurrent);
         _knowledgeCheckpoints = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(owner);
         _knowledgeCareer = new Sr5CareerKnowledgeSkillCoordinator(presenter, owner);
         SetKnowledgeChoices();
@@ -191,16 +191,6 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 detail += $"\nOriginal saved receipt: {receipt.ExpenseId:D}\nSaved character revision: {d.ExpectedContentRevision + 1}";
         }
         RefreshNamed(link?.Binding, link is not null, link?.Receipt is not null, _knowledgeEditor is not null, detail);
-    }
-
-    private sealed class GuardedKnowledgeSkillAuthority(ISr5CareerKnowledgeSkillCheckpointAuthority inner, Func<bool> current)
-        : ISr5CareerKnowledgeSkillCheckpointAuthority
-    {
-        public Guid CurrentOwnerId => current() ? inner.CurrentOwnerId : Guid.Empty;
-        public bool OwnsReviewed(Sr5CareerKnowledgeSkillCheckpoint checkpoint) => current() && inner.OwnsReviewed(checkpoint);
-        public bool OwnsCurrentRunner(Sr5CareerKnowledgeSkillCheckpoint checkpoint) => current() && inner.OwnsCurrentRunner(checkpoint);
-        public bool OwnsResolution(Sr5CareerKnowledgeSkillCheckpoint checkpoint, Sr5CareerKnowledgeSkillRecoveryStatus status)
-            => current() && inner.OwnsResolution(checkpoint, status);
     }
 
     private sealed class GuardedKnowledgeSkillPresenter(ISr5CareerKnowledgeSkillPresenter inner, Action require) : ISr5CareerKnowledgeSkillPresenter
