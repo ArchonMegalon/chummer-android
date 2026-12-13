@@ -16,6 +16,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--sr5-career-adapsin", var adapsinRoot])
+        {
+            await AfterRunAuthorityHarness.RunCareerAdapsinAsync(adapsinRoot);
+            return;
+        }
         if (args is ["--sr6-career-attribute-content-root", _])
         {
             await AfterRunAuthorityHarness.RunSr6CareerAttributeAsync(args[1]);

@@ -19,10 +19,28 @@ public sealed class Sr5CareerAugmentationPurchaseService(
     private readonly Dictionary<(Sr5CareerAugmentationOwner Owner, CharacterWorkspaceId Workspace), long> _generations = new();
     private sealed record Issuance(string Identity, Sr5CareerAugmentationOwner Owner, long Generation);
 
-    public Sr5CareerAugmentationLoad CaptureLoad(CharacterWorkspaceId workspace)
+    internal string? PurchaseBlocker(CharacterWorkspaceId workspace, bool ordinary)
     {
         var owner = owners.RequireOwner(workspace);
-        var captured = new Sr5CareerAugmentationLoad(ReadClean(workspace), journal.Read(owner, workspace));
+        if (journal.ReadWorkspace(workspace).Any(pending => ordinary || !pending.Matches(owner, workspace)))
+            return "Check the pending implant purchase with its original account before starting another purchase.";
+        if (Sr5CareerCyberwareRecoveryAdmission.HasPending(workspace, ordinary ? owner : null))
+            return "Check the earlier cyberware purchase with its original account before starting another purchase.";
+        return null;
+    }
+
+    internal void RequirePurchaseAdmission(CharacterWorkspaceId workspace, bool ordinary)
+    {
+        if (PurchaseBlocker(workspace, ordinary) is { } blocker) throw new InvalidOperationException(blocker);
+    }
+
+    public Sr5CareerAugmentationLoad CaptureLoad(CharacterWorkspaceId workspace,
+        CharacterAugmentationKind kind = CharacterAugmentationKind.Bioware)
+    {
+        if (kind is not (CharacterAugmentationKind.Cyberware or CharacterAugmentationKind.Bioware))
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        var owner = owners.RequireOwner(workspace);
+        var captured = new Sr5CareerAugmentationLoad(ReadClean(workspace), journal.Read(owner, workspace), kind);
         return owners.BindSnapshot(workspace, captured);
     }
 
@@ -30,7 +48,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
     public CharacterAugmentationPurchasePreparation? PrepareLoad(Sr5CareerAugmentationLoad captured)
         => captured.Pending is null
             ? authority.PrepareAugmentation(captured.Workspace.Document.Content,
-                captured.Workspace.ContentRevision, CharacterAugmentationKind.Bioware)
+                captured.Workspace.ContentRevision, captured.Kind)
             : null;
 
     public Sr5CareerAugmentationPurchaseSnapshot CompleteLoad(Sr5CareerAugmentationLoad captured,
@@ -43,16 +61,19 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         var pending = journal.Read(owners.RequireOwner(workspace), workspace);
         if (!Sr5CareerAugmentationIdentity.Same(pending, captured.Pending)) throw Stale();
         if (pending is not null) return Recover(current, pending);
-        if (preparation is null || preparation.ContentRevision != current.ContentRevision
+        if (PurchaseBlocker(workspace, ordinary: false) is { } blocker)
+            return Bind(Sr5CareerAugmentationPurchaseSnapshot.Blocked(workspace, blocker));
+        if (preparation is null || preparation.Kind != captured.Kind || preparation.ContentRevision != current.ContentRevision
             || preparation.CharacterXml != current.Document.Content) throw Stale();
-        var first = preparation.Entries.FirstOrDefault(row => row.Kind == CharacterAugmentationKind.Bioware
+        var first = preparation.Entries.FirstOrDefault(row => row.Kind == captured.Kind
             && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating);
         return Draft(current, preparation, first is null ? null : Sr5CareerAugmentationSelection.ForSource(first));
     }
 
-    public Sr5CareerAugmentationPurchaseSnapshot Load(CharacterWorkspaceId workspace)
+    public Sr5CareerAugmentationPurchaseSnapshot Load(CharacterWorkspaceId workspace,
+        CharacterAugmentationKind kind = CharacterAugmentationKind.Bioware)
     {
-        var captured = CaptureLoad(workspace);
+        var captured = CaptureLoad(workspace, kind);
         return CompleteLoad(captured, PrepareLoad(captured));
     }
 
@@ -61,7 +82,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
     {
         var (current, preparation) = RequireCurrentDraft(expected);
         if (!Sr5CareerAugmentationSelection.IsAdmitted(preparation, selection))
-            throw new InvalidOperationException("Choose an available Bioware source, grade, rating and quantity.");
+            throw new InvalidOperationException("Choose an available implant source, grade, rating and quantity.");
         return Draft(current, preparation, selection);
     }
 
@@ -111,7 +132,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         cancellationToken.ThrowIfCancellationRequested();
         journal.Create(pending); // Full command, fsync, atomic rename, directory fsync, exact readback.
         if (!Sr5CareerAugmentationIdentity.Same(journal.Read(owner, current.WorkspaceId), pending))
-            throw new IOException("The Bioware purchase intent could not be verified. Reopen recovery.");
+            throw new IOException("The implant purchase intent could not be verified. Reopen recovery.");
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -135,8 +156,11 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         }
     }
 
-    public Sr5CareerAugmentationPurchaseSnapshot Acknowledge(Sr5CareerAugmentationPurchaseSnapshot expected)
+    public Sr5CareerAugmentationPurchaseSnapshot Acknowledge(Sr5CareerAugmentationPurchaseSnapshot expected,
+        CharacterAugmentationKind kind = CharacterAugmentationKind.Bioware)
     {
+        if (kind is not (CharacterAugmentationKind.Cyberware or CharacterAugmentationKind.Bioware))
+            throw new ArgumentOutOfRangeException(nameof(kind));
         RequireIssued(expected);
         if (!expected.CanAcknowledge || expected.Pending is null) throw Stale();
         var pending = journal.Read(owners.RequireOwner(expected.WorkspaceId), expected.WorkspaceId);
@@ -144,20 +168,21 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         var resolved = Recover(ReadClean(expected.WorkspaceId), pending!);
         if (!resolved.CanAcknowledge) return resolved;
         journal.ClearResolved(pending!);
-        return Load(expected.WorkspaceId);
+        return Load(expected.WorkspaceId, kind);
     }
 
     private (Sr5CareerCyberwareWorkspaceSnapshot Workspace, CharacterAugmentationPurchasePreparation Preparation)
         RequireCurrentDraft(Sr5CareerAugmentationPurchaseSnapshot expected)
     {
         RequireIssued(expected);
+        RequirePurchaseAdmission(expected.WorkspaceId, ordinary: false);
         if (expected.Status is not (Sr5CareerAugmentationPurchaseStatus.Editing or Sr5CareerAugmentationPurchaseStatus.Reviewed)
             || expected.Preparation is not { Exact: true } original
             || journal.Read(owners.RequireOwner(expected.WorkspaceId), expected.WorkspaceId) is not null) throw Stale();
         var current = ReadClean(expected.WorkspaceId);
         if (current.ContentRevision != expected.ContentRevision || current.SavedRevision != expected.SavedRevision
             || current.Document.Content != original.CharacterXml) throw Stale();
-        var preparation = authority.PrepareAugmentation(current.Document.Content, current.ContentRevision, CharacterAugmentationKind.Bioware);
+        var preparation = authority.PrepareAugmentation(current.Document.Content, current.ContentRevision, original.Kind);
         if (!preparation.Exact || preparation.Kind != original.Kind
             || preparation.ContentRevision != original.ContentRevision
             || preparation.CharacterDigest != original.CharacterDigest || preparation.CatalogDigest != original.CatalogDigest
@@ -175,7 +200,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             && current.ContentRevision >= result.Receipt!.NewContentRevision)
             return Bind(new(current.WorkspaceId, current.ContentRevision, current.SavedRevision, null,
                 pending.Command.Selection, null, pending.Command, pending, result.Receipt,
-                Sr5CareerAugmentationPurchaseStatus.Applied, "Bioware purchase verified in the saved runner.", []));
+                Sr5CareerAugmentationPurchaseStatus.Applied, "Implant purchase verified in the saved runner.", []));
         if (pending.Rejection is not null && !result.Applied && !result.AlreadyApplied)
             return Bind(new(current.WorkspaceId, current.ContentRevision, current.SavedRevision, null,
                 pending.Command.Selection, null, pending.Command, pending, null,
@@ -244,5 +269,5 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             && receipt.InstanceIds.SequenceEqual(command.NewInstanceIds) && receipt.ExpenseId == command.NewExpenseId;
 
     private static InvalidOperationException Stale()
-        => new("The Bioware selection, owner, source or saved runner changed. Reload before reviewing again.");
+        => new("The implant selection, owner, source or saved runner changed. Reload before reviewing again.");
 }

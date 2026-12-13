@@ -23,7 +23,7 @@ public sealed record Sr5CareerAugmentationPending(
     CharacterAugmentationPurchaseCommand Command, bool WasTrustedLocalSingleUser, string? Rejection = null)
 {
     public bool Matches(Sr5CareerAugmentationOwner owner, CharacterWorkspaceId workspace)
-        => Command?.Binding is { } binding && Command.Selection is { Kind: CharacterAugmentationKind.Bioware }
+        => Command?.Binding is { } binding && Command.Selection is { Kind: CharacterAugmentationKind.Bioware or CharacterAugmentationKind.Cyberware }
             && binding.OwnerId == owner.OwnerId && binding.WorkspaceId == workspace.Value
             && WasTrustedLocalSingleUser == owner.IsLocalSingleUser
             && binding.OperationId != Guid.Empty && Command.NewExpenseId != Guid.Empty
@@ -41,13 +41,15 @@ public sealed record Sr5CareerAugmentationPending(
 public interface ISr5CareerAugmentationPurchaseJournal
 {
     Sr5CareerAugmentationPending? Read(Sr5CareerAugmentationOwner owner, CharacterWorkspaceId workspace);
+    IReadOnlyList<Sr5CareerAugmentationPending> ReadWorkspace(CharacterWorkspaceId workspace);
     void Create(Sr5CareerAugmentationPending pending);
     void MarkRejected(Sr5CareerAugmentationPending expected, string reason);
     void ClearResolved(Sr5CareerAugmentationPending expected);
 }
 
 public sealed record Sr5CareerAugmentationLoad(
-    Sr5CareerCyberwareWorkspaceSnapshot Workspace, Sr5CareerAugmentationPending? Pending);
+    Sr5CareerCyberwareWorkspaceSnapshot Workspace, Sr5CareerAugmentationPending? Pending,
+    CharacterAugmentationKind Kind = CharacterAugmentationKind.Bioware);
 
 public sealed record Sr5CareerAugmentationPurchaseSnapshot(
     CharacterWorkspaceId WorkspaceId, long ContentRevision, long SavedRevision,
@@ -59,7 +61,8 @@ public sealed record Sr5CareerAugmentationPurchaseSnapshot(
     CharacterAugmentationPurchaseReceipt? Receipt,
     Sr5CareerAugmentationPurchaseStatus Status, string Notice, IReadOnlyList<string> Blockers)
 {
-    public bool HasQuote => Preparation is { Exact: true, Kind: CharacterAugmentationKind.Bioware }
+    public bool HasQuote => Preparation is { Exact: true } preparation
+        && Selection is not null && Sr5CareerAugmentationSelection.IsAdmitted(preparation, Selection)
         && Quote is { Allowed: true } && Selection == Quote.Selection && Blockers.Count == 0;
     public bool CanReview => Status == Sr5CareerAugmentationPurchaseStatus.Editing && HasQuote;
     public bool CanConfirm => Status == Sr5CareerAugmentationPurchaseStatus.Reviewed && HasQuote
@@ -82,7 +85,7 @@ public static class Sr5CareerAugmentationSelection
     {
         var sources = preparation.Entries.Where(row => row.Kind == selection.Kind
             && row.SourceId == selection.SourceId).Take(2).ToArray();
-        return preparation.Exact && preparation.Kind == CharacterAugmentationKind.Bioware
+        return preparation.Exact && preparation.Kind is CharacterAugmentationKind.Bioware or CharacterAugmentationKind.Cyberware
             && selection.Kind == preparation.Kind && sources.Length == 1 && selection.Quantity > 0
             && sources[0].Grades.Count(grade => grade.Id == selection.GradeId) == 1
             && selection.Rating >= sources[0].MinimumRating && selection.Rating <= sources[0].MaximumRating;
