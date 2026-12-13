@@ -3775,6 +3775,28 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         RefreshSurface();
     }
 
+    internal WorkspaceSurfaceActionDefinition? ResolveSr5ConditionMonitorAction()
+    {
+        CharacterOverviewState state = State;
+        ShellState shell = _shellPresenter.State;
+        if (state.WorkspaceId is null || state.DisplayOwnerContext is not { IsValid: true } owner
+            || state.Session.OwnerContext != owner || shell.OwnerContext != owner)
+            return null;
+
+        // Resolve the destination through the injected catalog without loading
+        // a tab's unrelated default section (Combat defaults to weapons).
+        var actions = state.NavigationTabs
+            .Where(tab => string.Equals(tab.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)
+                && _availability.IsNavigationTabEnabled(tab, state))
+            .SelectMany(tab => _surfaceResolver.Resolve(state, shell with { ActiveTabId = tab.Id }).WorkspaceActions)
+            .Where(action => action.Kind == WorkspaceSurfaceActionKind.Section
+                && action.TargetId == "conditionmonitor"
+                && string.Equals(action.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase))
+            .Distinct().Take(2).ToArray();
+        return ReferenceEquals(State, state) && ReferenceEquals(_shellPresenter.State, shell)
+            && actions.Length == 1 ? actions[0] : null;
+    }
+
     public async Task ExecuteCommandAsync(string commandId, CancellationToken cancellationToken = default)
         => await WithWorkspaceActivationGateAsync(
             () => ExecuteCommandCoreAsync(commandId, cancellationToken),
@@ -6868,21 +6890,10 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
-        {
-            throw new InvalidOperationException(
-                "This runner changed while Fettered/Pet was open. Reopen it before saving.");
-        }
-
-        await _presenter.ApplySpiritFetteredEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Fettered/Pet state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        if (!await TryApplyBoundSpiritFetteredEditAsync(CaptureSpiritFetteredEditorBinding(),
+            request, () => true, cancellationToken))
+            throw new InvalidOperationException(PhoneStrings.Get("SpiritFetteredUnverified",
+                "The save result could not be verified. Reopen the original runner and check its Fettered/Pet state before trying again."));
     }
 
     public async Task ApplySpiritNameChoiceEditAsync(

@@ -12,6 +12,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
 {
     private readonly Sr5TableWizardLane _lane;
     private readonly Sr5LocalPlayPanel? _durablePlay;
+    private readonly Sr5AfterRunInjuriesView? _playDamageEntry;
+    private CancellationToken _playDamageLifetime = new(true);
     private readonly RunnerSessionSr5TableWizardPhoneAuthority _authority;
     private readonly Sr5TableWizardTransactionStore _transactionStore;
     private readonly VerticalStackLayout _body = new()
@@ -68,11 +70,27 @@ public sealed class Sr5TableWizardPage : NativePageBase
         _lane = lane;
         _openingClock = openingClock;
         if (lane == Sr5TableWizardLane.Playtime)
+        {
             _durablePlay = new Sr5LocalPlayPanel(coordinator, _body,
                 (title, message) => DisplayAlertAsync(title, message, Text("Confirm"), Text("Cancel")),
                 () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)),
                 openDrugDoseReview: OpenDrugDoseReviewAsync,
-                openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)));
+                openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)),
+                renderSavedDamage: () =>
+                {
+                    _playDamageEntry!.Refresh();
+                    _body.Add(_playDamageEntry);
+                },
+                waitForSavedDamageRead: token => _playDamageEntry!.WaitForReadToDrainAsync(token));
+            _playDamageEntry = new Sr5AfterRunInjuriesView(coordinator,
+                () => _durablePlay.CanReviewSavedDamage, RunAsync,
+                page => Navigation.PushAsync(page),
+                // A canceled prior reader may finish after reappearance. Its
+                // cleanup must not start another read during Play admission.
+                pageLifetime: () => _durablePlay.CanRefreshSavedDamage
+                    ? _playDamageLifetime : new CancellationToken(true),
+                playtimeEntry: true);
+        }
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
             new PreferencesSr5TableWizardCheckpointBackend(lane));
@@ -164,6 +182,8 @@ public sealed class Sr5TableWizardPage : NativePageBase
         _playAppearanceRendered = false;
         _loadLifetime?.Cancel();
         _loadLifetime?.Dispose();
+        _loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _playDamageLifetime = _loadLifetime.Token;
         if (_durablePlay is not null)
         {
             var load = _durablePlay.AppearAsync(cancellationToken, ShowPlayOpeningStage);
@@ -176,7 +196,6 @@ public sealed class Sr5TableWizardPage : NativePageBase
             }
             return;
         }
-        _loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await LoadLatestAsync(_loadLifetime.Token, initializeCoordinator: false);
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -190,6 +209,7 @@ public sealed class Sr5TableWizardPage : NativePageBase
         _loadLifetime?.Cancel();
         _loadLifetime?.Dispose();
         _loadLifetime = null;
+        _playDamageLifetime = new CancellationToken(true);
         Interlocked.Increment(ref _loadVersion);
         _loading = false;
         _durablePlay?.Disappear();

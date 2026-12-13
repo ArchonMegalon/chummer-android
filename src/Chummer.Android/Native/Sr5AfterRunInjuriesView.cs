@@ -21,6 +21,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private readonly Func<Func<Task>, Task> _run;
     private readonly Func<Sr5PlaytimeDamageWizardPage, Task> _open;
     private readonly Sr5CareerMutationOwnerStore _mutations;
+    private readonly bool _playtimeEntry;
     private long _render;
     private ConditionMonitorEditorState? _monitor;
     private bool _loading;
@@ -31,7 +32,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Func<bool> canLeave, Func<Func<Task>, Task> run,
         Func<Sr5PlaytimeDamageWizardPage, Task> open,
         Sr5CareerMutationOwnerStore? mutations = null,
-        Func<CancellationToken>? pageLifetime = null)
+        Func<CancellationToken>? pageLifetime = null, bool playtimeEntry = false)
     {
         _coordinator = coordinator;
         _admittedEntry = coordinator.CaptureCareerSocialEntry();
@@ -40,9 +41,16 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         _run = run;
         _open = open;
         _mutations = mutations ?? Sr5CareerMutationOwnerStore.CreateDefault();
-        AutomationId = "sr5-after-run-injuries";
+        _playtimeEntry = playtimeEntry;
+        AutomationId = playtimeEntry ? "sr5-table-playtime-injuries" : "sr5-after-run-injuries";
         Spacing = 8;
     }
+
+    // Canceling the page does not retire a synchronous Core observation or
+    // release its credential lease. Play awaits this signal before admission;
+    // canceling that wait must not release another reader's lease either.
+    internal Task WaitForReadToDrainAsync(CancellationToken token)
+        => _coordinator.WaitForConditionMonitorReadsAsync(token);
 
     internal async Task LoadAsync(CancellationToken token)
     {
@@ -101,7 +109,9 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         long render = ++_render;
         Children.Clear();
         Add(NativeTheme.FieldLabel(Text("Current saved injuries")));
-        Add(NativeTheme.Body(Text("Settlement does not apply damage again or heal wounds. Corrections use a separate Playtime review and confirmation."), NativeTheme.Muted));
+        Add(NativeTheme.Body(Text(_playtimeEntry
+            ? "Review the runner's saved wounds. Changing damage requires a separate review and confirmation."
+            : "Settlement does not apply damage again or heal wounds. Corrections use a separate Playtime review and confirmation."), NativeTheme.Muted));
         if (_loading)
         {
             Status("Loading current saved injuries…", "loading");
@@ -109,7 +119,9 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         }
         if (!IsCurrent())
         {
-            Status("The runner or account changed. Reopen After Run to review current injuries. Your run entries have not been changed.", "stale");
+            Status(_playtimeEntry
+                ? "The runner or account changed. Reopen Playtime to review current injuries. Saved wounds have not been changed."
+                : "The runner or account changed. Reopen After Run to review current injuries. Your run entries have not been changed.", "stale");
             return;
         }
 
@@ -128,8 +140,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             Add(retry);
         }
         if (_notice is not null) Status(_notice, "notice");
-        if (!CanCorrect())
-            Status("Finish or resolve the pending action before correcting injuries. You can still review the saved wounds.", "blocked");
+        if (!CanCorrect()) AddPendingAction(render);
         Add(NativeTheme.Body(Text("After saving a correction, return here to review the updated saved injuries. Cancel or Back leaves wounds and run entries unchanged."), NativeTheme.Muted));
     }
 
@@ -168,22 +179,105 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             && saved.Filled >= 0 && saved.Filled <= saved.EditableMaximum ? saved : null;
     }
 
-    private string? ConditionTab()
-    {
-        var tabs = _coordinator.State.NavigationTabs.Where(tab => tab.SectionId == "conditionmonitor"
-            && string.Equals(tab.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        if (tabs.Length == 1) return tabs[0].Id;
-        // Stock SR5 exposes Condition Monitor as a Combat section action, not
-        // a top-level tab. Resolve that existing action after selecting its tab.
-        var combat = _coordinator.State.NavigationTabs.Where(tab => tab.Id == "tab-combat"
-            && string.Equals(tab.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return tabs.Length == 0 && combat.Length == 1 ? combat[0].Id : null;
-    }
+    private WorkspaceSurfaceActionDefinition? ConditionAction()
+        => _coordinator.ResolveSr5ConditionMonitorAction();
 
     // Navigation admission only. The damage journal rechecks the shared owner
     // atomically when entering Applying; this read never reserves that owner.
     private bool CanCorrect() => !_loading && IsCurrent() && _canLeave()
         && _mutations.TryInspectCurrent(owner => (owner is null, string.Empty), out _);
+
+    private bool CanRecover(Sr5CareerMutationOwner expected)
+        => !_loading && IsCurrent() && _canLeave()
+            && _entry?.Runner.WorkspaceId.Value == expected.WorkspaceId
+            && expected.Domain == Sr5CareerMutationDomains.PlaytimeDamage
+            && _mutations.TryInspectCurrent(owner => (owner == expected, string.Empty), out _);
+
+    private void AddPendingAction(long render)
+    {
+        Sr5CareerMutationOwner? pending = null;
+        if (!_mutations.TryInspectCurrent(owner => { pending = owner; return (true, string.Empty); }, out _))
+        {
+            Status("Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries.", "blocked");
+            return;
+        }
+        if (pending is null)
+        {
+            Status("Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first.", "blocked");
+            return;
+        }
+        if (pending.WorkspaceId != _entry?.Runner.WorkspaceId.Value)
+        {
+            Status("A pending action belongs to another runner. Open that runner and resolve its pending action before correcting injuries.", "blocked");
+            return;
+        }
+        if (pending.Domain != Sr5CareerMutationDomains.PlaytimeDamage)
+        {
+            string destination = pending.Domain switch
+            {
+                Sr5CareerMutationDomains.AfterRunSettlement => "After Run",
+                Sr5CareerMutationDomains.DowntimeCalendar => Text("Calendar"),
+                Sr5CareerMutationDomains.AttributeAdvance => Advancement("Advance an attribute"),
+                Sr5CareerMutationDomains.QualityChange => Advancement("Change quality"),
+                Sr5CareerMutationDomains.ActiveSkillAdvance => Advancement("Advance an active skill"),
+                Sr5CareerMutationDomains.SkillGroupAdvance => Advancement("Advance skill group"),
+                Sr5CareerMutationDomains.KnowledgeSkillAdvance => Advancement("Advance Knowledge or Language"),
+                Sr5CareerMutationDomains.SkillSpecializationAdd => Advancement("Add specialization"),
+                _ => "Career"
+            };
+            Status(Format("Open {0} in Career to resolve the pending action before correcting injuries.", Text(destination)), "blocked");
+            return;
+        }
+        Status("A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again.", "blocked");
+        Button recovery = NativeTheme.SecondaryButton(Text("Check whether the damage was saved"));
+        recovery.AutomationId = "sr5-after-run-injuries-recover-damage";
+        recovery.IsEnabled = CanRecover(pending);
+        recovery.Clicked += async (_, _) => await _run(() => OpenRecoveryAsync(pending, render));
+        Add(recovery);
+    }
+
+    private static string Advancement(string action) => Text("Advancement") + " → " + Text(action);
+
+    private async Task OpenRecoveryAsync(Sr5CareerMutationOwner pending, long render)
+    {
+        if (render != _render || !CanRecover(pending) || _entry is not { } entry) return;
+        var matches = new List<(WorkspaceConditionMonitorTrack Track, Sr5PlaytimeDamageJournalStore Store, Sr5PlaytimeDamageJournal Journal)>();
+        bool inspected = Sr5PlaytimeDamageWizardPage.TryJournalOperation(_coordinator, entry.Owner,
+            entry.Runner.WorkspaceId, _ =>
+            {
+                foreach (var track in new[] { WorkspaceConditionMonitorTrack.Physical, WorkspaceConditionMonitorTrack.Stun })
+                {
+                    var store = Sr5PlaytimeDamageJournalStore.CreateDefault(entry.Owner.Owner, track, entry.Runner.WorkspaceId);
+                    if (store.TryInspectRecovery(pending, out var journal) && journal is not null)
+                        matches.Add((track, store, journal));
+                }
+                return true;
+            });
+        if (render != _render || !CanRecover(pending)) return;
+        if (!inspected || matches.Count != 1)
+        {
+            _notice = "The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction.";
+            Refresh();
+            return;
+        }
+        var match = matches[0];
+        var snapshot = Project(match.Track);
+        bool Current() => render == _render && CanRecover(pending) && Project(match.Track) == snapshot
+            && match.Store.TryInspectRecovery(pending, out var journal) && journal == match.Journal;
+        if (snapshot is null || !Current()) return;
+        if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner,
+                snapshot.WorkspaceId, match.Track) != snapshot && ConditionAction() is { } action)
+            await _coordinator.ExecuteWorkspaceActionAsync(action);
+        if (!Current()) return;
+        if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner, snapshot.WorkspaceId, match.Track) != snapshot)
+        {
+            _notice = "The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent.";
+            Refresh();
+            return;
+        }
+        await _open(new Sr5PlaytimeDamageWizardPage(_coordinator, match.Track, snapshot.WorkspaceId,
+            match.Store, preserveDraftOnContextChange: true, recoveryOwner: pending, recoveryJournal: match.Journal));
+    }
 
     private void AddTrack(WorkspaceConditionMonitorTrack track, long render)
     {
@@ -197,32 +291,27 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             : Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
         value.AutomationId = "sr5-after-run-injuries-" + token;
         Add(value);
-        Button correction = NativeTheme.SecondaryButton(Format("Review {0} correction in Playtime", label));
-        correction.AutomationId = "sr5-after-run-injuries-" + token + "-review";
+        Button correction = NativeTheme.SecondaryButton(Format(_playtimeEntry
+            ? "Set {0} damage" : "Review {0} correction in Playtime", label));
+        correction.AutomationId = _playtimeEntry ? "sr5-table-playtime-damage-" + token
+            : "sr5-after-run-injuries-" + token + "-review";
         bool HasDestination() => snapshot is not null && entry is not null
-            && (ConditionTab() is not null || Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(
+            && (ConditionAction() is not null || Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(
                 _coordinator, entry.Owner, entry.Runner.WorkspaceId, track) == snapshot);
         correction.IsEnabled = HasDestination() && CanCorrect();
         correction.Clicked += async (_, _) => await _run(async () =>
         {
             if (render != _render || snapshot is null || !CanCorrect() || !HasDestination() || Project(track) != snapshot) return;
             if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator,
-                entry!.Owner, snapshot.WorkspaceId, track) != snapshot && ConditionTab() is { } tab)
-                await _coordinator.SelectTabAsync(tab);
-            if (render != _render || !CanCorrect() || Project(track) != snapshot) return;
-            if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator,
-                    entry!.Owner, snapshot.WorkspaceId, track) != snapshot)
-            {
-                var actions = _coordinator.Surface.WorkspaceActions.Where(action =>
-                    action.Kind == WorkspaceSurfaceActionKind.Section && action.TargetId == "conditionmonitor"
-                    && string.Equals(action.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-                if (actions.Length == 1) await _coordinator.ExecuteWorkspaceActionAsync(actions[0]);
-            }
+                entry!.Owner, snapshot.WorkspaceId, track) != snapshot && ConditionAction() is { } action)
+                await _coordinator.ExecuteWorkspaceActionAsync(action);
             if (render != _render || !CanCorrect() || Project(track) != snapshot) return;
             if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator,
                 entry!.Owner, snapshot.WorkspaceId, track) != snapshot)
             {
-                _notice = "The current injury correction could not be opened. Reopen After Run to review the saved runner.";
+                _notice = _playtimeEntry
+                    ? "The current injury correction could not be opened. Reopen Playtime to review the saved runner."
+                    : "The current injury correction could not be opened. Reopen After Run to review the saved runner.";
                 Refresh();
                 return;
             }

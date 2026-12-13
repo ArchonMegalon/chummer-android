@@ -318,6 +318,25 @@ string applyingBytes = hostileBackend.Payload;
 string reservationBytes = sharedBackend.Payload;
 var wrongBound = new Sr5PlaytimeDamageJournalStore(hostileBackend, sharedOwners,
     otherAccount, workspaceId, WorkspaceConditionMonitorTrack.Physical);
+Sr5CareerMutationOwner? pendingDamage = null;
+Assert(sharedOwners.TryInspectCurrent(current =>
+{
+    pendingDamage = current;
+    return (current is not null, string.Empty);
+}, out blocker) && pendingDamage is not null, blocker);
+
+var reopenedTrack = new Sr5PlaytimeDamageJournalStore(hostileBackend,
+    new Sr5CareerMutationOwnerStore(sharedBackend), accountOwner, workspaceId, WorkspaceConditionMonitorTrack.Physical);
+var otherTrack = new Sr5PlaytimeDamageJournalStore(hostileBackend, sharedOwners,
+    accountOwner, workspaceId, WorkspaceConditionMonitorTrack.Stun);
+Assert(reopenedTrack.TryInspectRecovery(pendingDamage!, out var pendingJournal) && pendingJournal == boundApplying,
+    "reopening the saved physical track must find the precise outstanding confirmation");
+Assert(!otherTrack.TryInspectRecovery(pendingDamage!, out _) && !wrongBound.TryInspectRecovery(pendingDamage!, out _)
+       && !reopenedTrack.TryInspectRecovery(pendingDamage! with { ActionId = Guid.NewGuid() }, out _),
+    "a different track, account or action must not claim the saved result");
+Assert(hostileBackend.Payload == applyingBytes && sharedBackend.Payload == reservationBytes,
+    "opening the pending result must leave the journal and shared reservation untouched");
+
 Assert(!wrongBound.TryRead(out _, out blocker) && !string.IsNullOrWhiteSpace(blocker)
        && !wrongBound.TryBeginApplying(boundReview, out _, out _)
        && !wrongBound.TryComplete(boundApplying!, observed, out _, out _)
@@ -332,6 +351,12 @@ sharedBackend.FailNextRemove = true;
 Assert(!boundA.TryComplete(boundApplying!, observed, out var resolvedA, out blocker)
        && resolvedA.IsExact(), "SETUP: exact durable resolution should survive a lost owner release");
 string resolvedBytes = hostileBackend.Payload;
+Assert(reopenedTrack.TryInspectRecovery(pendingDamage!, out var durableResult) && durableResult == resolvedA
+       && hostileBackend.Payload == resolvedBytes && sharedBackend.Payload == reservationBytes,
+    "inspecting a completed correction with a pending release must preserve both receipts");
+Assert(!reopenedTrack.TryReadRecovery(pendingDamage!, boundApplying, out var staleResult, out _)
+       && staleResult is null && hostileBackend.Payload == resolvedBytes && sharedBackend.Payload == reservationBytes,
+    "if a result changes after selection, its previous review must not read or release the replacement");
 Assert(!wrongBound.TryRead(out _, out _) && hostileBackend.Payload == resolvedBytes
        && sharedBackend.Payload == reservationBytes,
     "foreign binding must be rejected before resolved-owner reconciliation");

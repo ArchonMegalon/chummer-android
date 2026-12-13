@@ -696,6 +696,48 @@ public sealed class Sr5PlaytimeDamageJournalStore
         return found;
     }
 
+    // Navigation inspects custody without reconciling or releasing it.
+    internal bool TryInspectRecovery(Sr5CareerMutationOwner expectedOwner,
+        out Sr5PlaytimeDamageJournal? journal)
+    {
+        Sr5PlaytimeDamageJournal? found = null;
+        bool matches = _mutationOwners.TryInspectCurrent(current =>
+        {
+            if (current != expectedOwner) return (false, string.Empty);
+            lock (Gate)
+            {
+                if (!TryReadLocked(out var saved, out _) || saved is null)
+                    return (false, string.Empty);
+                long applyingVersion = saved.Phase == Sr5PlaytimeDamageTransactionPhase.Applying
+                    ? saved.Version : saved.Version - 1;
+                var owner = new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+                    Sr5CareerMutationDomains.PlaytimeDamage, saved.Quote.Original.WorkspaceId.Value,
+                    saved.OwnerId, saved.Quote.ActionId, applyingVersion,
+                    saved.Quote.Original.WorkspaceRevision, saved.IdempotencyKey);
+                if (owner != expectedOwner) return (false, string.Empty);
+                found = saved;
+                return (true, string.Empty);
+            }
+        }, out _);
+        journal = matches ? found : null;
+        return matches;
+    }
+
+    internal bool TryReadRecovery(Sr5CareerMutationOwner expectedOwner, Sr5PlaytimeDamageJournal? expectedJournal,
+        out Sr5PlaytimeDamageJournal? journal, out string blocker)
+    {
+        if (!TryInspectRecovery(expectedOwner, out journal) || journal is null || journal != expectedJournal)
+        {
+            journal = null;
+            blocker = "The pending damage result changed. Return to Playtime and check the current pending action. No action was sent.";
+            return false;
+        }
+        // Reconcile exactly what was inspected. A separate general read could load a replacement action.
+        if (TryReconcileResolvedOwner(journal, out blocker)) return true;
+        journal = null;
+        return false;
+    }
+
     public bool TryWriteReview(
         Sr5PlaytimeDamageQuote quote,
         Guid ownerId,
