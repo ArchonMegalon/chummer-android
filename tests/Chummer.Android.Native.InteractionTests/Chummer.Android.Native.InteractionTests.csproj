@@ -11,6 +11,7 @@
     <Compile Include="SpiritFetteredSaveFeedbackRuntimeTests.cs" />
     <Compile Include="ModularMountReviewRuntimeTests.cs" />
     <Compile Include="Sr6LifePathStoryTests.cs" />
+    <Compile Include="Sr6LifePathChapterTests.cs" />
     <Compile Include="RccIndependentSetupTests.cs" />
     <Compile Include="RccPlayEntryRuntimeTests.cs" />
     <Compile Include="LocalPlayNoEffectRuntimeTests.cs" />
@@ -164,6 +165,7 @@
     <Compile Include="LifeModuleApprenticeNativeTests.cs" />
     <Compile Include="LifeModuleExoticSkillsNativeTests.cs" />
     <Compile Include="Sr6CreationFoundationNativeTests.cs" />
+    <Compile Include="Sr6KnowledgeNativeTests.cs" />
     <Compile Include="OriginDossierBookRuntimeTests.cs" />
     <Compile Include="OriginDossierDraftDurabilityTests.cs" />
     <Compile Include="StoriesNavigationRuntimeTests.cs" />
