@@ -5466,4 +5466,26 @@ Konfiguration {3}</value>
   <data name="Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries." xml:space="preserve">
     <value>Die Zuordnung der offenen Aktion konnte nicht gelesen werden. Öffne diesen Runner erneut und prüfe seine offene Aktion vor einer Wundenkorrektur.</value>
   </data>
+
+  <data name="Owned effects saved by this initiation" xml:space="preserve"><value>Durch diese Initiation gespeicherte Effekte</value></data>
+  <data name="Changes to owned benefits" xml:space="preserve"><value>Änderungen an erlernten Vorteilen</value></data>
+  <data name="Owned metamagic" xml:space="preserve"><value>Erlernte Metamagie</value></data>
+  <data name="Owned benefit: {0}" xml:space="preserve"><value>Erlernter Vorteil: {0}</value></data>
+  <data name="Learned at initiation grade {0}." xml:space="preserve"><value>Auf Initiationsgrad {0} erlernt.</value></data>
+  <data name="Effect details cannot be displayed here." xml:space="preserve"><value>Effektdetails können hier nicht angezeigt werden.</value></data>
+  <data name="{0}: {1}." xml:space="preserve"><value>{0}: {1}.</value></data>
+  <data name="{0}: {1} → {2}." xml:space="preserve"><value>{0}: {1} → {2}.</value></data>
+  <data name="Before: {0}: {1}." xml:space="preserve"><value>Vorher: {0}: {1}.</value></data>
+  <data name="After: {0}: {1}." xml:space="preserve"><value>Nachher: {0}: {1}.</value></data>
+  <data name="Owned benefits were unchanged by this initiation." xml:space="preserve"><value>Erlernte Vorteile blieben durch diese Initiation unverändert.</value></data>
+  <data name="Owned benefits stay unchanged." xml:space="preserve"><value>Erlernte Vorteile bleiben unverändert.</value></data>
+  <data name="{0} modifier" xml:space="preserve"><value>Modifikator für {0}</value></data>
+  <data name="Contact pathogen resistance" xml:space="preserve"><value>Widerstand gegen Krankheitserreger bei Kontakt</value></data>
+  <data name="Ingested pathogen resistance" xml:space="preserve"><value>Widerstand gegen verschluckte Krankheitserreger</value></data>
+  <data name="Inhaled pathogen resistance" xml:space="preserve"><value>Widerstand gegen eingeatmete Krankheitserreger</value></data>
+  <data name="Injected pathogen resistance" xml:space="preserve"><value>Widerstand gegen injizierte Krankheitserreger</value></data>
+  <data name="Contact toxin resistance" xml:space="preserve"><value>Widerstand gegen Kontaktgifte</value></data>
+  <data name="Ingested toxin resistance" xml:space="preserve"><value>Widerstand gegen verschluckte Gifte</value></data>
+  <data name="Inhaled toxin resistance" xml:space="preserve"><value>Widerstand gegen eingeatmete Gifte</value></data>
+  <data name="Injected toxin resistance" xml:space="preserve"><value>Widerstand gegen injizierte Gifte</value></data>
 </root>
