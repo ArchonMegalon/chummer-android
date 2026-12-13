@@ -5395,8 +5395,8 @@ Konfiguration {3}</value>
   <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Ungültiger Karma/Nuyen-Tausch</value></data>
   <data name="Entry not recorded" xml:space="preserve"><value>Buchung nicht erfasst</value></data>
   <data name="Not enough Nuyen" xml:space="preserve"><value>Nicht genug Nuyen</value></data>
-  <data name="Check saved damage result" xml:space="preserve">
-    <value>Gespeichertes Schadensergebnis prüfen</value>
+  <data name="Check whether the damage was saved" xml:space="preserve">
+    <value>Prüfen, ob der Schaden gespeichert wurde</value>
   </data>
   <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
     <value>Eine gespeicherte Schadensbestätigung ist offen. Prüfe ihr gespeichertes Ergebnis vor einer weiteren Korrektur. Dabei wird kein Schaden erneut gesendet.</value>

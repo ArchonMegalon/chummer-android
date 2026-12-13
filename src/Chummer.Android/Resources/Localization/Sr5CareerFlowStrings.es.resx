@@ -5394,8 +5394,8 @@ Configuración {3}</value>
   <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Intercambio de Karma/Nuyen no válido</value></data>
   <data name="Entry not recorded" xml:space="preserve"><value>Entrada no registrada</value></data>
   <data name="Not enough Nuyen" xml:space="preserve"><value>Nuyen insuficientes</value></data>
-  <data name="Check saved damage result" xml:space="preserve">
-    <value>Comprobar el resultado de daño guardado</value>
+  <data name="Check whether the damage was saved" xml:space="preserve">
+    <value>Comprobar si se guardó el daño</value>
   </data>
   <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
     <value>Hay una confirmación de daño guardada pendiente. Comprueba su resultado antes de otra corrección. Esto no vuelve a enviar daño.</value>

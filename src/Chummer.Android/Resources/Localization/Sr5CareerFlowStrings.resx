@@ -5393,8 +5393,8 @@ Setup {3}</value>
   <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Invalid Karma/Nuyen exchange</value></data>
   <data name="Entry not recorded" xml:space="preserve"><value>Entry not recorded</value></data>
   <data name="Not enough Nuyen" xml:space="preserve"><value>Not enough Nuyen</value></data>
-  <data name="Check saved damage result" xml:space="preserve">
-    <value>Check saved damage result</value>
+  <data name="Check whether the damage was saved" xml:space="preserve">
+    <value>Check whether the damage was saved</value>
   </data>
   <data name="A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again." xml:space="preserve">
     <value>A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again.</value>

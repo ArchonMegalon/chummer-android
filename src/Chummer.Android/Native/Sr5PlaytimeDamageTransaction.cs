@@ -723,6 +723,21 @@ public sealed class Sr5PlaytimeDamageJournalStore
         return matches;
     }
 
+    internal bool TryReadRecovery(Sr5CareerMutationOwner expectedOwner, Sr5PlaytimeDamageJournal? expectedJournal,
+        out Sr5PlaytimeDamageJournal? journal, out string blocker)
+    {
+        if (!TryInspectRecovery(expectedOwner, out journal) || journal is null || journal != expectedJournal)
+        {
+            journal = null;
+            blocker = "The pending damage result changed. Return to Playtime and check the current pending action. No action was sent.";
+            return false;
+        }
+        // Reconcile exactly what was inspected. A separate general read could load a replacement action.
+        if (TryReconcileResolvedOwner(journal, out blocker)) return true;
+        journal = null;
+        return false;
+    }
+
     public bool TryWriteReview(
         Sr5PlaytimeDamageQuote quote,
         Guid ownerId,

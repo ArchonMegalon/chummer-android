@@ -242,21 +242,18 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                     journalResult = null;
                     return Result();
                 }
-                if (_recoveryOwner is { } recoveryOwner
-                    && (!_store.TryInspectRecovery(recoveryOwner, out var recoveryJournal)
-                        || recoveryJournal != _recoveryJournal))
-                {
-                    snapshot = null;
-                    notice = Text("The pending damage result changed. Return to Playtime and check the current pending action. No action was sent.");
-                    return Result();
-                }
-                if (!_store.TryRead(out Sr5PlaytimeDamageJournal? journal, out string blocker))
+                Sr5PlaytimeDamageJournal? journal;
+                string blocker;
+                bool found = _recoveryOwner is { } recoveryOwner
+                    ? _store.TryReadRecovery(recoveryOwner, _recoveryJournal, out journal, out blocker)
+                    : _store.TryRead(out journal, out blocker);
+                if (!found)
                 {
                     journalResult = null;
                     if (!string.IsNullOrWhiteSpace(blocker))
                     {
                         snapshot = null;
-                        notice = blocker;
+                        notice = Text(blocker);
                     }
                     return Result();
                 }

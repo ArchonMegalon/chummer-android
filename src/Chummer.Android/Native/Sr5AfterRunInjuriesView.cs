@@ -229,7 +229,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             return;
         }
         Status("A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again.", "blocked");
-        Button recovery = NativeTheme.SecondaryButton(Text("Check saved damage result"));
+        Button recovery = NativeTheme.SecondaryButton(Text("Check whether the damage was saved"));
         recovery.AutomationId = "sr5-after-run-injuries-recover-damage";
         recovery.IsEnabled = CanRecover(pending);
         recovery.Clicked += async (_, _) => await _run(() => OpenRecoveryAsync(pending, render));

@@ -354,6 +354,9 @@ string resolvedBytes = hostileBackend.Payload;
 Assert(reopenedTrack.TryInspectRecovery(pendingDamage!, out var durableResult) && durableResult == resolvedA
        && hostileBackend.Payload == resolvedBytes && sharedBackend.Payload == reservationBytes,
     "inspecting a completed correction with a pending release must preserve both receipts");
+Assert(!reopenedTrack.TryReadRecovery(pendingDamage!, boundApplying, out var staleResult, out _)
+       && staleResult is null && hostileBackend.Payload == resolvedBytes && sharedBackend.Payload == reservationBytes,
+    "if a result changes after selection, its previous review must not read or release the replacement");
 Assert(!wrongBound.TryRead(out _, out _) && hostileBackend.Payload == resolvedBytes
        && sharedBackend.Payload == reservationBytes,
     "foreign binding must be rejected before resolved-owner reconciliation");
