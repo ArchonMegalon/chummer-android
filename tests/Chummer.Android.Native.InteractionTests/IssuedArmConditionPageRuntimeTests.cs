@@ -514,7 +514,7 @@ internal static partial class AfterRunAuthorityHarness
         private readonly object? _priorSubscription;
         public List<string> Titles { get; } = [];
         public List<string> Messages { get; } = [];
-        public IssuedPageAlerts(Page page, Window window, Action<AlertArguments>? confirm = null)
+        public IssuedPageAlerts(Page page, Window window, Action<AlertArguments>? confirm = null, string? informationalDismiss = null)
         {
             _page = page;
             _priorEnabled = ((IVisualElementController)page).IsPlatformEnabled;
@@ -539,7 +539,8 @@ internal static partial class AfterRunAuthorityHarness
                     return;
                 }
                 Require(string.IsNullOrEmpty(args.Accept)
-                    && (args.Cancel == "OK" || args.Cancel == Sr5CareerFlowStrings.Text("OK")),
+                    && (args.Cancel == "OK" || args.Cancel == Sr5CareerFlowStrings.Text("OK")
+                        || (informationalDismiss is not null && args.Cancel == informationalDismiss)),
                     "Headless adapter cannot answer confirmation or a non-informational dialog.");
                 Titles.Add(args.Title ?? "");
                 Messages.Add(args.Message ?? "");

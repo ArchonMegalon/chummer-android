@@ -10,6 +10,7 @@ namespace Chummer.Android.Native;
 internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordinator, VerticalStackLayout body,
     Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
     Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null,
+    Func<string, string, Task>? showQuickActionExplanation = null,
     Action? renderSavedDamage = null, Func<CancellationToken, Task>? waitForSavedDamageRead = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
@@ -85,6 +86,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             ClearDroneAttack();
             var previous = _admission;
             _appearance = checked(_appearance + 1);
+            _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
+            _quickFreshSource = null; _quickFreshForFrame = null;
             _castingResultForm = null;
             _conditionReceiptForm5412 = null;
             _visible = true;
@@ -167,6 +170,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             }
             if (presenter is not null) await presenter.LoadAsync(ct, ReportStage, offerEarlyEdgeReview ? OfferEarlyEdgeReview : null);
             ct.ThrowIfCancellationRequested();
+            if (presenter is not null) await LoadQuickActionWeaponsAsync(presenter, ct);
+            ct.ThrowIfCancellationRequested();
             await RefreshRecoveryBlockAsync(ct);
             ct.ThrowIfCancellationRequested();
             // Authority and recovery custody precede controls. Armor is an explicit
@@ -221,6 +226,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         ClearElementalForm5369();
         _presenter?.ClearHistoricalCastingResult();
         _visible = false;
+        _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
+        _quickFreshSource = null; _quickFreshForFrame = null;
         _appearance = checked(_appearance + 1);
     }
     public void Render()
@@ -268,6 +275,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
         if (_notice is not null && _noticeAppearance == _appearance)
             body.Add(NativeTheme.Body(Text(_notice), NativeTheme.Muted));
+        RenderQuickActions(presenter);
         var screen = presenter.Screen;
         if (_recoveryBlock is { } recoveryBlock)
         {
@@ -434,7 +442,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                             () => presenter.ConfirmThreadingAsync(frame, review, true, CancellationToken.None), CancellationToken.None);
                         if (blocker is not null) { _notice = blocker; _noticeAppearance = _appearance; }
                         if (_visible) Render();
-                    }, () => presenter.CancelThreadingReview(frame), () => presenter.Screen.Message, condition));
+                    }, () => presenter.CancelThreadingReview(frame), () => presenter.Screen.Message, condition, coordinator.QuickDiceSession));
             }
             else if (d.ComplexForms is { Count: > 0 })
                 body.Add(NativeTheme.Body(Text("Threading is unavailable in this saved Play history or its current source authority. Review any offered Play capabilities, or reload the saved runner. No threading result is recorded."), NativeTheme.Muted));
