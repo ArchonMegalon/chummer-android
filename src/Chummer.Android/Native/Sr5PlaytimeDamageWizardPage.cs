@@ -141,7 +141,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         if (_journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying })
         {
             AddStatus(
-                Text("The previous confirmation is Applying but its exact result could not be classified. It remains mutation-owning and cannot be retried."),
+                UnconfirmedSaveNotice(),
                 $"sr5-playtime-damage-{token}-applying-conflict",
                 NativeTheme.Danger);
             return;
@@ -298,7 +298,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                     if (!string.IsNullOrWhiteSpace(blocker))
                     {
                         snapshot = null;
-                        notice = Text(blocker);
+                        notice = JournalNotice(blocker);
                     }
                     return Result();
                 }
@@ -329,7 +329,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                     }
                     else if (!string.IsNullOrWhiteSpace(blocker))
                     {
-                        notice = blocker;
+                        notice = JournalNotice(blocker, saveResultUnconfirmed: true);
                     }
                 }
                 else if (journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
@@ -348,7 +348,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                     else
                     {
                         snapshot = null;
-                        notice = blocker;
+                        notice = JournalNotice(blocker);
                     }
                 }
                 journalResult = journal;
@@ -361,7 +361,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             snapshot = null;
-            notice = exception.Message;
+            notice = LoadFailureNotice();
         }
         return Result();
     }
@@ -396,7 +396,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
         if (!wrote)
         {
-            await DisplayAlertAsync(Text("Review unavailable"), blocker, Text("OK"));
+            await DisplayAlertAsync(Text("Review unavailable"), JournalNotice(blocker), Text("OK"));
             return;
         }
         _journal = review;
@@ -438,7 +438,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             if (!IsCurrentAppearanceGeneration(appearance) || ProjectCurrent() != current) return;
             if (!cleared)
             {
-                throw new InvalidOperationException(blocker);
+                throw new InvalidOperationException(JournalNotice(blocker));
             }
             _journal = null;
             _notice = null;
@@ -482,6 +482,31 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         if (!coordinator.TryAcquireDamageJournalOwner(originalOwner, workspaceId, out var lease)) return false;
         // Synchronous journal work only: no mutation, navigation, dialogs or awaits.
         using (lease) return operation(lease!);
+    }
+
+    internal static string LoadFailureNotice()
+        => PhoneStrings.Get("PlaytimeDamageLoadFailed",
+            "Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again.");
+
+    internal static string UnconfirmedSaveNotice()
+        => PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed",
+            "The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again.");
+
+    internal static string JournalNotice(string blocker, bool saveResultUnconfirmed = false)
+    {
+        // A storage provider may include paths or account data in any error.
+        // Only known, fixed business messages can cross into the page.
+        if (saveResultUnconfirmed) return UnconfirmedSaveNotice();
+        return blocker switch
+        {
+            Sr5PlaytimeDamageJournalStore.LegacyUnattributedBlocker
+                or "Original-account damage history is unavailable."
+                or "The pending damage result changed. Return to Playtime and check the current pending action. No action was sent."
+                or "The damage quote belongs to another account, runner or track."
+                or "The damage resolution belongs to another account, runner or track."
+                or "Resolve the existing Playtime damage transaction first." => Text(blocker),
+            _ => LoadFailureNotice()
+        };
     }
 
     private void AddStatus(string text, string automationId, Color color)
@@ -559,7 +584,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private readonly CharacterOverviewState _reviewFrame;
     private readonly OwnerContextStamp? _originalOwner;
     private long _renderGeneration;
-    private bool _confirmationInProgress;
+    private long _confirmationAppearanceGeneration;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -591,11 +616,19 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     {
         long renderGeneration = ++_renderGeneration;
         long appearanceGeneration = CaptureAppearanceGeneration();
+        // A replaced tree must not keep animating its detached indicator.
+        foreach (ActivityIndicator old in _body.Children.OfType<ActivityIndicator>())
+        {
+            old.IsRunning = false;
+            old.IsVisible = false;
+        }
         _body.Clear();
         Sr5PlaytimeDamageQuote quote = _journal.Quote;
         var displayed = ProjectCurrent();
         bool current = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                        && displayed == quote.Original;
+        bool confirming = displayed is not null
+                          && IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration);
         Label? identity = null;
         _body.Add(NativeTheme.Eyebrow(Text("Review damage change")));
         if (displayed is not null)
@@ -614,22 +647,24 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             stale.AutomationId = "sr5-playtime-damage-review-stale";
             _body.Add(NativeTheme.Card(stale));
         }
-        Button confirm = NativeTheme.PrimaryButton(Text("Confirm and save"));
-        confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
-        confirm.IsEnabled = current;
-        Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
         string saving = PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+        Button confirm = NativeTheme.PrimaryButton(confirming ? saving : Text("Confirm and save"));
+        confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
+        confirm.IsEnabled = current && !confirming;
+        Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
+        cancel.IsEnabled = !confirming;
         var progress = new ActivityIndicator
         {
             AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving",
-            IsVisible = false
+            IsVisible = confirming,
+            IsRunning = confirming
         };
         SemanticProperties.SetDescription(progress, saving);
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
             if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
                 return;
-            _confirmationInProgress = true;
+            _confirmationAppearanceGeneration = appearanceGeneration;
             if (identity is not null && ProjectCurrent() is not null)
                 identity.Text = ReviewGuidance();
             confirm.IsEnabled = false;
@@ -643,18 +678,11 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             }
             finally
             {
-                _confirmationInProgress = false;
+                _confirmationAppearanceGeneration = 0;
+                // Also stop the original indicator when the page just closed.
+                // RunAsync refreshes the current appearance after the action joins.
                 progress.IsRunning = false;
                 progress.IsVisible = false;
-                if (renderGeneration == _renderGeneration && IsCurrentAppearanceGeneration(appearanceGeneration))
-                {
-                    if (identity is not null && ProjectCurrent() is not null)
-                        identity.Text = ReviewGuidance();
-                    confirm.Text = Text("Confirm and save");
-                    confirm.IsEnabled = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
-                                        && ProjectCurrent() == quote.Original;
-                    cancel.IsEnabled = true;
-                }
             }
         });
         _body.Add(confirm);
@@ -672,10 +700,10 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private string ReviewGuidance()
         => _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applied
             ? Text("Damage saved")
-            : _confirmationInProgress
+            : IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration)
                 ? Text("Saving your damage change. Please wait.")
                 : _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applying
-                    ? Text("The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again.")
+                    ? Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
                     : Text("Nothing is saved until you confirm.");
 
     private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration)
@@ -707,7 +735,8 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (!IsCurrentReview() || ProjectCurrent() != before) return;
         if (!began)
         {
-            await DisplayAlertAsync(Text("Confirmation unavailable"), blocker, Text("OK"));
+            await DisplayAlertAsync(Text("Confirmation unavailable"),
+                Sr5PlaytimeDamageWizardPage.JournalNotice(blocker), Text("OK"));
             return;
         }
         _journal = applying;
@@ -735,7 +764,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
-                Format("{0} The durable Applying journal remains locked for recovery.", exception.Message),
+                Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
                 Text("OK"));
             return;
         }
@@ -749,7 +778,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             if (!IsCurrentReview() || observed is null) return;
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
-                Text("The saved runner could not be projected after apply. The Applying journal remains locked."),
+                Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
                 Text("OK"));
             return;
         }
@@ -771,9 +800,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
-                string.IsNullOrWhiteSpace(blocker)
-                    ? Text("The exact next-revision postcondition was not observed. The Applying journal remains locked.")
-                    : blocker,
+                Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
                 Text("OK"));
             return;
         }

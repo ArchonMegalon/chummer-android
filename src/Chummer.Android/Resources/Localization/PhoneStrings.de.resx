@@ -460,6 +460,8 @@ Noch wurde nichts gespeichert.</value></data>
   <data name="HomeImportRecoveryUnresolved" xml:space="preserve"><value>Der frühere Import oder die Wiederherstellung ist noch ungeklärt. Behalte die gespeicherten Daten dieses Geräts und versuche die Wiederherstellung im ursprünglichen lokalen Modus oder Konto erneut. Importiere die Datei nicht noch einmal.</value></data>
   <data name="HomeImportRecoveryFailed" xml:space="preserve"><value>Die Wiederherstellung konnte nicht abgeschlossen werden. Behalte die gespeicherten Daten dieses Geräts und versuche sie im ursprünglichen lokalen Modus oder Konto erneut.</value></data>
   <data name="PlaytimeDamagePreparingReview" xml:space="preserve"><value>Schadensprüfung wird vorbereitet…</value></data>
+  <data name="PlaytimeDamageLoadFailed" xml:space="preserve"><value>Der gespeicherte Schadensverlauf ist nicht verfügbar. Öffne denselben Runner erneut und prüfe seinen gespeicherten Schaden. Hast du eine Änderung bereits bestätigt, prüfe das ursprüngliche Ergebnis, bevor du erneut speicherst.</value></data>
+  <data name="PlaytimeDamageSaveUnconfirmed" xml:space="preserve"><value>Das Speicherergebnis konnte nicht bestätigt werden. Öffne denselben Runner erneut und prüfe das ursprüngliche Ergebnis. Speichere diese Änderung nicht erneut.</value></data>
   <data name="SavingRunnerSync" xml:space="preserve"><value>Runner wird gespeichert…</value></data>
   <data name="SyncSavedLocal" xml:space="preserve"><value>Auf diesem Gerät gespeichert.</value></data>
   <data name="SyncSavedOnline" xml:space="preserve"><value>Auf diesem Gerät gespeichert. Online-Speicherung in deinem Konto bestätigt.</value></data>
