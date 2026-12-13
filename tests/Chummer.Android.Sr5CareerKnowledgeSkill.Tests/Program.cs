@@ -22,6 +22,8 @@ internal static class KnowledgeSkillAuthorityHarness
             (nameof(DraftKeepsKnowledgeIdentityAndAllCasDimensions), DraftKeepsKnowledgeIdentityAndAllCasDimensions),
             (nameof(ActionKindNumericIdentityIsStable), ActionKindNumericIdentityIsStable),
             (nameof(NativeLanguageCannotCreateReviewedDraft), NativeLanguageCannotCreateReviewedDraft),
+            (nameof(TrainingReadsCareerJournalOnlyWhileEntryAndAccountAreCurrent), TrainingReadsCareerJournalOnlyWhileEntryAndAccountAreCurrent),
+            (nameof(TrainingReconcilesOnlyAnExactSavedKnowledgeReceipt), TrainingReconcilesOnlyAnExactSavedKnowledgeReceipt),
             (nameof(DurableCheckpointCasMovesReviewedApplyingApplied), DurableCheckpointCasMovesReviewedApplyingApplied),
             (nameof(DurableOwnerSurvivesRestartAndReconcilesResolvedJournal), DurableOwnerSurvivesRestartAndReconcilesResolvedJournal),
             (nameof(LegacyApplyingWithoutSharedOwnerFailsClosed), LegacyApplyingWithoutSharedOwnerFailsClosed),
@@ -110,6 +112,64 @@ internal static class KnowledgeSkillAuthorityHarness
         Check(!created, "Native language produced a reviewed draft.");
         Check(blocker.Contains("native language", StringComparison.OrdinalIgnoreCase),
             "Native-language blocker text was lost.");
+    }
+
+    private static void TrainingReadsCareerJournalOnlyWhileEntryAndAccountAreCurrent()
+    {
+        var quote = Quote(sourceBacked: true, skillType: "Language");
+        var reviewed = Sr5CareerKnowledgeSkillCheckpoint.FromDraft(Draft(quote));
+        var session = new RunnerSessionCoordinator();
+        session.State.DisplayOwnerContext = new object();
+        session.State.Session = (new object(), true);
+        var editor = Editor(41, [quote]);
+        var live = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+            new MutableAuthority(OwnerId), editor, () => Binding(41), session);
+        var career = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(live);
+        Check(career.TryCreate(reviewed, out var stored, out var blocker), blocker);
+        bool open = true;
+        var guarded = new Sr5TrainingKnowledgeSkillAuthority(live, () => open);
+        var training = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(guarded);
+        Check(training.TryRead(out var found, out blocker), blocker);
+        Check(found.MatchesActionDraft(stored.Draft), "Training selected another Career action.");
+        open = false;
+        Check(!training.TryRead(out _, out blocker) && !string.IsNullOrWhiteSpace(blocker),
+            "An expired page could read the saved journal or mistake it for an absent one.");
+        Check(guarded.CurrentOwnerId == Guid.Empty && !guarded.OwnsReviewed(stored),
+            "The expired page could still authorize a review.");
+        open = true;
+        session.State.ConflictState = new object();
+        Check(!training.TryRead(out _, out blocker) && !string.IsNullOrWhiteSpace(blocker),
+            "A conflict did not block the retained scope.");
+        session.State.ConflictState = null;
+        session.State.Session = (new object(), true);
+        Check(!training.TryRead(out _, out blocker) && !string.IsNullOrWhiteSpace(blocker),
+            "The previous account's training scope survived a session transition.");
+        var reopened = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(
+            new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(new MutableAuthority(OwnerId), editor, () => Binding(41)));
+        Check(reopened.TryRead(out found, out blocker) && found.MatchesActionDraft(stored.Draft), blocker);
+        Check(reopened.TryDeleteReviewed(Sr5CareerKnowledgeSkillCheckpointCas.From(found), out blocker), blocker);
+    }
+
+    private static void TrainingReconcilesOnlyAnExactSavedKnowledgeReceipt()
+    {
+        var draft = Draft(Quote(sourceBacked: true));
+        var checkpoint = Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft) with
+        {
+            Version = 3,
+            Phase = Sr5CareerCheckpointPhase.Applied
+        };
+        var updated = Quote(sourceBacked: true, rating: 4, karmaPoints: 3, availableKarma: 46,
+            rawCharacterState: "runner-after");
+        bool open = true;
+        Sr5TrainingKnowledgeSkillAuthority Training(CareerKnowledgeSkillAdvanceEditorState editor) =>
+            new(new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+                new MutableAuthority(OwnerId), editor, () => Binding(42)), () => open);
+        var verified = Training(Editor(42, [updated], [Receipt(draft)]));
+        Check(verified.MayReconcileResolved(checkpoint), "An exact receipt could not resolve the shared owner.");
+        Check(!Training(Editor(42, [updated])).MayReconcileResolved(checkpoint),
+            "A rating without its receipt would release a pending operation.");
+        open = false;
+        Check(!verified.MayReconcileResolved(checkpoint), "An expired page could release another session's operation.");
     }
 
     private static void DurableCheckpointCasMovesReviewedApplyingApplied()

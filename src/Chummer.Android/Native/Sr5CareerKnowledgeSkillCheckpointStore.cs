@@ -17,6 +17,23 @@ internal interface ISr5CareerKnowledgeSkillCheckpointAuthority :
         Sr5CareerKnowledgeSkillRecoveryStatus status);
 }
 
+// Training and Career must open the same owner/runner journal. Keep the
+// page lifetime in the retained scope so a later account switch revokes reads.
+internal sealed class Sr5TrainingKnowledgeSkillAuthority(ISr5CareerKnowledgeSkillCheckpointAuthority inner, Func<bool> current)
+    : ISr5CareerKnowledgeSkillCheckpointAuthority
+{
+    public Guid CurrentOwnerId => current() ? inner.CurrentOwnerId : Guid.Empty;
+    public Sr5CareerCheckpointScope? Scope => inner.Scope is { } scope
+        ? scope with { IsCurrent = () => current() && scope.IsCurrent() } : null;
+    public bool MayReconcileResolved(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+        => current() && inner.MayReconcileResolved(checkpoint);
+
+    public bool OwnsReviewed(Sr5CareerKnowledgeSkillCheckpoint checkpoint) => current() && inner.OwnsReviewed(checkpoint);
+    public bool OwnsCurrentRunner(Sr5CareerKnowledgeSkillCheckpoint checkpoint) => current() && inner.OwnsCurrentRunner(checkpoint);
+    public bool OwnsResolution(Sr5CareerKnowledgeSkillCheckpoint checkpoint, Sr5CareerKnowledgeSkillRecoveryStatus status)
+        => current() && inner.OwnsResolution(checkpoint, status);
+}
+
 internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerKnowledgeSkillAdvanceEditorState editor,
