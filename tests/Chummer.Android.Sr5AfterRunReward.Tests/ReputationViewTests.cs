@@ -16,6 +16,10 @@ internal static partial class ReputationTests
         ("NativeReputationQueuedOldAppearanceCannotConfirm", ViewOldAppearance),
         ("NativeReputationLostResponseLocksEditorsUntilLookup", ViewRecovery),
         ("NativeReputationHistoryIsPagedAndExplicit", ViewHistory),
+        ("NativeReputationHidesReviewOnOwnerChange", () => ViewSelectionChange(owner: true)),
+        ("NativeReputationHidesReviewOnRunnerChange", () => ViewSelectionChange(owner: false)),
+        ("NativeReputationPendingStaysWithOriginalOwner", ViewPendingSelectionChange),
+        ("NativeReputationBusyRefreshRetainsDraft", ViewBusyRefresh),
         ("NativeReputationDEENSESResourcesAreComplete", ViewLanguages)
     ];
 
@@ -203,6 +207,94 @@ internal static partial class ReputationTests
         SavedControlsVisible(ui);
         Equal(2L, ui.Model.Checkpoint!.Receipt!.CommittedWorkspaceRevision);
         Equal(22L, ui.Model.Snapshot!.SavedRevision);
+    }
+
+    private static void CheckPrivateFieldsCleared(ReputationView ui)
+    {
+        Equal("", ui.Find<Editor>("reason").Text);
+        foreach (var id in new[] { "street-cred", "notoriety", "awareness" })
+            Equal("", ui.Find<Entry>(id).Text);
+        Check(!ui.Find<VerticalStackLayout>("inputs").IsVisible);
+        foreach (var id in new[] { "facts", "review", "receipt" })
+            Equal("", ui.Find<Label>(id).Text);
+        Check(!ui.Find<Picker>("history").IsVisible);
+        Check(ui.Find<Picker>("history").ItemsSource is not { Count: > 0 });
+        foreach (var id in new[] { "confirm", "resume", "recover", "retry", "close-superseded", "done" })
+            Check(!ui.Find<Button>(id).IsVisible && !ui.Find<Button>(id).IsEnabled);
+        Check(!string.IsNullOrWhiteSpace(ui.Find<Label>("status").Text));
+    }
+
+    private static async Task ViewSelectionChange(bool owner)
+    {
+        using var f = new Fixture();
+        var preview = await f.Coordinator.PreviewAsync(f.Request());
+        Recorded(await f.Coordinator.ConfirmAsync(preview.Review!));
+        await f.Refresh.ReloadAsync(f.Id, default);
+        var ui = await ReputationView.Create(f);
+        var history = ui.Find<Picker>("history");
+        Equal(1, history.ItemsSource.Count);
+        history.SelectedIndex = 0;
+        ui.Find<Entry>("street-cred").Text = "1";
+        ui.Find<Entry>("notoriety").Text = "1";
+        ui.Find<Entry>("awareness").Text = "1";
+        ui.Find<Editor>("reason").Text = "Runner A private reason";
+        await ui.Click("preview");
+        Check(ui.Model.CanConfirm && ui.Find<Label>("review").Text.Length > 0);
+        ui.Defer = true;
+        ui.Send("confirm");
+        var original = f.Authority.Current;
+        f.Authority.Current = owner
+            ? original with { OwnerId = Guid.NewGuid() }
+            : original with { WorkspaceId = new("different-runner") };
+        ui.View.Refresh();
+        CheckPrivateFieldsCleared(ui);
+        await ui.Release();
+        f.Authority.Current = original with { ActivationGeneration = original.ActivationGeneration + 2 };
+        ui.View.Refresh();
+        CheckPrivateFieldsCleared(ui);
+        Equal(1, f.Core.Commits);
+    }
+
+    private static async Task ViewPendingSelectionChange()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        ui.Find<Entry>("street-cred").Text = "1";
+        ui.Find<Editor>("reason").Text = "Private pending award";
+        await ui.Click("preview");
+        f.Core.LoseResponse = true;
+        await ui.Click("confirm");
+        Check(ui.Model.CanRecover);
+        var operation = ui.Model.OperationId;
+        var original = f.Authority.Current;
+        f.Authority.Current = original with { OwnerId = Guid.NewGuid(), ActivationGeneration = 2 };
+        ui.View.Refresh();
+        CheckPrivateFieldsCleared(ui);
+        Check(ui.Model.HasRetainedIntent);
+        Equal(operation, ui.Model.OperationId);
+        f.Authority.Current = original with { ActivationGeneration = 3 };
+        var reopened = await ReputationView.Create(f);
+        Check(reopened.Model.CanRecover);
+        Equal(operation, reopened.Model.OperationId);
+        await reopened.Click("recover");
+        Check(reopened.Model.CanFinish);
+        Equal(1, f.Core.Commits);
+    }
+
+    private static async Task ViewBusyRefresh()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        ui.Find<Editor>("reason").Text = "Retain this draft";
+        ui.Find<Entry>("street-cred").Text = "+01";
+        var original = f.Authority.Current;
+        f.Authority.Current = original with { IsBusy = true };
+        ui.View.Refresh();
+        f.Authority.Current = original;
+        ui.View.Refresh();
+        Equal("Retain this draft", ui.Find<Editor>("reason").Text);
+        Equal("+01", ui.Find<Entry>("street-cred").Text);
+        Equal(0, f.Core.Commits);
     }
 
     private static async Task ViewLanguages()

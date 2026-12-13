@@ -123,42 +123,51 @@ public sealed class Sr5CareerReputationView : ContentView
         _rendering = true;
         try
         {
+            bool current = _model.HasCurrentSelection;
             bool busy = _actionActive || _model.IsBusy;
-            bool active = !_lifetime.IsCancellationRequested;
+            bool active = current && !_lifetime.IsCancellationRequested;
             bool edit = active && !busy && _model.CanEdit;
-            // Keep the original controls/draft for unresolved recovery, but
-            // present only the result once the saved runner is freshly reloaded.
-            _inputs.IsVisible = !_model.CanFinish;
-            _working.IsVisible = _working.IsRunning = busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading;
-            _status.Text = !_model.HasCurrentSelection ? T("RunnerChanged") : busy ? T("Working") : T(_model.Status.ToString());
-            if (_streetCred.Text != _model.Draft.StreetCred) _streetCred.Text = _model.Draft.StreetCred;
-            if (_notoriety.Text != _model.Draft.Notoriety) _notoriety.Text = _model.Draft.Notoriety;
-            if (_awareness.Text != _model.Draft.PublicAwareness) _awareness.Text = _model.Draft.PublicAwareness;
-            if (_reason.Text != _model.Draft.Reason) _reason.Text = _model.Draft.Reason;
+            // Keep the original operation and draft in the model for recovery.
+            // A disabled editor still exposes its text to the next runner.
+            _inputs.IsVisible = current && !_model.CanFinish;
+            _working.IsVisible = _working.IsRunning = current && (busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading);
+            _status.Text = !current ? T("RunnerChanged") : busy ? T("Working") : T(_model.Status.ToString());
+            var draft = current ? _model.Draft : null;
+            if (_streetCred.Text != draft?.StreetCred) _streetCred.Text = draft?.StreetCred ?? "";
+            if (_notoriety.Text != draft?.Notoriety) _notoriety.Text = draft?.Notoriety ?? "";
+            if (_awareness.Text != draft?.PublicAwareness) _awareness.Text = draft?.PublicAwareness ?? "";
+            if (_reason.Text != draft?.Reason) _reason.Text = draft?.Reason ?? "";
             _streetCred.IsEnabled = _notoriety.IsEnabled = _awareness.IsEnabled = _reason.IsEnabled = edit;
             _preview.IsEnabled = edit;
             _burn.IsEnabled = edit && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
-            _confirm.IsVisible = _review.IsVisible = _model.CanConfirm;
+            _confirm.IsVisible = _review.IsVisible = current && _model.CanConfirm;
             _confirm.IsEnabled = active && !busy && _model.CanConfirm;
-            _review.Text = _model.Review is { } review ? Format("Comparison",
+            _review.Text = current && _model.Review is { } review ? Format("Comparison",
                 T(review.Preview.Quote.Operation == CharacterCareerReputationOperation.BurnStreetCred ? "Burn" : "Preview"),
                 Facts(review.Preview.Quote.Before), Facts(review.Preview.Quote.After)) : "";
-            _facts.Text = _model.HasCurrentSelection && _model.Snapshot is { } snapshot ? Facts(snapshot.Reputation) : "";
-            _recover.IsVisible = _model.HasRetainedIntent && !_model.CanFinish;
-            _retry.IsVisible = _close.IsVisible = _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
+            _facts.Text = current && _model.Snapshot is { } snapshot ? Facts(snapshot.Reputation) : "";
+            _recover.IsVisible = current && _model.HasRetainedIntent && !_model.CanFinish;
+            _retry.IsVisible = _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
             _recover.IsEnabled = active && !busy && _model.CanRecover;
             _retry.IsEnabled = _close.IsEnabled = active && !busy && _model.CanRetry;
-            _reload.IsVisible = !_model.HasRetainedIntent; _reload.IsEnabled = active && !busy && _model.HasCurrentSelection;
-            _done.IsVisible = _model.CanFinish; _done.IsEnabled = active && !busy && _model.CanFinish;
-            _receipt.Text = _model.HasCurrentSelection && _model.Checkpoint is { IsTerminal: true } checkpoint
+            _reload.IsVisible = current && !_model.HasRetainedIntent; _reload.IsEnabled = active && !busy;
+            _done.IsVisible = current && _model.CanFinish; _done.IsEnabled = active && !busy && _model.CanFinish;
+            _receipt.Text = current && _model.Checkpoint is { IsTerminal: true } checkpoint
                 ? checkpoint.Receipt is { } receipt ? Format("SavedReceipt", receipt.CommittedWorkspaceRevision, Facts(receipt.Quote.After))
                     : Format("ClosedReceipt", checkpoint.SupersededAtRevision!) : "";
-            if (!ReferenceEquals(_historySource, _model.History) || !ReferenceEquals(_supersededSource, _model.SupersededHistory))
+            if (!current)
+            {
+                _historySource = _supersededSource = null;
+                _historyEntries = [];
+                _history.SelectedIndex = -1;
+                _history.ItemsSource = null;
+            }
+            else if (!ReferenceEquals(_historySource, _model.History) || !ReferenceEquals(_supersededSource, _model.SupersededHistory))
             { _historyPage = 0; BindHistory(); }
-            _history.IsVisible = _resume.IsVisible = _model.HasCurrentSelection && HistoryCount > 0;
+            _history.IsVisible = _resume.IsVisible = current && HistoryCount > 0;
             _history.IsEnabled = edit;
             _resume.IsEnabled = edit && _history.SelectedIndex >= 0;
-            _older.IsVisible = _newer.IsVisible = _model.HasCurrentSelection && HistoryCount > PageSize;
+            _older.IsVisible = _newer.IsVisible = current && HistoryCount > PageSize;
             _older.IsEnabled = edit && (_historyPage + 1) * PageSize < HistoryCount;
             _newer.IsEnabled = edit && _historyPage > 0;
         }
