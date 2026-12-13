@@ -101,8 +101,11 @@ internal static partial class Checks
         string? explanation = null;
         var panel = new Sr5LocalPlayPanel(coordinator, (_, detail) => { explanation = detail; return Task.CompletedTask; });
         await panel.Open(frame);
+        panel.Button("sr5-quick-manage").Tap();
+        Check(panel.Primary.SelectedIndex == -1, "Opening the selector requires an explicit choice.");
         panel.Primary.SelectedIndex = 2;
         panel.Button("sr5-quick-primary-pin").Tap();
+        panel.Button("sr5-quick-manage").Tap();
         Check(panel.Picker("sr5-quick-ranged-mode").SelectedIndex == -1
             && panel.Picker("sr5-quick-ranged-range").SelectedIndex == -1
             && panel.Picker("sr5-quick-ranged-specialization").SelectedIndex == -1,

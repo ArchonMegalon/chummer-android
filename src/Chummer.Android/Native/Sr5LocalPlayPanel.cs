@@ -196,6 +196,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     }
     private void CancelAppearance()
     {
+        CancelQuickChoiceRead();
         var pending = _appearanceLifetime;
         _appearanceLifetime = null;
         _openingAccount = null;

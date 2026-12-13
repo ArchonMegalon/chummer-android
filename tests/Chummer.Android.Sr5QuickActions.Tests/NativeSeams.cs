@@ -148,15 +148,15 @@ namespace Chummer.Android.Native
             if (_presenter is not null) RenderQuickActions(_presenter);
             Volatile.Write(ref _renderedViews, body.ToArray());
         }
-        internal async Task Open(Sr5LocalPlayFrame frame)
+        internal async Task Open(Sr5LocalPlayFrame frame, object? pending = null)
         {
             _visible = true;
             coordinator.Context = frame.Context;
-            _presenter = new() { Screen = new(frame), Current = () => coordinator.Context == frame.Context };
+            _presenter = new() { Screen = new(frame, pending), Current = () => coordinator.Context == frame.Context };
             await LoadQuickActionWeaponsAsync(_presenter, CancellationToken.None);
             Render();
         }
-        internal void Leave() { _visible = false; _renderGeneration++; }
+        internal void Leave() { _visible = false; _renderGeneration++; CancelQuickChoiceRead(); }
         internal void Working(bool value) => _working = value;
         internal Button Button(string id) => Views.OfType<Button>().Single(v => v.AutomationId == id);
         internal Picker Primary => Picker("sr5-quick-primary-picker");
