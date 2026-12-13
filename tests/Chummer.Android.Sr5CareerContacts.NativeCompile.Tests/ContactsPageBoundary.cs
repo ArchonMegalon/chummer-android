@@ -13,7 +13,7 @@ internal sealed record CareerContactsScreen(CareerSocialEntry Entry, CharacterCo
 public sealed record CareerContactsPending(CharacterCareerContactsCommand Command,
     string CommandDigest, bool WasTrustedLocalSingleUser);
 
-public sealed class RunnerSessionCoordinator
+public sealed partial class RunnerSessionCoordinator
 {
     internal CareerSocialEntry Current { get; set; } = new("owner-a", "workspace-a", 1);
     internal List<string> Calls { get; } = [];
@@ -154,6 +154,8 @@ public abstract class NativePageBase(RunnerSessionCoordinator coordinator) : Con
 
 internal static class NativeTheme
 {
+    internal static readonly Color Signal = Colors.Teal;
+    internal static T WithColors<T>(T view, BindableProperty property) where T : View => view;
     internal static readonly Color Muted = Colors.Gray;
     internal static Label Title(string? text) => new() { Text = text };
     internal static Label FieldLabel(string text) => new() { Text = text };
@@ -164,5 +166,7 @@ internal static class NativeTheme
 
 internal static class PhoneStrings
 {
-    internal static string Get(string key, string fallback) => fallback;
+    private static readonly System.Resources.ResourceManager Resources =
+        new("Chummer.Android.Resources.Localization.PhoneStrings", typeof(PhoneStrings).Assembly);
+    internal static string Get(string key, string fallback) => Resources.GetString(key) ?? fallback;
 }

@@ -803,6 +803,11 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
   <data name="CareerLifestylesLoadFailed" xml:space="preserve"><value>No se pudieron cargar los estilos de vida guardados.</value></data>
   <data name="CareerLifestylesReload" xml:space="preserve"><value>Volver a cargar los estilos de vida</value></data>
   <data name="CareerLifestylesReloading" xml:space="preserve"><value>Cargando los estilos de vida guardados…</value></data>
+  <data name="CareerLifestyleMaintenanceSaved" xml:space="preserve"><value>Estilo de vida guardado. Los nuyen y los gastos no cambian.</value></data>
+  <data name="CareerLifestyleMaintenanceNotApplied" xml:space="preserve"><value>No se guardó ningún cambio de estilo de vida.</value></data>
+  <data name="CareerLifestyleMaintenancePending" xml:space="preserve"><value>El cambio original está pendiente. Comprueba su resultado antes de realizar otro cambio.</value></data>
+  <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>Ha cambiado el personaje o la cuenta. Vuelve atrás y abre Estilos de vida para comprobar los cambios guardados.</value></data>
+  <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>No se pudo comprobar el resultado. Comprueba el cambio original antes de realizar otro cambio.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Vincula la cuenta original antes de comprobar si se guardó la última carga.</value></data>
   <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>Se interrumpió una carga anterior. Abre el runner original con la cuenta original y elige «Comprobar si se guardó la última carga». Conserva los cambios más recientes en este dispositivo; no crees otra copia en línea.</value></data>
   <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>No se pudo comprobar la última carga. Conserva los datos guardados en este dispositivo y vuelve a comprobarla con la cuenta original.</value></data>

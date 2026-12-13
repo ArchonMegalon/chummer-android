@@ -22,11 +22,11 @@ internal static class Bootstrap
     private static Task<int> StartAsync() => Program.RunAsync();
 }
 
-internal static class Program
+internal static partial class Program
 {
     internal static async Task<int> RunAsync()
     {
-        int failures = 0;
+        int failures = 0, count = 0;
         foreach (string culture in new[] { "en", "de", "es" })
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
@@ -36,6 +36,10 @@ internal static class Program
                     () => SavedReadFailureAsync(failure));
             await Case($"{culture}: initial list read failure / retry", () => InitialReadFailureAsync(false));
             await Case($"{culture}: initial actions read failure / retry", () => InitialReadFailureAsync(true));
+            await Case($"{culture}: lifestyle save followed by a failed read and reload", LifestyleSaveAsync);
+            await Case($"{culture}: lifestyle initial read failure and reload", LifestyleReadAsync);
+            await Case($"{culture}: lifestyle pending result never displays as saved", LifestylePendingAsync);
+            await Case($"{culture}: lifestyle change did not apply", LifestyleNotAppliedAsync);
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
@@ -49,11 +53,14 @@ internal static class Program
             }
         }
         await Case("departure during reload rejects late completion", DepartureAsync);
-        Console.WriteLine($"RESULT: {24 - failures}/24 passed; {failures} failed.");
+        foreach (var selection in new[] { "owner", "workspace", "revision", "departure" })
+            await Case($"lifestyle {selection} change during reload", () => LifestyleStaleAsync(selection));
+        Console.WriteLine($"RESULT: {count - failures}/{count} passed; {failures} failed.");
         return failures == 0 ? 0 : 1;
 
         async Task Case(string name, Func<Task> run)
         {
+            ++count;
             try { await run(); Console.WriteLine("PASS " + name); }
             catch (Exception error) { ++failures; Console.WriteLine("FAIL " + name + ": " + error.Message); }
         }
@@ -239,20 +246,20 @@ internal static class Program
         Equal(0, coordinator.Recoveries + coordinator.Cancels, "reload must not recover/cancel a mutation");
     }
 
-    private static async Task ClickAsync(CareerContactsPage page, Microsoft.Maui.Controls.Button button)
+    private static async Task ClickAsync(NativePageBase page, Microsoft.Maui.Controls.Button button)
     {
         ((Microsoft.Maui.Controls.IButtonController)button).SendClicked();
         await page.LastAction.WaitAsync(TimeSpan.FromSeconds(5));
     }
-    private static Microsoft.Maui.Controls.Button Button(CareerContactsPage page, string id)
+    private static Microsoft.Maui.Controls.Button Button(NativePageBase page, string id)
         => Find<Microsoft.Maui.Controls.Button>(page, id);
-    private static void Lifecycle(CareerContactsPage page, string method)
+    private static void Lifecycle(NativePageBase page, string method)
         => page.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
-    private static T Find<T>(CareerContactsPage page, string id) where T : Microsoft.Maui.Controls.Element
+    private static T Find<T>(NativePageBase page, string id) where T : Microsoft.Maui.Controls.Element
         => Views(page).OfType<T>().SingleOrDefault(x => x.AutomationId == id)
             ?? throw new InvalidOperationException("Missing " + id);
-    private static string VisibleText(CareerContactsPage page)
+    private static string VisibleText(NativePageBase page)
         => string.Join("\n", Views(page).OfType<Microsoft.Maui.Controls.Label>().Where(x => x.IsVisible).Select(x => x.Text));
     private static IEnumerable<Microsoft.Maui.Controls.Element> Views(Microsoft.Maui.Controls.Element element)
     {

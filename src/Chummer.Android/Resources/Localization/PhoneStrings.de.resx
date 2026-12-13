@@ -803,6 +803,11 @@ Pakete: {3}; Quelldateien: {4}.</value>
   <data name="CareerLifestylesLoadFailed" xml:space="preserve"><value>Die gespeicherten Lebensstile konnten nicht geladen werden.</value></data>
   <data name="CareerLifestylesReload" xml:space="preserve"><value>Lebensstile neu laden</value></data>
   <data name="CareerLifestylesReloading" xml:space="preserve"><value>Gespeicherte Lebensstile werden geladen…</value></data>
+  <data name="CareerLifestyleMaintenanceSaved" xml:space="preserve"><value>Lebensstil gespeichert. Nuyen und Ausgaben bleiben unverändert.</value></data>
+  <data name="CareerLifestyleMaintenanceNotApplied" xml:space="preserve"><value>Keine Lebensstiländerung wurde gespeichert.</value></data>
+  <data name="CareerLifestyleMaintenancePending" xml:space="preserve"><value>Die ursprüngliche Änderung ist noch offen. Prüfe ihr Ergebnis, bevor du eine weitere Änderung vornimmst.</value></data>
+  <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>Der Runner oder das Konto hat sich geändert. Geh zurück und öffne die Lebensstile erneut, um deine gespeicherten Änderungen zu prüfen.</value></data>
+  <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>Das Ergebnis konnte nicht geprüft werden. Prüfe die ursprüngliche Änderung, bevor du eine weitere Änderung vornimmst.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Verknüpfe das ursprüngliche Konto, bevor du prüfst, ob der letzte Upload gespeichert wurde.</value></data>
   <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>Ein früherer Upload wurde unterbrochen. Öffne den ursprünglichen Runner mit dem ursprünglichen Konto und wähle „Prüfen, ob der letzte Upload gespeichert wurde“. Behalte neuere Änderungen auf diesem Gerät; erstelle keine weitere Online-Kopie.</value></data>
   <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>Der letzte Upload konnte nicht geprüft werden. Behalte die gespeicherten Daten auf diesem Gerät und prüfe erneut mit dem ursprünglichen Konto.</value></data>

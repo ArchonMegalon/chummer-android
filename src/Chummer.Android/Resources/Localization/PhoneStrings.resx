@@ -803,6 +803,11 @@ Packages: {3}; source assets: {4}.</value>
   <data name="CareerLifestylesLoadFailed" xml:space="preserve"><value>The saved lifestyles could not be loaded.</value></data>
   <data name="CareerLifestylesReload" xml:space="preserve"><value>Reload lifestyles</value></data>
   <data name="CareerLifestylesReloading" xml:space="preserve"><value>Loading saved lifestyles…</value></data>
+  <data name="CareerLifestyleMaintenanceSaved" xml:space="preserve"><value>Lifestyle saved. Nuyen and expenses are unchanged.</value></data>
+  <data name="CareerLifestyleMaintenanceNotApplied" xml:space="preserve"><value>No lifestyle change was saved.</value></data>
+  <data name="CareerLifestyleMaintenancePending" xml:space="preserve"><value>The original change is pending. Check its result before making another change.</value></data>
+  <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>The runner or account changed. Go back and reopen Lifestyles to check your saved changes.</value></data>
+  <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>The result could not be checked. Check the original change before making another change.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Link the original account before checking whether the last upload was saved.</value></data>
   <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>An earlier upload was interrupted. Open the original runner with the original account and choose “Check whether the last upload was saved”. Keep newer edits on this device; do not create another online copy.</value></data>
   <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>The last upload could not be checked. Keep this device's saved data and check again with the original account.</value></data>
