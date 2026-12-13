@@ -17,20 +17,26 @@ internal sealed partial class Sr5LocalPlayPanel
     private Sr5LocalPlayFrame? _quickFreshForFrame;
     private bool _manageQuickFavorites;
     private CancellationTokenSource? _quickChoiceRead;
+    private CancellationTokenSource? _quickRollRead;
+    private Action? _quickRollReleased;
     private bool _quickExplanationBusy;
     private string? _quickNotice;
     private Sr5QuickRangedReview? _quickRangedReview;
 
-    private void CancelQuickChoiceRead()
+    private void CancelQuickReads()
     {
-        var old = _quickChoiceRead;
+        var choices = _quickChoiceRead;
+        var roll = _quickRollRead;
         _quickChoiceRead = null;
-        old?.Cancel();
+        _quickRollRead = null;
+        _quickRollReleased = null;
+        choices?.Cancel();
+        roll?.Cancel();
     }
 
     private async Task LoadQuickActionWeaponsAsync(Sr5LocalPlayPresenter presenter, CancellationToken token)
     {
-        CancelQuickChoiceRead();
+        CancelQuickReads();
         _manageQuickFavorites = false;
         _quickWeapons = null;
         _quickWeaponsContext = null;
@@ -55,7 +61,7 @@ internal sealed partial class Sr5LocalPlayPanel
 
     private void RenderQuickActions(Sr5LocalPlayPresenter presenter)
     {
-        CancelQuickChoiceRead();
+        CancelQuickReads();
         if (presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)
             || presenter.Screen.Pending is not null) return;
         long generation = _renderGeneration;
@@ -210,44 +216,63 @@ internal sealed partial class Sr5LocalPlayPanel
                 body.Add(NativeTheme.Body(Q.Text("Review the shot inputs if offered. Otherwise equip a supported weapon and reload Play; use advanced dice for unsupported tests."), NativeTheme.Muted));
             var roll = QuickButton(Q.Format("Roll {0} · {1} dice", label, action.Pool?.ToString() ?? "—"), id + "-roll");
             roll.IsEnabled = action.CanRoll && !_quickRoll.IsBusy;
+            // A new appearance may render before the previous read winds down.
+            // Restore only the current buttons, without rendering the old result.
+            if (action.CanRoll && _quickRoll.IsBusy)
+                _quickRollReleased += () => { if (Current()) roll.IsEnabled = true; };
             roll.Clicked += async (_, _) =>
             {
                 if (!Current() || !action.CanRoll || _quickRoll.IsBusy) return;
+                using var read = new CancellationTokenSource();
+                _quickRollRead = read;
+                bool StillHere() => !read.IsCancellationRequested && Current();
                 roll.IsEnabled = false;
+                roll.Text = Q.Text("Checking dice pool…");
+                SemanticProperties.SetDescription(roll, roll.Text);
                 string? refusal = null;
                 try
                 {
-                    bool rolled = await _quickRoll.RollAsync(Current, async () =>
+                    bool rolled = await _quickRoll.RollAsync(StillHere, async () =>
                     {
-                        var fresh = await coordinator.ReadQuickActionsAsync(frame.Context, Current, CancellationToken.None);
-                    if (!Current() || fresh is null)
-                    {
-                        if (action.RangedWeapon is not null) _quickRangedReview = null;
-                        return null;
-                    }
+                        var fresh = await coordinator.ReadQuickActionsAsync(frame.Context, StillHere, read.Token,
+                            includeEquipment: kind == Sr5QuickActionKind.PrimaryWeapon || favorites.PrimaryPinned || _manageQuickFavorites);
+                        if (!StillHere()) return null;
+                        if (fresh is null)
+                        {
+                            if (action.RangedWeapon is not null) _quickRangedReview = null;
+                            return null;
+                        }
                         var latest = _quickFavorites.Read(frame.Context);
                         if (latest != favorites) return null;
                         _quickFreshSource = fresh;
                         _quickFreshForFrame = frame;
-                    if (action.RangedWeapon is not null && (reviewed is null || _quickRangedReview != reviewed
-                        || fresh.ReviewKey != reviewed.Key))
-                    {
-                        _quickRangedReview = null;
-                        refusal = "The ranged attack context changed. Review the weapon and shot inputs again.";
-                        return null;
-                    }
-                    var resolved = fresh.Resolve(kind, latest, reviewed?.Choice);
+                        if (action.RangedWeapon is not null && (reviewed is null || _quickRangedReview != reviewed
+                            || fresh.ReviewKey != reviewed.Key))
+                        {
+                            _quickRangedReview = null;
+                            refusal = "The ranged attack context changed. Review the weapon and shot inputs again.";
+                            return null;
+                        }
+                        var resolved = fresh.Resolve(kind, latest, reviewed?.Choice);
                         refusal = resolved.Block;
                         return resolved.Identity == action.Identity ? resolved : null;
-                }, (fresh, current) => Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label),
-                    () => current() && (reviewed is null || _quickRangedReview == reviewed)));
-                    if (OwnsView()) _quickNotice = rolled ? null : refusal ?? "The runner or rules changed. Reload Play before rolling.";
+                    }, (fresh, current) => Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label),
+                        () => current() && (reviewed is null || _quickRangedReview == reviewed)));
+                    if (!read.IsCancellationRequested && OwnsView())
+                        _quickNotice = rolled ? null : refusal ?? "The runner or rules changed. Reload Play before rolling.";
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
-                { if (OwnsView()) _quickNotice = "The runner or rules changed. Reload Play before rolling."; }
+                { if (!read.IsCancellationRequested && OwnsView()) _quickNotice = "The runner or rules changed. Reload Play before rolling."; }
+                finally
+                {
+                    if (ReferenceEquals(_quickRollRead, read)) _quickRollRead = null;
+                    var release = _quickRollReleased;
+                    _quickRollReleased = null;
+                    release?.Invoke();
+                }
                 // Retire this button even if the shared UI completed synchronously.
-                if (OwnsView()) Render();
+                if (!read.IsCancellationRequested && OwnsView()) Render();
             };
             body.Add(roll);
             var why = QuickButton(Q.Format("Why {0}?", label), id + "-why");

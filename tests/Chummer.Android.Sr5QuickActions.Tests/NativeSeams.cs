@@ -26,10 +26,10 @@ namespace Chummer.Presentation.Overview
     {
         public Sr5LocalPlayScreen Screen { get; set; } = new(null);
         public Func<bool> Current { get; set; } = () => true;
-        public Func<Task>? Load { get; set; }
+        public Func<CancellationToken, Task>? Load { get; set; }
         public bool IsBusy { get; set; }
         public bool IsCurrent(Sr5LocalPlayFrame frame) => ReferenceEquals(Screen.Frame, frame) && Current();
-        public Task LoadAsync(CancellationToken token) => Load?.Invoke() ?? Task.CompletedTask;
+        public Task LoadAsync(CancellationToken token) => Load?.Invoke(token) ?? Task.CompletedTask;
     }
 }
 namespace Chummer.Android.Native
@@ -113,6 +113,7 @@ namespace Chummer.Android.Native
         public Sr5LocalPlayContext? Context;
         public Sr5LocalPlayFrame? FreshFrame;
         public Func<Task>? BeforeProjection;
+        public CancellationToken LastProjectionToken;
         public bool RuntimeCurrent = true;
         public int RevisionRead;
         internal Sr5LocalPlayContext? CaptureLocalPlayContext(long appearance) => Context;
@@ -123,7 +124,12 @@ namespace Chummer.Android.Native
         {
             var reader = new Sr5LocalPlayPresenter();
             reader.Current = () => capture() == FreshFrame?.Context;
-            reader.Load = async () => { if (BeforeProjection is not null) await BeforeProjection(); reader.Screen = new(FreshFrame); };
+            reader.Load = async token =>
+            {
+                LastProjectionToken = token;
+                if (BeforeProjection is not null) await BeforeProjection();
+                reader.Screen = new(FreshFrame);
+            };
             return reader;
         }
         private bool ReadLocalPlayRuntime(Sr5LocalPlayContext original) => RuntimeCurrent && Context == original;
@@ -156,7 +162,7 @@ namespace Chummer.Android.Native
             await LoadQuickActionWeaponsAsync(_presenter, CancellationToken.None);
             Render();
         }
-        internal void Leave() { _visible = false; _renderGeneration++; CancelQuickChoiceRead(); }
+        internal void Leave() { _visible = false; _renderGeneration++; CancelQuickReads(); }
         internal void Working(bool value) => _working = value;
         internal Button Button(string id) => Views.OfType<Button>().Single(v => v.AutomationId == id);
         internal Picker Primary => Picker("sr5-quick-primary-picker");

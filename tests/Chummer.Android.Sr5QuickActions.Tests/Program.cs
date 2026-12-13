@@ -52,6 +52,7 @@ internal static partial class Checks
         IdentityAndAvailability();
         await StaleAndDoubleTap();
         await ReaderFences();
+        await PerceptionWithoutEquipment();
         await DeferredFavorites();
         await ProductPanel();
         RangedAvailability();
@@ -163,6 +164,72 @@ internal static partial class Checks
         Check(await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None) is null, "reopened runner blocks read completion");
         coordinator.Context = original; client.OnRead = null; coordinator.RuntimeCurrent = false;
         Check(await coordinator.ReadQuickActionsAsync(original, () => true, CancellationToken.None) is null, "final current runtime check blocks old amend");
+    }
+
+    private static async Task PerceptionWithoutEquipment()
+    {
+        Preferences.Default.Data.Clear();
+        Sr5QuickDiceRollView.Calls = 0;
+        var frame = Frame(Context());
+        var (coordinator, client) = Coordinator(frame);
+        var panel = new Sr5LocalPlayPanel(coordinator);
+        int reads = 0, projections = 0;
+        client.OnRead = () => { reads++; throw new IOException("Synthetic equipment failure"); };
+        await panel.Open(frame);
+        panel.Button("sr5-quick-perception-pin").Tap();
+        await panel.Open(frame);
+        const string id = "sr5-quick-perception-roll";
+        var held = new TaskCompletionSource();
+        coordinator.FreshFrame = Frame(frame.Context, perception: 4);
+        coordinator.BeforeProjection = () => { projections++; return held.Task; };
+        var button = panel.Button(id);
+        button.Tap();
+        button.Tap();
+        bool busy = !button.IsEnabled && button.Text == Sr5QuickActionsText.Text("Checking dice pool…")
+            && button.Description == button.Text && projections == 1;
+        held.SetResult();
+        await Wait(() => panel.Button(id) != button);
+        Check(reads == 0 && projections == 2 && Sr5QuickDiceRollView.Calls == 1 && Sr5QuickDiceRollView.Pool == 4,
+            "Perception alone uses the freshly confirmed pool once even if equipment cannot load.");
+        Check(busy && panel.Button(id).IsEnabled, "The roll has immediate accessible feedback and becomes available again.");
+
+        coordinator.BeforeProjection = () =>
+        {
+            if (++projections == 4) coordinator.FreshFrame = Frame(frame.Context, perception: 6);
+            return Task.CompletedTask;
+        };
+        button = panel.Button(id);
+        button.Tap();
+        await Wait(() => panel.Button(id) != button);
+        Check(projections == 4 && reads == 0 && Sr5QuickDiceRollView.Calls == 1,
+            "A different live pool on the confirmation read blocks Perception.");
+        coordinator.BeforeProjection = null;
+        coordinator.RuntimeCurrent = false;
+        button = panel.Button(id);
+        button.Tap();
+        await Wait(() => panel.Button(id) != button);
+        Check(reads == 0 && Sr5QuickDiceRollView.Calls == 1, "The final amended rules check still blocks a stale roll.");
+
+        coordinator.RuntimeCurrent = true;
+        var delayed = new TaskCompletionSource();
+        coordinator.BeforeProjection = () => delayed.Task;
+        panel.Button(id).Tap();
+        var pendingToken = coordinator.LastProjectionToken;
+        panel.Leave();
+        Check(pendingToken.IsCancellationRequested, "Leaving Play cancels the outstanding dice pool read.");
+        var next = Frame(frame.Context with { Appearance = 9 });
+        coordinator.FreshFrame = next;
+        await panel.Open(next);
+        var replacement = panel.Button(id);
+        Check(!replacement.IsEnabled, "An old read must release the roll gate before another tap can be admitted.");
+        delayed.SetResult();
+        await Wait(() => replacement.IsEnabled);
+        Check(Sr5QuickDiceRollView.Calls == 1 && reads == 0 && panel.Button(id) == replacement,
+            "The old read cannot roll, publish its result or strand the next view's button.");
+        coordinator.BeforeProjection = null;
+        replacement.Tap();
+        await Wait(() => panel.Button(id) != replacement);
+        Check(Sr5QuickDiceRollView.Calls == 2 && Sr5QuickDiceRollView.Pool == 7, "A new tap on the reopened view works.");
     }
 
     private static async Task DeferredFavorites()
@@ -285,7 +352,7 @@ internal static partial class Checks
         Check(Sr5QuickActionsText.Text("Perception", new("es")) == "Percepción", "Spanish action label");
         Check(Sr5QuickActionsText.Text("Perception", new("en")) == "Perception", "English action label");
         foreach (var source in new[] { "Favorites", "Choose primary weapon", "Why {0}?", "Pin {0}", "Unpin {0}",
-            "Loading equipment…", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
+            "Loading equipment…", "Checking dice pool…", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
             "The current pool is unknown.", "The current pool is zero. Use the advanced dice and Edge flow.",
             "A current attack pool is unavailable for this weapon.", "The runner or rules changed. Reload Play before rolling." })
             foreach (var culture in new[] { "de", "es" })
