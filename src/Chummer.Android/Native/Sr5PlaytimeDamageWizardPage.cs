@@ -179,7 +179,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         _body.Add(filled);
         Button reviewButton = NativeTheme.PrimaryButton(Text("Review damage change"));
         reviewButton.AutomationId = $"sr5-playtime-damage-{token}-open-review";
-        string preparing = PhoneStrings.Get("PlaytimeDamagePreparingReview", "Preparing damage review…");
+        string preparing = Text("Preparing damage review…");
         var progress = new ActivityIndicator
         {
             AutomationId = $"sr5-playtime-damage-{token}-preparing",
@@ -485,12 +485,10 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     }
 
     internal static string LoadFailureNotice()
-        => PhoneStrings.Get("PlaytimeDamageLoadFailed",
-            "Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again.");
+        => Text("Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again.");
 
     internal static string UnconfirmedSaveNotice()
-        => PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed",
-            "The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again.");
+        => Text("The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again.");
 
     internal static string JournalNotice(string blocker, bool saveResultUnconfirmed = false)
     {
@@ -499,12 +497,18 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         if (saveResultUnconfirmed) return UnconfirmedSaveNotice();
         return blocker switch
         {
-            Sr5PlaytimeDamageJournalStore.LegacyUnattributedBlocker
-                or "Original-account damage history is unavailable."
-                or "The pending damage result changed. Return to Playtime and check the current pending action. No action was sent."
-                or "The damage quote belongs to another account, runner or track."
-                or "The damage resolution belongs to another account, runner or track."
-                or "Resolve the existing Playtime damage transaction first." => Text(blocker),
+            Sr5PlaytimeDamageJournalStore.LegacyUnattributedBlocker =>
+                Text(Sr5PlaytimeDamageJournalStore.LegacyUnattributedBlocker),
+            "Original-account damage history is unavailable." =>
+                Text("Original-account damage history is unavailable."),
+            "The pending damage result changed. Return to Playtime and check the current pending action. No action was sent." =>
+                Text("The pending damage result changed. Return to Playtime and check the current pending action. No action was sent."),
+            "The damage quote belongs to another account, runner or track." =>
+                Text("The damage quote belongs to another account, runner or track."),
+            "The damage resolution belongs to another account, runner or track." =>
+                Text("The damage resolution belongs to another account, runner or track."),
+            "Resolve the existing Playtime damage transaction first." =>
+                Text("Resolve the existing Playtime damage transaction first."),
             _ => LoadFailureNotice()
         };
     }
@@ -647,7 +651,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             stale.AutomationId = "sr5-playtime-damage-review-stale";
             _body.Add(NativeTheme.Card(stale));
         }
-        string saving = PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+        string saving = Text("Saving runner…");
         Button confirm = NativeTheme.PrimaryButton(confirming ? saving : Text("Confirm and save"));
         confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
         confirm.IsEnabled = current && !confirming;

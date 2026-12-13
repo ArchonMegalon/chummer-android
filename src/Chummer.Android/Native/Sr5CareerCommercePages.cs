@@ -250,7 +250,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
         if (Coordinator.CareerCyberwarePurchaseBlocker(snapshot) is { } blocker)
         {
-            _body.Add(NativeTheme.Body(Text(blocker), NativeTheme.Muted));
+            _body.Add(NativeTheme.Body(PurchaseBlockerNotice(blocker), NativeTheme.Muted));
             return;
         }
         AddSelection(snapshot);
@@ -601,7 +601,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             _operationNotice = result.Notice;
         });
         card.Add(next);
-        if (blocker is not null) card.Add(NativeTheme.Body(Text(blocker), NativeTheme.Muted));
+        if (blocker is not null) card.Add(NativeTheme.Body(PurchaseBlockerNotice(blocker), NativeTheme.Muted));
         if (!snapshot.IsReady) AddBlockers(snapshot.Blockers);
 
         Border border = NativeTheme.Card(card);
@@ -617,6 +617,16 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         blocker.AutomationId = "career-cyberware-purchase-recovery-unknown";
         _body.Add(NativeTheme.Card(blocker));
     }
+
+    private static string PurchaseBlockerNotice(string blocker)
+        => blocker switch
+        {
+            "Check the pending implant purchase with its original account before starting another purchase." =>
+                Text("Check the pending implant purchase with its original account before starting another purchase."),
+            "Check the earlier cyberware purchase with its original account before starting another purchase." =>
+                Text("Check the earlier cyberware purchase with its original account before starting another purchase."),
+            _ => Text("Cyberware purchase authority unavailable")
+        };
 
     private void AddNotice(string? notice)
     {

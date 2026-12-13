@@ -22,7 +22,7 @@ internal sealed partial class Sr5LocalPlayPanel
         value.AutomationId = "sr5-local-play-initial-edge-value";
         body.Add(value);
         if (_noticeAppearance == _appearance && _notice is not null)
-            body.Add(NativeTheme.Body(Text(_notice), NativeTheme.Muted));
+            body.Add(NativeTheme.Body(InitialEdgeNotice(_notice), NativeTheme.Muted));
         var spend = NativeTheme.PrimaryButton(Text("Review spending 1 Edge"));
         spend.AutomationId = "sr5-local-play-initial-edge-spend";
         spend.IsEnabled = edge.CanSpend && !_initialEdgeOpening;
@@ -35,6 +35,18 @@ internal sealed partial class Sr5LocalPlayPanel
         body.Add(all);
         return true;
     }
+
+    private static string InitialEdgeNotice(string notice)
+        => notice switch
+        {
+            "Edge review was canceled because the runner changed. No Edge was spent." =>
+                Text("Edge review was canceled because the runner changed. No Edge was spent."),
+            "Edge review stopped because the saved Play projection could not be verified. Follow the reason below, then choose Spend 1 Edge again. No Edge was spent." =>
+                Text("Edge review stopped because the saved Play projection could not be verified. Follow the reason below, then choose Spend 1 Edge again. No Edge was spent."),
+            "Edge review could not open. Choose Reload current local play, then review Spend 1 Edge again. No Edge was spent." =>
+                Text("Edge review could not open. Choose Reload current local play, then review Spend 1 Edge again. No Edge was spent."),
+            _ => Text("Play could not be loaded. Reopen Play to try again.")
+        };
 
     private async Task OpenInitialEdgeAsync(CharacterInitialEdgeReview review,
         Sr5LocalPlayContext context, bool reviewSpend)
