@@ -135,6 +135,10 @@ internal static partial class AfterRunAuthorityHarness
             Button originalButton = IssuedElements(page).OfType<Button>()
                 .Single(button => button.AutomationId == "sr5-playtime-damage-physical-confirm");
             Require(originalButton.IsEnabled, "SETUP: genuine original review confirmation is not enabled.");
+            Label originalIdentity = IssuedElements(page).OfType<Label>()
+                .Single(label => label.AutomationId == "sr5-playtime-damage-review-identity");
+            DamageReviewDispatchRequire(originalIdentity.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm."),
+                "An unconfirmed review did not show the pre-confirm guidance.");
 
             if (scenario is "owner-b" or "owner-aba") await ChangeOwnerAsync(scenario == "owner-aba");
             if (scenario == "old-render")
@@ -158,6 +162,15 @@ internal static partial class AfterRunAuthorityHarness
             {
                 Require(!pending.IsCompleted && actionGate.IsClaimed,
                     "SETUP: actual Confirm callback did not queue behind the native activation barrier.");
+                ActivityIndicator saving = IssuedElements(page).OfType<ActivityIndicator>()
+                    .Single(indicator => indicator.AutomationId == "sr5-playtime-damage-physical-saving");
+                DamageReviewDispatchRequire(originalIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")
+                        && !IssuedElements(page).OfType<Label>().Any(label =>
+                            label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm."))
+                        && !originalButton.IsEnabled && !IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
+                        && saving.IsVisible && saving.IsRunning,
+                    "Paused confirmation did not immediately replace pre-confirm guidance while preserving disabled controls and the spinner.");
                 // Applying now commits off the UI thread. Join that boundary
                 // before changing the owner while Core is queued behind activation.
                 var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -193,13 +206,33 @@ internal static partial class AfterRunAuthorityHarness
                     // manufacture a second tracking Task over the pending first.
                     Deliver(originalButton);
                     DamageReviewDispatchRequire(actionGate.IsClaimed && aBackend.Read() == applyingBytes
-                            && reservationBackend.Read() == applyingReservation && navigationObserver.PopCalls == 0,
-                        "A duplicate Confirm changed the pending journal/reservation or navigation.");
+                            && reservationBackend.Read() == applyingReservation && navigationObserver.PopCalls == 0
+                            && originalIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait."),
+                        "A duplicate Confirm changed the pending guidance, journal/reservation or navigation.");
                 }
                 activation.Release();
                 gateHeld = false;
             }
             await JoinPendingAsync();
+            if (scenario is "same" or "duplicate" or "departure")
+            {
+                // Render the joined original-owner result, including the departure
+                // case's retained Applying journal, without issuing another save.
+                typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                    binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+                string expectedGuidance = Sr5CareerFlowStrings.Text(scenario == "departure"
+                    ? "The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again."
+                    : "Damage saved");
+                DamageReviewDispatchRequire(IssuedElements(page).OfType<Label>().Single(label =>
+                            label.AutomationId == "sr5-playtime-damage-review-identity").Text == expectedGuidance
+                        && !IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled
+                        && !IssuedElements(page).OfType<Label>().Any(label =>
+                            label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm.")
+                            || label.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")),
+                    "A joined Applied/Applying render showed pre-confirm/pending guidance or offered another save.");
+            }
             // Native activation uses the same barrier as the queued mutation.
             // Change the real owner while queued, then hydrate only after the
             // gate is released and the refused callback has joined.

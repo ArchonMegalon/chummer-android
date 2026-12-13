@@ -1469,6 +1469,12 @@ Gruppenname: {8}</value></data>
   <data name="Nothing is saved until you confirm." xml:space="preserve">
     <value>Bis zur Bestätigung wird nichts gespeichert.</value>
   </data>
+  <data name="Saving your damage change. Please wait." xml:space="preserve">
+    <value>Deine Schadensänderung wird gespeichert. Bitte warte.</value>
+  </data>
+  <data name="The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again." xml:space="preserve">
+    <value>Das Speicherergebnis konnte nicht bestätigt werden. Prüfe beim ursprünglichen Runner, was gespeichert wurde. Speichere diese Änderung nicht erneut.</value>
+  </data>
   <data name="This runner has changed. Refresh presets, then review your changes again before saving." xml:space="preserve">
     <value>Dieser Runner wurde geändert. Lade die Presets neu und prüfe deine Änderungen erneut, bevor du sie speicherst.</value>
   </data>

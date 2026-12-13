@@ -1401,6 +1401,12 @@ Nombre del grupo: {8}</value></data>
   <data name="Nothing is saved until you confirm." xml:space="preserve">
     <value>No se guarda nada hasta que confirmes.</value>
   </data>
+  <data name="Saving your damage change. Please wait." xml:space="preserve">
+    <value>Guardando tu cambio de daño. Espera, por favor.</value>
+  </data>
+  <data name="The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again." xml:space="preserve">
+    <value>No se pudo confirmar el resultado del guardado. Comprueba qué se ha guardado en el runner original. No vuelvas a guardar este cambio.</value>
+  </data>
   <data name="This runner has changed. Refresh presets, then review your changes again before saving." xml:space="preserve">
     <value>Este runner ha cambiado. Actualiza los preajustes y vuelve a revisar los cambios antes de guardarlos.</value>
   </data>
