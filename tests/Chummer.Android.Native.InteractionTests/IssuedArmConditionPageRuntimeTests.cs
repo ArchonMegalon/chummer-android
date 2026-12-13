@@ -538,7 +538,8 @@ internal static partial class AfterRunAuthorityHarness
                     confirm(args);
                     return;
                 }
-                Require(string.IsNullOrEmpty(args.Accept) && args.Cancel == "OK",
+                Require(string.IsNullOrEmpty(args.Accept)
+                    && (args.Cancel == "OK" || args.Cancel == Sr5CareerFlowStrings.Text("OK")),
                     "Headless adapter cannot answer confirmation or a non-informational dialog.");
                 Titles.Add(args.Title ?? "");
                 Messages.Add(args.Message ?? "");
