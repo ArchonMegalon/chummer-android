@@ -241,7 +241,14 @@ internal static partial class AfterRunAuthorityHarness
                 using var actionAlerts = new IssuedPageAlerts(page, application.Window, args =>
                     { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); });
                 Progress("Clicking " + button.AutomationId);
-                try { await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())); }
+                try
+                {
+                    var click = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    if (button.AutomationId is "sr5-playtime-damage-physical-confirm" or "sr5-playtime-damage-stun-confirm")
+                        await click.WaitAsync(TimeSpan.FromSeconds(110));
+                    else
+                        await JoinIssuedPageAsync(click);
+                }
                 catch (Exception error)
                 {
                     object Field(object target, string name) => target.GetType().GetField(name,
@@ -362,7 +369,22 @@ internal static partial class AfterRunAuthorityHarness
                             var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
                                 ?? throw new InvalidOperationException("The damage picker did not issue review.");
                             await Appear(review);
-                            await Click(review, Find(review, "sr5-playtime-damage-" + token + "-confirm"));
+                            string prefix = "sr5-playtime-damage-" + token;
+                            Button confirm = Find(review, prefix + "-confirm");
+                            Button cancel = Find(review, prefix + "-cancel");
+                            bool observedSaving = false;
+                            ActivityIndicator? saving = null;
+                            confirm.Clicked += (_, _) =>
+                            {
+                                saving = IssuedElements(review).OfType<ActivityIndicator>()
+                                    .SingleOrDefault(control => control.AutomationId == prefix + "-saving");
+                                observedSaving = saving is { IsRunning: true, IsVisible: true }
+                                                 && !confirm.IsEnabled && !cancel.IsEnabled
+                                                 && confirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+                            };
+                            await Click(review, confirm);
+                            Require(observedSaving && saving is { IsRunning: false, IsVisible: false },
+                                "The damage review must show saving until confirmation completes.");
                             var applied = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
                                 .GetField("_journal", fields)!.GetValue(review)!;
                             Require(applied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } }
