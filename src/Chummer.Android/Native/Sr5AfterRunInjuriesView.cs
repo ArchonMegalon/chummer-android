@@ -25,6 +25,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private long _render;
     private ConditionMonitorEditorState? _monitor;
     private bool _loading;
+    private Task _readDrained = Task.CompletedTask;
     private bool _retry;
     private string? _notice;
 
@@ -46,6 +47,12 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Spacing = 8;
     }
 
+    // Canceling the page does not retire a synchronous Core observation or
+    // release its credential lease. Play awaits this signal before admission;
+    // canceling that wait must not release another reader's lease either.
+    internal Task WaitForReadToDrainAsync(CancellationToken token)
+        => _readDrained.WaitAsync(token);
+
     internal async Task LoadAsync(CancellationToken token)
     {
         // One observation at a time, including when a canceled appearance's
@@ -58,10 +65,12 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         _monitor = null;
         _notice = null;
         _retry = false;
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _readDrained = drained.Task;
         _loading = true;
-        Refresh();
         try
         {
+            Refresh();
             // Read the saved Core section even when After Run was entered from
             // another tab. The existing helper checks required fields, live owner,
             // source authority and revision before and after the read.
@@ -82,6 +91,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         finally
         {
             _loading = false;
+            drained.TrySetResult();
             if (_pageLifetime is not null ? !_pageLifetime().IsCancellationRequested
                 : !token.IsCancellationRequested) Refresh();
         }
