@@ -584,7 +584,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private readonly CharacterOverviewState _reviewFrame;
     private readonly OwnerContextStamp? _originalOwner;
     private long _renderGeneration;
-    private bool _confirmationInProgress;
+    private long _confirmationAppearanceGeneration;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -616,11 +616,19 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     {
         long renderGeneration = ++_renderGeneration;
         long appearanceGeneration = CaptureAppearanceGeneration();
+        // A replaced tree must not keep animating its detached indicator.
+        foreach (ActivityIndicator old in _body.Children.OfType<ActivityIndicator>())
+        {
+            old.IsRunning = false;
+            old.IsVisible = false;
+        }
         _body.Clear();
         Sr5PlaytimeDamageQuote quote = _journal.Quote;
         var displayed = ProjectCurrent();
         bool current = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                        && displayed == quote.Original;
+        bool confirming = displayed is not null
+                          && IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration);
         Label? identity = null;
         _body.Add(NativeTheme.Eyebrow(Text("Review damage change")));
         if (displayed is not null)
@@ -639,22 +647,24 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             stale.AutomationId = "sr5-playtime-damage-review-stale";
             _body.Add(NativeTheme.Card(stale));
         }
-        Button confirm = NativeTheme.PrimaryButton(Text("Confirm and save"));
-        confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
-        confirm.IsEnabled = current;
-        Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
         string saving = PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
+        Button confirm = NativeTheme.PrimaryButton(confirming ? saving : Text("Confirm and save"));
+        confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
+        confirm.IsEnabled = current && !confirming;
+        Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
+        cancel.IsEnabled = !confirming;
         var progress = new ActivityIndicator
         {
             AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving",
-            IsVisible = false
+            IsVisible = confirming,
+            IsRunning = confirming
         };
         SemanticProperties.SetDescription(progress, saving);
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
             if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
                 return;
-            _confirmationInProgress = true;
+            _confirmationAppearanceGeneration = appearanceGeneration;
             if (identity is not null && ProjectCurrent() is not null)
                 identity.Text = ReviewGuidance();
             confirm.IsEnabled = false;
@@ -668,18 +678,11 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             }
             finally
             {
-                _confirmationInProgress = false;
+                _confirmationAppearanceGeneration = 0;
+                // Also stop the original indicator when the page just closed.
+                // RunAsync refreshes the current appearance after the action joins.
                 progress.IsRunning = false;
                 progress.IsVisible = false;
-                if (renderGeneration == _renderGeneration && IsCurrentAppearanceGeneration(appearanceGeneration))
-                {
-                    if (identity is not null && ProjectCurrent() is not null)
-                        identity.Text = ReviewGuidance();
-                    confirm.Text = Text("Confirm and save");
-                    confirm.IsEnabled = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
-                                        && ProjectCurrent() == quote.Original;
-                    cancel.IsEnabled = true;
-                }
             }
         });
         _body.Add(confirm);
@@ -697,7 +700,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private string ReviewGuidance()
         => _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applied
             ? Text("Damage saved")
-            : _confirmationInProgress
+            : IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration)
                 ? Text("Saving your damage change. Please wait.")
                 : _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applying
                     ? Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
