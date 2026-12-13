@@ -12,22 +12,16 @@ public sealed partial class CareerMagicPage
     private void RecompiledMetamagics(CharacterCareerInitiationQuote quote, bool saved = false)
     {
         if (quote.RecompiledMetamagics is not { Count: > 0 } updates) return;
-        bool heading = false;
+        MetamagicLine(saved ? S("Owned effects saved by this initiation")
+            : PhoneStrings.Get("CareerMagicOwnedBenefits", "Owned benefits"));
         foreach (var update in updates)
         {
-            if (update.EffectsBefore.SequenceEqual(update.EffectsAfter, StringComparer.Ordinal)) continue;
             var before = MetamagicEffects(update.EffectsBefore, update.InstanceId);
             var after = MetamagicEffects(update.EffectsAfter, update.InstanceId);
             bool paired = before is not null && after is not null
                 && before.Select(x => x.Key).Distinct().Count() == before.Length
                 && before.Select(x => x.Key).Order(StringComparer.Ordinal)
                     .SequenceEqual(after.Select(x => x.Key).Order(StringComparer.Ordinal));
-            if (paired && before!.All(x => after!.Single(y => y.Key == x.Key).Value == x.Value)) continue;
-            if (!heading)
-            {
-                MetamagicLine(S(saved ? "Owned effects saved by this initiation" : "Changes to owned benefits"));
-                heading = true;
-            }
             var instance = MetamagicSnapshot(update.InstanceXml, "metamagic");
             string name = instance?.Element("name")?.Value ?? "";
             MetamagicLine(string.IsNullOrWhiteSpace(name) ? S("Owned metamagic")
@@ -41,8 +35,11 @@ public sealed partial class CareerMagicPage
                 foreach (var old in before)
                 {
                     var next = after.Single(x => x.Key == old.Key);
-                    if (old.Value == next.Value) continue;
-                    MetamagicLine(saved ? F("{0}: {1}.", next.Label, SignedEffect(next.Value))
+                    // Retained values are useful at the next grade too. Keep them
+                    // distinct from changes, using only the reviewed snapshots.
+                    MetamagicLine(old.Value == next.Value
+                        ? PhoneStrings.Format("CareerMagicRetainedEffect", "{0} stays at {1}.", next.Label, SignedEffect(next.Value))
+                        : saved ? F("{0}: {1}.", next.Label, SignedEffect(next.Value))
                         : F("{0}: {1} → {2}.", next.Label, SignedEffect(old.Value), SignedEffect(next.Value)));
                 }
             }
@@ -56,7 +53,6 @@ public sealed partial class CareerMagicPage
                     MetamagicLine(F(saved ? "{0}: {1}." : "After: {0}: {1}.", effect.Label, SignedEffect(effect.Value)));
             }
         }
-        if (!heading) MetamagicLine(S(saved ? "Owned benefits were unchanged by this initiation." : "Owned benefits stay unchanged."));
     }
 
     private void MetamagicLine(string text)
