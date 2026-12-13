@@ -20,10 +20,13 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (string scenario in new[] { "en", "de", "es", "unchanged", "stock", "unsupported" })
+            foreach (string scenario in new[] { "en", "de", "es", "unchanged", "unchanged-de", "unchanged-es",
+                "equivalent", "stock", "unsupported", "unsupported-unchanged" })
             {
                 var previous = CultureInfo.CurrentUICulture;
-                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario is "de" or "es" ? scenario : "en-GB");
+                string language = scenario is "de" or "unchanged-de" ? "de"
+                    : scenario is "es" or "unchanged-es" ? "es" : "en";
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language == "en" ? "en-GB" : language);
                 try
                 {
                     var owners = new ControlledLinkedOwner();
@@ -33,8 +36,16 @@ internal static partial class AfterRunAuthorityHarness
                     await runtime.LoadRunnerAsync();
                     var tx = new MagicInteractionTransactions(runtime, owners, "unknown-initiation");
                     var updates = fixture.RecompiledMetamagics;
-                    if (scenario == "unchanged") updates = updates.Select(x => x with { EffectsAfter = x.EffectsBefore }).ToArray();
-                    if (scenario == "unsupported") updates = updates.Select(x => x with
+                    bool retained = scenario.StartsWith("unchanged", StringComparison.Ordinal)
+                        || scenario is "equivalent" or "unsupported-unchanged";
+                    if (retained) updates = updates.Select(x => x with { EffectsAfter = x.EffectsBefore }).ToArray();
+                    // Same authoritative value with different numeric serialization.
+                    if (scenario == "equivalent") updates = updates.Select(x => x with
+                    {
+                        EffectsAfter = x.EffectsAfter.Select(s => s.Replace("<val>1</val>", "<val>1.0</val>", StringComparison.Ordinal)).ToArray()
+                    }).ToArray();
+                    bool unsupported = scenario.StartsWith("unsupported", StringComparison.Ordinal);
+                    if (unsupported) updates = updates.Select(x => x with
                     {
                         EffectsBefore = x.EffectsBefore.Select(s => s.Replace("<improvementttype>Skill</improvementttype>",
                             "<improvementttype>FutureEffect</improvementttype>", StringComparison.Ordinal)).ToArray(),
@@ -50,8 +61,9 @@ internal static partial class AfterRunAuthorityHarness
                             .Concat(q.Selection.BenefitSourceId == fixture.SelectedBenefit.SourceId ? [] : new[] { "benefit_required" }).ToArray()
                     };
                     SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
-                    SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore",
-                        new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "owned-effect-recovery")));
+                    string pendingDirectory = Path.Combine(runtime.StateDirectory, "owned-effect-recovery");
+                    var journal = new CareerMagicPendingStore(pendingDirectory);
+                    SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
                     var navigation = new NavigationPage(new ContentPage());
                     var page = new CareerMagicPage(runtime.Coordinator);
                     await navigation.PushAsync(page, false);
@@ -71,32 +83,46 @@ internal static partial class AfterRunAuthorityHarness
                     await Click("career-magic-review-initiation");
                     Require(Button("career-magic-confirm").IsEnabled && Button("career-magic-cancel-review").IsEnabled,
                         "Ordinary confirmation lost explicit confirm/cancel.");
-                    Require(MinimalVisibleText(page).Contains(MagicCatalogStrings.OptionName("metamagic",
-                        fixture.SelectedBenefit.SourceId.ToString("D"), fixture.SelectedBenefit.Name), StringComparison.Ordinal),
+                    string selectedBenefit = MagicCatalogStrings.OptionName("metamagic",
+                        fixture.SelectedBenefit.SourceId.ToString("D"), fixture.SelectedBenefit.Name);
+                    Require(MinimalVisibleText(page).Contains(Sr5CareerFlowStrings.Format("Benefit: {0}", selectedBenefit), StringComparison.Ordinal),
                         "Ordinary confirmation lost the selected new benefit.");
+                    Require(MinimalVisibleText(page).Contains(Sr5CareerFlowStrings.Format("Initiation grade {0} → {1}",
+                        fixture.CurrentGrade, fixture.NextGrade), StringComparison.Ordinal), "The next grade review was lost.");
                     var effects = EffectText();
+                    string? retainedValue = null;
                     Console.WriteLine($"RENDER {scenario}: {string.Join(" | ", effects)}");
                     Require(!effects.Any(x => x.Contains('<') || x.Contains(fixture.RecompiledMetamagics[0].InstanceId.ToString("D"))),
                         "Owned-effect review exposed XML or opaque identity.");
+                    Require(!effects.Any(x => x.Contains(selectedBenefit, StringComparison.Ordinal)),
+                        "The new benefit was folded into the retained owned effects.");
                     if (scenario == "stock") Require(effects.Length == 0, "Stock quote gained invented owned effects.");
-                    else if (scenario == "unchanged")
-                        Require(effects.SequenceEqual(new[] { "Owned benefits stay unchanged." }), "No-delta quote showed a change.");
                     else
                     {
+                        Require(effects.Contains(PhoneStrings.Get("CareerMagicOwnedBenefits", "Owned benefits")),
+                            "Owned benefits lost their separate heading.");
                         Require(effects.Any(x => x.Contains("Centering (grade-effects fixture)", StringComparison.Ordinal)),
                             "Renamed portable owned benefit lost its readable identity.");
-                        if (scenario == "unsupported")
+                        if (unsupported)
                             Require(effects.Contains("Effect details cannot be displayed here.") && !effects.Any(x => x.Contains('+')),
                                 "Unsupported snapshot fabricated a numeric modifier.");
                         else
                         {
-                            string expected = scenario switch
+                            if (retained) retainedValue = language switch
+                            {
+                                "de" => "Modifikator für Wahrnehmung bleibt bei +1.",
+                                "es" => "Modificador de Percepción se mantiene en +1.",
+                                _ => "Perception modifier stays at +1."
+                            };
+                            string expected = retainedValue ?? (language switch
                             {
                                 "de" => "Modifikator für Wahrnehmung: +1 → +2.",
                                 "es" => "Modificador de Percepción: +1 → +2.",
                                 _ => "Perception modifier: +1 → +2."
-                            };
-                            Require(effects.Contains(expected), "Ordinary rendered confirmation omitted/localized the authoritative delta incorrectly.");
+                            });
+                            Require(effects.Contains(expected), "Ordinary rendered confirmation omitted/localized the authoritative value incorrectly.");
+                            if (retained) Require(!effects.Any(x => x.Contains('→')),
+                                "A retained value was presented as a new effect or grade delta.");
                             Require(effects.Contains(Sr5CareerFlowStrings.Format("Learned at initiation grade {0}.", 1)),
                                 "Owned benefit's acquisition grade was lost.");
                             Require(MinimalVisible(page).OfType<Label>().Where(x => x.AutomationId == "career-magic-owned-effect")
@@ -104,19 +130,35 @@ internal static partial class AfterRunAuthorityHarness
                         }
                     }
                     Require(tx.Commits == 0, "Preview changed the runner.");
-                    if (scenario is "en" or "de" or "es")
+                    if (scenario != "stock" && !unsupported)
                     {
                         await Click("career-magic-cancel-review");
-                        Require(tx.Commits == 0, "Cancel changed the runner.");
+                        Require(tx.Commits == 0 && EffectText().SequenceEqual(effects)
+                            && journal.Read(owners.Capture(), runtime.Id) is null,
+                            "Cancel changed the runner, retained values or pending intent.");
                         await Click("career-magic-review-initiation");
+                        Require(EffectText().SequenceEqual(effects), "Re-review changed the retained values or deltas.");
                         await Click("career-magic-confirm");
                         Require(tx.Commits == 1 && !EffectText().Any(), "Uncertain result displayed a saved effect before receipt recovery.");
+                        var pending = journal.Read(owners.Capture(), runtime.Id);
+                        Require(pending?.Initiation is { } initiation
+                            && CharacterCareerInitiationRules.Same(initiation.Quote.RecompiledMetamagics, updates),
+                            "Pending recovery did not retain the exact reviewed snapshots.");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await navigation.PopAsync(animated: false);
+                        SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", new CareerMagicPendingStore(pendingDirectory));
+                        page = new CareerMagicPage(runtime.Coordinator);
+                        await navigation.PushAsync(page, animated: false);
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        Require(!EffectText().Any(), "Reloaded pending operation claimed effects before receipt verification.");
                         tx.FailLookup = false;
                         await Click("career-magic-recover");
                         effects = EffectText();
                         Require(effects.Contains(Sr5CareerFlowStrings.Text("Owned effects saved by this initiation"))
-                            && effects.Any(x => x.EndsWith(": +2.", StringComparison.Ordinal))
-                            && !effects.Any(x => x.Contains('→')) && tx.Commits == 1,
+                            && (retainedValue is null ? effects.Any(x => x.EndsWith(": +2.", StringComparison.Ordinal)) : effects.Contains(retainedValue))
+                            && effects.Contains(Sr5CareerFlowStrings.Format("Learned at initiation grade {0}.", 1))
+                            && !effects.Any(x => x.Contains('→')) && tx.Commits == 1
+                            && tx.Lookups.All(x => x == pending!.Operation),
                             "Verified saved outcome omitted the operation's effect or replayed purchase.");
                     }
                     IssuedPageLifecycle(page, "OnDisappearing");

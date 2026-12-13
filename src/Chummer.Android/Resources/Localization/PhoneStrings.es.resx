@@ -1591,4 +1591,6 @@ Configuración {3}</value>
   <data name="SpiritFetteredSaved" xml:space="preserve"><value>Estado Atado/Mascota guardado.</value></data>
   <data name="CollectionToggleRegistered" xml:space="preserve"><value>Registrado</value></data>
   <data name="CollectionToggleBound" xml:space="preserve"><value>Vinculado</value></data>
+  <data name="CareerMagicOwnedBenefits" xml:space="preserve"><value>Beneficios ya adquiridos</value></data>
+  <data name="CareerMagicRetainedEffect" xml:space="preserve"><value>{0} se mantiene en {1}.</value></data>
 </root>
