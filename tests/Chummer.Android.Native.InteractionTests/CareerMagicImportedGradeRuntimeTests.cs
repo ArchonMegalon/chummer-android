@@ -37,7 +37,7 @@ internal static partial class AfterRunAuthorityHarness
     private static readonly Guid ImportedGradeMasking = new("505d9fe3-852c-459b-8f9e-3e22c1b91b9a");
     private static readonly Guid ImportedGradeMaskingArt = new("04e9d62d-3e45-45b5-8743-0fc8c74ee69b");
 
-    internal static async Task RunCareerMagicImportedGradeAsync(string contentRoot, string privateCaseDirectory, bool reopen)
+    internal static async Task RunCareerMagicImportedGradeAsync(string contentRoot, string privateCaseDirectory, bool reopen, bool recover)
     {
         if (!Path.IsPathFullyQualified(contentRoot) || !Directory.Exists(Path.Combine(contentRoot, "data")))
             throw new ArgumentException("Supply an explicit sealed Chummer directory containing data/.", nameof(contentRoot));
@@ -74,6 +74,12 @@ internal static partial class AfterRunAuthorityHarness
                 return;
             }
             Require(!File.Exists(record), "This fixture has already been used for a purchase.");
+            if (recover)
+            {
+                await ui.RunAsync(() => RecoverImportedGradeAsync(contentRoot, directory, fixture, ui, record));
+                Console.WriteLine("PASS CareerMagic.ImportedGrade.Recover");
+                return;
+            }
             await ui.RunAsync(() => RunImportedGradeCaseAsync(contentRoot, directory, fixture, ui, record));
             Console.WriteLine("PASS CareerMagic.ImportedGrade.Purchase");
         }
@@ -186,7 +192,7 @@ internal static partial class AfterRunAuthorityHarness
                 purchased = MagicCoreField<CareerMagicReview>(page, "_review").Initiation!;
                 Require(purchased.TransactionId != canceled.TransactionId && CharacterCareerInitiationRules.Same(purchased.Quote, quote),
                     "Re-review did not issue a new operation for the unchanged authoritative choice.");
-                await MagicCoreClickAsync(page, ui, "career-magic-confirm");
+                await ImportedGradeActionAsync(page, ui, "career-magic-confirm");
                 var receipt = transactions.LookupInitiation(originalOwner, purchased);
                 Require(MagicCoreHas(page, "career-magic-forward")
                     && MagicCoreField<CareerMagicResolution>(page, "_resolution").Status == CareerMagicStatus.Saved
@@ -201,7 +207,7 @@ internal static partial class AfterRunAuthorityHarness
                 committedEnvironment = ImportedGradeEnvironment(directory, fixture.Workspace);
                 ImportedGradeAssertEnvironment(fixture.Binding, committedEnvironment);
                 ImportedGradeAssertArchives(fixture, directory);
-                await MagicCoreClickAsync(page, ui, "career-magic-forward");
+                await ImportedGradeActionAsync(page, ui, "career-magic-forward");
                 Require(navigation.Navigation.NavigationStack.Last() is BuildPage
                     && journal.Read(originalOwner, fixture.Workspace) is null
                     && runtime.Coordinator.State.ContentRevision == purchased.TargetWorkspaceRevision
@@ -213,12 +219,112 @@ internal static partial class AfterRunAuthorityHarness
             Require(owners.ActiveLeases == 0, "Purchase graph retained an owner lease.");
         }
 
+        WriteImportedGradeExpectation(record, purchased, committed, committedEnvironment);
+    }
+
+    private static void WriteImportedGradeExpectation(string record, CharacterCareerInitiationPlan purchased,
+        WorkspaceStoredDocument committed, WorkspaceCurrentRuleEnvironmentBinding committedEnvironment)
+    {
         var expected = new GradeExpectation(Environment.ProcessId, purchased.TransactionId, purchased.TargetWorkspaceRevision,
             CharacterCareerInitiationRules.Digest(purchased), SavedGradeDigest(committed),
             CharacterCareerInitiationRules.Digest(committedEnvironment));
         using var output = File.Open(record, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(output, expected);
         output.Flush(flushToDisk: true);
+    }
+
+    // These calls validate the retained archive as well as the character. Watch the live
+    // UI while the single callback drains. Never click again on a slow or missing reply.
+    private static async Task ImportedGradeActionAsync(CareerMagicPage page, IssuedPageUiContext ui, string id)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var action = ui.BeginAsyncVoid(() =>
+        {
+            var button = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
+            Require(button.IsEnabled, "Imported grade action is unavailable: " + id);
+            ((IButtonController)button).SendClicked();
+        });
+        int pulses = 0;
+        bool responsive = true;
+        while (!action.IsCompleted)
+        {
+            var remaining = TimeSpan.FromSeconds(120) - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                throw new TimeoutException("Imported grade callback still pending at " + id + ". Stop and inspect the original operation.");
+            var tick = Task.Delay(remaining < TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(1));
+            if (await Task.WhenAny(action, tick).ConfigureAwait(false) == action) break;
+            var pulse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ui.Post(_ =>
+            {
+                try
+                {
+                    bool completed = action.IsCompleted || !ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page);
+                    pulse.TrySetResult(completed || (MinimalVisible(page).OfType<ActivityIndicator>()
+                        .Any(x => x.AutomationId == "career-magic-loading" && x.IsRunning)
+                        && !MagicCoreHas(page, "career-magic-confirm")));
+                }
+                catch (Exception error) { pulse.TrySetException(error); }
+            }, null);
+            responsive &= await pulse.Task.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            pulses++;
+        }
+        await action.ConfigureAwait(false);
+        Console.WriteLine($"Imported grade {id} joined in {clock.ElapsedMilliseconds} ms with {pulses} UI checks");
+        Require(responsive, "The active grade transaction lost its saving indicator or offered another confirmation.");
+    }
+
+    private static async Task RecoverImportedGradeAsync(string contentRoot, string directory,
+        ImportedGradeFixture fixture, IssuedPageUiContext ui, string record)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            retainedStateDirectory: directory, retainedRuleSources: true, localRosterMetadata: true);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        runtime.Id = fixture.Workspace;
+        var owner = owners.Capture();
+        using var services = MagicCoreServices(runtime, owners);
+        var journal = services.GetRequiredService<CareerMagicPendingStore>();
+        var pending = journal.Read(owner, fixture.Workspace)
+            ?? throw new InvalidOperationException("Recovery requires the original durable pending record.");
+        var plan = pending.Initiation ?? throw new InvalidOperationException("Missing original initiation.");
+        var saved = ImportedGradeSaved(runtime, owners);
+        ImportedGradeAssertPurchased(fixture, plan, saved);
+        var binding = ImportedGradeEnvironment(directory, fixture.Workspace);
+        ImportedGradeAssertEnvironment(fixture.Binding, binding);
+        ImportedGradeAssertArchives(fixture, directory);
+        await ActivateSavedOwnedRuntimeAsync(runtime, owners, pending.TargetRevision);
+        var navigation = new NavigationPage(new ContentPage());
+        var page = new CareerMagicPage(runtime.Coordinator);
+        await navigation.PushAsync(page, animated: false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        await alerts.PreflightAsync();
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(MagicCoreHas(page, "career-magic-recover") && !MagicCoreHas(page, "career-magic-confirm")
+                && !MagicCoreHas(page, "career-magic-initiation"), "The prior operation must be checked first.");
+            var files = ImportedGradeFiles(directory);
+            await ImportedGradeActionAsync(page, ui, "career-magic-recover");
+            var resolution = MagicCoreField<CareerMagicResolution>(page, "_resolution");
+            Require(resolution.Status == CareerMagicStatus.Saved
+                && CharacterCareerInitiationRules.Same(resolution.Pending, pending)
+                && CharacterCareerInitiationRules.Same(files, ImportedGradeFiles(directory))
+                && MagicCoreHas(page, "career-magic-forward")
+                && ImportedGradeEffectText(page).Contains("Perception modifier: +2."),
+                "Check result must resolve the original receipt without changing saved data.");
+            await ImportedGradeActionAsync(page, ui, "career-magic-forward");
+            Require(navigation.Navigation.NavigationStack.Last() is BuildPage && journal.Read(owner, fixture.Workspace) is null
+                && runtime.Coordinator.State.ContentRevision == saved.ContentRevision
+                && runtime.Coordinator.State.SavedRevision == saved.SavedRevision,
+                "The refreshed runner did not settle the original operation.");
+            MagicCoreSameSaved(saved, ImportedGradeSaved(runtime, owners), "Recovery changed the purchase.");
+            ImportedGradeAssertArchives(fixture, directory);
+            Require(owners.ActiveLeases == 0, "Recovery retained an owner lease.");
+        }
+        finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        WriteImportedGradeExpectation(record, plan, saved, binding);
     }
 
     private static async Task ReopenImportedGradeAsync(string contentRoot, string directory,
