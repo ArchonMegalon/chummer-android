@@ -35,13 +35,19 @@ internal static partial class AfterRunAuthorityHarness
                 typeof(Sr5LocalPlayPresenter).Assembly, typeof(FileSessionLedgerStore).Assembly }
             .ToDictionary(a => a.GetName().Name!, a => new { a.Location,
                 sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(a.Location))) })));
-        foreach (string phase in new[] { "commit-and-exit", "unavailable", "recover", "cold-read", "cold-render", "cold-owner-change" })
+        foreach (string phase in new[] { "commit-and-exit", "unavailable", "recover", "cold-read", "cold-render", "cold-owner-change",
+            "wounds-save", "wounds-reopen" })
         {
+            string phaseOutput = phase.StartsWith("wounds-", StringComparison.Ordinal)
+                ? Path.Combine(output, "nonzero-wounds") : output;
+            Directory.CreateDirectory(phaseOutput);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(phaseOutput,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var start = new ProcessStartInfo(Environment.ProcessPath!)
             { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
                 start.ArgumentList.Add(typeof(AfterRunAuthorityHarness).Assembly.Location);
-            foreach (string argument in new[] { "--local-play-restart-phase", Path.GetFullPath(contentRoot), output, phase })
+            foreach (string argument in new[] { "--local-play-restart-phase", Path.GetFullPath(contentRoot), phaseOutput, phase })
                 start.ArgumentList.Add(argument);
             using var child = Process.Start(start) ?? throw new InvalidOperationException("Restart child could not start.");
             Task<string> stdout = child.StandardOutput.ReadToEndAsync(), stderr = child.StandardError.ReadToEndAsync();
@@ -61,13 +67,20 @@ internal static partial class AfterRunAuthorityHarness
                 $"Restart phase {phase} failed ({child.ExitCode}); see {Path.Combine(output, phase + ".log")}.");
             Console.WriteLine($"PASS restart phase {phase}: process={child.Id}, exit={child.ExitCode}");
         }
-        Console.WriteLine("LOCAL_PLAY_RESTART_SUMMARY total=5 passed=5 failed=0: unavailable retains custody; original recovery exactly once; cold runner usable; saved injuries follow Play admission and current owner. Managed Linux MAUI; no native Android/device evidence.");
+        Console.WriteLine("LOCAL_PLAY_RESTART_SUMMARY total=7 passed=7 failed=0: unavailable retains custody; original recovery exactly once; cold runner usable; saved injuries follow Play admission and current owner; reviewed nonzero wounds survive cold Play entry and account invalidation. Managed Linux MAUI; no native Android/device evidence.");
         File.WriteAllText(Path.Combine(output, "summary.json"), JsonSerializer.Serialize(new
-        { total = 5, passed = 5, failed = 0, processes = 6, nativeDeviceTests = 0, boundary = "managed MAUI with durable local Core storage" }));
+        { total = 7, passed = 7, failed = 0, processes = 8, nativeDeviceTests = 0, boundary = "managed MAUI with durable local Core storage" }));
     }
 
     public static async Task RunLocalPlayRestartPhaseAsync(string contentRoot, string output, string phase)
     {
+        bool woundsPhase = phase is "wounds-save" or "wounds-reopen";
+        string woundsPath = Path.Combine(output, "accepted-wounds.json");
+        if (phase == "wounds-save")
+            Require(!File.Exists(woundsPath) && !Directory.Exists(Path.Combine(output, "state")),
+                "Saving the wound fixture requires a new private state directory.");
+        var acceptedWounds = phase == "wounds-reopen"
+            ? JsonSerializer.Deserialize<RestartPlayWounds>(File.ReadAllText(woundsPath))! : null;
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -95,9 +108,9 @@ internal static partial class AfterRunAuthorityHarness
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
             string manifestPath = Path.Combine(output, "original.json");
-            RestartPlayOriginal? original = phase == "commit-and-exit" ? null
+            RestartPlayOriginal? original = phase == "commit-and-exit" || woundsPhase ? null
                 : JsonSerializer.Deserialize<RestartPlayOriginal>(File.ReadAllText(manifestPath))!;
-            if (original is null)
+            if (original is null && acceptedWounds is null)
             {
                 // Reuse the canonical synthetic fixture from the existing
                 // ConditionReceipt5412 tests. Core creates/finalizes its own
@@ -126,7 +139,7 @@ internal static partial class AfterRunAuthorityHarness
             string workspace = state.WorkspaceId!.Value.Value;
             var owner = state.DisplayOwnerContext!.Value;
             var workspaceStore = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
-            bool admittedSources = original is not null;
+            bool admittedSources = original is not null || acceptedWounds is not null;
             WorkspaceStoredDocument ReadSaved() => admittedSources
                 ? workspaceStore.WithCurrentRuleEnvironment(account.Owner, owner, new(workspace), (document, _) => document)
                 : workspaceStore.Get(new(workspace)).Value
@@ -216,14 +229,17 @@ internal static partial class AfterRunAuthorityHarness
             Button Find(Page page, string id) => IssuedElements(page).OfType<Button>().SingleOrDefault(b => b.AutomationId == id)
                 ?? throw new InvalidOperationException("Missing rendered control " + id + ": "
                     + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(l => l.Text)));
+            string[] lastActionTitles = [], lastActionMessages = [];
             async Task Click(Page page, Button button)
             {
                 Require(button.IsEnabled && button.IsVisible && IssuedElements(page).Contains(button)
                     && ReferenceEquals(page.GetParentWindow(), application.Window)
                     && ReferenceEquals(navigation.CurrentPage, page), "Action must use an enabled control on the current attached page.");
-                using var actionAlerts = page is Sr5TableWizardPage
-                    ? new IssuedPageAlerts(page, application.Window, args =>
-                        { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); }) : null;
+                // Headless navigation can reset platform enablement. Install
+                // the presentation-only alert adapter for every actual click,
+                // including the damage review's informational save receipt.
+                using var actionAlerts = new IssuedPageAlerts(page, application.Window, args =>
+                    { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); });
                 Progress("Clicking " + button.AutomationId);
                 try { await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())); }
                 catch (Exception error)
@@ -237,6 +253,8 @@ internal static partial class AfterRunAuthorityHarness
                     throw;
                 }
                 await ui.DrainDispatchedAsyncVoidAsync();
+                lastActionTitles = actionAlerts.Titles.ToArray();
+                lastActionMessages = actionAlerts.Messages.ToArray();
             }
             await Appear(root);
             Progress("Opening Career through rendered row");
@@ -255,6 +273,10 @@ internal static partial class AfterRunAuthorityHarness
             await Appear(play);
             Progress("Normal Play entry loaded");
             await pageAlerts.Last().PreflightAsync();
+            // Preflight verified this informational transport message. Later
+            // issued damage pages must still reject any new unexpected alert.
+            pageAlerts.Last().Messages.Clear();
+            pageAlerts.Last().Titles.Clear();
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
             var panel = (Sr5LocalPlayPanel)typeof(Sr5TableWizardPage).GetField("_durablePlay", fields)!.GetValue(play)!;
             Sr5LocalPlayPresenter Presenter() => (Sr5LocalPlayPresenter)typeof(Sr5LocalPlayPanel)
@@ -263,6 +285,160 @@ internal static partial class AfterRunAuthorityHarness
             SaveEvidence("entry", new { context = runtime.Coordinator.CaptureLocalPlayContext(1), screen = Presenter()?.Screen });
             try
             {
+                if (woundsPhase)
+                {
+                    // This route uses the issued Play damage picker, review and
+                    // confirmation. Accepted expectations come from its receipts,
+                    // never from editing a saved document or supplying a screen.
+                    async Task ReadWounds()
+                    {
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        // LoadAsync is an asynchronous read, not an async-void
+                        // click. Wait for its rendered loading state to retire.
+                        var deadline = Stopwatch.StartNew();
+                        while (IssuedElements(play).Any(e => e.AutomationId == "sr5-after-run-injuries-loading"))
+                        {
+                            Require(deadline.Elapsed < TimeSpan.FromSeconds(20), "Saved injury read did not finish.");
+                            await Task.Delay(20);
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                        }
+                        var retry = IssuedElements(play).OfType<Button>().SingleOrDefault(b =>
+                            b.AutomationId == "sr5-after-run-injuries-retry");
+                        if (retry is not null)
+                        {
+                            Require(IssuedElements(play).OfType<Label>().Count(l =>
+                                l.Text?.Contains("No healthy state is assumed.") == true) == 2,
+                                "An unavailable injury observation substituted healthy zeroes.");
+                            await Click(play, retry);
+                        }
+                    }
+                    async Task VerifyWounds(RestartPlayWounds expected)
+                    {
+                        await ReadWounds();
+                        var entry = runtime.Coordinator.CaptureCareerSocialEntry()!;
+                        var section = await runtime.Coordinator.LoadBeforeRunConditionMonitorAsync(entry,
+                            () => runtime.Coordinator.IsCareerSocialEntryCurrent(entry), default);
+                        var monitor = section is null ? null : ConditionMonitorEditorProjector.TryProject(
+                            "conditionmonitor", JsonSerializer.SerializeToNode(section));
+                        Require(monitor is { CareerEditable: true }, "Core did not supply the saved nonzero tracks.");
+                        Require(expected.Receipts.Length == 2 && expected.Receipts.All(r => r.IsExact()
+                            && r.FilledAfter > 0 && r.WorkspaceId.Value == workspace && r.AccountOwner == owner.Owner)
+                            && expected.Receipts.Select(r => r.Track).Distinct().Count() == 2,
+                            "Accepted nonzero evidence lacks two exact original-owner receipts.");
+                        foreach (var receipt in expected.Receipts)
+                        {
+                            var track = monitor!.Tracks.Single(t => t.Track == receipt.Track);
+                            string token = Sr5PlaytimeDamageWizardPage.Token(receipt.Track);
+                            var label = IssuedElements(play).OfType<Label>().Single(l =>
+                                l.AutomationId == "sr5-after-run-injuries-" + token);
+                            Require(track.Filled == receipt.FilledAfter && track.EditableMaximum == receipt.EditableMaximum
+                                && label.Text == $"{Sr5PlaytimeDamageWizardPage.TrackLabel(receipt.Track)}: {receipt.FilledAfter} filled boxes / {receipt.EditableMaximum} maximum",
+                                "Cold Play did not display the accepted nonzero " + token + " values: " + label.Text);
+                        }
+                        SaveEvidence("injuries", new { section, expected.Receipts,
+                            displayed = IssuedElements(play).OfType<Label>().Where(l =>
+                                l.AutomationId is "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun")
+                                .Select(l => new { l.AutomationId, l.Text }).ToArray() });
+                    }
+                    if (acceptedWounds is null)
+                    {
+                        Require(Operations().Length == 0 && observer.Requests.Count == 0,
+                            "The nonzero fixture already has session effects.");
+                        await ReadWounds();
+                        long beforeRevision = runtime.Coordinator.State.SavedRevision;
+                        var receipts = new List<Sr5PlaytimeDamageReceipt>();
+                        foreach (var (track, filled) in new[] {
+                            (WorkspaceConditionMonitorTrack.Physical, 3), (WorkspaceConditionMonitorTrack.Stun, 2) })
+                        {
+                            string token = Sr5PlaytimeDamageWizardPage.Token(track);
+                            await Click(play, Find(play, "sr5-table-playtime-damage-" + token));
+                            var damage = navigation.CurrentPage as Sr5PlaytimeDamageWizardPage
+                                ?? throw new InvalidOperationException("Play did not issue the saved damage wizard.");
+                            await Appear(damage);
+                            var picker = IssuedElements(damage).OfType<Picker>().Single(p =>
+                                p.AutomationId == "sr5-playtime-damage-" + token + "-filled");
+                            picker.SelectedIndex = filled;
+                            await Click(damage, Find(damage, "sr5-playtime-damage-" + token + "-open-review"));
+                            var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
+                                ?? throw new InvalidOperationException("The damage picker did not issue review.");
+                            await Appear(review);
+                            await Click(review, Find(review, "sr5-playtime-damage-" + token + "-confirm"));
+                            var applied = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
+                                .GetField("_journal", fields)!.GetValue(review)!;
+                            Require(applied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } }
+                                && applied.IsExact() && applied.Receipt.IsExact() && applied.Receipt.FilledBefore == 0
+                                && applied.Receipt.FilledAfter == filled && applied.Receipt.Track == track
+                                && applied.Receipt.AppliedWorkspaceRevision == beforeRevision + receipts.Count + 1,
+                                "The rendered confirmation did not durably save the exact reviewed wound count.");
+                            receipts.Add(applied.Receipt!);
+                            SaveEvidence(token + "-accepted", applied);
+                            Require(lastActionTitles.SequenceEqual(new[] { "Damage saved" }),
+                                "The damage review did not acknowledge the saved receipt.");
+                            SaveEvidence(token + "-confirmation", new { titles = lastActionTitles, messages = lastActionMessages });
+                            Require(ReferenceEquals(navigation.CurrentPage, damage), "Damage confirmation did not return to its wizard.");
+                            await navigation.PopAsync();
+                            Require(ReferenceEquals(navigation.CurrentPage, play), "Damage review did not return to the same Play page.");
+                            await Appear(play);
+                            await ReadWounds();
+                        }
+                        // Initial Edge entry has not yet retained the full Play
+                        // source environment. Admit the saved nonzero revision
+                        // through the normal action before recording that state.
+                        var open = IssuedElements(play).OfType<Button>().SingleOrDefault(b =>
+                            b.AutomationId == "sr5-local-play-open-all-actions");
+                        if (open is not null) await Click(play, open);
+                        Require(Presenter().Screen.Frame is { } savedFrame && Presenter().IsCurrent(savedFrame),
+                            "Saved nonzero Play did not issue a current frame.");
+                        await ReadWounds();
+                        admittedSources = true;
+                        acceptedWounds = new(workspace, owner.Owner.NormalizedValue,
+                            await account.Owner.RunReadAsync(owner, Saved, default), receipts.ToArray(), Environment.ProcessId);
+                        Require(runtime.Coordinator.State is { IsDirty: false } current
+                            && current.ContentRevision == beforeRevision + 2 && current.SavedRevision == current.ContentRevision,
+                            "Two confirmations did not produce exactly two saved revisions.");
+                        await VerifyWounds(acceptedWounds);
+                        File.WriteAllText(woundsPath, JsonSerializer.Serialize(acceptedWounds));
+                    }
+                    else
+                    {
+                        Require(acceptedWounds.ProcessId != Environment.ProcessId
+                            && acceptedWounds.Workspace == workspace && acceptedWounds.Owner == owner.Owner.NormalizedValue
+                            && saved == acceptedWounds.SavedDocument,
+                            "Cold startup did not restore the same accepted nonzero runner in a fresh process.");
+                        await VerifyWounds(acceptedWounds);
+                        // Opening full actions is still read-only and supplies a
+                        // real frame whose invalidation can be checked below.
+                        var open = IssuedElements(play).OfType<Button>().SingleOrDefault(b =>
+                            b.AutomationId == "sr5-local-play-open-all-actions");
+                        if (open is not null) await Click(play, open);
+                        var admittedPresenter = Presenter();
+                        var frame = admittedPresenter.Screen.Frame
+                            ?? throw new InvalidOperationException("Cold Play has no current frame.");
+                        Require(admittedPresenter.IsCurrent(frame), "Cold Play frame is stale.");
+                        Require(await account.Owner.RunReadAsync(owner, Saved, default) == acceptedWounds.SavedDocument,
+                            "Nonzero reopen changed the canonical saved runner.");
+                        await account.LinkAsync("nonzero-reopen-owner-b", "nonzero-reopen-grant-b");
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-table-playtime-injuries")
+                            && account.Owner.Capture() != owner && !admittedPresenter.IsCurrent(frame),
+                            "Account change retained the previous nonzero injuries or Play frame.");
+                        bool leased = account.Owner.TryAcquire(owner, out var staleLease);
+                        staleLease?.Dispose();
+                        bool rejected = false;
+                        try { await observer.Inner.GetLocalCharacterProjectionAsync(owner, workspace, default); }
+                        catch (InvalidOperationException) { rejected = true; }
+                        await admittedPresenter.LoadAsync(default);
+                        Require(!leased && rejected && admittedPresenter.Screen.Frame is null,
+                            "The old wound owner retained projection or lease authority.");
+                        SaveEvidence("owner-change", new { rejected, staleLeaseRejected = !leased, frameRejected = true });
+                    }
+                    Require(observer.Requests.Count == 0 && Operations().Length == 0,
+                        "Saving or reopening wounds duplicated a session mutation.");
+                    SaveEvidence("result", new { phase, processId = Environment.ProcessId, workspace,
+                        owner = owner.Owner.NormalizedValue, applies = observer.Requests.Count, passed = true });
+                    Console.WriteLine("PASS " + phase + ": issued Play controls, accepted nonzero saved tracks, no session mutation.");
+                    return;
+                }
                 if (original is null)
                 {
                     Require(Operations().Length == 0, "Fixture already has Play effects.");
@@ -459,6 +635,9 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed record RestartPlayOriginal(string Workspace, string Owner, string SavedDocument,
         string RequestJson, SessionPlayStoredOperation Operation, int ProcessId);
+
+    private sealed record RestartPlayWounds(string Workspace, string Owner, string SavedDocument,
+        Sr5PlaytimeDamageReceipt[] Receipts, int ProcessId);
 }
 
 // Failure injection is exclusively at the session transport boundary. Successful
