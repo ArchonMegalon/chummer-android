@@ -125,15 +125,9 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
             Sr5CareerCheckpointPhase.Applying =>
                 binding.ContentRevision == expected
                     && binding.SavedRevision == expected
-                || expected < long.MaxValue
-                    && (binding.ContentRevision == expected + 1
-                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
-                    && binding.SavedRevision == binding.ContentRevision,
+                || OwnsAppliedRevision(checkpoint, binding),
             Sr5CareerCheckpointPhase.Applied =>
-                expected < long.MaxValue
-                && (binding.ContentRevision == expected + 1
-                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
-                && binding.SavedRevision == binding.ContentRevision,
+                OwnsAppliedRevision(checkpoint, binding),
             _ => false
         };
     }
@@ -160,15 +154,28 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
         return status switch
         {
             Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified =>
-                expected < long.MaxValue
-                && (binding.ContentRevision == expected + 1
-                        || checkpoint.Draft.LearningIntent is not null && binding.ContentRevision > expected + 1)
-                && binding.SavedRevision == binding.ContentRevision,
+                OwnsAppliedRevision(checkpoint, binding),
             Sr5CareerKnowledgeSkillRecoveryStatus.NotAppliedVerified =>
                 binding.ContentRevision == expected
                 && binding.SavedRevision == expected,
             _ => false
         };
+    }
+
+    private bool OwnsAppliedRevision(
+        Sr5CareerKnowledgeSkillCheckpoint checkpoint,
+        Sr5CareerRunnerBinding binding)
+    {
+        long expected = checkpoint.Draft.ExpectedContentRevision;
+        return expected < long.MaxValue
+            && binding.ContentRevision >= expected + 1
+            && binding.SavedRevision == binding.ContentRevision
+            // The issuing review can finish its immediate save. After another
+            // edit, reopening must bind a current projection containing exactly
+            // one original receipt before resolving or acknowledging the journal.
+            && (binding.ContentRevision == expected + 1
+                || Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, binding, _editor).Status
+                    == Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified);
     }
 }
 

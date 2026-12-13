@@ -29,6 +29,10 @@ internal static class KnowledgeSkillAuthorityHarness
             (nameof(LegacyApplyingWithoutSharedOwnerFailsClosed), LegacyApplyingWithoutSharedOwnerFailsClosed),
             (nameof(MalformedSharedOwnerRemainsReplayBlocking), MalformedSharedOwnerRemainsReplayBlocking),
             (nameof(RecoveryDistinguishesAppliedNotAppliedAndUnknown), RecoveryDistinguishesAppliedNotAppliedAndUnknown),
+            (nameof(LaterRecoveryPreservesOriginalReceiptAndCas), LaterRecoveryPreservesOriginalReceiptAndCas),
+            (nameof(LaterRecoveryRefusesMissingAmbiguousAndMismatchedReceipts), LaterRecoveryRefusesMissingAmbiguousAndMismatchedReceipts),
+            (nameof(LaterRecoveryRequiresFreshCleanOwnerAndSession), LaterRecoveryRequiresFreshCleanOwnerAndSession),
+            (nameof(OriginalRevisionStillRequiresTheExactUnchangedQuote), OriginalRevisionStillRequiresTheExactUnchangedQuote),
             (nameof(MalformedCheckpointRemainsReplayBlocking), MalformedCheckpointRemainsReplayBlocking)
         ];
 
@@ -416,6 +420,275 @@ internal static class KnowledgeSkillAuthorityHarness
             "Missing receipt at the advanced revision did not fail closed.");
     }
 
+    private static void LaterRecoveryPreservesOriginalReceiptAndCas()
+    {
+        foreach (var (skillType, phase) in RecoveryCases())
+        {
+            var (checkpoint, journal, owners) = PendingCheckpoint(skillType, phase);
+            var draft = checkpoint.Draft;
+            var receipt = Receipt(draft);
+            var binding = Binding(43);
+            var laterQuote = Quote(sourceBacked: true, skillType: skillType, rating: 4,
+                karmaPoints: 3, availableKarma: 19, rawCharacterState: "runner-after-unrelated-edit");
+            Check(laterQuote.AvailableKarma != receipt.CharacterKarmaAfter,
+                "The fixture must exercise a subsequent change to Karma.");
+            var editor = Editor(43, [laterQuote], [receipt]);
+            var owner = new MutableAuthority(OwnerId);
+            var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => binding);
+            if (phase == Sr5CareerCheckpointPhase.Applied)
+                Check(authority.MayReconcileResolved(checkpoint),
+                    "A fresh exact later receipt could not reconcile an already Applied journal.");
+            var store = Reopen(journal, owners, authority);
+            var presenter = new RecoveryPresenter(() => binding, editor);
+            var coordinator = new Sr5CareerKnowledgeSkillCoordinator(presenter, authority);
+            var resolution = coordinator.ResolveAsync(checkpoint).GetAwaiter().GetResult();
+            Check(resolution.Status == Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified
+                && resolution.Receipt == receipt,
+                "A later saved edit did not recover the exact original Core receipt.");
+            string pending = journal.Payload;
+            bool replayRefused = false;
+            try
+            {
+                coordinator.ApplyAsync(draft, checkpoint, store).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                replayRefused = true;
+            }
+            Check(replayRefused && presenter.ApplyCalls == 0 && journal.Payload == pending,
+                "A later recovery context allowed the original purchase to be reapplied.");
+
+            foreach (long staleRevision in new long[] { 41, 42 })
+            {
+                var stale = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner,
+                    Editor(staleRevision, [draft.Quote], [receipt]), () => binding);
+                Check(!stale.OwnsCurrentRunner(checkpoint), "A stale page owned later recovery.");
+                var staleStore = Reopen(journal, owners, stale);
+                Check(!staleStore.TryRecordAuthoritativeResolution(
+                    Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), resolution, out _, out _),
+                    "A stale page recorded a later outcome.");
+                Check(!staleStore.TryDeleteApplied(
+                    Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), receipt, out _),
+                    "A stale page acknowledged a later receipt.");
+            }
+
+            var expected = Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint);
+            Check(!store.TryRecordAuthoritativeResolution(expected with { Version = expected.Version + 1 },
+                resolution, out _, out _), "Later recovery bypassed the exact checkpoint CAS.");
+            if (phase == Sr5CareerCheckpointPhase.Applying)
+            {
+                Check(store.TryRecordAuthoritativeResolution(expected, resolution, out checkpoint, out var blocker), blocker);
+                Check(checkpoint.Version == expected.Version + 1,
+                    "Later recovery did not advance Applying exactly once.");
+                Check(!store.TryRecordAuthoritativeResolution(expected, resolution, out _, out _),
+                    "A recovered Applying resolution was consumed twice.");
+            }
+            Check(checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                && JsonSerializer.Serialize(checkpoint.Draft) == JsonSerializer.Serialize(draft)
+                && checkpoint.Draft.ExpectedContentRevision + 1 == 42
+                && resolution.Receipt!.TransactionId == draft.Plan.ExpenseId
+                && resolution.Receipt.CharacterKarmaAfter == draft.Plan.SavedCharacterKarma,
+                "Recovery rewrote the original R+1 identity, draft or Karma.");
+            Check(!store.TryBeginApply(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), out _, out _),
+                "A recovered operation became replayable.");
+            Check(string.IsNullOrEmpty(owners.Payload), "The exact resolved mutation owner was not released.");
+
+            expected = Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint);
+            string retained = journal.Payload;
+            bool retentionCalled = false;
+            Check(!store.TryDeleteApplied(expected, receipt, out _, () =>
+                { retentionCalled = true; return false; }) && retentionCalled && journal.Payload == retained,
+                "Retention refusal deleted the later recovered receipt.");
+            Check(!store.TryDeleteApplied(expected, receipt, out _, () =>
+                { binding = Binding(44); return true; }) && journal.Payload == retained,
+                "A saved edit during retention allowed a stale acknowledgement.");
+            Check(!store.TryDeleteApplied(expected, receipt, out _) && journal.Payload == retained,
+                "The page retained authority after a third saved edit.");
+            var reopened = Reopen(journal, owners, new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+                owner, Editor(44, [laterQuote], [receipt]), () => binding));
+            Check(!reopened.TryDeleteApplied(expected with { ActionId = Guid.NewGuid() }, receipt, out _)
+                && journal.Payload == retained, "Acknowledgement ignored the action CAS.");
+            Check(reopened.TryDeleteApplied(expected, receipt, out var failure, () => true), failure);
+            Check(string.IsNullOrEmpty(journal.Payload) && presenter.ApplyCalls == 0,
+                "Recovery left the receipt pending or reapplied the purchase.");
+        }
+    }
+
+    private static void LaterRecoveryRefusesMissingAmbiguousAndMismatchedReceipts()
+    {
+        foreach (var (skillType, phase) in RecoveryCases())
+        {
+            var (checkpoint, journal, owners) = PendingCheckpoint(skillType, phase);
+            var receipt = Receipt(checkpoint.Draft);
+            var otherIdentity = Receipt(Draft(Quote(sourceBacked: false, skillType: skillType)));
+            var otherRevision = Receipt(Draft(Quote(sourceBacked: true, skillType: skillType,
+                rawCharacterState: "another-reviewed-revision")));
+            var otherAction = Receipt(Draft(checkpoint.Draft.Quote, Guid.NewGuid()));
+            CharacterCareerKnowledgeSkillAdvanceReceipt[][] refused =
+            [
+                [], [receipt, receipt], [receipt, otherIdentity], [otherIdentity], [otherRevision],
+                [otherAction], [receipt with { CharacterKarmaAfter = receipt.CharacterKarmaAfter + 1 }]
+            ];
+            var staleProof = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint,
+                Binding(42), Editor(42, [], [receipt]));
+            Check(staleProof.Status == Sr5CareerKnowledgeSkillRecoveryStatus.AppliedVerified,
+                "The fixture needs an authentic earlier receipt proof.");
+            string journalBefore = journal.Payload;
+            string ownerBefore = owners.Payload;
+            foreach (var receipts in refused)
+            {
+                // Matching ratings and expenses do not identify the original operation.
+                var editor = Editor(43, [Quote(sourceBacked: true, skillType: skillType,
+                    rating: 4, karmaPoints: 3, availableKarma: 46, rawCharacterState: "runner-later")], receipts);
+                var resolution = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, Binding(43), editor);
+                Check(resolution.Status == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown,
+                    "Absent, ambiguous or mismatched later receipt resolved an operation.");
+                var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+                    new MutableAuthority(OwnerId), editor, () => Binding(43));
+                Check(!authority.OwnsCurrentRunner(checkpoint) && !authority.MayReconcileResolved(checkpoint),
+                    "Unverified later receipts authorized acknowledgement or owner reconciliation.");
+                var store = Reopen(journal, owners, authority);
+                Check(store.TryRead(out _, out var blocker), blocker);
+                Check(!store.TryRecordAuthoritativeResolution(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint),
+                    staleProof, out _, out _), "An earlier proof bypassed the current receipt projection.");
+                Check(!store.TryDeleteApplied(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), receipt, out _),
+                    "A supplied original receipt bypassed the missing or ambiguous current projection.");
+                Check(journal.Payload == journalBefore && owners.Payload == ownerBefore,
+                    "Refused later recovery changed the checkpoint or shared mutation owner.");
+            }
+        }
+    }
+
+    private static void LaterRecoveryRequiresFreshCleanOwnerAndSession()
+    {
+        foreach (var (skillType, phase) in RecoveryCases())
+        {
+            var (checkpoint, journal, owners) = PendingCheckpoint(skillType, phase);
+            var receipt = Receipt(checkpoint.Draft);
+            var binding = Binding(43);
+            var editor = Editor(43, [], [receipt]);
+            var session = new RunnerSessionCoordinator();
+            session.State.DisplayOwnerContext = new object();
+            session.State.Session = (new object(), true);
+            var owner = new MutableAuthority(OwnerId);
+            var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => binding, session);
+            var store = Reopen(journal, owners, authority);
+            var proof = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, binding, editor);
+            var wrongEditor = editor with { WorkspaceId = new CharacterWorkspaceId("runner-other") };
+            Check(Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, binding, wrongEditor).Status
+                == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown,
+                "Another runner's projection resolved the original operation.");
+            var wrongDraft = checkpoint with { Draft = checkpoint.Draft with { ExpectedContentRevision = 42 } };
+            Check(!authority.OwnsCurrentRunner(wrongDraft), "A changed draft retained recovery authority.");
+            string journalBefore = journal.Payload;
+            string ownerBefore = owners.Payload;
+            void Refuses(string reason)
+            {
+                Check(!authority.OwnsCurrentRunner(checkpoint) && !authority.MayReconcileResolved(checkpoint), reason);
+                Check(!store.TryRecordAuthoritativeResolution(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint),
+                    proof, out _, out _), reason);
+                Check(!store.TryDeleteApplied(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), receipt, out _), reason);
+                Check(journal.Payload == journalBefore && owners.Payload == ownerBefore, reason);
+            }
+
+            foreach (var invalid in new[]
+            {
+                binding with { IsDirty = true }, binding with { SavedRevision = 42 },
+                binding with { Error = "save failed" }, binding with { ContentRevision = 44, SavedRevision = 44 },
+                binding with { WorkspaceId = new CharacterWorkspaceId("runner-other") },
+                binding with { Created = false }, binding with { GameEdition = "sr6" }
+            })
+            {
+                binding = invalid;
+                Refuses("A stale, dirty, unsaved or wrong runner authorized later recovery.");
+            }
+            binding = Binding(43);
+            owner.CurrentOwnerId = Guid.NewGuid();
+            Refuses("A changed local owner authorized later recovery.");
+            owner.CurrentOwnerId = OwnerId;
+            session.State.ConflictState = new object();
+            Refuses("An account conflict authorized later recovery.");
+            session.State.ConflictState = null;
+            var displayOwner = session.State.DisplayOwnerContext;
+            session.State.DisplayOwnerContext = new object();
+            Refuses("A changed display owner authorized later recovery.");
+            session.State.DisplayOwnerContext = displayOwner;
+
+            // Expiration during the authoritative load must not mint a usable outcome.
+            var presenter = new RecoveryPresenter(() => binding, editor)
+            {
+                OnLoad = () => session.State.Session = (new object(), true)
+            };
+            var resolution = new Sr5CareerKnowledgeSkillCoordinator(presenter, authority)
+                .ResolveAsync(checkpoint).GetAwaiter().GetResult();
+            Check(resolution.Status == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown && presenter.ApplyCalls == 0,
+                "An expired session produced a recovery proof or replayed the action.");
+            Refuses("An expired session authorized later recovery or acknowledgement.");
+        }
+    }
+
+    private static void OriginalRevisionStillRequiresTheExactUnchangedQuote()
+    {
+        foreach (string skillType in new[] { "Academic", "Language" })
+        {
+            var (checkpoint, journal, owners) = PendingCheckpoint(skillType, Sr5CareerCheckpointPhase.Applying);
+            var quote = checkpoint.Draft.Quote;
+            var exact = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, Binding(41), Editor(41, [quote]));
+            Check(exact.Status == Sr5CareerKnowledgeSkillRecoveryStatus.NotAppliedVerified,
+                "The exact unchanged original revision lost not-applied recovery.");
+            foreach (var changed in new[]
+            {
+                Quote(sourceBacked: true, skillType: skillType, availableKarma: 49),
+                Quote(sourceBacked: true, skillType: skillType, rawCharacterState: "changed-at-original-revision"),
+                Quote(sourceBacked: false, skillType: skillType)
+            })
+            {
+                var unknown = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, Binding(41), Editor(41, [changed]));
+                Check(unknown.Status == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown,
+                    "A changed original quote was treated as an unchanged action.");
+            }
+            var later = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, Binding(43), Editor(43, [quote]));
+            Check(later.Status == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown,
+                "Receipt absence at R+2 was treated as not applied.");
+            Check(!string.IsNullOrEmpty(journal.Payload) && !string.IsNullOrEmpty(owners.Payload),
+                "Outcome lookup removed the original Applying checkpoint or owner.");
+        }
+    }
+
+    private static IEnumerable<(string SkillType, Sr5CareerCheckpointPhase Phase)> RecoveryCases()
+    {
+        foreach (string skillType in new[] { "Academic", "Language" })
+        foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
+            yield return (skillType, phase);
+    }
+
+    private static (Sr5CareerKnowledgeSkillCheckpoint Checkpoint, MemoryBackend Journal, MemoryBackend Owners)
+        PendingCheckpoint(string skillType, Sr5CareerCheckpointPhase phase)
+    {
+        var draft = Draft(Quote(sourceBacked: true, skillType: skillType));
+        var journal = new MemoryBackend();
+        var owners = new MemoryBackend();
+        var binding = Binding(41);
+        var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
+            new MutableAuthority(OwnerId), Editor(41, [draft.Quote]), () => binding);
+        var store = Reopen(journal, owners, authority);
+        Check(store.TryCreate(Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft), out var reviewed, out var blocker), blocker);
+        Check(store.TryBeginApply(Sr5CareerKnowledgeSkillCheckpointCas.From(reviewed), out var checkpoint, out blocker), blocker);
+        if (phase == Sr5CareerCheckpointPhase.Applied)
+        {
+            binding = Binding(42);
+            var resolution = Sr5CareerKnowledgeSkillCoordinator.Resolve(checkpoint, binding, Editor(42, [], [Receipt(draft)]));
+            Check(store.TryRecordAuthoritativeResolution(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint),
+                resolution, out var applied, out blocker), blocker);
+            checkpoint = applied;
+        }
+        return (checkpoint, journal, owners);
+    }
+
+    private static Sr5CareerKnowledgeSkillCheckpointStore Reopen(MemoryBackend journal, MemoryBackend owners,
+        ISr5CareerKnowledgeSkillCheckpointAuthority authority)
+        => new(journal, authority, new Sr5CareerMutationOwnerStore(owners));
+
     private static void MalformedCheckpointRemainsReplayBlocking()
     {
         MemoryBackend backend = new() { Payload = "{not-json" };
@@ -464,10 +737,10 @@ internal static class KnowledgeSkillAuthorityHarness
         return quote;
     }
 
-    private static Sr5CareerKnowledgeSkillDraft Draft(CharacterCareerKnowledgeSkillAdvanceQuote quote)
+    private static Sr5CareerKnowledgeSkillDraft Draft(CharacterCareerKnowledgeSkillAdvanceQuote quote, Guid? actionId = null)
     {
         Check(Sr5CareerKnowledgeSkillDraft.TryCreate(
-            Editor(41, [quote]), quote, OwnerId, ActionId, ExpenseDate,
+            Editor(41, [quote]), quote, OwnerId, actionId ?? ActionId, ExpenseDate,
             out Sr5CareerKnowledgeSkillDraft draft, out string blocker), blocker);
         return draft;
     }
@@ -503,6 +776,24 @@ internal static class KnowledgeSkillAuthorityHarness
         }
     }
 
+    private sealed class RecoveryPresenter(Func<Sr5CareerRunnerBinding> binding,
+        CareerKnowledgeSkillAdvanceEditorState editor) : ISr5CareerKnowledgeSkillPresenter
+    {
+        public Sr5CareerRunnerBinding Binding => binding();
+        public int ApplyCalls { get; private set; }
+        public Action? OnLoad { get; init; }
+        public Task<CareerKnowledgeSkillAdvanceEditorState?> LoadKnowledgeSkillsAsync(CancellationToken cancellationToken)
+        {
+            OnLoad?.Invoke();
+            return Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(editor);
+        }
+        public Task<bool> ApplyAndSaveAsync(CareerKnowledgeSkillAdvanceRequest request, CancellationToken cancellationToken)
+        {
+            ApplyCalls++;
+            throw new InvalidOperationException("Receipt recovery must never apply a purchase.");
+        }
+    }
+
     private sealed class MemoryBackend : ISr5CareerCheckpointBackend
     {
         public string Payload { get; set; } = string.Empty;
@@ -522,7 +813,7 @@ internal static class KnowledgeSkillAuthorityHarness
 
     private sealed class MutableAuthority(Guid currentOwnerId) : ISr5CareerKnowledgeSkillCheckpointAuthority
     {
-        public Guid CurrentOwnerId { get; } = currentOwnerId;
+        public Guid CurrentOwnerId { get; set; } = currentOwnerId;
         public Sr5CareerKnowledgeSkillRecoveryStatus? AllowedResolution { get; set; }
 
         public bool MayReconcileResolved(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
