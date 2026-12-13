@@ -4,6 +4,7 @@ namespace Chummer.Android.Native;
 
 public sealed class PlayPage : NativePageBase
 {
+    private long _diceRender;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -18,6 +19,7 @@ public sealed class PlayPage : NativePageBase
 
     protected override void Refresh()
     {
+        _diceRender++;
         _body.Clear();
         _body.Add(NativeTheme.Eyebrow("At the table"));
         _body.Add(NativeTheme.Title("Play"));
@@ -80,8 +82,11 @@ public sealed class PlayPage : NativePageBase
     private void AddDice()
     {
         NativePlaySnapshot play = Coordinator.Play;
+        bool sr5 = Chummer.Contracts.Rulesets.RulesetDefaults.NormalizeOptional(Coordinator.State.Rules?.GameEdition)
+            == Chummer.Contracts.Rulesets.RulesetDefaults.Sr5;
+        string DiceText(string text) => sr5 ? Sr5QuickDiceRollText.Text(text) : text;
         VerticalStackLayout dice = new() { Spacing = 12 };
-        dice.Add(NativeTheme.Eyebrow("Dice"));
+        dice.Add(NativeTheme.Eyebrow(DiceText("Dice")));
         Grid pool = new()
         {
             ColumnDefinitions =
@@ -91,23 +96,44 @@ public sealed class PlayPage : NativePageBase
             },
             ColumnSpacing = 12
         };
-        Stepper stepper = new(1, 100, play.LastPool, 1);
-        Label poolValue = NativeTheme.Title(play.LastPool.ToString(), 24);
+        int maximum = sr5 ? Sr5QuickDiceRollSession.MaximumPool : 100;
+        int initialPool = Math.Clamp(play.LastPool, 1, maximum);
+        Stepper stepper = new(1, maximum, initialPool, 1);
+        Label poolValue = NativeTheme.Title(initialPool.ToString(), 24);
+        SemanticProperties.SetDescription(stepper, DiceText("Pool"));
         stepper.ValueChanged += (_, args) => poolValue.Text = ((int)args.NewValue).ToString();
         VerticalStackLayout poolControl = new()
         {
             Spacing = 3,
-            Children = { NativeTheme.Body("Pool", NativeTheme.Muted), poolValue }
+            Children = { NativeTheme.Body(DiceText("Pool"), NativeTheme.Muted), poolValue }
         };
         pool.Add(poolControl);
         pool.Add(stepper, 1);
         dice.Add(pool);
 
-        Button roll = NativeTheme.PrimaryButton("Roll");
-        roll.Clicked += (_, _) => Coordinator.RollDice((int)stepper.Value);
+        Button roll = NativeTheme.PrimaryButton(DiceText("Roll"));
+        roll.AutomationId = "play-free-dice-roll";
+        long render = _diceRender;
+        long appearance = CaptureAppearanceGeneration();
+        bool IsCurrent() => render == _diceRender && IsCurrentAppearanceGeneration(appearance);
+        roll.Clicked += async (_, _) =>
+        {
+            if (!IsCurrent()) return;
+            if (sr5)
+                await RunAsync(() => Sr5QuickDiceRollView.ShowAsync(Coordinator, (int)stepper.Value,
+                    DiceText("Free dice"), IsCurrent));
+            else
+                Coordinator.RollDice((int)stepper.Value);
+        };
         dice.Add(roll);
 
-        if (play.LastRoll.Count > 0)
+        if (sr5 && Coordinator.LastSr5QuickDiceRoll is { } quickResult)
+        {
+            dice.Add(NativeTheme.Title(Sr5QuickDiceRollText.Summary(quickResult), 20));
+            dice.Add(NativeTheme.Body(Sr5QuickDiceRollText.Outcome(quickResult)));
+            dice.Add(NativeTheme.Body(string.Join("  ", quickResult.Faces), NativeTheme.Muted));
+        }
+        else if (!sr5 && play.LastRoll.Count > 0)
         {
             string result = play.Glitch
                 ? $"{play.Hits} hits · glitch"

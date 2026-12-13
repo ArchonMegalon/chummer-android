@@ -4536,8 +4536,8 @@ Nach: Charakterinventar</value>
   <data name="Your gear draft could not be saved. Reopen this page before reviewing a change." xml:space="preserve">
     <value>Dein Ausrüstungsentwurf konnte nicht gespeichert werden. Öffne diese Seite erneut, bevor du eine Änderung prüfst.</value>
   </data>
-  <data name="condition {0} → {1}. Player-entered rolls; no glitches declared." xml:space="preserve">
-    <value>Zustand {0} → {1}. Vom Spieler eingegebene Würfe; keine Patzer angegeben.</value>
+  <data name="condition {0} → {1}. Hits confirmed. No glitches declared." xml:space="preserve">
+    <value>Zustand {0} → {1}. Erfolge bestätigt. Keine Patzer angegeben.</value>
   </data>
   <data name="day" xml:space="preserve">
     <value>Tag</value>
@@ -5360,6 +5360,36 @@ Konfiguration {3}</value>
     <value>Die ursprüngliche lokale Aktion wurde nicht angewendet. Es wurde nichts verändert. Wähle „Aktuellen Spielstand neu laden“, um fortzufahren.</value>
   </data>
   <data name="The saved runner changed. Reload training plans before reviewing training." xml:space="preserve"><value>Der gespeicherte Runner wurde geändert. Lade die Trainingspläne neu, bevor du das Training prüfst.</value></data>
+  <data name="Roll casting dice ({0})" xml:space="preserve">
+    <value>Zauberprobe würfeln ({0})</value>
+  </data>
+  <data name="Roll drain resistance dice ({0})" xml:space="preserve">
+    <value>Entzugswiderstand würfeln ({0})</value>
+  </data>
+  <data name="Casting roll" xml:space="preserve">
+    <value>Zauberprobe</value>
+  </data>
+  <data name="Drain resistance roll" xml:space="preserve">
+    <value>Entzugswiderstandsprobe</value>
+  </data>
+  <data name="Use these raw casting hits" xml:space="preserve">
+    <value>Diese rohen Zaubererfolge übernehmen</value>
+  </data>
+  <data name="Use these drain resistance hits" xml:space="preserve">
+    <value>Diese Entzugswiderstandserfolge übernehmen</value>
+  </data>
+  <data name="Set this roll aside; use tabletop hits" xml:space="preserve">
+    <value>Diesen Wurf beiseitelegen; Tisch-Erfolge eingeben</value>
+  </data>
+  <data name="Resolve the rolled glitch at the table. This ordinary cast review cannot use it." xml:space="preserve">
+    <value>Klärt den gewürfelten Patzer am Tisch. Diese Prüfung eines gewöhnlichen Zaubers kann ihn nicht übernehmen.</value>
+  </data>
+  <data name="This pool cannot be rolled here. Enter tabletop hits manually." xml:space="preserve">
+    <value>Dieser Pool kann hier nicht gewürfelt werden. Gib die Erfolge vom Tisch manuell ein.</value>
+  </data>
+  <data name="Optional rolls only show dice. Choose which hits to use, or enter tabletop hits. Review and confirmation still follow." xml:space="preserve">
+    <value>Optionale Würfe zeigen nur Würfel. Übernimm Erfolge oder gib Tisch-Erfolge ein. Prüfung und Bestätigung folgen danach.</value>
+  </data>
   <data name="Review entry" xml:space="preserve"><value>Buchung prüfen</value></data>
   <data name="New balance · {0} Karma · {1} Nuyen" xml:space="preserve"><value>Neuer Stand · {0} Karma · {1} Nuyen</value></data>
   <data name="{0} · {1} → {2}" xml:space="preserve"><value>{0} · {1} → {2}</value></data>
@@ -5369,6 +5399,23 @@ Konfiguration {3}</value>
   <data name="Karma purchase" xml:space="preserve"><value>Karmakauf</value></data>
   <data name="{0}. {1} · Connection {2} · Loyalty {3} · {4}" xml:space="preserve"><value>{0}. {1} · Einfluss {2} · Loyalität {3} · {4}</value></data>
   <data name="Remove contact {0}: {1}" xml:space="preserve"><value>Kontakt {0} entfernen: {1}</value></data>
+  <data name="For Resonance Spike against a visible device, roll threading and Fading here or enter hits from the table. Enter the target’s defense hits manually. The app records your Fading. Track the target’s Matrix damage at the table." xml:space="preserve"><value>Wirke Resonanzspike gegen ein sichtbares Gerät. Würfle Threading und Schwund hier oder gib die Erfolge vom Spieltisch ein. Trage die Verteidigungserfolge des Ziels selbst ein. Die App erfasst deinen Schwund. Den Matrixschaden des Ziels hältst du am Tisch fest.</value></data>
+  <data name="Choose a form and a valid level to roll, or enter your hits manually." xml:space="preserve"><value>Wähle eine Form und eine gültige Stufe zum Würfeln oder gib deine Erfolge selbst ein.</value></data>
+  <data name="Rules for this form are unavailable. Enter your hits manually." xml:space="preserve"><value>Die Regeln für diese Form sind nicht verfügbar. Gib deine Erfolge selbst ein.</value></data>
+  <data name="Your runner’s current wound modifier is unavailable. Enter your hits manually." xml:space="preserve"><value>Der aktuelle Verletzungsmodifikator deines Runners ist nicht verfügbar. Gib deine Erfolge selbst ein.</value></data>
+  <data name="Dice pools are unavailable at this level. Enter your hits manually." xml:space="preserve"><value>Für diese Stufe sind keine Würfelpools verfügbar. Gib deine Erfolge selbst ein.</value></data>
+  <data name="The dice roller is unavailable. Enter your hits manually." xml:space="preserve"><value>Die Würfelfunktion ist nicht verfügbar. Gib deine Erfolge selbst ein.</value></data>
+  <data name="This pool is outside the dice roller’s range of 1–1000. Enter your hits manually." xml:space="preserve"><value>Dieser Pool liegt außerhalb des Würfelbereichs von 1–1000. Gib deine Erfolge selbst ein.</value></data>
+  <data name="Resolve this glitch at the table. Set the roll aside to enter the agreed hits." xml:space="preserve"><value>Klärt den Patzer am Spieltisch. Lege den Wurf beiseite, um die vereinbarten Erfolge einzugeben.</value></data>
+  <data name="Roll threading dice" xml:space="preserve"><value>Threading würfeln</value></data>
+  <data name="Roll Fading resistance dice" xml:space="preserve"><value>Schwundwiderstand würfeln</value></data>
+  <data name="Threading roll" xml:space="preserve"><value>Threading-Wurf</value></data>
+  <data name="Fading resistance roll" xml:space="preserve"><value>Schwundwiderstandswurf</value></data>
+  <data name="Use these raw threading hits" xml:space="preserve"><value>Diese Threading-Erfolge übernehmen</value></data>
+  <data name="Use these Fading resistance hits" xml:space="preserve"><value>Diese Schwundwiderstandserfolge übernehmen</value></data>
+  <data name="Checking your threading result…" xml:space="preserve"><value>Dein Threading-Ergebnis wird geprüft…</value></data>
+  <data name="Recording Fading and the threading result…" xml:space="preserve"><value>Schwund und Threading-Ergebnis werden gespeichert…</value></data>
+  <data name="Check the Play journal for this action." xml:space="preserve"><value>Prüfe diese Aktion im Spieljournal.</value></data>
   <data name="Reviewing the autosoft allocation…" xml:space="preserve"><value>Autosoft-Zuweisung wird geprüft…</value></data>
   <data name="Recording the confirmed autosoft change…" xml:space="preserve"><value>Bestätigte Autosoft-Änderung wird gespeichert…</value></data>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Früheres gespeichertes Autosoft-Ergebnis wird geprüft…</value></data>
@@ -5419,4 +5466,26 @@ Konfiguration {3}</value>
   <data name="Pending action ownership could not be read. Reopen this runner and check its pending action before correcting injuries." xml:space="preserve">
     <value>Die Zuordnung der offenen Aktion konnte nicht gelesen werden. Öffne diesen Runner erneut und prüfe seine offene Aktion vor einer Wundenkorrektur.</value>
   </data>
+
+  <data name="Owned effects saved by this initiation" xml:space="preserve"><value>Durch diese Initiation gespeicherte Effekte</value></data>
+  <data name="Changes to owned benefits" xml:space="preserve"><value>Änderungen an erlernten Vorteilen</value></data>
+  <data name="Owned metamagic" xml:space="preserve"><value>Erlernte Metamagie</value></data>
+  <data name="Owned benefit: {0}" xml:space="preserve"><value>Erlernter Vorteil: {0}</value></data>
+  <data name="Learned at initiation grade {0}." xml:space="preserve"><value>Auf Initiationsgrad {0} erlernt.</value></data>
+  <data name="Effect details cannot be displayed here." xml:space="preserve"><value>Effektdetails können hier nicht angezeigt werden.</value></data>
+  <data name="{0}: {1}." xml:space="preserve"><value>{0}: {1}.</value></data>
+  <data name="{0}: {1} → {2}." xml:space="preserve"><value>{0}: {1} → {2}.</value></data>
+  <data name="Before: {0}: {1}." xml:space="preserve"><value>Vorher: {0}: {1}.</value></data>
+  <data name="After: {0}: {1}." xml:space="preserve"><value>Nachher: {0}: {1}.</value></data>
+  <data name="Owned benefits were unchanged by this initiation." xml:space="preserve"><value>Erlernte Vorteile blieben durch diese Initiation unverändert.</value></data>
+  <data name="Owned benefits stay unchanged." xml:space="preserve"><value>Erlernte Vorteile bleiben unverändert.</value></data>
+  <data name="{0} modifier" xml:space="preserve"><value>Modifikator für {0}</value></data>
+  <data name="Contact pathogen resistance" xml:space="preserve"><value>Widerstand gegen Krankheitserreger bei Kontakt</value></data>
+  <data name="Ingested pathogen resistance" xml:space="preserve"><value>Widerstand gegen verschluckte Krankheitserreger</value></data>
+  <data name="Inhaled pathogen resistance" xml:space="preserve"><value>Widerstand gegen eingeatmete Krankheitserreger</value></data>
+  <data name="Injected pathogen resistance" xml:space="preserve"><value>Widerstand gegen injizierte Krankheitserreger</value></data>
+  <data name="Contact toxin resistance" xml:space="preserve"><value>Widerstand gegen Kontaktgifte</value></data>
+  <data name="Ingested toxin resistance" xml:space="preserve"><value>Widerstand gegen verschluckte Gifte</value></data>
+  <data name="Inhaled toxin resistance" xml:space="preserve"><value>Widerstand gegen eingeatmete Gifte</value></data>
+  <data name="Injected toxin resistance" xml:space="preserve"><value>Widerstand gegen injizierte Gifte</value></data>
 </root>

@@ -261,6 +261,7 @@ public sealed partial class CareerMagicPage
             if (benefit.Kind == CharacterCareerInitiationBenefitKind.PowerPoint)
                 _body.Add(NativeTheme.Body(F("Add {0} PP. Paid power levels stay unchanged.", benefit.PowerPoints)));
         }
+        RecompiledMetamagics(quote);
     }
 
     private void ResonanceBlockers(IReadOnlyList<string> blockers)

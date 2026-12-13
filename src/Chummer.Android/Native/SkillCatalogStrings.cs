@@ -15,6 +15,24 @@ public static class SkillCatalogStrings
     public static string SkillName(string kind, string sourceId, string name)
         => Display($"Skill.{kind}.{sourceId}.Name", name);
 
+    // Improvement snapshots carry the skill name, without a catalog ID. Translate
+    // only an unambiguous exact canonical name; retain custom targets verbatim.
+    public static string EffectTargetName(string name)
+    {
+        try
+        {
+            var entries = Resources.GetResourceSet(CultureInfo.InvariantCulture, true, true);
+            if (entries is null) return name;
+            var keys = entries.Cast<System.Collections.DictionaryEntry>()
+                .Where(x => x.Key is string key && key.StartsWith("Skill.active.", StringComparison.Ordinal)
+                    && key.EndsWith(".Name", StringComparison.Ordinal) && Equals(x.Value, name))
+                .Select(x => (string)x.Key).ToArray();
+            return keys.Length == 1 ? Display(keys[0], name) : name;
+        }
+        catch (MissingManifestResourceException) { return name; }
+        catch (MissingSatelliteAssemblyException) { return name; }
+    }
+
     public static string GroupName(string name) => Display("Group." + Token(name), name);
     public static string CategoryName(string name) => Display("Category." + Token(name), name);
 
