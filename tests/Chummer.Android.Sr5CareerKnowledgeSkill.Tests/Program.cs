@@ -202,6 +202,11 @@ internal static class KnowledgeSkillAuthorityHarness
             out blocker), blocker);
         Check(applied.Version == 3 && applied.Phase == Sr5CareerCheckpointPhase.Applied,
             "Applying-to-Applied CAS did not advance exactly once.");
+        bool retained = false;
+        Check(!store.TryDeleteApplied(Sr5CareerKnowledgeSkillCheckpointCas.From(applied),
+                receipt, out _, () => { retained = true; return false; }) && retained
+            && store.TryRead(out var pending, out _) && pending.Phase == Sr5CareerCheckpointPhase.Applied,
+            "An interrupted training link cleared the applied Knowledge receipt.");
         Check(store.TryDeleteApplied(
             Sr5CareerKnowledgeSkillCheckpointCas.From(applied),
             receipt,

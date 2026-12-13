@@ -860,6 +860,18 @@ internal static partial class Program
         Require(store.TryRead(out unchanged, out blocker), blocker);
         Require(unchanged == applied, "A forged rule digest must preserve the lock.");
 
+        bool retained = false;
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                () => { retained = true; return false; }) && retained
+            && store.TryRead(out unchanged, out _) && unchanged == applied,
+            "A failed training receipt write must preserve the exact Applied checkpoint.");
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(applied), receipt, out _,
+                () => { ownerAuthority.CurrentOwnerId = Guid.NewGuid(); return true; }),
+            "The live owner must be checked again after saving the training receipt.");
+        ownerAuthority.CurrentOwnerId = OwnerId;
+        Require(store.TryRead(out unchanged, out _) && unchanged == applied,
+            "An owner switch during receipt saving must preserve the original checkpoint.");
+
         Require(
             store.TryDeleteApplied(
                 Sr5CareerCheckpointCas.From(applied),

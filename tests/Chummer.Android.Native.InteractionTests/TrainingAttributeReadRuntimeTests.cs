@@ -45,6 +45,50 @@ public class TrainingAttributeReadProxy : DispatchProxy
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void VerifyTrainingReceiptRetention(CareerAttributeAdvanceEditorState editor,
+        CharacterCareerAttributeAdvanceQuote quote, Sr5CareerWizardBinding binding)
+    {
+        // Use the fixture quote and a separate training ledger. No runner write is needed.
+        var root = Directory.CreateTempSubdirectory("chummer-attribute-training-");
+        try
+        {
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(root.FullName);
+            const string owner = "training-owner";
+            var day = new DateOnly(2080, 4, 12);
+            var plan = plans.Confirm(plans.Review(owner, binding, Sr5TrainingSubject.Attribute,
+                "Body practice", day.AddDays(-7), day, "GM review"), owner, binding);
+            Require(Sr5CareerAttributeDraft.TryCreate(editor, quote, Guid.NewGuid(), Guid.NewGuid(),
+                day.ToDateTime(TimeOnly.MinValue), out var draft, out var error), error);
+            var reviewed = Sr5CareerAttributeCheckpoint.FromDraft(draft);
+            var linked = plans.LinkAttribute(plan, owner, binding.WorkspaceId,
+                new(binding, reviewed, day, "Training completed"));
+            var applied = reviewed with { Phase = Sr5CareerCheckpointPhase.Applied, Version = reviewed.Version + 2 };
+            Require(CharacterCareerAttributeAdvanceRules.TryCreateReceipt(draft.Plan.ExpenseId,
+                quote, draft.Plan, draft.Plan.SavedAttributeKarmaPoints, draft.Plan.SavedCharacterKarma,
+                draft.Plan.SavedBurnedEdgePoints, expenseExistsExactlyOnce: true, out var receipt),
+                "Fixture must describe one coherent saved attribute purchase.");
+            int calls = 0;
+            Require(!plans.RetainReceipt("other-owner", () => true, applied, receipt)
+                && !plans.RetainReceipt(owner, () => ++calls == 1, applied, receipt)
+                && !plans.RetainReceipt(owner, () => true, reviewed, receipt)
+                && !plans.RetainReceipt(owner, () => true, applied, receipt with { ExpenseId = Guid.NewGuid() })
+                && !plans.RetainReceipt(owner, () => true,
+                    applied with { Draft = draft with { ExpectedContentRevision = binding.WorkspaceRevision + 1 } }, receipt)
+                && plans.Read(owner, binding.WorkspaceId).Single().Digest == linked.Digest,
+                "A stale, foreign or mismatched receipt changed the training link.");
+            Require(plans.RetainReceipt(owner, () => true, applied, receipt), "Could not retain the exact receipt.");
+            var reopened = Sr5DowntimeTrainingStore.CreateDefault(root.FullName);
+            var saved = reopened.Read(owner, binding.WorkspaceId).Single();
+            Require(saved.AttributeAdvancement?.Receipt == receipt && saved.OperationId == plan.OperationId
+                && saved.AttributeAdvancement.Checkpoint.Draft.ExpectedContentRevision == binding.WorkspaceRevision,
+                "A reopened training plan lost its historical receipt or original revision.");
+            Require(reopened.RetainReceipt(owner, () => true, applied, receipt)
+                && reopened.Read(owner, binding.WorkspaceId).Single().Digest == saved.Digest,
+                "An interrupted acknowledgement changed an already linked purchase.");
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     // Caller supplies a PRIVATE COPY of the retained synthetic runner and its rule closure.
     // This never claims to be the original device's training journal or UI execution.
     internal static async Task CheckTrainingAttributeReadFeedbackAsync(string contentRoot, string stateDirectory)
@@ -73,6 +117,8 @@ internal static partial class AfterRunAuthorityHarness
             Require(loaded.IsReady && body.EffectiveValue == 2 && body.TargetValue == 3 && body.KarmaCost == 15
                 && body.AvailableKarma == 30 && body.CanAdvance, "Direct Body quote must remain Core-backed 2→3, 15 of 30.");
             Console.WriteLine("PASS actual typed direct Body 2→3, 15 of 30 Karma; calendar available.");
+
+            VerifyTrainingReceiptRetention(direct!, body, loaded.Binding!);
 
             var plans = Sr5DowntimeTrainingStore.CreateDefault(stateDirectory);
             var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;

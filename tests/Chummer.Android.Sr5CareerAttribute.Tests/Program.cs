@@ -475,6 +475,12 @@ internal static class Program
         Require(applied.Phase == Sr5CareerCheckpointPhase.Applied,
             "Exact resolution must advance Applying to Applied.");
 
+        bool retained = false;
+        Require(!store.TryDeleteApplied(Sr5CareerAttributeCheckpointCas.From(applied),
+                receipt, out _, () => { retained = true; return false; }) && retained
+            && store.TryRead(out var pending, out _) && pending.Phase == Sr5CareerCheckpointPhase.Applied,
+            "An interrupted training link must preserve the applied attribute receipt.");
+
         DeleteReadFailureBackend deleteFailure = new(JsonSerializer.Serialize(applied));
         Sr5CareerAttributeCheckpointStore deleteStore = new(deleteFailure, liveAuthority);
         Require(!deleteStore.TryDeleteApplied(

@@ -71,7 +71,7 @@ public sealed record Sr5DowntimeTrainingPlan(
 /// This separate planning ledger never writes character XML, spends Karma, advances
 /// the calendar, or mutates Windows-authored sessions or the amend environment.
 /// </summary>
-public sealed class Sr5DowntimeTrainingStore(ISr5CareerCommandJournalBackend backend)
+public sealed partial class Sr5DowntimeTrainingStore(ISr5CareerCommandJournalBackend backend)
 {
     private static readonly object Gate = new();
     private sealed record Ledger(string Schema, Sr5DowntimeTrainingPlan[] Plans, string Digest);
