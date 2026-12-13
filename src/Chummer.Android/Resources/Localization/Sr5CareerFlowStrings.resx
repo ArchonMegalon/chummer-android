@@ -5429,4 +5429,15 @@ Setup {3}</value>
   <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
     <value>The current injury correction could not be opened. Reopen Playtime to review the saved runner.</value>
   </data>
+  <data name="Nuyen" xml:space="preserve"><value>Nuyen</value></data>
+  <data name="Back cancels and discards this draft." xml:space="preserve"><value>Back cancels and discards this draft.</value></data>
+  <data name="This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed.</value></data>
+  <data name="The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed.</value></data>
+  <data name="The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="Invalid expense" xml:space="preserve"><value>Invalid expense</value></data>
+  <data name="This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed.</value></data>
+  <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Invalid Karma/Nuyen exchange</value></data>
+  <data name="Entry not recorded" xml:space="preserve"><value>Entry not recorded</value></data>
+  <data name="Not enough Nuyen" xml:space="preserve"><value>Not enough Nuyen</value></data>
 </root>

@@ -5431,4 +5431,15 @@ Konfiguration {3}</value>
   <data name="The current injury correction could not be opened. Reopen Playtime to review the saved runner." xml:space="preserve">
     <value>Die Schadenskorrektur konnte nicht geöffnet werden. Öffne die Spielzeit erneut, um den gespeicherten Runner zu prüfen.</value>
   </data>
+  <data name="Nuyen" xml:space="preserve"><value>Nuyen</value></data>
+  <data name="Back cancels and discards this draft." xml:space="preserve"><value>Zurück verwirft diesen Entwurf.</value></data>
+  <data name="This exchange does not record an entry. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>Dieser Tausch erstellt keine Buchung. Schalte Karma/Nuyen-Tausch aus, um eine normale Buchung zu erfassen. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The exchange requires an exact multiple of {0} Nuyen. Turn off Karma/Nuyen exchange to record a normal entry. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Tausch erfordert ein genaues Vielfaches von {0} Nuyen. Schalte Karma/Nuyen-Tausch aus, um eine normale Buchung zu erfassen. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The runner does not have enough Nuyen for this expense. Reduce the amount or percentage and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Runner hat nicht genug Nuyen für diese Ausgabe. Verringere den Betrag oder Prozentsatz und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Der Runner hat nicht genug Karma für diese Ausgabe. Verringere den Betrag und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="Invalid expense" xml:space="preserve"><value>Ungültige Buchung</value></data>
+  <data name="This entry cannot be calculated with the current amount, percentage or exchange rate. Check these values and try again. No Karma or Nuyen has changed." xml:space="preserve"><value>Diese Buchung kann mit dem aktuellen Betrag, Prozentsatz oder Tauschkurs nicht berechnet werden. Prüfe diese Werte und versuche es erneut. Karma und Nuyen wurden nicht verändert.</value></data>
+  <data name="Invalid Karma/Nuyen exchange" xml:space="preserve"><value>Ungültiger Karma/Nuyen-Tausch</value></data>
+  <data name="Entry not recorded" xml:space="preserve"><value>Buchung nicht erfasst</value></data>
+  <data name="Not enough Nuyen" xml:space="preserve"><value>Nicht genug Nuyen</value></data>
 </root>
