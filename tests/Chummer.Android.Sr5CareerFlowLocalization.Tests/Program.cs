@@ -20,6 +20,13 @@ Dictionary<string, string> german = ReadResource(
 Dictionary<string, string> spanish = ReadResource(
     Path.Combine(localization, "Sr5CareerFlowStrings.es.resx"));
 
+ExpenseFeedbackTests.Run(workspace, neutral, german, spanish);
+if (args is ["--expense-feedback"])
+{
+    Console.WriteLine("Career expense feedback resources and correction renderer passed in EN/DE/ES.");
+    return;
+}
+
 foreach (var (culture, catalog) in new[] { ("en-GB", neutral), ("de-AT", german), ("es-MX", spanish) })
 {
     var locale = CultureInfo.GetCultureInfo(culture);

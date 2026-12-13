@@ -107,6 +107,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunAutomaticSavedRunnerSyncAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--career-create-expense-outcomes-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerCreateExpenseOutcomesAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-numeric-input-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerNumericInputAsync(args[1]);
