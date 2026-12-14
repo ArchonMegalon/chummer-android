@@ -117,14 +117,7 @@ public sealed record CharacterCreationQualitiesCheckpoint(
         Chummer.Presentation.Overview.CharacterOverviewState overview)
         => Phase == CharacterCreationQualitiesCheckpointPhase.Reviewed
            && IsStructurallyValid()
-           && CreationQualitiesPhoneAuthority.IsReady(state, overview)
-           && CreationQualitiesPhoneAuthority.BindingEquals(Preview.Binding, state.Binding)
-           && CharacterCreationQualitiesRules.DigestsEqual(
-               Preview.PreviewDigest,
-               CharacterCreationQualitiesRules.Evaluate(new(
-                   state.Binding,
-                   state.Authority,
-                   SelectedOptionIds)).PreviewDigest);
+           && CreationQualitiesPhoneAuthority.CanConfirmPreview(state, overview, Preview, SelectedOptionIds);
 
     public bool OwnsRecoveryRevision(
         Chummer.Presentation.Overview.CharacterOverviewState overview)

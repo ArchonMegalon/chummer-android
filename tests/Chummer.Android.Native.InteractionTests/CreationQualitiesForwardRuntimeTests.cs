@@ -52,6 +52,16 @@ internal static partial class AfterRunAuthorityHarness
                     var review = new CreationQualitiesReviewPage(coordinator, reviewed, journal, original);
                     await navigation.PushAsync(review, animated: false);
                     var window = new Window(navigation);
+                    // The managed NavigationPage has no Android handler to deliver
+                    // the departure. Model it only when the reviewed page is
+                    // actually covered by the next step, once per appearance.
+                    navigation.PropertyChanged += (_, e) =>
+                    {
+                        if (e.PropertyName == nameof(NavigationPage.CurrentPage)
+                            && navigation.CurrentPage is CreationResourcesPage or CreationMagicResonancePage
+                            && IssuedPageField<int>(review, "_subscribed") != 0)
+                            IssuedPageLifecycle(review, "OnDisappearing");
+                    };
                     using var alerts = new IssuedPageAlerts(review, window);
                     await alerts.PreflightAsync();
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(review, "OnAppearing")));
@@ -95,9 +105,13 @@ internal static partial class AfterRunAuthorityHarness
                     if (advanced)
                     {
                         Require(navigation.Navigation.NavigationStack.Last() is CreationMagicResonancePage == (scenario == "magician")
-                            && navigation.Navigation.NavigationStack.Last() is CreationResourcesPage == (scenario != "magician")
-                            && !navigation.Navigation.NavigationStack.Contains(review),
-                            "Qualities did not open the applicable next step: " + scenario);
+                            && navigation.Navigation.NavigationStack.Last() is CreationResourcesPage == (scenario != "magician"), $"Qualities did not open the applicable next step: {scenario}, "
+                            + $"top={navigation.Navigation.NavigationStack.Last()?.GetType().Name}, "
+                            + $"magic={magic.LoadCalls}, resources={resources?.LoadCalls}, alerts={alerts.Titles.Count}.");
+                        Require(!navigation.Navigation.NavigationStack.Contains(review),
+                            $"Review was not removed on {scenario}. Appearance generation "
+                            + IssuedPageField<long>(review, "_appearanceGeneration")
+                            + ", subscribed " + IssuedPageField<int>(review, "_subscribed"));
                         Require(!journal.TryRead(out _, out _), "Verified forward navigation left the Applied claim locked.");
                         var next = (NativePageBase)navigation.Navigation.NavigationStack.Last();
                         int magicLoads = magic.LoadCalls, resourceLoads = resources!.LoadCalls;
@@ -126,7 +140,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     if (scenario is "load-fault" or "cold-receipt")
                     {
-                        Require(MinimalVisibleText(review).Contains(CreationFlowStrings.Get("Qualities.Review.NextUnavailable", "missing")),
+                        Require(MinimalVisibleText(review).Contains(CreationFlowStrings.Get("Qualities.Review.SavedRecovery", "missing")),
                             "A next-read failure hid the successful save.");
                         if (scenario == "cold-receipt")
                         {
@@ -142,9 +156,10 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         else
                         {
-                            var retry = MinimalVisible(review).OfType<Button>().Single(x => x.AutomationId == "creation-qualities-continue-next");
-                            Require(retry.IsEnabled, "Saved review retained a disabled read-only Continue button.");
-                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked()));
+                            var retry = review.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                            var command = retry.Command ?? throw new InvalidOperationException("Missing saved review Continue command.");
+                            Require(command.CanExecute(retry.CommandParameter), "Saved review retained a disabled read-only Continue button.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => command.Execute(retry.CommandParameter)));
                         }
                         Require(navigation.Navigation.NavigationStack.Last() is CreationResourcesPage
                             && !journal.TryRead(out _, out _), "Read-only retry/recovery did not advance.");
@@ -154,13 +169,174 @@ internal static partial class AfterRunAuthorityHarness
                     Require(qualities.ConfirmCalls == 1 && resources!.ConfirmCalls == 0
                         && magic.ConfirmCalls == 0 && alerts.Titles.Count == 0,
                         "Continuation replayed a mutation or exposed a raw error.");
+                    if (scenario == "mundane")
+                        AssertCompositeQualitiesPhoneProjection(coordinator, coordinator.LoadCreationQualities().Value!,
+                            saved.Document.AuxiliaryState.CharacterCreationQualitiesReceipts!.Last());
                     RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
-                    IssuedPageLifecycle(review, "OnDisappearing");
+                    if (IssuedPageField<int>(review, "_subscribed") != 0)
+                        IssuedPageLifecycle(review, "OnDisappearing");
                     Console.WriteLine("PASS Qualities forward: " + scenario);
                 }
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
+    }
+
+    private static void AssertCompositeQualitiesPhoneProjection(RunnerSessionCoordinator coordinator,
+        CharacterCreationQualitiesState ordinary, CharacterCreationQualitiesDraftReceipt historicalReceipt)
+    {
+        var overview = coordinator.State;
+        Require(ordinary.PendingDraft is { SelectedOptionIds.Count: 0 }
+            && CreationQualitiesPhoneAuthority.IsReady(ordinary, overview),
+            "SETUP: ordinary saved quality authority is unavailable.");
+        string guts = ordinary.Authority.Options.Single(option => option.Name == "Guts").OptionId;
+        var evaluated = CharacterCreationQualitiesRules.Evaluate(new(ordinary.Binding, ordinary.Authority, [guts]));
+        Require(evaluated.CanConfirm, "SETUP: Core must admit Guts in the saved fixture.");
+
+        // Synthetic transport projections exercise only Android's trust boundary.
+        // These review markers are not Core save receipts or composite integration evidence.
+        string baselineReview = "sha256:" + new string('a', 64);
+        string editedReview = "sha256:" + new string('b', 64);
+        var baseline = SealPreview(evaluated with { CompositeReviewDigest = baselineReview });
+        var older = ordinary.PendingDraft! with
+        {
+            AttributesDraftRevision = ordinary.Binding.AttributesDraftRevision - 1,
+            AttributesDraftDigest = "sha256:" + new string('c', 64)
+        };
+        older = older with { DraftDigest = CharacterCreationQualitiesRules.ComputeDraftDigest(older) };
+        foreach (var pending in new CharacterCreationQualitiesDraft?[] { null, older })
+        {
+            var state = SealState(ordinary with { PendingDraft = pending, Preview = baseline });
+            var draft = new CreationQualitiesPhoneDraft();
+            Require(CreationQualitiesPhoneAuthority.IsReady(state, overview) && draft.Bind(state, overview)
+                && draft.SelectedOptionIds.SequenceEqual([guts]) && ReferenceEquals(draft.Preview, baseline),
+                "A marked composite lost Guts to its absent or historical ordinary draft.");
+            var editor = CreationQualitiesPhoneAuthority.ProjectEditor(state, overview);
+            Require(editor.SelectedOptionIds.SequenceEqual([guts]) && ReferenceEquals(editor.Preview, baseline),
+                "The editor dropped a saved composite choice or replaced its exact Core preview.");
+            Require(draft.AvailableOptions(state, overview, editor, default).Any(option => option.OptionId == guts),
+                "The selected composite quality disappeared from the editable catalog.");
+            var copied = draft.Copy();
+            Require(copied.Matches(state, overview) && copied.IsSelected(guts),
+                "Appearance preparation lost the saved composite selection.");
+
+            // Exercise the page's actual Back predicate without issuing another read.
+            var page = new CreationQualitiesPage(coordinator,
+                new CharacterCreationQualitiesCheckpointStore(new QualitiesFeedbackBackend()));
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance;
+            typeof(CreationQualitiesPage).GetField("_loaded", fields)!.SetValue(page,
+                new CharacterCreationFoundationResult<CharacterCreationQualitiesState>(
+                    CharacterCreationFoundationOutcomes.Success, state, []));
+            typeof(CreationQualitiesPage).GetField("_draft", fields)!.SetValue(page, draft);
+            var canGoPrevious = (Func<bool>)typeof(NativePageBase).GetField("_reviewPreviousAllowed", fields)!.GetValue(page)!;
+            Require(canGoPrevious(), "Saved composite choices were mistaken for unsaved edits on Back.");
+
+            var edited = SealPreview(CharacterCreationQualitiesRules.Evaluate(new(state.Binding, state.Authority, []))
+                with { CompositeReviewDigest = editedReview });
+            var result = new CharacterCreationFoundationResult<CharacterCreationQualitiesPreview>(
+                CharacterCreationFoundationOutcomes.Success, edited, []);
+            Require(edited.CompositeReviewDigest != baseline.CompositeReviewDigest
+                && draft.TryAdopt(state, overview, result, [])
+                && CreationQualitiesPhoneAuthority.CanConfirmPreview(state, overview, edited, [])
+                && !canGoPrevious(),
+                "A distinct edited composite review was rejected or treated as already saved.");
+            Require(draft.TryAdopt(state, overview,
+                    new(CharacterCreationFoundationOutcomes.Success, baseline, []), [guts]) && canGoPrevious(),
+                "Returning to the exact saved composite choices did not restore Back navigation.");
+
+            var checkpoint = CharacterCreationQualitiesCheckpoint.CreateReviewed(edited, [], Guid.NewGuid());
+            var backend = new QualitiesFeedbackBackend();
+            var journal = new CharacterCreationQualitiesCheckpointStore(backend);
+            Require(journal.TryCreate(checkpoint, out checkpoint, out var blocker), blocker);
+            Require(new CharacterCreationQualitiesCheckpointStore(backend).TryRead(out var reopened, out blocker)
+                && reopened.OwnsExactReview(state, overview)
+                && CreationQualitiesPhoneAuthority.CanonicallyEquals(reopened.Preview, edited),
+                "A composite checkpoint could not resume its own distinct exact review: " + blocker);
+            Require(journal.TryBeginApply(CharacterCreationQualitiesCheckpointCas.From(reopened), out var applying, out blocker)
+                && CreationQualitiesPhoneAuthority.TryCreatePlan(applying.Preview, applying.SelectedOptionIds,
+                    applying.IdempotencyKey, applying.TransactionId, out var plan)
+                && plan.PreviewDigest == edited.PreviewDigest,
+                "Composite confirmation lost the reviewed digest before the Applying checkpoint: " + blocker);
+            Require(!journal.TryRecordApplied(CharacterCreationQualitiesCheckpointCas.From(applying), historicalReceipt,
+                    out _, out _)
+                && !CreationQualitiesPhoneAuthority.ReceiptMatchesPersistedState(applying, historicalReceipt, state),
+                "A historical ordinary receipt was relabeled as the edited composite save.");
+
+            foreach (var invalid in new[]
+            {
+                edited with { CompositeReviewDigest = null },
+                edited with { CompositeReviewDigest = "" },
+                edited with { CompositeReviewDigest = "not-a-review-digest" },
+                edited with { Binding = edited.Binding with { ContentRevision = edited.Binding.ContentRevision + 1 } },
+                edited with { Binding = edited.Binding with { AuxiliaryStateDigest = new string('d', 64) } },
+                edited with { AuthorityDigest = "sha256:" + new string('e', 64) },
+                edited with { KarmaRemaining = edited.KarmaRemaining + 1 },
+                edited with { PositiveQualityBudget = edited.PositiveQualityBudget with { Used = 1 } },
+                edited with { RequiresExplicitConfirmation = false }
+            })
+            {
+                var sealedInvalid = SealPreview(invalid);
+                var rejected = new CharacterCreationFoundationResult<CharacterCreationQualitiesPreview>(
+                    CharacterCreationFoundationOutcomes.Success, sealedInvalid, []);
+                Require(!draft.TryAdopt(state, overview, rejected, [])
+                    && !CreationQualitiesPhoneAuthority.CanConfirmPreview(state, overview, sealedInvalid, [])
+                    && !CharacterCreationQualitiesCheckpoint.CreateReviewed(sealedInvalid, [], Guid.NewGuid())
+                        .OwnsExactReview(state, overview)
+                    && draft.IsSelected(guts),
+                    "An inconsistent re-sealed composite preview changed the draft or enabled confirmation.");
+            }
+            var changedDigest = edited with { CompositeReviewDigest = baselineReview };
+            Require(!CreationQualitiesPhoneAuthority.CanDisplayPreview(state, overview,
+                    new(CharacterCreationFoundationOutcomes.Success, changedDigest, []), []),
+                "An altered composite binding retained admission under its old preview digest.");
+
+            foreach (var invalid in new[]
+            {
+                baseline with { CompositeReviewDigest = null },
+                baseline with { CompositeReviewDigest = "" },
+                baseline with { Binding = baseline.Binding with { AttributesDraftDigest = older.AttributesDraftDigest } },
+                baseline with { Selections = [baseline.Selections.Single() with
+                    { KarmaCost = baseline.Selections.Single().KarmaCost + 1 }] },
+                baseline with { KarmaRemaining = baseline.KarmaRemaining + 1 },
+                baseline with { CanConfirm = false }
+            })
+            {
+                var rejected = SealState(state with { Preview = SealPreview(invalid) });
+                Require(!CreationQualitiesPhoneAuthority.IsReady(rejected, overview)
+                    && !new CreationQualitiesPhoneDraft().Bind(rejected, overview),
+                    "A missing or inconsistent composite baseline binding bypassed exact-state checks.");
+            }
+            Require(!CreationQualitiesPhoneAuthority.IsReady(state with { Preview = baseline with
+                { CompositeReviewDigest = editedReview } }, overview)
+                && !CreationQualitiesPhoneAuthority.IsReady(state with { SnapshotDigest = ordinary.SnapshotDigest }, overview)
+                && !CreationQualitiesPhoneAuthority.IsReady(state, overview with
+                {
+                    Session = overview.Session with
+                    {
+                        OpenWorkspaces = overview.Session.OpenWorkspaces.Select(workspace =>
+                            workspace.Id == overview.WorkspaceId
+                                ? workspace with { ContentRevision = workspace.ContentRevision + 1 }
+                                : workspace).ToArray()
+                    }
+                }),
+                "An altered composite or stale display retained exact-state admission.");
+        }
+
+        Require(CreationQualitiesPhoneAuthority.IsReady(ordinary, overview)
+            && !CreationQualitiesPhoneAuthority.CanConfirmPreview(ordinary, overview, baseline, [guts])
+            && !CreationQualitiesPhoneAuthority.IsReady(SealState(ordinary with { Preview = evaluated }), overview),
+            "The composite exception relaxed the ordinary pending-draft or unmarked-preview boundary.");
+        var ordinaryDraft = new CreationQualitiesPhoneDraft();
+        Require(ordinaryDraft.Bind(ordinary, overview) && ordinaryDraft.SelectedOptionIds.Count == 0
+            && CreationQualitiesPhoneAuthority.ProjectEditor(ordinary, overview).SelectedOptionIds.Count == 0,
+            "Ordinary saved selections no longer project unchanged.");
+        Console.WriteLine("PASS composite quality phone projection: saved Guts, absent/stale ordinary draft, exact preview/editor/Back, distinct edited review, checkpoint custody, tamper rejection, historical receipt isolation");
+
+        static CharacterCreationQualitiesPreview SealPreview(CharacterCreationQualitiesPreview preview)
+            => preview with { PreviewDigest = CharacterCreationQualitiesRules.ComputePreviewDigest(preview) };
+        static CharacterCreationQualitiesState SealState(CharacterCreationQualitiesState state)
+            => state with { SnapshotDigest = CharacterCreationQualitiesRules.ComputeStateDigest(state) };
     }
 
     private sealed class QualitiesNextMagicProbe(IOwnerBoundCharacterCreationMagicResonanceService inner)
