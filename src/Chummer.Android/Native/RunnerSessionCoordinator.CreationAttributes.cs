@@ -189,41 +189,52 @@ public sealed partial class RunnerSessionCoordinator
             || issued.Load.Display.DisplayOwnerContext is not { } owner)
             return RejectedAttributes(CharacterCreationAttributesBlockers.StaleWorkspaceRevision);
         var original = issued.Load.Display;
-        var live = await Task.Run(() => service.Load(owner, new(preview.Binding.WorkspaceId)), ct);
-        if (!IsCreationAttributesPreviewCurrent(preview) || live.Value is not { } state
-            || !CreationAttributesPhoneAuthority.CanConfirmPreview(state, original, preview, allocations,
-                issued.PlayerChosenAttributeIds))
-            return RejectedAttributes(CharacterCreationAttributesBlockers.PreviewDigestMismatch);
-        var reprojection = await Task.Run(() => service.Preview(owner, new(preview.Binding, allocations)
-            { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() }), ct);
-        if (!IsCreationAttributesPreviewCurrent(preview)
-            || !CreationAttributesPhoneAuthority.CanAdoptPreview(state, original, reprojection, allocations,
-                issued.PlayerChosenAttributeIds)
-            || reprojection.Value is not { } canonical || !CreationAttributesPhoneAuthority.CanonicallyEquals(preview, canonical))
-            return RejectedAttributes(CharacterCreationAttributesBlockers.PreviewDigestMismatch);
-
-        ct.ThrowIfCancellationRequested();
-        issued.ConfirmationStarted = true;
-        int entered = 0;
         CharacterCreationFoundationResult<CharacterCreationAttributesReceipt> result;
-        try
+        CharacterCreationAttributesPreview canonical;
+        // A background projection can hold the phone's non-blocking owner lease.
+        // Drain scheduled reads before rechecking the review. Core still acquires
+        // its own lease for each call. Release this slot before the receipt read.
+        using (await PauseCreationReadsForSaveAsync(ct))
         {
-            // Core acquires and releases the exact original owner's lease on this
-            // worker, including the atomic checkpoint; no lease crosses an await.
-            result = await Task.Run(() =>
+            ct.ThrowIfCancellationRequested();
+            if (!IsCreationAttributesPreviewCurrent(preview))
+                return RejectedAttributes(CharacterCreationAttributesBlockers.StaleWorkspaceRevision);
+            var live = await Task.Run(() => service.Load(owner, new(preview.Binding.WorkspaceId)), ct);
+            if (!IsCreationAttributesPreviewCurrent(preview) || live.Value is not { } state
+                || !CreationAttributesPhoneAuthority.CanConfirmPreview(state, original, preview, allocations,
+                    issued.PlayerChosenAttributeIds))
+                return RejectedAttributes(CharacterCreationAttributesBlockers.PreviewDigestMismatch);
+            var reprojection = await Task.Run(() => service.Preview(owner, new(preview.Binding, allocations)
+                { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() }), ct);
+            if (!IsCreationAttributesPreviewCurrent(preview)
+                || !CreationAttributesPhoneAuthority.CanAdoptPreview(state, original, reprojection, allocations,
+                    issued.PlayerChosenAttributeIds)
+                || reprojection.Value is not { } verified || !CreationAttributesPhoneAuthority.CanonicallyEquals(preview, verified))
+                return RejectedAttributes(CharacterCreationAttributesBlockers.PreviewDigestMismatch);
+
+            canonical = verified;
+            ct.ThrowIfCancellationRequested();
+            issued.ConfirmationStarted = true;
+            int entered = 0;
+            try
             {
-                Interlocked.Exchange(ref entered, 1);
-                return service.Confirm(owner, new(canonical.Binding, allocations, canonical.PreviewDigest, true)
-                    { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() });
-            }, ct);
-        }
-        catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
-        { issued.ConfirmationStarted = false; throw; }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            // There is no operation-ID lookup for Attributes. Do not retry an
-            // uncertain write or present it as a known failure without a commit.
-            return new("outcome-unknown", null, null, ["creation-attributes-confirm-outcome-unknown"]);
+                // Core acquires and releases the exact original owner's lease on this
+                // worker, including the atomic checkpoint; no lease crosses an await.
+                result = await Task.Run(() =>
+                {
+                    Interlocked.Exchange(ref entered, 1);
+                    return service.Confirm(owner, new(canonical.Binding, allocations, canonical.PreviewDigest, true)
+                        { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() });
+                }, ct);
+            }
+            catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
+            { issued.ConfirmationStarted = false; throw; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // There is no operation-ID lookup for Attributes. Do not retry an
+                // uncertain write or present it as a known failure without a commit.
+                return new("outcome-unknown", null, null, ["creation-attributes-confirm-outcome-unknown"]);
+            }
         }
         if (result is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } receipt })
             return new(result.Outcome, result.Value, null, result.Blockers);
