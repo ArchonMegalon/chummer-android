@@ -192,6 +192,9 @@ public sealed class AccountPrivacyPage : NativePageBase
             _accountActionButton.Clicked += async (_, _) =>
                 await RunAccountActionAsync(appearance, generation, unlink: false);
         }
+        // A newly built card can be attached before its first appearance.
+        // Set initial availability even when callbacks are still fenced off.
+        _accountActionButton.IsEnabled = !IsPageActionRunning && !Coordinator.Account.IsLoading;
         device.Add(_accountActionButton);
         UpdateAccountActionControls();
         _body.Add(NativeTheme.Card(device));

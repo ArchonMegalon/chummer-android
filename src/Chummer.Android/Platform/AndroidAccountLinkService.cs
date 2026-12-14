@@ -343,9 +343,14 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
 
     public async Task BeginLinkAsync(CancellationToken cancellationToken = default)
     {
+        AndroidAccountLinkSnapshot requested = Snapshot;
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            // A tap on an old link button may have queued behind the returning
+            // browser approval. Never let it invalidate a newly committed grant.
+            if (!ReferenceEquals(requested, Snapshot) && Snapshot.IsLinked) return;
+
             GrantContract? recoveredCommit = await RecoverStagedGrantCommitAsync(cancellationToken);
             if (recoveredCommit is not null)
             {
