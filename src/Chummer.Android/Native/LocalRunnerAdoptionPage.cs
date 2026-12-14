@@ -1,3 +1,6 @@
+using Chummer.Application.Owners;
+using Chummer.Contracts.Owners;
+
 namespace Chummer.Android.Native;
 
 internal sealed class LocalRunnerAdoptionPage : NativePageBase
@@ -8,6 +11,8 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
     private bool _busy;
     private bool _loaded;
     private string? _status;
+    private OwnerContextStamp? _statusOwner;
+    private CancellationTokenSource? _reviewLifetime;
 
     internal LocalRunnerAdoptionPage(RunnerSessionCoordinator coordinator, string runnerRoute) : base(coordinator)
     {
@@ -20,21 +25,44 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
 
     private async Task LoadAsync(CancellationToken ct)
     {
+        long appearance = CaptureAppearanceGeneration();
         _loaded = false;
+        _status = null;
+        _statusOwner = null;
         _runners = [];
         _busy = true;
         Refresh();
         try
         {
-            _runners = await Coordinator.ListLocalRunnerCandidatesAsync(ct);
+            var runners = await Coordinator.ListLocalRunnerCandidatesAsync(ct);
             ct.ThrowIfCancellationRequested();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            _runners = runners;
             _loaded = true;
         }
-        finally { _busy = false; }
+        finally { if (IsCurrentAppearanceGeneration(appearance)) _busy = false; }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _reviewLifetime?.Cancel();
+        _status = null;
+        _statusOwner = null;
+        _runners = [];
+        _loaded = false;
+        _busy = false;
+        base.OnDisappearing();
     }
 
     protected override void Refresh()
     {
+        if (_statusOwner is { } statusOwner && !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(statusOwner))
+        {
+            _status = null;
+            _statusOwner = null;
+        }
+        bool listOwnerChanged = _runners.Any(runner => !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(runner.Owner));
+        if (listOwnerChanged) { _runners = []; _loaded = false; }
         _body.Clear();
         _body.Add(NativeTheme.Title(PhoneStrings.Get("LocalRunnerAdoptionTitle", "Runners on this device")));
         if (_busy)
@@ -51,10 +79,13 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             retry.AutomationId = "local-runner-adoption-retry";
             retry.Clicked += async (_, _) => await RunAsync(async () =>
             {
+                long appearance = CaptureAppearanceGeneration();
+                var owner = Coordinator.State.DisplayOwnerContext;
                 _busy = true;
                 Refresh();
                 try { await Coordinator.RetryLocalRunnerAdoptionsAsync(); }
-                finally { _busy = false; }
+                finally { if (IsCurrentAppearanceGeneration(appearance)) _busy = false; }
+                if (!IsCurrentAppearanceGeneration(appearance) || Coordinator.State.DisplayOwnerContext != owner) return;
                 await LoadAsync(default);
             });
             _body.Add(retry);
@@ -77,7 +108,15 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             button.Clicked += async (_, _) => await RunAsync(() => AdoptAsync(runner));
             _body.Add(button);
         }
-        if (_status is not null) _body.Add(NativeTheme.Body(_status));
+        if (listOwnerChanged)
+            _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionAccountChanged",
+                "The account changed. Reopen this list before moving a runner.")));
+        if (_status is not null)
+        {
+            var status = NativeTheme.Body(_status);
+            status.AutomationId = "local-runner-adoption-status";
+            _body.Add(status);
+        }
         var reload = NativeTheme.SecondaryButton(PhoneStrings.Get("LocalRunnerAdoptionReload", "Reload list"));
         reload.AutomationId = "local-runner-adoption-reload";
         reload.Clicked += async (_, _) => await RunAsync(() => LoadAsync(default));
@@ -87,17 +126,32 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
     private async Task AdoptAsync(NativeLocalRunnerCandidate runner)
     {
         long appearance = CaptureAppearanceGeneration();
+        using var lifetime = new CancellationTokenSource();
+        _reviewLifetime = lifetime;
         _busy = true;
         _status = null;
+        _statusOwner = null;
         Refresh();
         try
         {
-            var review = await Coordinator.ReviewLocalRunnerAdoptionAsync(runner);
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            var check = await Coordinator.CheckLocalRunnerAdoptionAsync(runner, lifetime.Token);
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (!IsCurrentAppearanceGeneration(appearance)
+                || !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(runner.Owner)
+                || check.Availability == NativeLocalRunnerAdoptionAvailability.Suppressed) return;
+            if (check.Availability == NativeLocalRunnerAdoptionAvailability.FrozenRulesUnsupported)
+            {
+                _status = PhoneStrings.Get("LocalRunnerAdoptionFrozenRulesUnsupported",
+                    "This runner stays on this device because its saved rules belong to the local profile. Your runner and book are unchanged.\n\nTo play with these rules on your account, open a runner created with that account on Windows. Review and apply the original amendment there, then sync the runner to this phone.");
+                _statusOwner = runner.Owner;
+                return;
+            }
+            var review = check.Review;
             if (review is null)
             {
                 _status = PhoneStrings.Get("LocalRunnerAdoptionUnavailable",
                     "This runner cannot be transferred safely right now. Nothing was changed.");
+                _statusOwner = runner.Owner;
                 return;
             }
             bool approved = await DisplayAlertAsync(Title,
@@ -105,13 +159,20 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
                     "Move “{0}” and its book to your currently linked account on this device? It will no longer appear in unlinked mode. Existing account runners are kept.", runner.Name),
                 PhoneStrings.Get("LocalRunnerAdoptionConfirm", "Move to my account"),
                 PhoneStrings.Get("Cancel", "Cancel"));
-            if (!approved || !IsCurrentAppearanceGeneration(appearance)) return;
-            bool activated = await Coordinator.ConfirmLocalRunnerAdoptionAsync(review, true);
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!approved || lifetime.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                || !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(runner.Owner)) return;
+            bool activated = await Coordinator.ConfirmLocalRunnerAdoptionAsync(review, true, lifetime.Token);
+            if (lifetime.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                || !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(runner.Owner)) return;
+            _statusOwner = runner.Owner;
             if (activated) await Shell.Current.GoToAsync(_runnerRoute);
             else _status = Coordinator.HasPendingLocalRunnerAdoption ? Coordinator.Notice
                 : PhoneStrings.Get("LocalRunnerAdoptionReload", "Reload list");
         }
-        finally { _busy = false; }
+        finally
+        {
+            if (ReferenceEquals(_reviewLifetime, lifetime)) _reviewLifetime = null;
+            if (IsCurrentAppearanceGeneration(appearance)) _busy = false;
+        }
     }
 }
