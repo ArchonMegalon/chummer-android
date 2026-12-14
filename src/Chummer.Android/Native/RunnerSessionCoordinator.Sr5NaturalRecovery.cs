@@ -91,7 +91,17 @@ public sealed partial class RunnerSessionCoordinator
             if (!current() || !IsNaturalRecoveryEntryCurrent(entry)
                 || session.CanonicalRevision is { } revision && revision != entry.Runner.SavedRevision) return null;
             Sr5RecoveryScreen? state;
-            if (session.LiveAi is not null)
+            // A pending Start can only look up its original operation. Keep
+            // the live condition read above, but skip planning another action
+            // until the original is resolved and the page loads again.
+            if (transfer is null && session.LiveAi is null
+                && pending is { SessionReview: not null, OriginalReview: { Activity: not null } }
+                && pending.Command.Request.Action == Sr5RecoveryAction.Start
+                && pending.Command.WorkspaceRevision == entry.Runner.SavedRevision
+                && pending.Matches(entry.Owner, entry.Runner.WorkspaceId))
+                state = new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
+                    "Check the original recovery result before planning another action.");
+            else if (session.LiveAi is not null)
                 state = new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [], "AI recovery and terminal effects are unavailable. Only reviewed nonterminal Core/Home damage can be saved.");
             else try { state = WithCanonicalRecoveryOwner(entry, true, current, _ => true,
                 () => _naturalRecovery.Read(entry.Owner.Owner, entry.Runner.WorkspaceId)); }

@@ -730,8 +730,21 @@ internal static partial class AfterRunAuthorityHarness
             foreach (var action in new[] { Sr5RecoveryAction.Start, Sr5RecoveryAction.Roll, Sr5RecoveryAction.Complete, Sr5RecoveryAction.Cancel })
             {
                 var other = Pending(action);
+                int priorPlans = reader.Reads, priorSessions = probe.SessionReads;
                 await Open(other);
+                Require(probe.SessionReads == priorSessions + 1
+                    && reader.Reads == priorPlans + (action == Sr5RecoveryAction.Start ? 0 : 1),
+                    "A pending live Start needs the live wounds and original interval, without a new recovery plan.");
+                if (action == Sr5RecoveryAction.Start)
+                {
+                    Require(Buttons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == "Check rest start")
+                        && !Buttons().Any(x => x.AutomationId is "sr5-healing-roll" or "sr5-healing-start" or "sr5-healing-confirm"),
+                        "An interrupted Start must offer only its original-result check.");
+                    RequireRetained(other);
+                }
                 await Tap("sr5-healing-recover");
+                if (action == Sr5RecoveryAction.Start)
+                    Require(reader.Reads == priorPlans, "An unresolved Start reload must stay read-only.");
                 Require(!Copy().Contains(checkedCopy, StringComparison.Ordinal) && !Copy().Contains(proofCopy, StringComparison.Ordinal)
                     && !Buttons().Any(x => x.AutomationId == "sr5-healing-dismiss-reservation"),
                     "Other pending actions must retain their own guidance without suggesting reservation dismissal.");
