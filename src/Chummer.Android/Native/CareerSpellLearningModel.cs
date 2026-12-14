@@ -33,6 +33,17 @@ internal static class CareerSpellLearningModel
             && CharacterCareerSpellLearningTransaction.IsDigest(catalog.Binding.CatalogSourceDigest)
             && CharacterCareerSpellLearningTransaction.IsDigest(catalog.Binding.ContextDigest);
 
+    // Keep the issued objects intact so filtered rows still pass Core's catalog binding.
+    internal static IReadOnlyList<CharacterCareerSpellLearningCatalogEntry> Filter(
+        IReadOnlyList<CharacterCareerSpellLearningCatalogEntry> entries, string search, bool availableOnly)
+    {
+        string term = search.Trim();
+        if (term.Length == 0 && !availableOnly) return entries;
+        bool Match(string value) => value.Contains(term, StringComparison.CurrentCultureIgnoreCase);
+        return entries.Where(e => (!availableOnly || CanReview(e)) &&
+            (term.Length == 0 || Match(e.Name) || Match(e.Category) || Match(e.Book) || Match(e.Page))).ToArray();
+    }
+
     internal static bool CanReview(CharacterCareerSpellLearningCatalogEntry selection)
         => selection.SourceId != Guid.Empty && selection.IsAvailable && selection.KarmaCost is not null
             && selection.Kind is CharacterCareerSpellLearningKind.Spell or CharacterCareerSpellLearningKind.Ritual

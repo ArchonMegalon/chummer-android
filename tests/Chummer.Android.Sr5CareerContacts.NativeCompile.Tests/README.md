@@ -108,3 +108,13 @@ dispatch and populated inventories are outside these cases. The journal is
 linked to reuse its pending type; it is not exercised, and its filesystem
 durability boundary throws if called. Gear compilation and execution have not
 been performed by this worker.
+
+The same runner also links the real `CareerSpellLearningPage.cs` and
+`CareerSpellLearningModel.cs`. Two focused managed cases cover twelve-row paging
+with duplicate names and distinct source IDs; live name/book/category/page search;
+detached and blocked rows; availability filtering; source references in picker
+and review; a nondefault expense date; and exact review cancellation/confirmation
+dispatch. `SpellLearningBoundary.cs` supplies only coordinator/journal doubles.
+These cases exercise MAUI controls without an Android device or emulator and run
+with the existing English harness culture. They do not verify Core admission or
+actual learning persistence.
