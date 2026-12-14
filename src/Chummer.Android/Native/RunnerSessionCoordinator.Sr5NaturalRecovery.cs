@@ -39,8 +39,11 @@ public sealed partial class RunnerSessionCoordinator
         && CaptureAfterRunRewardBinding(entry.Runner.OwnerId).SameSelection(entry.Runner);
     private bool RecoveryScreenCurrent(NativeRecoveryScreen screen) => _recoveryScreens.TryGetValue(screen, out _)
         && IsNaturalRecoveryEntryCurrent(screen.Entry);
-    private bool RecoverySelectionCurrent(CareerSocialEntry entry, bool exact) => RecoveryIdentityCurrent(entry)
-        && IsBeforeRunEntryCurrent(entry, requireRevision: exact);
+    // The entry check includes the owner, shell and selection checks above, plus
+    // clean saved-state admission. Avoid duplicate identity reads within this
+    // synchronous admission; every read/review/write still checks afresh.
+    private bool RecoverySelectionCurrent(CareerSocialEntry entry, bool exact)
+        => IsBeforeRunEntryCurrent(entry, requireRevision: exact);
 
     private T WithCanonicalRecoveryOwner<T>(CareerSocialEntry entry, bool exact, Func<bool> current,
         Func<IOwnerContextLease, bool> admit, Func<T> action)
