@@ -37,7 +37,7 @@ internal static partial class AfterRunAuthorityHarness
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
                 "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry",
-                "feedback-start-failure", "feedback-stop-failure"];
+                "feedback-start-failure", "feedback-stop-failure", "committed-redraw"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -143,6 +143,26 @@ internal static partial class AfterRunAuthorityHarness
         Button? reenteredConfirm = null;
         string? applyingBytes = null, applyingReservation = null;
         Label? issuedElapsed = null;
+        // Recreate the control tree on the issued appearance after the real
+        // checkpoint commits, before the page receives its journal readback.
+        var context = SynchronizationContext.Current!;
+        bool redrawnAfterSave = false;
+        int redrawScheduled = 0;
+        void RedrawAfterSave(object? sender, EventArgs args)
+        {
+            if (runtime.Coordinator.Notice != "Damage saved."
+                || runtime.Coordinator.State is not { ContentRevision: 2, SavedRevision: 2 }
+                || Interlocked.Exchange(ref redrawScheduled, 1) != 0) return;
+            context.Post(_ =>
+            {
+                if (ReadReviewJournal().Phase != Sr5PlaytimeDamageTransactionPhase.Applying) return;
+                typeof(Sr5PlaytimeDamageReviewPage).GetMethod("Refresh",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                    binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(page, null);
+                redrawnAfterSave = true;
+            }, null);
+        }
+        if (scenario == "committed-redraw") runtime.Coordinator.Changed += RedrawAfterSave;
         int clicks = 0;
         var deliveries = new List<string>();
         try
@@ -348,6 +368,19 @@ internal static partial class AfterRunAuthorityHarness
             }
             await JoinPendingAsync();
             CheckRetiredFeedback();
+            if (scenario == "committed-redraw")
+            {
+                Require(redrawnAfterSave && !IssuedElements(page).Contains(originalButton),
+                    "SETUP: no same-appearance redraw between checkpoint and receipt.");
+                DamageReviewDispatchRequire(ReadReviewJournal() is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied,
+                        Receipt: { } accepted } && accepted.IsExact() && accepted.ActionId == quote.ActionId
+                        && IssuedElements(page).OfType<Label>().Single(label =>
+                            label.AutomationId == "sr5-playtime-damage-review-identity").Text
+                            == Sr5CareerFlowStrings.Text("Damage saved")
+                        && !IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled,
+                    "The replacement view lost the verified damage result or offered a duplicate save.");
+            }
             if (scenario is "same" or "duplicate" or "departure" or "private-save" or "saving-refresh" or "saving-reentry"
                 or "feedback-start-failure" or "feedback-stop-failure")
             {
@@ -402,6 +435,7 @@ internal static partial class AfterRunAuthorityHarness
         catch (Exception error) when (error is not OutOfMemoryException) { actionFailure = error; }
         finally
         {
+            if (scenario == "committed-redraw") runtime.Coordinator.Changed -= RedrawAfterSave;
             if (gateHeld) activation.Release();
             if (pending is not null && !unjoined) await JoinPendingAsync();
             if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
@@ -432,7 +466,7 @@ internal static partial class AfterRunAuthorityHarness
                 && journal.Quote == quote && bBackend.Read().Length == 0,
             "Dispatch lost its original A review binding or wrote a foreign journal.");
         bool positive = scenario is "same" or "duplicate" or "feedback-start-failure" or "feedback-stop-failure";
-        if (positive || privacyBackend is not null)
+        if (positive || privacyBackend is not null || scenario == "committed-redraw")
         {
             var expected = XDocument.Parse(originalXml);
             expected.Root!.Element("physicalcmfilled")!.Value = "3";
@@ -442,7 +476,13 @@ internal static partial class AfterRunAuthorityHarness
                     && after["a"] is { Content: 2, Saved: 2, Filled: "3" }
                     && XDocument.Parse(actual).ToString(SaveOptions.DisableFormatting) == expected.ToString(SaveOptions.DisableFormatting),
                 "The real damage save did not produce exactly one original-owner successor.");
-            if (positive)
+            if (scenario == "committed-redraw")
+            {
+                DamageReviewDispatchRequire(journal == ReadReviewJournal() && reservationBackend.Read().Length == 0
+                        && navigationObserver.PopCalls == 0 && alerts.Titles.Count == 0,
+                    "The replaced render issued feedback or lost its saved receipt.");
+            }
+            else if (positive)
             {
                 DamageReviewDispatchRequire(journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt }
                         && receipt.IsExact() && receipt.AccountOwner == ContactsOwnerA

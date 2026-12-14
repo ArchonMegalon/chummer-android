@@ -486,7 +486,14 @@ internal static partial class AfterRunAuthorityHarness
                                 && applied.IsExact() && applied.Receipt.IsExact() && applied.Receipt.FilledBefore == 0
                                 && applied.Receipt.FilledAfter == filled && applied.Receipt.Track == track
                                 && applied.Receipt.AppliedWorkspaceRevision == beforeRevision + receipts.Count + 1,
-                                "The rendered confirmation did not durably save the exact reviewed wound count.");
+                                $"Damage receipt mismatch: track={track}, phase={applied.Phase}, "
+                                + $"journalExact={applied.IsExact()}, receiptExact={applied.Receipt?.IsExact()}, "
+                                + $"before={applied.Receipt?.FilledBefore == 0}, after={applied.Receipt?.FilledAfter == filled}, "
+                                + $"trackMatches={applied.Receipt?.Track == track}, "
+                                + $"revisionMatches={applied.Receipt?.AppliedWorkspaceRevision == beforeRevision + receipts.Count + 1}, "
+                                + $"busy={runtime.Coordinator.State.IsBusy}, conflict={runtime.Coordinator.State.ConflictState is not null}, "
+                                + $"display={runtime.Coordinator.State.DisplayOwnerContext is not null}, "
+                                + $"monitor={runtime.Coordinator.State.ActiveConditionMonitor is not null}.");
                             receipts.Add(applied.Receipt!);
                             SaveEvidence(token + "-accepted", applied);
                             Require(lastActionTitles.SequenceEqual(new[] { "Damage saved" }),
