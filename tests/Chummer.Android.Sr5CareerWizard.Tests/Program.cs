@@ -522,10 +522,26 @@ internal static partial class Program
         Advance(43, savedSkill);
         presenter.Skills = new(WorkspaceId, 43, [savedSkill], 1);
         Require(await Observe(pending) is null, "A partial skill projection must stay locked.");
-        Advance(43, Quote(2, 4, 30));
-        Require(await Observe(pending) is null, "Do not invent an original receipt from a different balance.");
         Advance(43, savedSkill);
-        var proof = await Observe(pending) ?? throw new InvalidOperationException("An alias save must allow recovery.");
+        var alias = await Observe(pending) ?? throw new InvalidOperationException("An alias save must allow recovery.");
+        var original = alias.Resolution.Receipt;
+        Require(original is not null && original.SavedKarma == 12 && original.CanAdvanceAgain,
+            "The original 8 Karma purchase must preserve its exact successor.");
+        Advance(43, Quote(2, 4, 30));
+        found = false;
+        Require(await Observe(pending) is null, "A new balance alone must never prove an earlier purchase.");
+        found = true;
+        Require((await Observe(pending))?.Resolution.Receipt == original,
+            "An unrelated reward must leave the entire original receipt intact.");
+        presenter.Expenses = new(WorkspaceId, 43, 29, [savedExpense]);
+        Require(await Observe(pending) is null, "The current skill and expense balances must agree.");
+        Advance(43, Quote(2, 4, 1, "<changed />"));
+        Require(await Observe(pending) is null, "Changed rules cannot establish the historical quote.");
+        Advance(43, Quote(2, 4, 1));
+        var proof = await Observe(pending) ?? throw new InvalidOperationException("An unrelated spend must allow recovery.");
+        Require(proof.Resolution.Receipt == original && presenter.Skills!.Skills.Single().AvailableKarma == 1
+            && !presenter.Skills.Skills.Single().CanAdvance,
+            "Recover the original eligibility and logical revision without changing the present balance.");
         live.Remember(proof);
         var cas = Sr5CareerCheckpointCas.From(pending);
         Require(!live.OwnsCurrentRunner(pending), "Historical proof must never grant a new dispatch.");
@@ -699,6 +715,17 @@ internal static partial class Program
             mismatchedSkillKarmaResult.Status == Sr5CareerRecoveryStatus.OutcomeUnknown
             && mismatchedSkillKarmaResult.Receipt is null,
             "Skill and expense projections that disagree on saved Karma must not verify.");
+
+        mismatchedSkillKarma.Expenses = mismatchedSkillKarma.Expenses! with
+        {
+            AvailableKarma = draft.Plan.SavedCharacterKarma + 1
+        };
+        var wrongOriginalBalance = await new Sr5CareerActiveSkillCoordinator(
+            mismatchedSkillKarma, new FixedOwnerAuthority(OwnerId)).ResolveAsync(applying);
+        Require(
+            wrongOriginalBalance.Status == Sr5CareerRecoveryStatus.OutcomeUnknown
+            && wrongOriginalBalance.Receipt is null,
+            "At the immediate successor revision both balances must match the reviewed purchase.");
 
         FakePresenter wrongExpense = FakePresenter.BeforeApply();
         wrongExpense.PublishApplied(draft, includeExpense: true);

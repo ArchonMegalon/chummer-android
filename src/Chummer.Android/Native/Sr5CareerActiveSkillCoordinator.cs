@@ -293,7 +293,7 @@ public sealed class Sr5CareerActiveSkillCoordinator(
         var expenses = await presenter.LoadKarmaExpensesAsync(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!SameRunner()) return null;
-        var result = ResolveCore(checkpoint, before, skills, expenses, true, retained);
+        var result = ResolveCore(checkpoint, before, skills, expenses, action, retained);
         if (result.Status != Sr5CareerRecoveryStatus.AppliedVerified || result.Receipt is null
             || !Sr5CareerDraftCheckpointStore.ReceiptMatchesCheckpoint(checkpoint, result.Receipt)
             || retained is not null && retained != result.Receipt || !SameRunner()) return null;
@@ -305,12 +305,12 @@ public sealed class Sr5CareerActiveSkillCoordinator(
         Sr5CareerRunnerBinding binding,
         CareerActiveSkillAdvanceEditorState? skills,
         CareerKarmaExpenseEditorState? expenses)
-        => ResolveCore(checkpoint, binding, skills, expenses, false, null);
+        => ResolveCore(checkpoint, binding, skills, expenses, null, null);
 
     private static Sr5CareerRecoveryResolution ResolveCore(
         Sr5CareerDraftCheckpoint checkpoint, Sr5CareerRunnerBinding binding,
         CareerActiveSkillAdvanceEditorState? skills, CareerKarmaExpenseEditorState? expenses,
-        bool historyVerified, Sr5CareerActiveSkillReceipt? retained)
+        WorkspaceActiveSkillAdvance? verifiedAction, Sr5CareerActiveSkillReceipt? retained)
     {
         if (!checkpoint.IsStructurallyValid()
             || binding.WorkspaceId?.Value != checkpoint.WorkspaceId
@@ -360,7 +360,7 @@ public sealed class Sr5CareerActiveSkillCoordinator(
         bool skillApplied = loadedSkill.TotalBaseRating == checkpoint.TargetRating;
         bool expenseApplied = matchingExpenses.Length == 1
             && ExpenseMatches(checkpoint, matchingExpenses[0]);
-        bool later = historyVerified && checkpoint.ExpectedContentRevision < long.MaxValue
+        bool later = verifiedAction is not null && checkpoint.ExpectedContentRevision < long.MaxValue
             && binding.ContentRevision > checkpoint.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision && skills.OmittedSkillCount == 0;
         if (later && retained is not null && checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
@@ -372,13 +372,25 @@ public sealed class Sr5CareerActiveSkillCoordinator(
                 retained, "The original saved receipt and the current skill and expense agree.");
         }
         if ((appliedRevision || later)
-            && loadedSkill.AvailableKarma == checkpoint.SavedKarma
-            && sourceMatches
-            && exactSuccessorQuote
-            && skillApplied
-            && expenseApplied
-            && expenses.AvailableKarma == checkpoint.SavedKarma)
+            && sourceMatches && exactSuccessorQuote && skillApplied && expenseApplied
+            && loadedSkill.AvailableKarma == expenses.AvailableKarma)
         {
+            if (loadedSkill.AvailableKarma != checkpoint.SavedKarma)
+            {
+                // A lost response can leave the journal Applying across a later
+                // reward or expense. Only a fresh Core lookup proves the purchase.
+                if (!later || verifiedAction is null || retained is not null
+                    || checkpoint.Phase != Sr5CareerCheckpointPhase.Applying
+                    || !CharacterCareerActiveSkillAdvanceRules.TryProjectSavedQuote(
+                        verifiedAction.ExpectedSkill, loadedSkill, out var original)
+                    || original.AvailableKarma != checkpoint.SavedKarma)
+                {
+                    return Unknown(checkpoint, "The original saved skill balance could not be verified.");
+                }
+
+                loadedSkill = original;
+            }
+
             CharacterCareerKarmaExpenseEntry loadedExpense = matchingExpenses[0];
             int loadedKarmaCost;
             try
@@ -411,7 +423,7 @@ public sealed class Sr5CareerActiveSkillCoordinator(
                 checkpoint.PreviousRating,
                 loadedSkill.TotalBaseRating,
                 loadedKarmaCost,
-                expenses.AvailableKarma,
+                loadedSkill.AvailableKarma,
                 loadedSkill.KarmaCost,
                 loadedSkill.CanAdvance,
                 loadedSkill.Blocker,
