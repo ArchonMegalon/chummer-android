@@ -56,7 +56,13 @@ class AndroidUnresponsiveHotpathTests(unittest.TestCase):
             "public bool IsLoading => Status == AndroidAccountLinkStatus.Loading;",
             self.account_contract,
         )
-        for page in (self.more_page, self.account_privacy_page, self.campaign_page):
+        # More omits the action entirely while checking browser approval.
+        card = self.more_page.split("private void RefreshAccountCard()", 1)[1].split("private void AddApp()", 1)[0]
+        self.assertIn('AutomationId = "account-link-progress"', card)
+        self.assertLess(card.index("if (snapshot.IsLoading)"), card.index("else if (snapshot.IsLinked)"))
+        self.assertLess(card.index("else if (snapshot.IsLinked)"), card.index("Button link ="))
+        self.assertIn("!ReferenceEquals(snapshot, Coordinator.Account)", card)
+        for page in (self.account_privacy_page, self.campaign_page):
             self.assertIn("link.IsEnabled = !Coordinator.Account.IsLoading;", page)
         self.assertIn(
             "_refreshToolbar.IsEnabled = Coordinator.Account.IsLinked;",

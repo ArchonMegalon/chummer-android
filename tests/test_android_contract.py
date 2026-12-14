@@ -778,7 +778,7 @@ class AndroidContractTests(unittest.TestCase):
         self.assertIn("superseded preview.6", normalized_history)
 
         more_account = more[more.index("private void AddAccount()"):more.index("private void AddApp()")]
-        linked_branch = more_account.index("if (Coordinator.Account.IsLinked)")
+        linked_branch = more_account.index("if (snapshot.IsLinked)")
         privacy_row = more_account.index('"Account & privacy"')
         self.assertGreater(privacy_row, linked_branch)
 
