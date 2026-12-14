@@ -1099,6 +1099,63 @@ public sealed record Sr5CareerDraftCheckpoint(
         => Phase == Sr5CareerCheckpointPhase.Reviewed
            && MatchesActionDraft(draft);
 
+    internal bool TryRestoreActiveSkillLookup(out WorkspaceActiveSkillAdvance action)
+    {
+        action = null!;
+        // Reviewed -> Applying -> Reviewed/Applied increments the version each time.
+        if (Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            || Version < 2
+            || (Phase == Sr5CareerCheckpointPhase.Applying && Version % 2 != 0)
+            || (Phase == Sr5CareerCheckpointPhase.Applied && (Version < 3 || Version % 2 != 1))
+            || ExpectedContentRevision == long.MaxValue
+            || PreviousRating is < 0 or > CharacterCareerActiveSkillAdvanceRules.MaximumRating
+            || ExpenseDateLocal.Kind != DateTimeKind.Unspecified
+            || string.IsNullOrEmpty(IdempotencyKey)
+            || !IsStructurallyValid())
+        {
+            return false;
+        }
+
+        decimal previousKarma = SavedKarma - ExpenseAmount;
+        if (previousKarma > CharacterCareerActiveSkillAdvanceRules.MaximumKarma)
+        {
+            return false;
+        }
+        CharacterCareerActiveSkillAdvanceQuote quote = new(
+            new CharacterCareerActiveSkillIdentity(SkillId, SourceSkillId),
+            SkillName,
+            SkillCategory,
+            BasePoints,
+            PreviousKarmaPoints,
+            PreviousRating,
+            RatingMaximum,
+            AvailableKarma: (int)previousKarma,
+            KarmaCost: (int)-ExpenseAmount,
+            CanAdvance: true,
+            Blocker: CharacterCareerActiveSkillAdvanceBlocker.None,
+            LogicalRevision,
+            SourceRevision,
+            RuleDigest);
+        if (!CharacterCareerActiveSkillAdvanceRules.IsCoherent(quote)
+            || !CharacterCareerActiveSkillAdvanceRules.TryPlanAdvance(
+                quote, RuleDigest, confirmed: true, ActionId, ExpenseDateLocal, out var plan))
+        {
+            return false;
+        }
+        Sr5CareerActiveSkillDraft draft = new(
+            OwnerId, new CharacterWorkspaceId(WorkspaceId), ExpectedContentRevision, quote, plan);
+        if (!MatchesActionDraft(draft))
+        {
+            return false;
+        }
+
+        CareerActiveSkillAdvanceRequest request = draft.ToRequest();
+        action = new WorkspaceActiveSkillAdvance(
+            request.ExpectedSkill, request.ExpectedRuleDigest, request.Confirmed,
+            request.ExpenseId, request.ExpenseDateLocal);
+        return true;
+    }
+
     public bool MatchesActionDraft(Sr5CareerActiveSkillDraft draft)
     {
         ArgumentNullException.ThrowIfNull(draft);

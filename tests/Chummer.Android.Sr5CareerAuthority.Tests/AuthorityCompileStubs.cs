@@ -148,6 +148,11 @@ namespace Chummer.Android.Native
 
         public bool IsCareerNavigationOwnerCurrent(object? owner) => State.DisplayOwnerContext == owner;
 
+        // This fixture has no Core store. It cannot grant historical authority.
+        internal Task<Func<bool>?> VerifySavedActiveSkillAsync(CharacterWorkspaceId workspace,
+            long originalRevision, long displayedRevision, WorkspaceActiveSkillAdvance action,
+            CancellationToken token) => Task.FromResult<Func<bool>?>(null);
+
         public Task SaveAsync() => Task.CompletedTask;
 
         public Task<Chummer.Presentation.Overview.CareerAttributeAdvanceEditorState?>
