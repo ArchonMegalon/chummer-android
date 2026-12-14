@@ -5595,4 +5595,6 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Checking original recovery result…" xml:space="preserve"><value>Comprobando el resultado original de recuperación…</value></data>
   <data name="Refreshing runner…" xml:space="preserve"><value>Actualizando runner…</value></data>
   <data name="If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action." xml:space="preserve"><value>Si se interrumpe, vuelve a abrir Cambios de juego y recuperación de este runner con la misma cuenta y comprueba el resultado original. No repitas la acción.</value></data>
+  <data name="Reservation checked. The result is still unconfirmed." xml:space="preserve"><value>Reserva comprobada. El resultado sigue sin confirmarse.</value></data>
+  <data name="Chummer will dismiss this request only if it can confirm that no time was reserved." xml:space="preserve"><value>Chummer solo descartará la solicitud si puede confirmar que no se reservó tiempo.</value></data>
 </root>
