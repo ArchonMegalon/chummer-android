@@ -17,6 +17,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private bool _busy;
     private NativeRecoveryScreen? _screen;
     private Sr5RecoveryActivity? _savedOutcome;
+    private sealed record RecoveryAttempt(CareerSocialEntry Entry, Sr5RecoveryAction? Action, NativeRecoveryResolution? Resolution = null);
+    private RecoveryAttempt? _recoveryAttempt;
     private NativeRecoveryReview? _review;
     private NativeConditionTransferReview? _transferReview;
     private CareerSocialEntry? _context;
@@ -46,9 +48,39 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null; _notice = null; _busy = false; base.OnDisappearing();
         _recoveryStatus = null; _recoveryStatusLabel = null;
         _checkedReservation = null;
+        _recoveryAttempt = null;
     }
     private bool Current(long generation) => generation == _generation && _lifetime is { IsCancellationRequested: false }
-        && (_context is null || Coordinator.IsNaturalRecoverySelectionCurrent(_context));
+        && (_context is null || Coordinator.IsNaturalRecoverySelectionCurrent(_context))
+        && (_recoveryAttempt is null || Coordinator.IsNaturalRecoverySelectionCurrent(_recoveryAttempt.Entry));
+
+    // The coordinator's completed readback is the proof. A prior receipt or an
+    // operation attached to a still-pending result is not proof of this action.
+    private NativeRecoveryResolution? CurrentRecoveryResolution()
+        => _recoveryAttempt is { Resolution: { Pending: false } result } attempt
+            && Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry)
+            && Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry) ? result : null;
+
+    private Sr5RecoveryActivity? ConfirmedRecoveryOutcome()
+        => CurrentRecoveryResolution() is { Result: { Outcome: Sr5RecoveryOutcome.Applied or Sr5RecoveryOutcome.Recovered, Operation: { } operation } }
+            ? operation.Activity : null;
+
+    private string RecoveryAttemptNotice(bool unavailable)
+    {
+        if (ConfirmedRecoveryOutcome() is { } saved)
+            return unavailable ? Text("Recovery options could not be loaded. Choose Reload saved recovery to continue.") : RecoveryPhase(saved);
+        if (CurrentRecoveryResolution()?.Result.Outcome == Sr5RecoveryOutcome.NotFound)
+            return Text("The original action was not applied.") + (unavailable
+                ? " " + Text("Recovery options could not be loaded. Choose Reload saved recovery to continue.") : "");
+        return PendingRecoveryNotice(_recoveryAttempt?.Action) + (unavailable
+            ? " " + Text("Choose Reload saved recovery to check the original result. Do not repeat the action.") : "");
+    }
+
+    private void RecoveryReloadUnavailable()
+    {
+        _notice = _recoveryAttempt is not null ? RecoveryAttemptNotice(unavailable: true)
+            : Text("Recovery could not be loaded. Reload to check your saved progress.");
+    }
     private bool BindCampaignTime(CareerSocialEntry? next)
     {
         if (next is not null) return _campaignTime.Bind(next);
@@ -65,11 +97,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var next = Coordinator.CaptureNaturalRecoveryEntry();
         // This binding survives disappearance; _context belongs only to the current load.
         if (BindCampaignTime(next)) _notice = null;
-        _review = null; _transferReview = null; _context = next;
-        _busy = true; _screen = null; _savedOutcome = null; Refresh();
+        _review = null; _transferReview = null; _context = next ?? _recoveryAttempt?.Entry;
+        _busy = true; _screen = null; _savedOutcome = ConfirmedRecoveryOutcome(); Refresh();
         try
         {
-            var entry = _context;
+            var entry = next;
             if (entry is not null)
             {
                 // Display the validated original receipt while current rules and
@@ -78,10 +110,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 try { savedOutcome = await Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => Current(generation), token); }
                 catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
                 if (!Current(generation)) return;
-                _savedOutcome = savedOutcome;
+                // A previous receipt is not evidence that the latest request succeeded.
+                // Keep only the coordinator's accepted result during its reload.
+                _savedOutcome = _recoveryAttempt is null ? savedOutcome : ConfirmedRecoveryOutcome();
                 // The loading view is unchanged when there is no prior receipt.
                 // A saved result must still appear before planning finishes.
-                if (savedOutcome is not null) Refresh();
+                if (_savedOutcome is not null) Refresh();
             }
             var screen = entry is null ? null : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token);
             if (Current(generation))
@@ -89,10 +123,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _screen = screen; _context = screen?.Entry ?? entry;
                 BindCampaignTime(_context);
                 _campaignTime.Seed(screen?.State.Calendar.FirstOrDefault()?.Start);
+                if (_recoveryAttempt is not null)
+                {
+                    _notice = RecoveryAttemptNotice(unavailable: screen is null);
+                    if (screen is not null) _recoveryAttempt = null;
+                }
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) _notice = Text("Recovery could not be loaded. Reload to check your saved progress."); }
+        { if (Current(generation)) RecoveryReloadUnavailable(); }
         finally { if (Current(generation)) { _busy = false; if (refreshWhenComplete) Refresh(); } }
     }
     private static string AiSummary10984(string label, CharacterSheetAiConditionValues? ai)
@@ -103,7 +142,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     protected override void Refresh()
     {
         BindCampaignTime(null);
-        if (_context is { } context && (!Coordinator.IsNaturalRecoverySelectionCurrent(context)
+        if (_recoveryAttempt is { } attempt && !Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry)
+            || _context is { } context && (!Coordinator.IsNaturalRecoverySelectionCurrent(context)
                 || _savedOutcome is not null && !Coordinator.IsNaturalRecoveryEntryCurrent(context))
             || _screen is { } issued && !_busy && !Coordinator.IsNaturalRecoveryEntryCurrent(issued.Entry))
         {
@@ -113,6 +153,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             ++_generation; _busy = false;
             _recoveryStatus = null;
             _checkedReservation = null;
+            _recoveryAttempt = null;
             _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
         long render = ++_render;
@@ -273,7 +314,6 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         else if (!_busy)
         {
-            _body.Add(NativeTheme.Body(Sr5AmmunitionSettlementSummary5712.Status(null, false)));
             _body.Add(NativeTheme.Body(_context is null
                 ? Text("Save and reopen an SR5 Career runner to use recovery.")
                 : Text("Reload saved recovery to check which actions are available.")));
@@ -532,6 +572,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var pending = _screen.Pending;
         _checkedReservation = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
+        var attempt = new RecoveryAttempt(_screen.Entry, action);
+        _recoveryAttempt = attempt;
         long generation = _generation; var token = _lifetime.Token; _busy = true;
         _savedOutcome = null; _notice = null;
         _recoveryStatus = recover ? Text("Checking original recovery result…") : RecoveryActionStatus(action);
@@ -544,10 +586,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token, StageChanged);
             if (!Current(generation)) return;
             _review = null; _screen = null;
-            _notice = result is null || result.Pending ? PendingRecoveryNotice(action)
-                : !Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry) ? Text("The saved runner changed. Reload to view current recovery.")
-                : result.Result.Outcome == Sr5RecoveryOutcome.NotFound ? Text("The original action was not applied.")
-                : result.Result.Operation is { } op ? RecoveryPhase(op.Activity) : Text("Saved recovery refreshed.");
+            _recoveryAttempt = attempt with { Resolution = result };
+            _notice = RecoveryAttemptNotice(unavailable: false);
             await ReloadAsync(generation, token);
             // A completed lookup is feedback, never proof of absence. Bind it only
             // to the same retained request on the current, reloaded screen.
@@ -561,7 +601,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) { _review = null; _screen = null; _notice = PendingRecoveryNotice(action) + " " + Text("Reload to check the original saved result."); } }
+        { if (Current(generation)) { _review = null; _screen = null; RecoveryReloadUnavailable(); } }
         finally { if (Current(generation)) { _busy = false; _recoveryStatus = null; _recoveryStatusLabel = null; Refresh(); } }
     }
     private void ReportRecoveryStage(long generation, CancellationToken token, NativeRecoveryStage stage)
