@@ -686,6 +686,11 @@ internal static partial class AfterRunAuthorityHarness
                             && result.OperationId == original.Operation.Intent.OperationId
                             && JsonSerializer.Serialize(result) == JsonSerializer.Serialize(original.Operation.Result),
                             "Recovery did not return the original persisted result.");
+                        var savedInjuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", fields)!.GetValue(play)!;
+                        Require(savedInjuries.GetType().GetField("_monitor", fields)!.GetValue(savedInjuries) is not null
+                            || IssuedElements(play).OfType<Button>().Any(b => b.AutomationId == "sr5-after-run-injuries-retry"
+                                && b.IsVisible && b.IsEnabled),
+                            "Recovery left saved injuries unavailable without a read retry.");
                         await Click(play, Find(play, "sr5-local-play-reload"));
                         Require(Presenter().Screen.Frame is { } frame && Presenter().IsCurrent(frame), "Recovered runner has no usable current frame.");
                         var entry = IssuedElements(play).OfType<Entry>().Single(e => e.AutomationId == "sr5-local-play-note");
@@ -803,6 +808,7 @@ internal static partial class AfterRunAuthorityHarness
             finally
             {
                 IssuedPageLifecycle(play, "OnDisappearing");
+                await runtime.Coordinator.WaitForConditionMonitorReadsAsync(default).WaitAsync(TimeSpan.FromSeconds(110));
                 await ui.DrainDispatchedAsyncVoidAsync();
                 foreach (var alerts in pageAlerts.AsEnumerable().Reverse()) alerts.Dispose();
             }

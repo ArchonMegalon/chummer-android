@@ -697,7 +697,18 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         {
             _noticeAppearance = appearance;
             _notice = null;
-            if (readOnly) await action();
+            if (readOnly)
+            {
+                // A saved-injury refresh may still hold the owner's credential
+                // lease. Wait for it before the single recovery or reload read.
+                var token = _appearanceLifetime?.Token ?? CancellationToken.None;
+                if (waitForSavedDamageRead is not null)
+                    await waitForSavedDamageRead(token);
+                if (token.IsCancellationRequested || !_visible || _appearance != appearance
+                    || _admission != owner || !ReferenceEquals(_presenter, presenter)
+                    || contextBefore is null || Capture() != contextBefore) return;
+                await action();
+            }
             else if (Capture() is { } context)
             {
                 var blocker = await coordinator.RunLocalPlayMutationAsync(context,
