@@ -246,6 +246,17 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 _notice = Text("The original account's saved damage track is unavailable. Return to Playtime and check the active account. If it is unchanged, check the runner's condition data in Windows, sync the corrected save, and reopen Playtime.");
                 return;
             }
+            // An After Run choice stops being a draft when this exact review
+            // produced the saved track. Keep the receipt until acknowledgment.
+            if (loaded.Journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt } applied
+                && _journal?.Quote == applied.Quote
+                && _draftSnapshot == applied.Quote.Original && _draftFilled == receipt.FilledAfter
+                && loaded.Snapshot is { } saved && saved.WorkspaceRevision == receipt.AppliedWorkspaceRevision
+                && saved.Filled == receipt.FilledAfter && saved.EditableMaximum == receipt.EditableMaximum)
+            {
+                _draftSnapshot = null;
+                _draftFilled = null;
+            }
             _snapshot = loaded.Snapshot;
             _journal = loaded.Journal;
             _notice = loaded.Notice;
@@ -428,7 +439,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             long appearance = CaptureAppearanceGeneration();
             Sr5PlaytimeDamageSnapshot? current = ProjectCurrent();
             if (current is null || !IsCurrentAppearanceGeneration(appearance)) return;
-            if (_journal is not { Phase: Sr5PlaytimeDamageTransactionPhase.Applied } applied)
+            if (_journal is not { Phase: Sr5PlaytimeDamageTransactionPhase.Applied } applied
+                || applied.Receipt != receipt)
             {
                 throw new InvalidOperationException(
                     Text("Only the exact verified Playtime damage receipt may be acknowledged."));
