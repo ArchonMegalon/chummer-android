@@ -5532,4 +5532,17 @@ Setup {3}</value>
   <data name="The damage quote belongs to another account, runner or track." xml:space="preserve"><value>The damage quote belongs to another account, runner or track.</value></data>
   <data name="The damage resolution belongs to another account, runner or track." xml:space="preserve"><value>The damage resolution belongs to another account, runner or track.</value></data>
   <data name="Resolve the existing Playtime damage transaction first." xml:space="preserve"><value>Resolve the existing Playtime damage transaction first.</value></data>
+  <data name="Search by name, category, book or page" xml:space="preserve"><value>Search by name, category, book or page</value></data>
+  <data name="Show available choices only" xml:space="preserve"><value>Show available choices only</value></data>
+  <data name="Previous results" xml:space="preserve"><value>Previous results</value></data>
+  <data name="Next results" xml:space="preserve"><value>Next results</value></data>
+  <data name="No matching spells or rituals." xml:space="preserve"><value>No matching spells or rituals.</value></data>
+  <data name="Results {0}–{1} of {2}" xml:space="preserve"><value>Results {0}–{1} of {2}</value></data>
+  <data name="{0} · page {1}" xml:space="preserve"><value>{0} · page {1}</value></data>
+  <data name="Choose an expense date." xml:space="preserve"><value>Choose an expense date.</value></data>
+  <data name="Calendar change recorded." xml:space="preserve"><value>Calendar change recorded.</value></data>
+  <data name="Loading updated runner and week…" xml:space="preserve"><value>Loading updated runner and week…</value></data>
+  <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>Updated runner and week could not be loaded. Reopen Downtime to read the saved result.</value></data>
+  <data name="Search by name, book or page" xml:space="preserve"><value>Search by name, book or page</value></data>
+  <data name="No matching complex forms." xml:space="preserve"><value>No matching complex forms.</value></data>
 </root>

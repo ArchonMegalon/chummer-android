@@ -77,7 +77,8 @@ public sealed partial class RunnerSessionCoordinator
 
     // Only an actual row from this issued canonical catalog can request a preview.
     internal Task<CareerSpellLearningPreviewState?> PreviewCareerSpellLearningAsync(CareerSpellLearningScreen screen,
-        CharacterCareerSpellLearningCatalogEntry selection, Func<bool> currentPage, CancellationToken token)
+        CharacterCareerSpellLearningCatalogEntry selection, DateTime expenseDateLocal,
+        Func<bool> currentPage, CancellationToken token)
         => WithWorkspaceActivationGateAsync<CareerSpellLearningPreviewState?>(async () =>
     {
         if (!currentPage() || !SpellLearningScreenCurrent(screen) || screen.Pending is not null
@@ -91,7 +92,7 @@ public sealed partial class RunnerSessionCoordinator
             if (!currentPage() || _careerSpellLearningJournal!.Read(entry.Owner, entry.Runner.WorkspaceId) is not null)
                 return null;
             request = new(entry.Runner.WorkspaceId, Guid.NewGuid(), selection.SourceId, selection.Kind!.Value,
-                DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Unspecified), CatalogBinding: catalog.Binding);
+                expenseDateLocal, CatalogBinding: catalog.Binding);
             return _careerSpellLearning is IOwnerBoundCharacterCareerSpellLearningService5703 bound
                     ? bound.Preview(entry.Owner, request)
                     : _careerSpellLearning!.Preview(entry.Owner.Owner, request);

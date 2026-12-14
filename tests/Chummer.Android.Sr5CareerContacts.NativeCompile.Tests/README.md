@@ -15,7 +15,7 @@ are narrow doubles. This harness does not exercise the production coordinator,
 action coalescer, Core persistence/rules, Android lifecycle/handlers, or devices.
 Receipt deltas are fixtures, not a rules assertion.
 
-The The 24 Contacts cases cover:
+The Contacts cases cover:
 
 - Confirmed save followed by a list exception, actions exception, or unavailable
   actions, in English, German, and Spanish. Saved Karma/nuyen feedback survives;
@@ -27,6 +27,16 @@ The The 24 Contacts cases cover:
   failing stale completions. Prior contact details and receipt feedback stay
   cleared. Double clicks and detached controls do not repeat reads or writes.
 - Departure during reload rejects the late result.
+- Add/Edit preview exceptions retain entered identity and ratings. Unknown journal
+  state disables preview until a read-only reload; a pending review replaces the
+  draft and remains recoverable. Explicit retries preserve the contact identity
+  and every field, and can be canceled without a write. Detached buttons stay inert.
+- Retained drafts are cleared on owner, workspace, revision or page changes while
+  a reload is pending; a late read cannot restore them.
+
+The 22 preview-failure/draft-retention cases added on 2026-12-14 have not been
+compiled or executed by this worker. They use the coordinator boundary double;
+they do not establish Core persistence or recovery across process restart.
 
 Run with the usual sibling Core checkout:
 
@@ -108,3 +118,29 @@ dispatch and populated inventories are outside these cases. The journal is
 linked to reuse its pending type; it is not exercised, and its filesystem
 durability boundary throws if called. Gear compilation and execution have not
 been performed by this worker.
+
+The same runner also links the real `CareerSpellLearningPage.cs` and
+`CareerSpellLearningModel.cs`. Two focused managed cases cover twelve-row paging
+with duplicate names and distinct source IDs; live name/book/category/page search;
+detached and blocked rows; availability filtering; source references in picker
+and review; a nondefault expense date; and exact review cancellation/confirmation
+dispatch. `SpellLearningBoundary.cs` supplies only coordinator/journal doubles.
+These cases exercise MAUI controls without an Android device or emulator and run
+with the existing English harness culture. They do not verify Core admission or
+actual learning persistence.
+
+The host also links the production `CareerComplexFormLearningPage.cs` and
+`CareerComplexFormLearningModel.cs`. Two focused managed cases use real MAUI
+controls to cover sixteen distinct source IDs across twelve-row pages, duplicate
+names, live name/book/page search, availability filtering, unavailable and
+unpriced rows, and stale rows after paging or filtering. Review coverage checks
+the exact source and nondefault expense date, visible source/date evidence,
+explicit cancellation retaining search, availability, result page and date,
+then a fresh review followed by exactly one confirmation despite a repeated tap.
+Detached selection, cancellation and confirmation controls must remain inert.
+`ComplexFormLearningBoundary.cs` supplies a typed coordinator double and a
+presence-only pending type; it records every dispatch without deduplicating it.
+Fixture costs and outcomes do not verify Core admission, rules, persistence,
+provider behavior, recovery, or Android device lifecycle/handlers. These cases
+use the existing English harness culture. This worker checked the diff only;
+compilation and execution were not performed and remain with the controller.

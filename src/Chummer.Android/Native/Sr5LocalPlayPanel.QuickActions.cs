@@ -356,24 +356,64 @@ internal sealed partial class Sr5LocalPlayPanel
             ? Q.Format("{0} · {1} dice", Q.Text(action.Label), pool)
             : Q.Format("{0} · pool unavailable", Q.Text(action.Label)) };
         if (action.Block is { } block) lines.Add(Q.Block(block));
-        if (action.Pool is not null && action.Skill is { } skill)
-            lines.Add(Q.Format("Effective skill rating: {0}; attribute: {1}.", skill.EffectiveRating?.ToString() ?? "—", skill.Attribute));
-        var play = source.Frame.Snapshot.Play;
-        int? wounds = play?.Derived.Condition?.WoundModifier ?? play?.Derived.AiCondition?.WoundModifier;
-        if (action.Pool is not null && wounds is { } modifier)
-            lines.Add(Q.Format("Current wound modifier: {0} (already included).", modifier));
-        if (action.Pool is not null && action.RangedWeapon is null && play?.MechanicalEffects is { } effects)
-            lines.Add(Q.Format("Current sustaining modifier: {0} (already included).", effects.DicePoolPenalty));
-        if (action.Pool is not null && action.Weapon is { } weapon)
-            lines.Add(Q.Format("Weapon focus dice: {0} (already included).", weapon.FocusDice));
-        if (action.RangedWeapon is { } ranged && action.RangedChoice is { } choice)
-        {
-            lines.Add(Q.Format("Fire mode: {0}; range: {1}; specialization: {2}.", choice.FireMode,
-                Q.Text(choice.RangeBand), choice.Specialization is { Length: > 0 } spec ? spec : Q.Text("None")));
-            lines.Add(Q.Format("Current sustaining modifier: {0} (already included).", ranged.SustainingModifier));
-        }
         if (action.Pool is not null)
-            lines.Add(Q.Text("Current rules total; wounds and supported effects are already included. Situational choices, limits and damage are handled separately."));
+        {
+            // Explain only this reviewed action and frame. Do not reconstruct a
+            // pool, match a melee skill by name, or infer effects from annotations.
+            var play = source.Frame.Snapshot.Play;
+            if (action.Skill is { } skill)
+            {
+                var attributes = play?.Derived.Attributes.Where(a => a.Name == skill.Attribute).ToArray() ?? [];
+                lines.Add(Q.Format("Pool source: {0}.", Q.Text(skill.Name)));
+                lines.Add(Q.Format("Effective skill rating: {0}; attribute {1}: {2}.",
+                    skill.EffectiveRating?.ToString() ?? Q.Text("Unavailable"), skill.Attribute,
+                    attributes.Length == 1 ? attributes[0].Total.ToString() : Q.Text("Unavailable")));
+            }
+            else if (action.Weapon is { } melee)
+            {
+                lines.Add(Q.Format("Pool source: {0} attack.", melee.Skill));
+                lines.Add(Q.Text("Skill rating and attribute contributions are unavailable for this weapon test."));
+            }
+            else lines.Add(Q.Text("Pool source attribution is unavailable for this action."));
+
+            if (action.Weapon is { } weapon)
+            {
+                if (weapon.UnpenalizedDicePool is { } basis)
+                    lines.Add(Q.Format("Attack pool before wounds and sustaining: {0} dice (includes weapon focus).", basis));
+                lines.Add(Q.Format("Weapon focus dice: {0} (already included).", weapon.FocusDice));
+                lines.Add(Q.Text("Specialization attribution is unavailable for this weapon test."));
+            }
+            else if (action.RangedWeapon is { } ranged && action.RangedChoice is { } choice)
+            {
+                if (ranged.UnpenalizedDicePool is { } basis)
+                    lines.Add(Q.Format("Attack pool before wounds, sustaining, range and specialization: {0} dice.", basis));
+                lines.Add(Q.Format("Fire mode: {0}; range: {1}; specialization: {2}.", choice.FireMode,
+                    Q.Text(choice.RangeBand), choice.Specialization is { Length: > 0 } spec ? spec : Q.Text("None")));
+                if (action.Specialization is { } specialization)
+                    lines.Add(Q.Format("Applicable specialization bonus: {0} dice (already included).", specialization.Bonus));
+                if (action.RangeBand is { } band)
+                    lines.Add(Q.Format("Range modifier: {0} (already included).", band.Modifier));
+            }
+            else if (action.Kind == Sr5QuickActionKind.Perception)
+                lines.Add(Q.Text("No specialization is applied to this ordinary Perception pool. Applicability needs a separate review."));
+
+            // Ranged action facts take precedence over general condition/effect
+            // values. Missing evidence is unknown, never a zero contribution.
+            int? wounds = action.RangedWeapon?.WoundModifier
+                ?? play?.Derived.Condition?.WoundModifier ?? play?.Derived.AiCondition?.WoundModifier;
+            lines.Add(wounds is { } woundModifier
+                ? Q.Format("Current wound modifier: {0} (already included).", woundModifier)
+                : Q.Text("Wound modifier attribution is unavailable for this action."));
+            int? sustaining = action.RangedWeapon?.SustainingModifier ?? play?.MechanicalEffects?.DicePoolPenalty;
+            lines.Add(sustaining is { } sustainingModifier
+                ? Q.Format("Current sustaining modifier: {0} (already included).", sustainingModifier)
+                : Q.Text("Sustaining modifier attribution is unavailable for this action."));
+            // Runtime/catalog digests identify an environment, not which amendment
+            // changed this pool. The current contracts carry no per-amendment terms.
+            lines.Add(Q.Text("Amendment attribution is unavailable: this action does not identify which amendments affected its pool or by how much."));
+            lines.Add(Q.Text("Use the displayed total; do not add these contributions again. Limits and damage are handled separately."));
+        }
+        else lines.Add(Q.Text("Pool source, specialization, wounds and amendment attribution are unavailable until this action has a current pool."));
         if (action.Kind == Sr5QuickActionKind.PrimaryWeapon && action.Block is not null)
             lines.Add(Q.Text("Review the shot inputs if offered. Otherwise equip a supported weapon and reload Play; use advanced dice for unsupported tests."));
         return string.Join("\n\n", lines);

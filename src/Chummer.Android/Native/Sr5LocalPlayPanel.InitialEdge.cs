@@ -65,7 +65,7 @@ internal sealed partial class Sr5LocalPlayPanel
                 // Acknowledge the click before waiting on a saved-injury read or an owner lease.
                 // Keep elapsed feedback on this view only. Admission still needs a live capture.
                 openAll!.Text = Text("Preparing runner actions…");
-                var status = NativeTheme.Body("", NativeTheme.Muted);
+                var status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
                 status.AutomationId = "sr5-local-play-expanding";
                 status.IsVisible = false;
                 body.Add(status);
