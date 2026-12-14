@@ -496,7 +496,8 @@ public sealed class CreationAttributesPage : CreationAutosavePage
             if (result.Value is { } same && Coordinator.CanOfferCreationAttributesReview(same, allocations)
                 && result.Blockers.SequenceEqual(new[] { CharacterCreationAttributesBlockers.DraftDuplicate }))
                 return new(true);
-            return new(false, string.Join("\n", result.Blockers.Select(CreationAllocationStrings.AttributeBlocker)));
+            return new(false, string.Join("\n", result.Blockers.Select(CreationAllocationStrings.AttributeBlocker)),
+                RequiresReopen: ReviewExpired(result.Blockers));
         }
         var confirmed = await Coordinator.ConfirmCreationAttributesAsync(preview, allocations);
         if (confirmed is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0,
@@ -510,7 +511,13 @@ public sealed class CreationAttributesPage : CreationAutosavePage
             return new(true);
         }
         return new(false, string.Join("\n", confirmed.Blockers.Select(CreationAllocationStrings.AttributeBlocker)),
-            confirmed.Receipt is not null || confirmed.Outcome == "outcome-unknown");
+            confirmed.Receipt is not null || confirmed.Outcome == "outcome-unknown" || ReviewExpired(confirmed.Blockers));
+
+        // A stale review cannot become valid by flushing it again on departure.
+        static bool ReviewExpired(IEnumerable<string> blockers) => blockers.Any(blocker => blocker is
+            CharacterCreationAttributesBlockers.StaleWorkspaceRevision
+            or CharacterCreationAttributesBlockers.StaleRawCharacterXmlDigest
+            or CharacterCreationAttributesBlockers.PreviewDigestMismatch);
     }
 
     protected override async Task OpenNextStepAsync(long appearance)

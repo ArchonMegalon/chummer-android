@@ -55,6 +55,8 @@ internal static partial class Checks
         await PerceptionWithoutEquipment();
         await DeferredFavorites();
         await ProductPanel();
+        await ExplanationDetails();
+        await ExplanationFrameFences();
         RangedAvailability();
         await RangedProductPanel();
         await RangedStalePanels();
@@ -358,6 +360,149 @@ internal static partial class Checks
     {
         for (int i = 0; i < 100 && !done(); i++) await Task.Delay(10);
         Check(done(), "bounded async product callback finished");
+    }
+
+    private static async Task ExplanationDetails()
+    {
+        var originalCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = new("en");
+            var frame = Frame(Context(runtime: "private-amendment-runtime"));
+            var play = frame.Snapshot.Play!;
+            frame = frame with { Snapshot = frame.Snapshot with
+            {
+                ActiveEffects = [new("private-effect-id", "Unrelated amendment +6", true)],
+                Notes = ["private-note-marker"],
+                Play = play with { Derived = play.Derived with
+                { Skills = [play.Derived.Skills.Single() with { Specializations = [new("Visual", 2, 9)] }] } }
+            } };
+            string detail = await Explain(frame);
+            Check(detail.Contains("Perception · 7 dice") && detail.Contains("Pool source: Perception.")
+                && detail.Contains("Effective skill rating: 4; attribute INT: 5.")
+                && detail.Contains("Current wound modifier: -2 (already included)."),
+                "Perception explanation names the current skill, effective rating, attribute value and wound contribution");
+            Check(detail.Contains("No specialization is applied") && !detail.Contains("Visual")
+                && !detail.Contains("Applicable specialization bonus"),
+                "learned specializations do not imply applicability or alter ordinary Perception");
+            Check(detail.Contains("Amendment attribution is unavailable")
+                && !detail.Contains("Unrelated amendment") && !detail.Contains("private-")
+                && !detail.Contains("source-authority"),
+                "environment presence, annotations, notes and authority identifiers neither prove amendment impact nor leak into help");
+
+            play = frame.Snapshot.Play!;
+            var missing = frame with { Snapshot = frame.Snapshot with { Play = play with
+            { Derived = play.Derived with
+            {
+                Attributes = [new("INT", 5), new("INT", 99)],
+                Skills = [play.Derived.Skills.Single() with { EffectiveRating = null }],
+                Condition = null
+            } } } };
+            detail = await Explain(missing);
+            Check(detail.Contains("Effective skill rating: Unavailable; attribute INT: Unavailable.")
+                && detail.Contains("Wound modifier attribution is unavailable")
+                && detail.Contains("Sustaining modifier attribution is unavailable")
+                && !detail.Contains("modifier: 0"),
+                "missing or ambiguous contributions remain unknown rather than guessed zeros or first matches");
+            var ai = missing with { Snapshot = missing.Snapshot with { Play = missing.Snapshot.Play! with
+            { Derived = missing.Snapshot.Play!.Derived with { AiCondition = new(new(2, 8), null, 0, 3, 0, false, -1) } } } };
+            Check((await Explain(ai)).Contains("Current wound modifier: -1 (already included)."),
+                "AI wound evidence remains separate from biological condition evidence");
+
+            var melee = frame with { Snapshot = frame.Snapshot with { Play = play with
+            {
+                MechanicalEffects = new("private-sustaining-authority", [], [], 1, -1),
+                Derived = play.Derived with
+                {
+                    Skills = [.. play.Derived.Skills, new(Guid.NewGuid().ToString("D"), "Blades", "AGI", 99, 99, null)],
+                    MeleeWeaponTests = [new(Sword, "Sword", "Blades", Guid.NewGuid(), 2, 11, 8, null)]
+                }
+            } } };
+            detail = await Explain(melee, Sr5QuickActionKind.PrimaryWeapon);
+            Check(detail.Contains("Sword · 8 dice") && detail.Contains("Pool source: Blades attack.")
+                && detail.Contains("Attack pool before wounds and sustaining: 11 dice (includes weapon focus).")
+                && detail.Contains("Weapon focus dice: 2 (already included).")
+                && detail.Contains("Current sustaining modifier: -1 (already included)."),
+                "melee explains the authoritative attack basis, focus and sustaining without recomputing the total");
+            Check(detail.Contains("Skill rating and attribute contributions are unavailable")
+                && detail.Contains("Specialization attribution is unavailable") && !detail.Contains("99"),
+                "melee skill name alone cannot authorize an attribute, rating or specialization attribution");
+
+            detail = await Explain(Frame(Context(), perception: 0));
+            Check(detail.Contains("Perception · 0 dice") && detail.Contains("advanced dice")
+                && detail.Contains("Current wound modifier: -2"), "a genuine zero retains both its explanation and roll block");
+            var unavailable = frame with { Snapshot = frame.Snapshot with
+            { SyncState = frame.Snapshot.SyncState with { RuntimeFingerprintMismatch = true } } };
+            detail = await Explain(unavailable);
+            Check(detail.Contains("pool unavailable") && detail.Contains("attribution are unavailable until")
+                && !detail.Contains("Effective skill rating") && !detail.Contains("already included"),
+                "an unavailable action does not present retained skill or wound facts as admitted contributions");
+
+            foreach (var (culture, source, amendments) in new[]
+                { ("de", "Poolgrundlage: Wahrnehmung.", "Regeländerungen"), ("es", "Base de la reserva: Percepción.", "enmiendas") })
+            {
+                CultureInfo.CurrentUICulture = new(culture);
+                detail = await Explain(frame);
+                Check(detail.Contains(source) && detail.Contains(amendments)
+                    && !detail.Contains("attribution is unavailable") && !detail.Contains("{0}"),
+                    "rendered explanation localizes source, missing amendment evidence and formatted values in " + culture);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = originalCulture; }
+
+        async Task<string> Explain(Sr5LocalPlayFrame reviewed, Sr5QuickActionKind kind = Sr5QuickActionKind.Perception)
+        {
+            Preferences.Default.Data.Clear();
+            var store = new Sr5QuickActionStore(key => Preferences.Default.Get<string?>(key, null),
+                (key, value) => Preferences.Default.Set(key, value));
+            store.Write(reviewed.Context, Pins() with { PrimaryPinned = kind == Sr5QuickActionKind.PrimaryWeapon }, () => true);
+            var (coordinator, client) = Coordinator(reviewed);
+            int reads = 0;
+            client.OnRead = () => reads++;
+            coordinator.BeforeProjection = () => { reads++; return Task.CompletedTask; };
+            string? detail = null;
+            var panel = new Sr5LocalPlayPanel(coordinator, (_, text) => { detail = text; return Task.CompletedTask; });
+            await panel.Open(reviewed);
+            string id = kind == Sr5QuickActionKind.Perception ? "sr5-quick-perception" : "sr5-quick-primary";
+            string total = panel.Label(id + "-pool").Text;
+            bool canRoll = panel.Button(id + "-roll").IsEnabled;
+            string before = JsonSerializer.Serialize(new { coordinator.FreshFrame, client.Section, Preferences.Default.Data });
+            int readsBefore = reads, rollsBefore = Sr5QuickDiceRollView.Calls;
+            panel.Button(id + "-why").Tap();
+            Check(detail is not null && panel.Label(id + "-pool").Text == total
+                && panel.Button(id + "-roll").IsEnabled == canRoll && reads == readsBefore
+                && Sr5QuickDiceRollView.Calls == rollsBefore
+                && before == JsonSerializer.Serialize(new { coordinator.FreshFrame, client.Section, Preferences.Default.Data }),
+                "Why is a read of the reviewed frame: no fresh read, roll, preference, condition, ammo or eligibility mutation");
+            panel.Leave();
+            return detail!;
+        }
+    }
+
+    private static async Task ExplanationFrameFences()
+    {
+        Preferences.Default.Data.Clear();
+        var frame = Frame(Context()); var (coordinator, _) = Coordinator(frame);
+        int shown = 0; string? detail = null;
+        var panel = new Sr5LocalPlayPanel(coordinator, (_, text) => { shown++; detail = text; return Task.CompletedTask; });
+        await panel.Open(frame);
+        panel.Button("sr5-quick-perception-pin").Tap();
+        var retired = panel.Button("sr5-quick-perception-why");
+        var next = Frame(frame.Context, perception: 6);
+        coordinator.FreshFrame = next;
+        await panel.Open(next);
+        retired.Tap();
+        Check(shown == 0, "a retired Why callback cannot explain an earlier frame");
+        var current = panel.Button("sr5-quick-perception-why");
+        current.Tap();
+        Check(shown == 1 && detail?.StartsWith(Sr5QuickActionsText.Format("{0} · {1} dice",
+            Sr5QuickActionsText.Text("Perception"), 6)) == true, "current Why keeps the reviewed total");
+        coordinator.Context = next.Context with { Owner = next.Context.Owner with { Owner = new("owner-b") } };
+        current.Tap();
+        Check(shown == 1, "owner change retires even a retained Why callback");
+        panel.Leave();
+        current.Tap();
+        Check(shown == 1, "leaving Play cannot reopen the explanation");
     }
 
     private static void Localization()
