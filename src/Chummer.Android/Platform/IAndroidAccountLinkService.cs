@@ -1,3 +1,5 @@
+using Chummer.Application.Owners;
+
 namespace Chummer.Android.Platform;
 
 public enum AndroidAccountLinkStatus
@@ -68,7 +70,42 @@ public sealed record AndroidLinkedGroup(
     string? RunnerDossierId,
     string? RunnerHandle,
     IReadOnlyList<AndroidLinkedGroupMember> Members,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc)
+{
+    // Optional on older Hub replies. This is the signed-in member's own ticket.
+    public string? RunnerTicketId { get; init; }
+    public override string ToString() => nameof(AndroidLinkedGroup);
+}
+
+/// <summary>Exact selected runner and ticket context, captured from fresh owner-bound reads.</summary>
+public sealed record AndroidRunnerGrantReviewContext(
+    OwnerContextStamp OriginalOwner, string GroupId, string RunnerTicketId, string RunnerDossierId,
+    string BriefRevision, string WorkspaceId, long ExpectedRemoteRevision,
+    string ExpectedServerToken, string ExpectedContinuationDigest)
+{
+    public override string ToString() => nameof(AndroidRunnerGrantReviewContext);
+}
+
+public enum AndroidRunnerGrantReviewOutcome
+{
+    Review, Confirmed, Missing, Stale, OwnerChanged, OwnerLeaseHeld, ConsentRequired,
+    InvalidRequest, InvalidResponse, Rejected, Canceled, Unavailable, UnknownConfirmation
+}
+
+/// <summary>Verified review information only; never permission to apply grants to a character.</summary>
+public sealed record AndroidRunnerGrantReview(
+    string ReviewId, long BindingVersion, string RunnerDossierId, string WorkspaceId,
+    long RemoteRevision, string ContinuationDigest, AndroidRunnerGrantsReview Grants)
+{
+    public override string ToString() => nameof(AndroidRunnerGrantReview);
+}
+
+public sealed record AndroidRunnerGrantReviewResult(
+    AndroidRunnerGrantReviewOutcome Outcome, AndroidRunnerGrantReview? Review = null,
+    bool UnknownConfirmationOutcome = false)
+{
+    public override string ToString() => nameof(AndroidRunnerGrantReviewResult);
+}
 
 public sealed record AndroidChronicleDraft(
     string Title,
@@ -188,6 +225,21 @@ public interface IAndroidAccountLinkService
     Task<IReadOnlyList<AndroidOnlineCharacter>> ListOnlineCharactersAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<AndroidLinkedGroup>> ListGroupsAsync(CancellationToken cancellationToken = default);
+
+    // The thread-safe callback must observe the original owner, exact selected runner, ticket and
+    // fresh continuation/brief context. Return null if any selection or approval is no longer current.
+    // This signed read is also the only recovery operation after an unknown confirmation.
+    Task<AndroidRunnerGrantReviewResult> ReadRunnerGrantReviewAsync(
+        AndroidRunnerGrantReviewContext context, Func<AndroidRunnerGrantReviewContext?> captureCurrentContext,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new AndroidRunnerGrantReviewResult(AndroidRunnerGrantReviewOutcome.Unavailable));
+
+    // Explicit owner approval applies only to this context and its reviewed revision.
+    // A confirmation associates the runner only. It never applies grants or activates hosted AI.
+    Task<AndroidRunnerGrantReviewResult> ConfirmRunnerGrantReviewAsync(
+        AndroidRunnerGrantReviewContext context, bool ownerApproved,
+        Func<AndroidRunnerGrantReviewContext?> captureCurrentContext, CancellationToken cancellationToken = default)
+        => Task.FromResult(new AndroidRunnerGrantReviewResult(AndroidRunnerGrantReviewOutcome.Unavailable));
 
     Task<AndroidLinkedGroup> CreateGroupAsync(
         string name,
