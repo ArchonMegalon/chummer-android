@@ -82,15 +82,25 @@ public sealed class Sr5TableWizardPage : NativePageBase
                     _playDamageEntry!.Refresh();
                     _body.Add(_playDamageEntry);
                 },
-                waitForSavedDamageRead: token => _playDamageEntry!.WaitForReadToDrainAsync(token));
+                waitForSavedDamageRead: token => _playDamageEntry!.WaitForReadToDrainAsync(token),
+                readOpeningSavedDamage: async () =>
+                {
+                    // This is awaited before full Play starts. Refresh cannot
+                    // start an auxiliary observation during opening.
+                    if (!_body.Children.Contains(_playDamageEntry!)) _body.Add(_playDamageEntry!);
+                    return await _playDamageEntry!.LoadOpeningAsync(_playDamageLifetime);
+                },
+                invalidateSavedDamage: () => _playDamageEntry?.Invalidate());
             _playDamageEntry = new Sr5AfterRunInjuriesView(coordinator,
                 () => _durablePlay.CanReviewSavedDamage, RunAsync,
                 page => Navigation.PushAsync(page),
                 // A canceled prior reader may finish after reappearance. Its
                 // cleanup must not start another read during Play admission.
-                pageLifetime: () => _durablePlay.CanRefreshSavedDamage
+                pageLifetime: () => _durablePlay.CanRefreshSavedDamage || _durablePlay.CanDisplayOpeningSavedDamage
                     ? _playDamageLifetime : new CancellationToken(true),
-                playtimeEntry: true, playAdmission: () => _durablePlay.AdmissionGeneration);
+                playtimeEntry: true, playAdmission: () => _durablePlay.AdmissionGeneration,
+                canRefresh: () => _durablePlay.CanRefreshSavedDamage,
+                openingObservation: () => _durablePlay.CanDisplayOpeningSavedDamage);
         }
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
@@ -168,11 +178,22 @@ public sealed class Sr5TableWizardPage : NativePageBase
         StopOpeningFeedback();
         long appearance = CaptureAppearanceGeneration();
         var status = _openingStatus;
+        bool CurrentOpening()
+        {
+            bool sameAppearance = IsCurrentAppearanceGeneration(appearance) && ReferenceEquals(status, _openingStatus);
+            bool current = !cancellationToken.IsCancellationRequested
+                && _durablePlay is not null && _durablePlay.IsOpeningViewCurrent();
+            if (sameAppearance && !current) _playDamageEntry?.Invalidate();
+            if (sameAppearance)
+            {
+                _durablePlay?.ReconcileOpeningSavedDamage();
+                _playDamageEntry?.ReconcileOpeningObservation();
+            }
+            return sameAppearance && current && _openingProgress.IsRunning
+                && status is not null && _body.Children.Contains(status);
+        }
         var feedback = new NativePlayOpeningProgress(_openingClock, _body.Dispatcher.CreateTimer(),
-            () => !cancellationToken.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance)
-                && ReferenceEquals(status, _openingStatus) && _openingProgress.IsRunning
-                && status is not null && _body.Children.Contains(status)
-                && _durablePlay is not null && _durablePlay.IsOpeningViewCurrent(),
+            CurrentOpening,
             seconds => { _openingElapsed = seconds; UpdateOpeningStatus(); });
         return _openingFeedback = feedback;
     }

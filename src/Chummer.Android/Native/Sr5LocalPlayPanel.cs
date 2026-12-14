@@ -11,7 +11,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     Func<string, string, Task<bool>> confirm, Func<Task>? reviewSavedCondition = null,
     Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null,
     Func<string, string, Task>? showQuickActionExplanation = null,
-    Action? renderSavedDamage = null, Func<CancellationToken, Task>? waitForSavedDamageRead = null)
+    Action? renderSavedDamage = null, Func<CancellationToken, Task>? waitForSavedDamageRead = null,
+    Func<Task<bool>>? readOpeningSavedDamage = null, Action? invalidateSavedDamage = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;
@@ -28,6 +29,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     private bool _visible;
     private bool _working;
     private bool _openingPlay;
+    private Sr5LocalPlayContext? _openingSavedDamageContext;
     private CancellationTokenSource? _nextActionsLifetime;
     private SessionOverlaySnapshot? _acceptedAction;
     private Sr5LocalPlayContext? _acceptedActionContext;
@@ -47,6 +49,15 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
 
     internal bool CanRefreshSavedDamage => _visible && !_openingPlay && !_working && !_initialEdgeOpening
         && _nextActionsLifetime is null && _presenter is not { IsBusy: true };
+
+    // Display only: never capture a live owner while the full projection owns
+    // its lease. The observation itself uses the ordinary live/source fences.
+    internal bool CanDisplayOpeningSavedDamage => _openingPlay && !_working && !_initialEdgeOpening
+        && _openingSavedDamageContext is { } observed && IsOpeningViewCurrent()
+        && _admission is { } admitted && observed.Owner == admitted.Owner
+        && observed.CharacterId == admitted.CharacterId && observed.Revision == admitted.Revision
+        && observed.SelectionGeneration == admitted.SelectionGeneration
+        && observed.Appearance == _appearance && _recoveryBlock is null && _acceptedAction is null;
 
     internal bool CanReviewSavedDamage => CanRefreshSavedDamage
         && _recoveryBlock is null && _acceptedAction is null
@@ -73,6 +84,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         CancelNextActionsRead();
         _acceptedAction = null; _acceptedActionContext = null;
         CancelAppearance();
+        _openingSavedDamageContext = null;
+        invalidateSavedDamage?.Invoke();
         ClearEarlyEdgeReview();
         CancelArmorResistanceRead();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -168,14 +181,64 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             async Task OfferEarlyEdgeReview(Sr5LocalPlayContext context)
             {
                 var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (!body.Dispatcher.Dispatch(() =>
+                if (!body.Dispatcher.Dispatch(async () =>
                 {
                     try
                     {
                         if (!ct.IsCancellationRequested && _visible && _appearance == appearance
                             && _renderGeneration == renderGeneration && ReferenceEquals(_appearanceLifetime, lifetime)
                             && ReferenceEquals(_presenter, presenter) && Capture() == context)
+                        {
                             ShowEarlyEdgeReview(presenter!, context, reviewInitialEdge);
+                            // This awaited pre-projection slot already permits a
+                            // live owner capture. Keep both reads serial here,
+                            // after runtime refresh, never alongside projection
+                            // or ahead of the compact quick-Edge route.
+                            if (!openAllActions && !_initialEdgeOpening && !_working && _recoveryBlock is null
+                                && readOpeningSavedDamage is not null && context.CleanSaved
+                                && presenter!.Screen.Pending is null && HasPinnedOpeningFavorites(context))
+                            {
+                                // Inspect same-owner history without creating an
+                                // origin or using an initial-Edge quote as authority.
+                                try
+                                {
+                                    var safeOpening = await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, ct);
+                                    ct.ThrowIfCancellationRequested();
+                                    if (ReferenceEquals(_appearanceLifetime, lifetime)
+                                        && ReferenceEquals(_presenter, presenter) && Capture() == context
+                                        && safeOpening is not null)
+                                    {
+                                        _openingSavedDamageContext = context;
+                                        bool observed = await readOpeningSavedDamage();
+                                        ct.ThrowIfCancellationRequested();
+                                        // Keep the original source and journal fences
+                                        // across the one ordinary saved-condition read.
+                                        var after = observed && Capture() == context
+                                            ? await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, ct) : null;
+                                        ct.ThrowIfCancellationRequested();
+                                        if (ReferenceEquals(_appearanceLifetime, lifetime)
+                                            && ReferenceEquals(_presenter, presenter)
+                                            && (!observed || after != safeOpening || Capture() != context))
+                                        {
+                                            _openingSavedDamageContext = null;
+                                            invalidateSavedDamage?.Invoke();
+                                        }
+                                    }
+                                }
+                                catch (Exception error) when (error is IOException or InvalidOperationException
+                                    or UnauthorizedAccessException or System.Text.Json.JsonException)
+                                {
+                                    // An optional preview failure keeps the ordinary
+                                    // full admission/recovery path, without retrying.
+                                    if (ReferenceEquals(_appearanceLifetime, lifetime)
+                                        && ReferenceEquals(_presenter, presenter))
+                                    {
+                                        _openingSavedDamageContext = null;
+                                        invalidateSavedDamage?.Invoke();
+                                    }
+                                }
+                            }
+                        }
                         shown.TrySetResult();
                     }
                     catch (Exception error) { shown.TrySetException(error); }
@@ -191,6 +254,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             // Authority and recovery custody precede controls. Armor is an explicit
             // optional read: another full Core admission here competes with the
             // first playable action even when its controls are already visible.
+            if (!CanRetainOpeningSavedDamage()) invalidateSavedDamage?.Invoke();
+            _openingSavedDamageContext = null;
             _openingPlay = false;
             Render();
             await ResolveEarlyEdgeReviewAsync();
@@ -200,14 +265,39 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         {
             if (ReferenceEquals(_appearanceLifetime, lifetime))
             {
+                bool unfinished = _openingPlay;
                 // Detach before view cleanup, which can itself raise a UI error.
                 _appearanceLifetime = null;
                 _openingPlay = false;
                 _openingAccount = null;
+                _openingSavedDamageContext = null;
+                if (unfinished || ct.IsCancellationRequested) invalidateSavedDamage?.Invoke();
                 ClearEarlyEdgeReview();
             }
         }
     }
+
+    private bool HasPinnedOpeningFavorites(Sr5LocalPlayContext context)
+    {
+        try { return _quickFavorites.Read(context) is { PerceptionPinned: true } or { PrimaryPinned: true }; }
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException
+            or UnauthorizedAccessException or System.Text.Json.JsonException) { return false; }
+    }
+
+    private bool CanRetainOpeningSavedDamage()
+        => _openingSavedDamageContext is { } observed && Capture() == observed
+            && _recoveryBlock is null && _presenter is { } presenter
+            && presenter.Screen.Frame is { } frame && presenter.IsCurrent(frame)
+            && presenter.Screen.Pending is null && presenter.Screen.CommittedActionSnapshot is null
+            && frame.Snapshot.Play?.History.Count is not > 0;
+
+    internal void ReconcileOpeningSavedDamage()
+    {
+        if (_openingSavedDamageContext is null || CanDisplayOpeningSavedDamage) return;
+        _openingSavedDamageContext = null;
+        invalidateSavedDamage?.Invoke();
+    }
+
     private void CancelAppearance()
     {
         CancelQuickReads();
@@ -226,6 +316,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
 
     public void Disappear()
     {
+        _openingSavedDamageContext = null;
+        invalidateSavedDamage?.Invoke();
         _openingAccount = null;
         CancelNextActionsRead();
         _acceptedAction = null; _acceptedActionContext = null;
@@ -247,7 +339,22 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     }
     public void Render()
     {
+        ReconcileOpeningSavedDamage();
         ReconcileEarlyEdgeReview();
+        if (_openingPlay)
+        {
+            // Repaint only published opening state. Capture, Screen and saved
+            // dose rendering can acquire the live lease held by full projection.
+            body.Clear();
+            body.Add(NativeTheme.Title(Text("Local play")));
+            if (CanDisplayOpeningSavedDamage) renderSavedDamage?.Invoke();
+            body.Add(new ActivityIndicator { IsRunning = true });
+            var progress = NativeTheme.Body(Text("Loading current local play…"), NativeTheme.Muted);
+            progress.AutomationId = "sr5-local-play-progress";
+            body.Add(progress);
+            if (_earlyEdgeReviewView is { } review) body.Add(review);
+            return;
+        }
         ReconcileConditionReceiptForm5412();
         _renderGeneration = checked(_renderGeneration + 1);
         _armorResistanceLabel = null;
@@ -256,12 +363,13 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         RenderDrugDoseEntry();
         if (Capture() is null)
         {
+            invalidateSavedDamage?.Invoke();
             body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.LocalPlayContextUnavailableBlock), NativeTheme.Danger));
             return;
         }
-        // Rendering can run before the primary Play projection acquires its
-        // owner lease. Start the optional injury read only after admission.
-        if (CanRefreshSavedDamage)
+        // Opening can render an already completed observation, but cannot
+        // start another read while the primary projection owns the lease.
+        if (CanRefreshSavedDamage || CanDisplayOpeningSavedDamage)
             renderSavedDamage?.Invoke();
         if (RenderInitialEdge()) return;
         if (_presenter is not { } presenter)
@@ -690,6 +798,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         var previousAck = presenter?.Screen.CommittedActionSnapshot;
         CancelArmorResistanceRead();
         _working = true;
+        invalidateSavedDamage?.Invoke();
         // Disable retired retained controls as well as showing progress on the live panel.
         foreach (var item in body.Children.OfType<Button>()) item.IsEnabled = false;
         Render();

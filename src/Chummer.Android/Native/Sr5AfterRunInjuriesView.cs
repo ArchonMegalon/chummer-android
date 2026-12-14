@@ -18,6 +18,8 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private readonly Func<CancellationToken>? _pageLifetime;
     private CancellationToken _readLifetime;
     private readonly Func<long>? _playAdmission;
+    private readonly Func<bool>? _canRefresh;
+    private readonly Func<bool>? _openingObservation;
     private long? _readAdmission;
     private readonly Func<bool> _canLeave;
     private readonly Func<Func<Task>, Task> _run;
@@ -28,6 +30,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private ConditionMonitorEditorState? _monitor;
     private bool _loading;
     private bool _retry;
+    private bool _openingRead;
     private string? _notice;
 
     internal Sr5AfterRunInjuriesView(RunnerSessionCoordinator coordinator,
@@ -35,12 +38,15 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Func<Sr5PlaytimeDamageWizardPage, Task> open,
         Sr5CareerMutationOwnerStore? mutations = null,
         Func<CancellationToken>? pageLifetime = null, bool playtimeEntry = false,
-        Func<long>? playAdmission = null)
+        Func<long>? playAdmission = null, Func<bool>? canRefresh = null,
+        Func<bool>? openingObservation = null)
     {
         _coordinator = coordinator;
         _admittedEntry = coordinator.CaptureCareerSocialEntry();
         _pageLifetime = pageLifetime;
         _playAdmission = playAdmission;
+        _canRefresh = canRefresh;
+        _openingObservation = openingObservation;
         _canLeave = canLeave;
         _run = run;
         _open = open;
@@ -56,7 +62,37 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     internal Task WaitForReadToDrainAsync(CancellationToken token)
         => _coordinator.WaitForConditionMonitorReadsAsync(token);
 
-    internal async Task LoadAsync(CancellationToken token)
+    internal void Invalidate()
+    {
+        ++_render;
+        _entry = null;
+        _monitor = null;
+        _openingRead = false;
+        _readAdmission = null;
+        Children.Clear();
+    }
+
+    internal async Task<bool> LoadOpeningAsync(CancellationToken token)
+    {
+        if (_openingObservation?.Invoke() != true || !OpeningMutationOwnerClear()) return false;
+        if (_openingRead && !_loading && _readLifetime == token && IsCurrent()) return true;
+        await LoadAsync(token, opening: true);
+        // A current failed observation retains the ordinary explicit retry;
+        // completing Play must not silently issue the same failed read again.
+        return IsCurrent() && OpeningMutationOwnerClear();
+    }
+
+    private bool OpeningMutationOwnerClear()
+        => _mutations.TryInspectCurrent(owner => (owner is null, string.Empty), out _);
+
+    internal void ReconcileOpeningObservation()
+    {
+        // This is a non-waiting journal inspection, with no Core owner lease.
+        // Uncertain custody also retires the read-only cached values.
+        if (_openingRead && !OpeningMutationOwnerClear()) Invalidate();
+    }
+
+    internal async Task LoadAsync(CancellationToken token, bool opening = false)
     {
         // One observation at a time, including when a canceled appearance's
         // reader is still unwinding. Refresh starts the new window's read only
@@ -64,6 +100,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         if (_loading || token.IsCancellationRequested) return;
         var entry = CaptureCurrentEntry();
         _entry = entry;
+        _openingRead = opening;
         _readLifetime = token;
         _readAdmission = _playAdmission?.Invoke();
         _monitor = null;
@@ -81,6 +118,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
                 () => IsReadCurrent(entry, token), token);
             token.ThrowIfCancellationRequested();
             if (!IsReadCurrent(entry, token)) return;
+            if (opening && (_openingObservation?.Invoke() != true || !OpeningMutationOwnerClear())) return;
             _monitor = section is null ? null : ConditionMonitorEditorProjector.TryProject(
                 "conditionmonitor", JsonSerializer.SerializeToNode(section));
             _retry = _monitor is null;
@@ -105,6 +143,30 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
 
     internal void Refresh()
     {
+        ReconcileOpeningObservation();
+        // Only the explicit, awaited opening observation can populate this
+        // view before full Play. Repaints use published view fences, never a
+        // live owner capture or another Core read during projection.
+        if (_openingObservation?.Invoke() == true)
+        {
+            ++_render;
+            Children.Clear();
+            Add(NativeTheme.FieldLabel(Text("Current saved injuries")));
+            if (_loading) Status("Loading current saved injuries…", "loading");
+            else if (!_readLifetime.IsCancellationRequested && _readAdmission == _playAdmission?.Invoke()
+                && (_pageLifetime is null || _pageLifetime() == _readLifetime))
+            {
+                AddSavedTrackLabel(WorkspaceConditionMonitorTrack.Physical, ValidatedSavedTrack(WorkspaceConditionMonitorTrack.Physical));
+                AddSavedTrackLabel(WorkspaceConditionMonitorTrack.Stun, ValidatedSavedTrack(WorkspaceConditionMonitorTrack.Stun));
+            }
+            return;
+        }
+        if (_canRefresh?.Invoke() == false)
+        {
+            Invalidate();
+            return;
+        }
+        _openingRead = false;
         // Only the read-only panel follows a legitimate saved revision. The
         // parent's reward model and any existing Playtime quote remain bound
         // to their original drafts/operations. Failed reads require a tap.
@@ -177,8 +239,11 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
                 false, null, _monitor, track, out var snapshot) ? snapshot : null;
 
     private ConditionMonitorTrackState? SavedTrack(WorkspaceConditionMonitorTrack track)
+        => IsCurrent() ? ValidatedSavedTrack(track) : null;
+
+    private ConditionMonitorTrackState? ValidatedSavedTrack(WorkspaceConditionMonitorTrack track)
     {
-        if (!IsCurrent() || _monitor is not { CareerEditable: true } monitor) return null;
+        if (_monitor is not { CareerEditable: true } monitor) return null;
         var matches = monitor.Tracks.Where(candidate => candidate is not null && candidate.Track == track)
             .Take(2).ToArray();
         if (matches.Length != 1) return null;
@@ -296,12 +361,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         string label = Sr5PlaytimeDamageWizardPage.TrackLabel(track);
         Sr5PlaytimeDamageSnapshot? snapshot = Project(track);
         CareerSocialEntry? entry = _entry;
-        ConditionMonitorTrackState? saved = SavedTrack(track);
-        Label value = NativeTheme.Body(saved is null
-            ? Format("{0}: saved injury track unavailable. No healthy state is assumed.", label)
-            : Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
-        value.AutomationId = "sr5-after-run-injuries-" + token;
-        Add(value);
+        AddSavedTrackLabel(track, SavedTrack(track));
         Button correction = NativeTheme.SecondaryButton(Format(_playtimeEntry
             ? "Set {0} damage" : "Review {0} correction in Playtime", label));
         correction.AutomationId = _playtimeEntry ? "sr5-table-playtime-damage-" + token
@@ -332,6 +392,16 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
             await _open(destination);
         });
         Add(correction);
+    }
+
+    private void AddSavedTrackLabel(WorkspaceConditionMonitorTrack track, ConditionMonitorTrackState? saved)
+    {
+        string label = Sr5PlaytimeDamageWizardPage.TrackLabel(track);
+        Label value = NativeTheme.Body(saved is null
+            ? Format("{0}: saved injury track unavailable. No healthy state is assumed.", label)
+            : Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
+        value.AutomationId = "sr5-after-run-injuries-" + Sr5PlaytimeDamageWizardPage.Token(track);
+        Add(value);
     }
 
     private void Status(string message, string token)

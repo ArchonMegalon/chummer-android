@@ -1,4 +1,7 @@
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Session;
+using Chummer.Contracts.Workspaces;
 using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 
@@ -6,6 +9,70 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    // Display eligibility only. An unused origin is allowed; initial Edge has
+    // deliberately stricter authority and must not be used to admit this read.
+    internal async Task<NativeWorkspaceAuthoritySnapshot?> ReadOpeningSavedDamageEligibilityAsync(
+        Sr5LocalPlayContext context, CancellationToken token)
+    {
+        bool Current() => !token.IsCancellationRequested && context.CleanSaved && context.Revision > 0
+            && !string.IsNullOrWhiteSpace(context.RuntimeFingerprint)
+            && CaptureLocalPlayContext(context.Appearance) == context;
+        if (!Current() || _localPlayClient is not { SupportsDurableLocalPlay: true }
+            || _rccPlayStore is null || _localPlayJournal is null
+            || _damageJournalOwnerAccessor is not IOwnerContextLeaseAccessor owners
+            || _client is not IOwnerBoundWorkspaceMutationClient client) return null;
+        try
+        {
+            if (await ReadLocalPlayRecoveryBlockAsync(context, token) is not null || !Current()) return null;
+            var read = await client.GetWorkspaceAsync(context.Owner, new CharacterWorkspaceId(context.CharacterId), token);
+            if (!Current() || !read.Success || read.Value is not { } saved
+                || saved.Id.Value != context.CharacterId || saved.ContentRevision != context.Revision
+                || saved.SavedRevision != context.Revision || saved.Document.RulesetId != "sr5") return null;
+            string source = SessionPlayEncoding.Digest(saved.Document.State);
+            bool Inspect()
+            {
+                token.ThrowIfCancellationRequested();
+                if (!owners.TryAcquire(context.Owner, out var lease) || lease is null) return false;
+                using (lease)
+                {
+                    if (lease.Stamp != context.Owner || !Current()
+                        || _localPlayJournal.ReadPending(context.Owner.Owner.NormalizedValue, context.CharacterId) is not null)
+                        return false;
+                    return _rccPlayStore.Inspect(context.Owner.Owner, context.CharacterId, reader =>
+                    {
+                        if (reader is null) return true;
+                        // Any history, including a failed or uncertain intent,
+                        // belongs to full Play/recovery rather than this preview.
+                        if (reader.ReadOperations().Count != 0 || reader.ReadConditionTransfers().Count != 0
+                            || reader.ReadNaturalRecoveries().Count != 0 || reader.ReadCalendarContinuations().Count != 0
+                            || reader.ReadFocusContinuations7490().Count != 0) return false;
+                        var origin = reader.ReadOrigin();
+                        return origin is null || origin.Authority.Binding is { } binding
+                            && binding.OwnerId == context.Owner.Owner.NormalizedValue
+                            && binding.Version.CharacterId == context.CharacterId
+                            && binding.Version.VersionId == context.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            && binding.Version.RulesetId == "sr5"
+                            && binding.Version.RuntimeFingerprint == context.RuntimeFingerprint
+                            && binding.SourceDigest == source;
+                    });
+                }
+            }
+            bool eligible = _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+                ? await androidOwner.RunReadAsync(context.Owner, Inspect, token)
+                : await Task.Run(Inspect, token);
+            return eligible && Current()
+                ? new(saved.Id.Value, saved.ContentRevision, saved.SavedRevision,
+                    Sha256Hex(saved.Document.Content), ComputeDocumentAuthoritySha256(saved.Document)) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.Text.Json.JsonException or SessionPlayException)
+        {
+            // Inspection is optional and never repairs or recovers a journal.
+            // Full Play retains its own admission and failure reporting.
+            return null;
+        }
+    }
+
     internal async Task<CharacterInitialEdgeReview?> ReadInitialPlayEdgeAsync(Sr5LocalPlayContext context,
         CancellationToken token)
     {

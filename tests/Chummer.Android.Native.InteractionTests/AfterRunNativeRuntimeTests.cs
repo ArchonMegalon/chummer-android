@@ -1540,6 +1540,7 @@ internal static partial class AfterRunAuthorityHarness
                     localPlayClient: durablePlay ? localPlayClientDecorator?.Invoke(_provider.GetRequiredService<ISessionClient>()) ?? _provider.GetRequiredService<ISessionClient>() : null,
                     localPlayRuntime: durablePlay ? _provider.GetRequiredService<Chummer.Application.Content.IActiveRuntimeStatusService>() : null,
                     localPlayJournal: durablePlay ? new Sr5LocalPlayJournal(Path.Combine(StateDirectory, "sr5-local-play-requests")) : null,
+                    rccPlayStore: durablePlay ? _provider.GetRequiredService<Chummer.Application.Session.ISessionPlayStore>() : null,
                     sustainedSpellService: sustainedSpellService,
                     sustainedSpellJournal: sustainedSpellService is null ? null
                         : Sr5BeforeRunSustainedSpellJournal.CreateDefault(StateDirectory, sustainedSpellService),

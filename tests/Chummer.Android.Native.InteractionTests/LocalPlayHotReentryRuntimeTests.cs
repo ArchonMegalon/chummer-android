@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
+using Chummer.Application.Session;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Infrastructure.Files;
@@ -41,7 +43,7 @@ internal static partial class AfterRunAuthorityHarness
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
             if (!restoredFixture)
             {
-                PrepareActualFinalizationReadyContext(runtime);
+                PrepareActualFinalizationReadyContext(runtime, includePerception: true);
                 await runtime.Shell.InitializeAsync(default);
                 await runtime.Presenter.InitializeAsync(default);
                 await runtime.Presenter.LoadAsync(runtime.Id, default);
@@ -125,12 +127,21 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 await first.Held.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                Progress("first entry state: " + JsonSerializer.Serialize(new
-                { projections, frameCurrent = Presenter().Screen.Frame is { } f && Presenter().IsCurrent(f),
-                    Presenter().Screen.LoadFailure, Presenter().Screen.ProjectionFailure, Presenter().Screen.Message }));
-                Require(CurrentFrame() && projections == 1, "First ordinary entry did not produce one current frame.");
+                // A fresh unpinned runner opens the Edge card before the full
+                // presenter exists. Exercise that real route as well as a
+                // retained ledger that already requires full Play admission.
+                bool EdgeCard() => Field(panel, "_initialEdgeReview") is not null
+                    && Field(panel, "_presenter") is null
+                    && IssuedElements(play).OfType<Button>().Any(b =>
+                        b.AutomationId == "sr5-local-play-open-all-actions" && b.IsVisible);
+                bool initialEdge = EdgeCard();
+                int initialProjections = initialEdge ? 0 : 1;
+                Require(projections == initialProjections && (initialEdge
+                    || Field(panel, "_presenter") is not null && CurrentFrame()),
+                    "First entry must show either the saved Edge card or one current projection.");
+                Progress("first entry, Edge card=" + initialEdge + ", projections=" + projections);
                 Require(!account.Owner.TryAcquire(owner, out _), "Fixture did not hold the real credential lease.");
-                Progress("first entry: current frame; saved-injury observation owns credential lease");
+                Progress("First saved-injury observation owns credential lease");
                 // A fresh view has no local read task, but shares the same
                 // coordinator and must still wait for the old page's observer.
                 var replacementView = new Sr5AfterRunInjuriesView(runtime.Coordinator,
@@ -142,7 +153,7 @@ internal static partial class AfterRunAuthorityHarness
                 var hotReturn = Return();
                 await Until(() => (bool)Field(panel, "_openingPlay")!);
                 Progress("hot return is opening; projections=" + projections);
-                Require(!hotReturn.IsCompleted && projections == 1 && !panel.CanRefreshSavedDamage
+                Require(!hotReturn.IsCompleted && projections == initialProjections && !panel.CanRefreshSavedDamage
                     && IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-status"),
                     "Quick return must wait with opening feedback before session dispatch.");
                 using var canceledLifetime = new CancellationTokenSource();
@@ -151,7 +162,7 @@ internal static partial class AfterRunAuthorityHarness
                 bool canceled = false;
                 try { await canceledWait.WaitAsync(TimeSpan.FromSeconds(5)); }
                 catch (OperationCanceledException) when (canceledLifetime.IsCancellationRequested) { canceled = true; }
-                Require(canceled && !first.Release.IsSet && !hotReturn.IsCompleted && projections == 1,
+                Require(canceled && !first.Release.IsSet && !hotReturn.IsCompleted && projections == initialProjections,
                     "Canceling one waiter released the reader or admitted the current appearance.");
                 session.BeforeProjection = () =>
                 {
@@ -165,7 +176,16 @@ internal static partial class AfterRunAuthorityHarness
                 await replacementDrain.WaitAsync(TimeSpan.FromSeconds(5));
                 await hotReturn.WaitAsync(TimeSpan.FromSeconds(45));
                 await Until(() => !(bool)Field(injuries, "_loading")!);
-                Require(CurrentFrame() && projections == 2 && account.Owner.Capture() == owner,
+                if (initialEdge)
+                {
+                    Require(EdgeCard() && projections == 0 && observation.ConditionReads == 2
+                        && Field(injuries, "_monitor") is not null,
+                        "Same-owner return must reload the Edge card and one fresh injury read.");
+                    session.BeforeProjection = () => { Interlocked.Increment(ref projections); return Task.CompletedTask; };
+                    await Click(play, "sr5-local-play-open-all-actions");
+                    await Until(() => !(bool)Field(injuries, "_loading")!);
+                }
+                Require(CurrentFrame() && projections == initialProjections + 1 && account.Owner.Capture() == owner,
                     "Same-owner return did not load exactly one current projection after draining.");
                 Require(Field(injuries, "_monitor") is not null
                     && IssuedElements(play).Any(e => e.AutomationId == "sr5-after-run-injuries-physical"),
@@ -173,6 +193,224 @@ internal static partial class AfterRunAuthorityHarness
                 Progress("quick return: canceled waiter retires independently; return renders current frame and injuries");
                 Require(await account.Owner.RunReadAsync(owner, SavedWithSources, default) == savedBefore,
                     "First entry or hot return changed saved character bytes.");
+
+                // Use the real favorite control, then hold full projection at
+                // its client boundary. The opening must already contain one
+                // completed, read-only observation, never a competing reader.
+                // Pinning is a synchronous preference edit.
+                async Task TogglePerceptionPin(bool expected)
+                {
+                    var pin = IssuedElements(play).OfType<Button>().Single(b => b.AutomationId == "sr5-quick-perception-pin");
+                    Require(pin.IsVisible && pin.IsEnabled && ReferenceEquals(navigation.CurrentPage, play)
+                        && ReferenceEquals(play.GetParentWindow(), application.Window), "Perception pin is unavailable.");
+                    ((IButtonController)pin).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(IssuedElements(play).OfType<Button>().Any(b => b.AutomationId == "sr5-quick-perception-why"
+                        && b.IsVisible && b.IsEnabled) == expected, "The favorite must follow the pin selection.");
+                }
+                await TogglePerceptionPin(true);
+                int readsBeforePinned = observation.ConditionReads;
+                object? openingMonitor = null;
+                var checkedPreview = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                session.BeforeProjection = async () =>
+                {
+                    Interlocked.Increment(ref projections);
+                    Require(play.Dispatcher.Dispatch(async () =>
+                    {
+                        try
+                        {
+                            openingMonitor = Field(injuries, "_monitor");
+                            Progress(JsonSerializer.Serialize(new
+                            {
+                                projection = projections,
+                                reads = observation.ConditionReads - readsBeforePinned,
+                                opening = panel.CanDisplayOpeningSavedDamage,
+                                current = panel.IsOpeningViewCurrent(),
+                                panel.CanRefreshSavedDamage, panel.CanReviewSavedDamage,
+                                loaded = openingMonitor is not null,
+                                loading = Field(injuries, "_loading"),
+                                preview = Field(panel, "_openingSavedDamageContext") is not null,
+                                edge = Field(panel, "_earlyEdgeReviewView") is not null
+                            }));
+                            Require(panel.CanDisplayOpeningSavedDamage && !panel.CanRefreshSavedDamage
+                                && !panel.CanReviewSavedDamage && openingMonitor is not null
+                                && !(bool)Field(injuries, "_loading")!,
+                                "Pinned opening reached projection before its completed injury observation.");
+                            Require(observation.ConditionReads == readsBeforePinned + 1,
+                                "Pinned opening duplicated the condition observation.");
+                            Require(injuries.Children.OfType<Label>().Count(label => label.AutomationId is
+                                    "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun") == 2
+                                && !injuries.Children.OfType<Button>().Any(),
+                                "Opening injuries must show both saved tracks with no correction, recovery or retry inputs.");
+                            Require(account.Owner.TryAcquire(owner, out var previewLease),
+                                "Opening observation retained its lease into full projection.");
+                            previewLease!.Dispose();
+                            injuries.Refresh();
+                            panel.Render();
+                            Require(ReferenceEquals(openingMonitor, Field(injuries, "_monitor"))
+                                && observation.ConditionReads == readsBeforePinned + 1,
+                                "An opening repaint replaced the observation or started a competing read.");
+                            using var releaseLease = new ManualResetEventSlim();
+                            var heldLease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            var leasedRead = account.Owner.RunReadAsync(owner, () =>
+                            {
+                                Require(account.Owner.TryAcquire(owner, out var lease), "Projection fixture lease unavailable.");
+                                using (lease)
+                                {
+                                    heldLease.TrySetResult();
+                                    Require(releaseLease.Wait(TimeSpan.FromSeconds(5)),
+                                        "Opening repaint or clock waited for the live projection lease.");
+                                }
+                                return true;
+                            }, default);
+                            try
+                            {
+                                await heldLease.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                                Require(panel.CanDisplayOpeningSavedDamage, "Projection lease hid the current preview.");
+                                injuries.Refresh();
+                                panel.Render();
+                                if (Field(play, "_openingFeedback") is { } feedback)
+                                    feedback.GetType().GetMethod("Tick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                        .Invoke(feedback, [null, EventArgs.Empty]);
+                                Require(ReferenceEquals(openingMonitor, Field(injuries, "_monitor"))
+                                    && observation.ConditionReads == readsBeforePinned + 1,
+                                    "Projection-time repaint changed the saved observation.");
+                            }
+                            finally { releaseLease.Set(); await leasedRead; }
+                            checkedPreview.TrySetResult();
+                        }
+                        catch (Exception error) { checkedPreview.TrySetException(error); }
+                    }), "Pinned preview assertion could not reach the UI dispatcher.");
+                    await checkedPreview.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                };
+                Leave();
+                Require(Field(injuries, "_monitor") is null && injuries.Children.Count == 0,
+                    "Back retained saved injuries or their old controls.");
+                await Return().WaitAsync(TimeSpan.FromSeconds(45));
+                await Until(() => !(bool)Field(injuries, "_loading")!);
+                // Presenter failures are represented on Screen. Keep the original assertion from
+                // the callback so a failed preview cannot be mistaken for a second read.
+                Require(checkedPreview.Task.IsCompleted, "Pinned return never reached the full projection callback.");
+                await checkedPreview.Task;
+                Progress($"Pinned return current={CurrentFrame()}, retained={ReferenceEquals(openingMonitor, Field(injuries, "_monitor"))}, reads={observation.ConditionReads - readsBeforePinned}");
+                Require(CurrentFrame() && ReferenceEquals(openingMonitor, Field(injuries, "_monitor"))
+                    && observation.ConditionReads == readsBeforePinned + 1,
+                    "Current full Play did not reuse its one fenced opening observation.");
+                Require(IssuedElements(play).OfType<Button>().Any(button => button.AutomationId == "sr5-quick-perception-why"
+                        && button.IsEnabled) && panel.CanReviewSavedDamage,
+                    "Pinned quick actions or the ordinary injury gates were lost after projection.");
+
+                // Fault injection affects preview inspection only; full Play
+                // keeps its real Core store and original recovery behavior.
+                var storeField = typeof(RunnerSessionCoordinator).GetField("_rccPlayStore", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var previewStore = new HotReentryPreviewJournal((ISessionPlayStore)storeField.GetValue(runtime.Coordinator)!);
+                var previewContext = runtime.Coordinator.CaptureLocalPlayContext(panel.AdmissionGeneration)!;
+                var originalOrigin = ledger.Inspect(owner.Owner, workspace, reader => reader!.ReadOrigin())!;
+                Require(originalOrigin is not null, "The full projection must have created an origin for the pinned regression.");
+                storeField.SetValue(runtime.Coordinator, previewStore);
+                try
+                {
+                    previewStore.Origin = originalOrigin;
+                    Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is not null,
+                        "An exact unused origin must remain eligible without initial-Edge authority.");
+                    var binding = originalOrigin.Authority.Binding;
+                    foreach (var mismatch in new[]
+                    {
+                        binding with { OwnerId = "another-owner" },
+                        binding with { Version = binding.Version with { CharacterId = "another-runner" } },
+                        binding with { Version = binding.Version with { VersionId = "0" } },
+                        binding with { Version = binding.Version with { RuntimeFingerprint = "another-runtime" } },
+                        binding with { SourceDigest = new string('0', 64) }
+                    })
+                    {
+                        previewStore.Origin = originalOrigin with { Authority = originalOrigin.Authority with { Binding = mismatch } };
+                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
+                            "A mismatched journal origin admitted the saved injury preview.");
+                    }
+                    previewStore.Origin = originalOrigin;
+                    var intent = new SessionPlayOperation("preview-history", new string('a', 64), "apply",
+                        originalOrigin.OverlayId, binding.Version, [], null, DateTimeOffset.UtcNow);
+                    foreach (var result in new SessionPlayOperationResult?[]
+                    {
+                        null,
+                        new(intent.OperationId, intent.PayloadDigest, null, null,
+                            SessionPlayFailures.Unavailable("unknown-outcome"), DateTimeOffset.UtcNow),
+                        new(intent.OperationId, intent.PayloadDigest, Presenter().Screen.Frame!.Snapshot,
+                            null, null, DateTimeOffset.UtcNow)
+                    })
+                    {
+                        previewStore.Operations = [new(1, intent, result)];
+                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
+                            "Pending, uncertain or committed history admitted the saved injury preview.");
+                    }
+                    previewStore.Operations = [];
+                    previewStore.Unavailable = true;
+                    int beforeUnavailable = observation.ConditionReads;
+                    var checkedUnavailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    session.BeforeProjection = () =>
+                    {
+                        Interlocked.Increment(ref projections);
+                        Require(play.Dispatcher.Dispatch(() =>
+                        {
+                            try
+                            {
+                                Require(!panel.CanDisplayOpeningSavedDamage && Field(injuries, "_monitor") is null
+                                    && observation.ConditionReads == beforeUnavailable,
+                                    "Unavailable journal inspection still started the optional preview.");
+                                checkedUnavailable.TrySetResult();
+                            }
+                            catch (Exception error) { checkedUnavailable.TrySetException(error); }
+                        }), "Unavailable-preview assertion could not reach the UI dispatcher.");
+                        return checkedUnavailable.Task;
+                    };
+                    Leave();
+                    await Return().WaitAsync(TimeSpan.FromSeconds(45));
+                    Require(checkedUnavailable.Task.IsCompleted, "Unavailable inspection blocked full projection.");
+                    await checkedUnavailable.Task;
+                    await Until(() => !(bool)Field(injuries, "_loading")!);
+                    Require(CurrentFrame() && observation.ConditionReads == beforeUnavailable + 1,
+                        "Unavailable preview inspection changed ordinary full Play admission or its injury read.");
+                    Require(previewStore.Writes == 0, "The preview attempted to write or recover the session journal.");
+                }
+                finally { storeField.SetValue(runtime.Coordinator, previewStore.Inner); }
+
+                // Successful values still come from Core. Only mutation custody
+                // is isolated here, so no production journal or command is made.
+                var previewMutations = Sr5CareerMutationOwnerStore.CreateIsolated();
+                using var previewLifetime = new CancellationTokenSource();
+                var preview = new Sr5AfterRunInjuriesView(runtime.Coordinator,
+                    () => false, action => action(), _ => Task.CompletedTask,
+                    mutations: previewMutations, pageLifetime: () => previewLifetime.Token,
+                    playtimeEntry: true, playAdmission: () => 1, canRefresh: () => false,
+                    openingObservation: () => !previewLifetime.IsCancellationRequested);
+                Require(await preview.LoadOpeningAsync(previewLifetime.Token)
+                        && Field(preview, "_monitor") is not null,
+                    "The isolated opening observation did not read current Core tracks.");
+                int readsBeforePending = observation.ConditionReads;
+                Require(await preview.LoadOpeningAsync(previewLifetime.Token)
+                        && observation.ConditionReads == readsBeforePending,
+                    "Repeated opening callbacks duplicated the same current observation.");
+                var entry = runtime.Coordinator.CaptureCareerSocialEntry()!;
+                var pendingPreview = new Sr5CareerMutationOwner(1, Sr5CareerMutationDomains.PlaytimeDamage,
+                    workspace, entry.Runner.OwnerId, Guid.NewGuid(), 2, entry.Runner.ContentRevision, new string('a', 64));
+                Require(previewMutations.TryBegin(pendingPreview, () => new(true, false, string.Empty), out _),
+                    "The isolated pending-custody fixture could not begin.");
+                preview.ReconcileOpeningObservation();
+                Require(Field(preview, "_monitor") is null && preview.Children.Count == 0
+                        && !await preview.LoadOpeningAsync(previewLifetime.Token)
+                        && observation.ConditionReads == readsBeforePending,
+                    "Pending custody retained cached tracks or started another opening read.");
+                Require(previewMutations.TryComplete(pendingPreview, () => (true, string.Empty), out _),
+                    "The isolated custody fixture could not retire.");
+                previewLifetime.Cancel();
+                preview.Refresh();
+                Require(!await preview.LoadOpeningAsync(previewLifetime.Token) && preview.Children.Count == 0
+                        && observation.ConditionReads == readsBeforePending,
+                    "A canceled opening displayed cached tracks or issued a read.");
+                await TogglePerceptionPin(false); // Restore the ordinary hot-return case below.
+                Require(await account.Owner.RunReadAsync(owner, SavedWithSources, default) == savedBefore,
+                    "The read-only pinned preview changed saved runner bytes.");
+                int projectionsBeforeOwnerChange = projections;
                 string workspaceBeforeOwnerChange = WorkspaceBytes();
 
                 session.BeforeProjection = () => { Interlocked.Increment(ref projections); return Task.CompletedTask; };
@@ -196,7 +434,7 @@ internal static partial class AfterRunAuthorityHarness
                     await changedReturn.WaitAsync(TimeSpan.FromSeconds(30));
                     await ui.DrainDispatchedAsyncVoidAsync();
                     Require(account.Owner.Capture() != owner && !oldPresenter.IsCurrent(oldFrame)
-                        && Field(injuries, "_monitor") is null && projections == 2,
+                        && Field(injuries, "_monitor") is null && projections == projectionsBeforeOwnerChange,
                         "Changed owner accepted an old injury result or dispatched the waiting projection.");
                     bool leased = account.Owner.TryAcquire(owner, out var staleLease);
                     staleLease?.Dispose();
@@ -215,6 +453,9 @@ internal static partial class AfterRunAuthorityHarness
                 File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
                 { passed = true, projections, mutations = session.Requests.Count, firstEntry = true,
                     quickReturn = true, crossViewDrain = true, canceledWait = true, changedOwnerSuppressed = true,
+                    pinnedPreviewBeforeProjection = true, singleObservation = true, readOnlyOpening = true,
+                    projectionLeaseRepaint = true, conflictingHistorySuppressed = true, unavailableInspectionFallback = true,
+                    pendingPreviewSuppressed = true, canceledPreviewSuppressed = true,
                     savedRunnerUnchanged = true, ledgerUnchanged = true, nativeDeviceTests = 0 }));
                 Progress("PASS: changed-owner stale suppression; zero mutations; saved runner and ledger unchanged");
             }
@@ -224,6 +465,34 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var alert in alerts) alert.Dispose();
             }
         });
+    }
+}
+
+internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessionPlayStore
+{
+    internal readonly ISessionPlayStore Inner = inner;
+    internal SessionPlayOrigin? Origin;
+    internal IReadOnlyList<SessionPlayStoredOperation> Operations = [];
+    internal bool Unavailable;
+    internal int Writes;
+    public T Execute<T>(OwnerScope owner, string characterId, Func<ISessionPlayTransaction, T> action)
+    {
+        Interlocked.Increment(ref Writes);
+        throw new InvalidOperationException("Preview inspection must never execute a journal transaction.");
+    }
+    public T Inspect<T>(OwnerScope owner, string characterId, Func<ISessionPlayReader?, T> action)
+    {
+        if (Unavailable) throw new SessionPlayException(SessionPlayFailures.Unavailable("read-only-inspection-unavailable"));
+        return Inner.Inspect(owner, characterId, reader => action(new PreviewReader(this, reader!)));
+    }
+    private sealed class PreviewReader(HotReentryPreviewJournal fixture, ISessionPlayReader original) : ISessionPlayReader
+    {
+        public SessionPlayOrigin? ReadOrigin() => fixture.Origin;
+        public IReadOnlyList<SessionPlayStoredOperation> ReadOperations() => fixture.Operations;
+        public IReadOnlyList<SessionConditionTransferStored> ReadConditionTransfers() => original.ReadConditionTransfers();
+        public IReadOnlyList<SessionNaturalRecoveryStored> ReadNaturalRecoveries() => original.ReadNaturalRecoveries();
+        public IReadOnlyList<SessionCalendarContinuation> ReadCalendarContinuations() => original.ReadCalendarContinuations();
+        public IReadOnlyList<SessionFocusContinuationStored7490> ReadFocusContinuations7490() => original.ReadFocusContinuations7490();
     }
 }
 
@@ -241,8 +510,12 @@ public class HotReentryObservation : DispatchProxy
     public IChummerClient Inner = null!;
     public AndroidAccountOwnerContextAccessor Owner = null!;
     public HotReentryReadDelay? Next;
+    public int ConditionReads;
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "ObserveWorkspaceDisplayAsync"
+            && method.GetGenericArguments().Single() == typeof(CharacterConditionMonitorSection))
+            Interlocked.Increment(ref ConditionReads);
         object? result;
         try { result = method!.Invoke(Inner, args); }
         catch (TargetInvocationException error) when (error.InnerException is not null)
