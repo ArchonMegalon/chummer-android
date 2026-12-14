@@ -613,7 +613,8 @@ internal static partial class Program
             new FixedOwnerAuthority(OwnerId), presenter.Skills!, () => presenter.Binding,
             () => originalAccount);
         var backend = new MemoryBackend();
-        var store = new Sr5CareerDraftCheckpointStore(backend, authority);
+        var shared = new MemoryBackend();
+        var store = new Sr5CareerDraftCheckpointStore(backend, authority, new Sr5CareerMutationOwnerStore(shared));
         Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(Draft()), out var reviewed, out var blocker), blocker);
         var original = backend.Read();
         originalAccount = false;
@@ -621,7 +622,18 @@ internal static partial class Program
         Require(authority.CurrentOwnerId == Guid.Empty && !authority.OwnsCurrentRunner(reviewed)
             && !store.TryBeginApply(Sr5CareerCheckpointCas.From(reviewed), out _, out _)
             && !store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(reviewed), out _)
-            && original == backend.Read(), "A stale account retained authority over the pending skill.");
+            && original == backend.Read() && shared.Read().Length == 0,
+            "A stale account retained authority over the pending skill.");
+
+        originalAccount = true;
+        shared.TransformWrite = value => { originalAccount = false; return value; };
+        Require(!store.TryBeginApply(Sr5CareerCheckpointCas.From(reviewed), out _, out _)
+            && !originalAccount && original == backend.Read() && shared.Read().Length == 0,
+            "Switching accounts during reservation must leave the exact review intact and the shared slot free.");
+        shared.TransformWrite = null;
+        originalAccount = true;
+        Require(store.TryBeginApply(Sr5CareerCheckpointCas.From(reviewed), out var applying, out blocker)
+            && applying.Phase == Sr5CareerCheckpointPhase.Applying, blocker);
     }
 
     private static void CheckpointStoreEnforcesOwnerActionCasAndReadBack()

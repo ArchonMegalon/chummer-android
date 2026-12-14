@@ -313,16 +313,20 @@ public sealed class Sr5CareerDraftCheckpointStore
         stored = null!;
         blocker = string.Empty;
         Sr5CareerMutationOwner owner;
+        Sr5CareerDraftCheckpoint reviewed;
         lock (Gate)
         {
             if (expected.Phase != Sr5CareerCheckpointPhase.Reviewed
-                || !TryRequireCasLocked(expected, out Sr5CareerDraftCheckpoint current, out blocker))
+                || !TryRequireCasLocked(expected, out Sr5CareerDraftCheckpoint current, out blocker)
+                || _reviewedAuthority is null
+                || !_reviewedAuthority.Owns(current))
             {
                 blocker = string.IsNullOrWhiteSpace(blocker)
                     ? "Only the exact Reviewed owner may begin this apply."
                     : blocker;
                 return false;
             }
+            reviewed = current;
             owner = new Sr5CareerMutationOwner(
                 Sr5CareerMutationOwner.CurrentSchemaVersion,
                 Sr5CareerMutationDomains.ActiveSkillAdvance,
@@ -350,6 +354,15 @@ public sealed class Sr5CareerDraftCheckpointStore
                             Success: false,
                             ExactReviewedStateWasRestored: false,
                             casBlocker);
+                    }
+                    // Reserving the shared mutation owner may perform I/O.
+                    // Release it only if the exact original review is still intact.
+                    if (current != reviewed || !_reviewedAuthority.Owns(current))
+                    {
+                        return new Sr5CareerMutationBeginResult(
+                            Success: false,
+                            ExactReviewedStateWasRestored: current == reviewed,
+                            "The runner or account changed. Reopen the skill review.");
                     }
                     Sr5CareerDraftCheckpoint next = current with
                     {
