@@ -7,6 +7,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Contracts.Workspaces;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -21,7 +22,9 @@ internal static partial class AfterRunAuthorityHarness
             {
                 var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, SavedHealingOutcomeProbe>();
                 var probe = (SavedHealingOutcomeProbe)(object)bridge;
-                await using var runtime = new NativeRewardRuntime(contentRoot, durablePlay: true, sessionRecovery: bridge);
+                var preferences = new SavedHealingPreferences();
+                await using var runtime = new NativeRewardRuntime(contentRoot, durablePlay: true,
+                    sessionRecovery: bridge, preferenceStore: preferences);
                 await runtime.Coordinator.InitializeAsync();
                 await runtime.LoadRunnerAsync(await CreateRunContactImportAsync(contentRoot, Guid.NewGuid(), Guid.NewGuid()));
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
@@ -57,6 +60,24 @@ internal static partial class AfterRunAuthorityHarness
                 Require(probe.Reads > reads && !IssuedElements(page).OfType<Label>().Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                     "Reload must clear the old outcome when no current receipt is returned.");
                 Require(probe.UnexpectedCalls == 0, "Reading and reloading the saved result must never dispatch a write.");
+
+                reads = probe.Reads;
+                var staleEntry = entry with { Runner = entry.Runner with
+                {
+                    ContentRevision = entry.Runner.ContentRevision + 1,
+                    SavedRevision = entry.Runner.SavedRevision + 1
+                } };
+                Require(await runtime.Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(staleEntry, () => true, CancellationToken.None) is null
+                    && probe.Reads == reads, "A stale saved revision must be refused before reading its receipt.");
+                bool current = true;
+                probe.Saved = saved;
+                probe.AfterRead = () => current = false;
+                try
+                {
+                    Require(await runtime.Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => current, CancellationToken.None) is null
+                        && probe.Reads == reads + 1, "A receipt read that finishes after the page becomes stale must not be published.");
+                }
+                finally { probe.AfterRead = null; probe.Saved = null; }
 
                 // Render observations only. These fixtures are not coordinator-issued mutation authority.
                 var state = new Sr5RecoveryScreen(runtime.Id, entry.Runner.SavedRevision, "auxiliary", "ledger", [], [], []);
@@ -200,6 +221,58 @@ internal static partial class AfterRunAuthorityHarness
                     "Core/Home observations must keep the selected Home and damage visible without internal identifiers.");
                 RequireNoRollOrHealing();
                 Require(probe.UnexpectedCalls == 0, "Displaying friendly recovery guidance must never dispatch a write.");
+
+                // Exercise all prerequisite controls in one render. Count actual
+                // journal preference reads, including the partitioned journal.
+                var prerequisiteNode = JsonSerializer.SerializeToNode(state)!;
+                prerequisiteNode["Prerequisites"] = JsonSerializer.SerializeToNode(new
+                {
+                    Condition = Sr5RecoveryPrerequisiteState.Available,
+                    Calendar = Sr5RecoveryPrerequisiteState.Available,
+                    HasLegacyConditionLimits = true
+                });
+                var prerequisiteState = prerequisiteNode.Deserialize<Sr5RecoveryScreen>()
+                    ?? throw new Exception("Recovery prerequisite fixture was not read.");
+                int journalReads = preferences.MutationReads;
+                ShowRecovery(prerequisiteState);
+                Require(preferences.MutationReads == journalReads + 2,
+                    "One prerequisite render must read each mutation journal once, not once per control.");
+                Require(EnabledButtons().Any(x => x.AutomationId == "sr5-healing-open-live-play")
+                    && IssuedElements(page).OfType<Button>().Count(x => x.AutomationId?.StartsWith("sr5-healing-record-", StringComparison.Ordinal) == true) == 2,
+                    "Sharing the render observation must preserve live Play and both condition controls.");
+                journalReads = preferences.MutationReads;
+                ShowRecovery(prerequisiteState);
+                Require(preferences.MutationReads == journalReads + 2,
+                    "A later render must inspect the journals again.");
+                var calendar = EnabledButtons().Single(x => x.AutomationId == "sr5-healing-calendar");
+                string pendingMutation = JsonSerializer.Serialize(new Sr5CareerMutationOwner(1,
+                    Sr5CareerMutationDomains.DowntimeCalendar, entry.Runner.WorkspaceId.Value, entry.Runner.OwnerId,
+                    Guid.NewGuid(), 2, entry.Runner.ContentRevision, new string('a', 64)));
+                preferences.Set(SavedHealingPreferences.MutationKey, pendingMutation);
+                try
+                {
+                    int navigationCount = navigation.Navigation.NavigationStack.Count;
+                    journalReads = preferences.MutationReads;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)calendar).SendClicked()));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(preferences.MutationReads > journalReads && navigation.Navigation.NavigationStack.Count == navigationCount,
+                        "An already rendered calendar button must recheck a new pending mutation before navigating.");
+                    ShowRecovery(prerequisiteState);
+                    Require(!EnabledButtons().Any(x => x.AutomationId is "sr5-healing-calendar" or "sr5-healing-open-live-play"
+                        || x.AutomationId?.StartsWith("sr5-healing-record-", StringComparison.Ordinal) == true),
+                        "A new pending mutation must disable every prerequisite on the next render.");
+                    Require(preferences.Get(SavedHealingPreferences.MutationKey, string.Empty) == pendingMutation,
+                        "Rendering and rejecting stale navigation must preserve the pending journal.");
+                }
+                finally { preferences.Remove(SavedHealingPreferences.MutationKey); }
+
+                IssuedPageLifecycle(page, "OnDisappearing");
+                reads = probe.Reads;
+                probe.Saved = saved;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                Require(probe.Reads == reads + 1 && IssuedElements(page).OfType<Label>().Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                    "A new appearance must read and display the saved receipt again without retaining the prior observation.");
+                Require(probe.UnexpectedCalls == 0, "Saved-result and prerequisite observations must never dispatch a write.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
             }
@@ -211,6 +284,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal CareerSocialEntry? Entry { get; set; }
         internal Sr5RecoveryActivity? Saved { get; set; }
+        internal Action? AfterRead { get; set; }
         internal int Reads { get; private set; }
         internal int UnexpectedCalls { get; private set; }
 
@@ -225,7 +299,25 @@ internal static partial class AfterRunAuthorityHarness
                 throw new InvalidOperationException("Expected a read-only receipt lookup for the current runner.");
             }
             Reads++;
+            AfterRead?.Invoke();
             return Saved;
+        }
+    }
+
+    private sealed class SavedHealingPreferences : IPreferences, ISr5CareerCyberwareCheckpointKeys
+    {
+        internal const string MutationKey = "sr5.career.mutation-owner.v1";
+        private readonly RuntimePreferences _inner = new();
+        internal int MutationReads { get; private set; }
+        public IEnumerable<string> CyberwareCheckpointKeys() => _inner.CyberwareCheckpointKeys();
+        public bool ContainsKey(string key, string? sharedName = null) => _inner.ContainsKey(key, sharedName);
+        public void Remove(string key, string? sharedName = null) => _inner.Remove(key, sharedName);
+        public void Clear(string? sharedName = null) => _inner.Clear(sharedName);
+        public void Set<T>(string key, T value, string? sharedName = null) => _inner.Set(key, value, sharedName);
+        public T Get<T>(string key, T defaultValue, string? sharedName = null)
+        {
+            if (key is MutationKey or "sr5.career.mutation-owner.v2") MutationReads++;
+            return _inner.Get(key, defaultValue, sharedName);
         }
     }
 }

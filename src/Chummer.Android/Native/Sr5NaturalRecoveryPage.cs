@@ -31,7 +31,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     {
         _lifetime?.Cancel(); _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        ++_generation; await ReloadAsync(_generation, _lifetime.Token);
+        // NativePageBase renders after preparation; keep the intermediate
+        // loading/receipt views without rendering the completed screen twice.
+        ++_generation; await ReloadAsync(_generation, _lifetime.Token, refreshWhenComplete: false);
     }
     protected override void OnDisappearing()
     {
@@ -50,7 +52,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         return _campaignTime.Selection is { } previous && !Coordinator.IsNaturalRecoverySelectionCurrent(previous)
             && _campaignTime.Bind(null);
     }
-    private async Task ReloadAsync(long generation, CancellationToken token)
+    private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true)
     {
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
@@ -71,7 +73,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
                 if (!Current(generation)) return;
                 _savedOutcome = savedOutcome;
-                Refresh();
+                // The loading view is unchanged when there is no prior receipt.
+                // A saved result must still appear before planning finishes.
+                if (savedOutcome is not null) Refresh();
             }
             var screen = entry is null ? null : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token);
             if (Current(generation))
@@ -83,7 +87,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) _notice = Text("Recovery could not be loaded. Reload to check your saved progress."); }
-        finally { if (Current(generation)) { _busy = false; Refresh(); } }
+        finally { if (Current(generation)) { _busy = false; if (refreshWhenComplete) Refresh(); } }
     }
     private static string AiSummary10984(string label, CharacterSheetAiConditionValues? ai)
         => ai is null ? Format("{0}: unavailable", label) : Format("{0}: Core {1}/{2}\n", label, ai.Core.Filled, ai.Core.Maximum)
@@ -390,6 +394,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private void AddPrerequisites(NativeRecoveryScreen screen)
     {
         var prerequisites = screen.State.Prerequisites;
+        // One synchronous render needs one observation of the same journal.
+        // Do not retain it: each navigation handler checks admission again.
+        bool canOpen = CanOpenPrerequisite(screen);
         if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Missing)
             _body.Add(NativeTheme.Body(Text("Save this runner's Physical and Stun damage before recovering.")));
         else if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Unavailable)
@@ -402,17 +409,18 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             _body.Add(NativeTheme.Body(Text("Record and confirm actual table damage in live Play. Changes stay in that session until you choose Review or recover saved Play changes, compare live and saved wounds, and confirm the save. Then return here to recover against your saved campaign weeks.")));
             AddButton(Text("Record damage in live Play"), "sr5-healing-open-live-play",
-                () => OpenLivePlayAsync(screen), CanOpenPrerequisite(screen));
+                () => OpenLivePlayAsync(screen), canOpen);
         }
         if (prerequisites is { Condition: Sr5RecoveryPrerequisiteState.Available, HasLegacyConditionLimits: true })
         {
+            bool canOpenCondition = canOpen && ConditionTab() is not null;
             _body.Add(NativeTheme.Body(Text("Record actual table damage in Playtime. Review and confirm each correction; opening the editor changes nothing. For live Play changes, use the saved Play review above.")));
             foreach (var track in new[] { WorkspaceConditionMonitorTrack.Physical, WorkspaceConditionMonitorTrack.Stun })
             {
                 var selected = track;
                 AddButton(Format("Review {0} condition in Playtime", Sr5PlaytimeDamageWizardPage.TrackLabel(track)),
                     "sr5-healing-record-" + Sr5PlaytimeDamageWizardPage.Token(track), () => OpenConditionAsync(screen, selected),
-                    CanOpenPrerequisite(screen) && ConditionTab() is not null);
+                    canOpenCondition);
             }
         }
         if (screen.State.UnavailableReason is not null && prerequisites is null)
@@ -426,11 +434,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             _body.Add(NativeTheme.Body(Text("Choose the campaign year and week in Calendar, review the change, then Save change. Opening Calendar does not save a week or advance campaign time.")));
             AddButton(screen.State.Calendar.Count == 0 ? Text("Add and save a campaign week") : Text("Review saved campaign weeks"),
-                "sr5-healing-calendar", OpenCalendarAsync, CanOpenPrerequisite(screen));
+                "sr5-healing-calendar", OpenCalendarAsync, canOpen);
         }
         if (screen.Entry.Runner.ContentRevision == long.MaxValue)
             _body.Add(NativeTheme.Body(Text("Condition and calendar changes are unavailable for this runner. Review the runner in Windows.")));
-        else if (!CanOpenPrerequisite(screen))
+        else if (!canOpen)
             _body.Add(NativeTheme.Body(Text("Finish or resolve the current action before opening condition or calendar changes. Reopen recovery if the runner or account changed.")));
     }
 
