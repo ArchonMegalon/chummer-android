@@ -775,7 +775,8 @@ internal static class Program
 
     private static Sr5CareerAttributeDraft[] RecoveryDrafts()
     {
-        var edge = Draft(Quote(abbreviation: "EDG", kind: CharacterCareerAttributeKind.Edge, burnedEdgePoints: 1));
+        var edge = Draft(Quote(abbreviation: "EDG", kind: CharacterCareerAttributeKind.Edge,
+            burnedEdgePoints: 1, burnedEdgeRepairValue: 3));
         Require(edge.Quote.RepairsBurnedEdge && edge.Plan.SavedBurnedEdgePoints == 0,
             "The recovery fixture must exercise an actual burned Edge repair.");
         return [Draft(), edge];
@@ -827,7 +828,8 @@ internal static class Program
         string abbreviation = "BOD",
         CharacterCareerAttributeKind kind = CharacterCareerAttributeKind.Normal,
         bool magicEnabled = true,
-        int burnedEdgePoints = 0)
+        int burnedEdgePoints = 0,
+        int? burnedEdgeRepairValue = null)
     {
         CharacterCareerAttributeAdvanceInput input = new(
             new CharacterCareerAttributeIdentity(abbreviation, kind),
@@ -850,7 +852,10 @@ internal static class Program
                 AlternateMetatypeAttributeKarma: false),
             Modifiers: [],
             RawSourceState: $"<attribute name='{abbreviation}' effective='{effectiveValue}' />",
-            RawRuleState: "<settings karmaattribute='5' />");
+            RawRuleState: "<settings karmaattribute='5' />")
+        {
+            BurnedEdgeRepairValue = burnedEdgeRepairValue
+        };
         Require(CharacterCareerAttributeAdvanceRules.TryCreateQuote(input, out var quote),
             "Test quote must be coherent.");
         return quote;
