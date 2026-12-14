@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Chummer.Android.Native;
+using Chummer.Contracts.Characters;
 
 internal static class Bootstrap
 {
@@ -31,6 +32,10 @@ internal static partial class Program
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            foreach (bool edit in new[] { false, true })
+                foreach (string recovery in new[] { "clear", "unknown", "pending" })
+                    await Case($"{culture}: {(edit ? "edit" : "add")} preview failure / {recovery} journal",
+                        () => PreviewFailureRetainsDraftAsync(edit, recovery));
             foreach (string failure in new[] { "list", "actions", "actions-null" })
                 await Case($"{culture}: saved mutation / {failure} failure / read-only retry",
                     () => SavedReadFailureAsync(failure));
@@ -58,6 +63,8 @@ internal static partial class Program
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+        foreach (string change in new[] { "owner", "workspace", "revision", "departure" })
+            await Case($"retained contact draft / {change} during reload", () => RetainedDraftChangeAsync(change));
         foreach (string change in new[] { "owner", "workspace" })
         {
             foreach (bool actionsRead in new[] { false, true })
@@ -100,6 +107,111 @@ internal static partial class Program
         await page.CompleteInitialNavigationAsync();
         Equal(1, coordinator.ListReadCount, "initial appearance/navigation must share one list read");
         return page;
+    }
+
+    private static async Task PreviewFailureRetainsDraftAsync(bool edit, string recovery)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        await ClickAsync(page, Button(page, edit ? "sr5-career-contact-edit-0" : "sr5-career-contacts-add"));
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text = "Entered name";
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-notes").Text = "Entered notes";
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-connection").Text = "4";
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-loyalty").Text = "3";
+        coordinator.FailNextPreview = true;
+        if (recovery != "clear")
+            coordinator.ActionsReads.Enqueue(() => throw new IOException("private journal error"));
+        var detachedPreview = Button(page, "sr5-career-contact-preview");
+        await ClickAsync(page, detachedPreview);
+        AssertDraft();
+        Check(!VisibleText(page).Contains("private"), "preview exception details stay private");
+        Equal(0, coordinator.Writes.Count, "failed preview cannot write");
+        Equal(recovery == "clear", Button(page, "sr5-career-contact-preview").IsEnabled,
+            "unknown journal must disable preview while retaining input");
+        await ClickAsync(page, detachedPreview);
+        Equal(1, coordinator.Previews, "detached preview cannot retry");
+
+        if (recovery != "clear")
+        {
+            await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+            Equal(1, coordinator.Previews, "disabled preview cannot dispatch");
+            if (recovery == "pending")
+            {
+                // Presence-only fixture: page behavior, not Core command admission.
+                var request = new CharacterCareerContactsRequest(default, Guid.NewGuid(), coordinator.PreviewChanges.Single());
+                var binding = new CharacterCareerContactsBinding(coordinator.Current.OwnerKey, default,
+                    coordinator.Current.Revision, "source", "auxiliary", "rules", "runtime", "target");
+                var pending = new CareerContactsPending(new(request, binding, ExpectedPreviewDigest: "preview"), "command", true);
+                coordinator.ActionsReads.Enqueue(() => new(coordinator.Screen(), pending));
+            }
+            await ClickAsync(page, Button(page, "sr5-career-contacts-reload"));
+        }
+
+        if (recovery == "pending")
+        {
+            Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-preview"),
+                "durable review must replace retained draft");
+            Check(Button(page, "sr5-career-contact-recover").IsEnabled, "pending review remains accessible");
+            Check(!Button(page, "sr5-career-contacts-add").IsEnabled, "pending review blocks new commands");
+            Equal(1, coordinator.Previews, "journal reload never retries preview");
+        }
+        else
+        {
+            AssertDraft();
+            await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+            Equal(2, coordinator.Previews, "only explicit retry previews again");
+            Equal(coordinator.PreviewChanges[0], coordinator.PreviewChanges[1],
+                "retry retains every field and the original contact identity");
+            await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
+            Equal(1, coordinator.Cancels, "retried preview can be canceled");
+        }
+        Equal(0, coordinator.Confirms + coordinator.Recoveries + coordinator.Writes.Count,
+            "preview failure and readback cannot confirm, recover or write automatically");
+        Check(!VisibleText(page).Contains(Sr5CareerFlowStrings.Format(
+            "Contact change saved. Karma change: {0}; nuyen change: {1}.", "-2", "-125")),
+            "no saved result is reported");
+
+        void AssertDraft()
+        {
+            Equal("Entered name", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text!, "name retained");
+            Equal("Entered notes", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-notes").Text!, "notes retained");
+            Equal("4", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-connection").Text!, "connection retained");
+            Equal("3", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-loyalty").Text!, "loyalty retained");
+        }
+    }
+
+    private static async Task RetainedDraftChangeAsync(string change)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        await ClickAsync(page, Button(page, "sr5-career-contacts-add"));
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text = "Private draft";
+        coordinator.FailNextPreview = true;
+        coordinator.ActionsReads.Enqueue(() => throw new IOException("private journal error"));
+        await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+        var previousScreen = coordinator.Screen();
+        var delayed = new TaskCompletionSource<CareerContactsScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.AsyncListReads.Enqueue(() => delayed.Task);
+        ((Microsoft.Maui.Controls.IButtonController)Button(page, "sr5-career-contacts-reload")).SendClicked();
+        var pending = page.LastAction;
+        Check(!pending.IsCompleted, "controlled draft reload remains pending");
+        if (change == "departure") Lifecycle(page, "OnDisappearing");
+        else
+        {
+            coordinator.Current = change switch
+            {
+                "owner" => coordinator.Current with { OwnerKey = "owner-b" },
+                "workspace" => coordinator.Current with { Workspace = "workspace-b" },
+                _ => coordinator.Current with { Revision = coordinator.Current.Revision + 1 }
+            };
+            page.NotifyCoordinatorChanged();
+        }
+        delayed.SetResult(previousScreen);
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-draft-name"),
+            "stale read cannot restore draft across owner, workspace, revision or departure");
+        Equal(1, coordinator.Previews, "stale reload cannot preview");
+        Equal(0, coordinator.Writes.Count, "stale reload cannot write");
     }
 
     private static async Task<Microsoft.Maui.Controls.Button> SaveAsync(CareerContactsPage page,
