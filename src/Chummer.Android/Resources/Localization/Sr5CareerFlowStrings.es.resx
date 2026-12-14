@@ -5575,4 +5575,15 @@ Configuración {3}</value>
   <data name="Dead" xml:space="preserve"><value>Muerto</value></data>
   <data name="Core and Home damage checked. Recovery is unavailable for this runner." xml:space="preserve"><value>Daño del núcleo y del hogar comprobado. La recuperación no está disponible para este runner.</value></data>
   <data name="Play condition checked. Review natural recovery below." xml:space="preserve"><value>Estado de Play comprobado. Revisa la recuperación natural más abajo.</value></data>
+  <data name="Done" xml:space="preserve"><value>Listo</value></data>
+  <data name="Closing result…" xml:space="preserve"><value>Cerrando resultado…</value></data>
+  <data name="Could not close this result. Reopen this runner and check the result." xml:space="preserve"><value>No se pudo cerrar este resultado. Vuelve a abrir este runner y comprueba el resultado.</value></data>
+  <data name="Specialization purchase canceled." xml:space="preserve"><value>Compra de especialización cancelada.</value></data>
+  <data name="Specialization purchase rejected." xml:space="preserve"><value>Compra de especialización rechazada.</value></data>
+  <data name="{0}: {1}&#10;Karma spent: {2} (charged once)" xml:space="preserve"><value>{0}: {1}
+Karma gastado: {2} (descontado una sola vez)</value></data>
+  <data name="{0}: {1}&#10;No specialization added. No Karma spent." xml:space="preserve"><value>{0}: {1}
+No se añadió ninguna especialización. No se gastó Karma.</value></data>
+  <data name="The result is still pending. Do not buy this specialization again. Check the result later." xml:space="preserve"><value>El resultado sigue pendiente. No vuelvas a comprar esta especialización. Comprueba el resultado más tarde.</value></data>
+  <data name="The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result." xml:space="preserve"><value>No se pudo verificar el resultado. No vuelvas a comprar esta especialización. Vuelve a abrir este runner con la misma cuenta y comprueba el resultado.</value></data>
 </root>

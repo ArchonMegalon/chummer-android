@@ -79,8 +79,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _resolve = Button(Text("Check result"), "sr5-career-specialization-resolve", ResolveAsync,
             Text("Checking saved purchase…"));
         _exclude = Button(Text("Cancel if not submitted"), "sr5-career-specialization-cancel-unadmitted", ExcludeAsync);
-        _acknowledge = Button(Text("Acknowledge and continue"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,
-            Text("Acknowledging purchase result…"));
+        _acknowledge = Button(Text("Done"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,
+            Text("Closing result…"));
         _abandon = Button(Text("Abandon earlier review"), "sr5-career-specialization-abandon", AbandonAsync);
         // MAUI Element.AutomationId is immutable after its first assignment. Keep
         // the page identity and each step identity on their own stable elements.
@@ -222,9 +222,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         if (_loading is null) return;
         if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
-        bool hasVerifiedReceipt = _outcome is { } outcome && VerifiedReceipt(outcome) is not null;
-        _choiceStep.IsVisible = !hasVerifiedReceipt;
-        _currentSpecializations.Text = hasVerifiedReceipt ? string.Empty : _catalog is null
+        bool hasVerifiedResult = _outcome is { } outcome && HasVerifiedResult(outcome);
+        _choiceStep.IsVisible = !hasVerifiedResult;
+        _currentSpecializations.Text = hasVerifiedResult ? string.Empty : _catalog is null
             ? _busy ? Text("Loading current specializations…")
                 : Text("Current specializations have not been loaded. Reopen this runner to try again.")
             : _catalog.Skills.Count == 0 ? Text("No skills are available with the current sources.")
@@ -238,16 +238,17 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         bool choose = current && !_locked && _catalog is not null;
         _skills.IsEnabled = choose; _options.IsEnabled = choose;
         _custom.IsVisible = Custom; _custom.IsEnabled = choose && Custom;
-        _previewButton.IsVisible = !hasVerifiedReceipt;
+        _previewButton.IsVisible = !hasVerifiedResult;
         _previewButton.IsEnabled = choose && Selected is not null && _options.SelectedIndex >= 0
             && (!Custom || !string.IsNullOrWhiteSpace(_custom.Text));
         _confirm.IsVisible = _preview is not null && !_locked;
         _reviewStep.IsVisible = _confirm.IsVisible;
         _confirm.IsEnabled = choose && _preview is not null;
-        _resolve.IsVisible = _locked && _legacy is null; _resolve.IsEnabled = current && _locked;
+        _resolve.IsVisible = _locked && _legacy is null && !hasVerifiedResult;
+        _resolve.IsEnabled = current && _resolve.IsVisible;
         _exclude.IsVisible = _locked && _outcome?.Journal?.Phase == SpecializationJournalPhase.Applying;
         _exclude.IsEnabled = current && _exclude.IsVisible;
-        _acknowledge.IsVisible = _outcome?.CanAcknowledge == true; _acknowledge.IsEnabled = current && _acknowledge.IsVisible;
+        _acknowledge.IsVisible = hasVerifiedResult; _acknowledge.IsEnabled = current && _acknowledge.IsVisible;
         _receiptStep.IsVisible = _acknowledge.IsVisible;
         _abandon.IsVisible = _legacy is { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1 };
         _abandon.IsEnabled = current && _abandon.IsVisible;
@@ -299,7 +300,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             await Coordinator.NotifySpecializationAcknowledgedAsync(_authority);
             if (current() && _authority.IsCurrent) await Navigation.PopAsync();
         }
-        else if (current()) _status.Text = Text("The result could not be acknowledged. Its record is still protected.");
+        else if (current()) _status.Text = Text("Could not close this result. Reopen this runner and check the result.");
     }
     private async Task AbandonAsync(Func<bool> current, CancellationToken token)
     {
@@ -312,10 +313,12 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         }
         else if (current()) _status.Text = Text("The earlier review was kept. Open its original unchanged runner to abandon it.");
     }
-    internal static CharacterCareerSpecializationReceipt? VerifiedReceipt(SpecializationNativeOutcome outcome)
+    internal static bool HasVerifiedResult(SpecializationNativeOutcome outcome)
         => outcome.CanAcknowledge && outcome.Journal is { } journal && outcome.Authority is { } authority
-            && Sr5CareerSpecializationDurableCoordinator.IsTerminal(journal, authority)
-            ? authority.Receipt : null;
+            && Sr5CareerSpecializationDurableCoordinator.IsTerminal(journal, authority);
+
+    internal static CharacterCareerSpecializationReceipt? VerifiedReceipt(SpecializationNativeOutcome outcome)
+        => HasVerifiedResult(outcome) ? outcome.Authority!.Receipt : null;
 
     private void ShowOutcome(SpecializationNativeOutcome outcome)
     {
@@ -324,12 +327,26 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         // Outcome rendering must not read disk or wait on another page's commit.
         // Missing/uncertain authority stays locked until a fresh background load.
         _locked = outcome.Journal is not { Phase: SpecializationJournalPhase.Acknowledged };
-        _status.Text = outcome.Message;
-        _review.Text = VerifiedReceipt(outcome) is { } receipt
-            ? receipt.Outcome == CharacterCareerSpecializationOutcome.Applied
-                ? Format("{0}: {1}\nKarma spent: {2}", receipt.Command.Quote.SkillName, receipt.Command.Quote.Selection.Name, receipt.Command.Quote.KarmaCost)
-                : Format("{0}: {1}\nPurchase rejected; no Karma spent.", receipt.Command.Quote.SkillName, receipt.Command.Quote.Selection.Name)
-            : string.Empty;
+        if (HasVerifiedResult(outcome))
+        {
+            var receipt = VerifiedReceipt(outcome);
+            var quote = receipt?.Command.Quote ?? outcome.Journal!.Command.Quote;
+            bool applied = receipt?.Outcome == CharacterCareerSpecializationOutcome.Applied;
+            _status.Text = applied ? Text("Specialization saved")
+                : outcome.Authority!.Outcome == CharacterCareerSpecializationOutcome.NeverApplied
+                    ? Text("Specialization purchase canceled.") : Text("Specialization purchase rejected.");
+            _review.Text = applied
+                ? Format("{0}: {1}\nKarma spent: {2} (charged once)", quote.SkillName, quote.Selection.Name,
+                    quote.KarmaCost.ToString(CultureInfo.InvariantCulture))
+                : Format("{0}: {1}\nNo specialization added. No Karma spent.", quote.SkillName, quote.Selection.Name);
+        }
+        else
+        {
+            _status.Text = outcome.Authority?.Outcome == CharacterCareerSpecializationOutcome.Pending
+                ? Text("The result is still pending. Do not buy this specialization again. Check the result later.")
+                : Text("The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result.");
+            _review.Text = string.Empty;
+        }
         Refresh();
     }
 }

@@ -5576,4 +5576,15 @@ Konfiguration {3}</value>
   <data name="Dead" xml:space="preserve"><value>Tot</value></data>
   <data name="Core and Home damage checked. Recovery is unavailable for this runner." xml:space="preserve"><value>Kern- und Heimschaden geprüft. Für diesen Runner ist keine Genesung verfügbar.</value></data>
   <data name="Play condition checked. Review natural recovery below." xml:space="preserve"><value>Play-Zustand geprüft. Prüfe unten die natürliche Genesung.</value></data>
+  <data name="Done" xml:space="preserve"><value>Fertig</value></data>
+  <data name="Closing result…" xml:space="preserve"><value>Ergebnis wird geschlossen…</value></data>
+  <data name="Could not close this result. Reopen this runner and check the result." xml:space="preserve"><value>Das Ergebnis konnte nicht geschlossen werden. Öffne diesen Runner erneut und prüfe das Ergebnis.</value></data>
+  <data name="Specialization purchase canceled." xml:space="preserve"><value>Kauf der Spezialisierung abgebrochen.</value></data>
+  <data name="Specialization purchase rejected." xml:space="preserve"><value>Kauf der Spezialisierung abgelehnt.</value></data>
+  <data name="{0}: {1}&#10;Karma spent: {2} (charged once)" xml:space="preserve"><value>{0}: {1}
+Karma ausgegeben: {2} (einmal abgezogen)</value></data>
+  <data name="{0}: {1}&#10;No specialization added. No Karma spent." xml:space="preserve"><value>{0}: {1}
+Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
+  <data name="The result is still pending. Do not buy this specialization again. Check the result later." xml:space="preserve"><value>Das Ergebnis steht noch aus. Kaufe diese Spezialisierung nicht erneut. Prüfe das Ergebnis später.</value></data>
+  <data name="The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result." xml:space="preserve"><value>Das Ergebnis konnte nicht bestätigt werden. Kaufe diese Spezialisierung nicht erneut. Öffne diesen Runner mit demselben Konto erneut und prüfe das Ergebnis.</value></data>
 </root>
