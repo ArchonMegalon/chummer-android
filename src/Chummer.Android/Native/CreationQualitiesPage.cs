@@ -1059,6 +1059,7 @@ public sealed class CreationQualitiesPage : NativePageBase
 
     private void AddTechnicalDetailsDisclosure()
     {
+        if (!NativeTheme.TechnicalDetailsEnabled) return;
         Button toggle = NativeTheme.SecondaryButton(CreationFlowStrings.Get(
             "Qualities.ShowDetails", "Show technical details"));
         toggle.AutomationId = "creation-qualities-technical-details-toggle";

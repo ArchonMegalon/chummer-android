@@ -143,7 +143,7 @@ public static class CreationAllocationStrings
                 => Get("Skills.Message.Reopen", "The runner or rules changed since this view was prepared. Reopen Skills to review the current choices."),
             CharacterCreationSkillsReReviewSchemas.ExplicitReviewRequired
                 => Get("Skills.Message.Review", "Review the complete proposal and confirm it explicitly. Opening this page does not save changes."),
-            _ => Get("Skills.Message.Unknown", "This choice cannot be confirmed. Check the current choices; technical details contain the exact reason.")
+            _ => Get("Skills.Message.Unknown", "This choice cannot be confirmed. Check your skill selections.")
     };
 
     // Exact blocker codes remain in the technical disclosure. Unknown codes never
@@ -171,6 +171,6 @@ public static class CreationAllocationStrings
             => Get("AttributesPreview.SaveUncertain", "We couldn't confirm whether your choices were saved. Reopen your runner and check Attributes before making another change. Don't repeat this save."),
         "creation-attributes-post-commit-refresh-required"
             => Get("AttributesPreview.SavedReopen", "Your attribute choices were saved, but this view couldn't refresh. Reopen your runner to see them. Don't save these choices again."),
-        _ => Get("Attributes.ChangeUnavailable", "This change is unavailable with the current choices and limits. Technical details contain the exact reason.")
+        _ => Get("Attributes.ChangeUnavailable", "This change is unavailable with the current choices and limits.")
     };
 }

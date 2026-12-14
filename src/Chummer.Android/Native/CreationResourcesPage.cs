@@ -398,6 +398,7 @@ public sealed class CreationResourcesPage : NativePageBase
 
     private void AddTechnicalDetailsDisclosure()
     {
+        if (!NativeTheme.TechnicalDetailsEnabled) return;
         Button toggle = NativeTheme.SecondaryButton(_copy["Resources.ShowDetails"]);
         toggle.AutomationId = "creation-resources-technical-details-toggle";
         toggle.Clicked += (_, _) =>

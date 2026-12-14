@@ -250,19 +250,19 @@ public sealed class NativeDialogPage : ContentPage
         DesktopDialogField field,
         NativeDialogScopedField scopedField)
     {
+        if (NewRunnerDialogStrings.FixedSettingsDescription(dialogId, field, _renderedDialog) is { } settingsDescription)
+        {
+            // The profile is resolved by the build method, not selectable here.
+            Label description = NativeTheme.Body(settingsDescription, NativeTheme.Muted);
+            description.AutomationId = "dialog-new-runner-fixed-settings";
+            return description;
+        }
+
         VerticalStackLayout fieldLayout = new() { Spacing = 7 };
         Label label = NativeTheme.Body(scopedField.Label);
         label.FontAttributes = FontAttributes.Bold;
         fieldLayout.Add(label);
         NativeDialogFieldBinding binding = CreateFieldBinding(dialogId, renderGeneration, field);
-
-        if (NewRunnerDialogStrings.FixedSettingsDescription(dialogId, field, _renderedDialog) is { } settingsDescription)
-        {
-            Label description = NativeTheme.Body(settingsDescription);
-            description.AutomationId = "dialog-new-runner-fixed-settings";
-            fieldLayout.Add(description);
-            return NativeTheme.Card(fieldLayout, new Thickness(14));
-        }
 
         if (string.Equals(dialogId, "dialog.new_character.origin_wizard", StringComparison.Ordinal)
             && string.Equals(field.Id, "newCharacterOriginSummary", StringComparison.Ordinal)

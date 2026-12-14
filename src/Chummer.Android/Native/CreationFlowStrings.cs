@@ -26,7 +26,7 @@ public static class CreationFlowStrings
             or "creation-prerequisite-skills-source-drift"
             or "creation-prerequisite-stale-workspace-revision"
             => Get("Priority.Choice.Changed", "Your runner or rules changed. Return to Build method and reopen the choices."),
-        _ => Get("Priority.Choice.Unavailable", "This choice is unavailable. Open Technical details for the exact reason.")
+        _ => Get("Priority.Choice.Unavailable", "This choice is unavailable with your current priorities.")
     };
 
     // Dashboard display only. Callers retain the original codes in technical
@@ -56,7 +56,7 @@ public static class CreationFlowStrings
                 => Get("Dashboard.LoadFailed", "Some choices could not be loaded. Try loading them again or reopen this runner."),
             "creation-identity-draft-contract-unavailable"
                 => Get("Dashboard.IdentityUnavailable", "Story details cannot be edited in this build."),
-            _ => Get("Dashboard.StepBlocked", "This step needs attention before you can continue. See technical details for the exact reason.")
+            _ => Get("Dashboard.StepBlocked", "Review this step before continuing.")
         };
     }
 
@@ -174,7 +174,7 @@ public static class CreationFlowStrings
             => Get("Magic.Blocker.FormsLeft", "You still have complex forms to choose. Open Complex forms and fill the remaining choices."),
         "creation-magic-resonance-complex-form-selection-not-allowed"
             => Get("Magic.Blocker.FormsNotAllowed", "Your selected talent does not allow complex forms. Remove them from this draft."),
-        _ => Get("Magic.Blocker.Unknown", "This choice cannot be confirmed yet. Open Technical details for the reason; do not repeat a save whose result is still unknown.")
+        _ => Get("Magic.Blocker.Unknown", "This choice cannot be confirmed yet. If a save is still pending, check its result before trying again.")
     };
 
     private static readonly ResourceManager Resources = new(

@@ -31,8 +31,6 @@ public sealed class CampaignPage : NativePageBase
     {
         _refreshToolbar.IsEnabled = Coordinator.Account.IsLinked;
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("Groups"));
-        _body.Add(NativeTheme.Title("Campaign"));
 
         if (!Coordinator.Account.IsLinked)
         {
@@ -149,13 +147,11 @@ public sealed class CampaignPage : NativePageBase
     private void AddChronicles(AndroidLinkedGroup group)
     {
         VerticalStackLayout studio = new() { Spacing = 11 };
-        studio.Add(NativeTheme.Eyebrow("Chronicle Studio"));
         studio.Add(NativeTheme.Title("Campaign books", 22));
-        studio.Add(NativeTheme.Body(
-            group.CanManage
-                ? "Prepare the source here. AIWriteBook stays a separate, approved step."
-                : "Finished books shared with this group.",
-            NativeTheme.Muted));
+        if (!group.CanManage)
+        {
+            studio.Add(NativeTheme.Body("Finished books shared with this group.", NativeTheme.Muted));
+        }
 
         Grid controls = new()
         {
@@ -430,7 +426,6 @@ internal sealed class ChronicleEditorPage : ContentPage
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 16
         };
-        body.Add(NativeTheme.Eyebrow("Chronicle Studio"));
         body.Add(NativeTheme.Title(Title, 25));
         body.Add(NativeTheme.Card(new VerticalStackLayout
         {

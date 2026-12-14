@@ -66,7 +66,11 @@ internal static partial class AfterRunAuthorityHarness
             render.Invoke(page, [snapshot, attributes, skills, readiness, null, null, null]);
             var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
             var cards = CreationBudgetRows(body).ToArray();
-            Require(cards.Length == 6, "A saved budget disappeared from the ribbon.");
+            var expectedRows = attributeBudgets.Concat(skillBudgets)
+                .Select((budget, i) => (Budget: budget, Ready: i < attributeBudgets.Length ? attributesReady : skillsReady))
+                .Where(row => !row.Ready || row.Budget.Remaining != 0 || row.Budget.Blockers.Count > 0)
+                .ToArray();
+            Require(cards.Length == expectedRows.Length, "Only fully allocated typed budgets should disappear.");
             var sharedHints = body.Children.OfType<Label>()
                 .Where(label => label.AutomationId == "creation-budget-status").ToArray();
             Require(sharedHints.Length == (attributesReady && skillsReady ? 0 : 1),
@@ -76,9 +80,7 @@ internal static partial class AfterRunAuthorityHarness
                 "Incomplete budgets lost their shared explanation.");
             for (int index = 0; index < cards.Length; index++)
             {
-                bool ready = index < attributeBudgets.Length ? attributesReady : skillsReady;
-                var expected = index < attributeBudgets.Length
-                    ? attributeBudgets[index] : skillBudgets[index - attributeBudgets.Length];
+                var (expected, ready) = expectedRows[index];
                 var labels = ((Grid)cards[index].Content!).Children.OfType<VerticalStackLayout>().Single().Children.OfType<Label>()
                     .Select(label => label.Text).ToArray();
                 Require(labels[0].EndsWith(ready
@@ -103,10 +105,7 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(CreationDashboardProjectionBinding.TryCreate(runtime.Coordinator.State,
             runtime.Coordinator.State.CreationWizard!, out var binding), "SETUP: no current dashboard binding.");
-        // Inapplicable Mundane budgets add six cards but no choices. Keep every
-        // uncertain/blocked/nonzero value and leave the actual stage route alone.
-        Require(runtime.Coordinator.State.CreationMagicResonanceEditor?.Talent.Kind
-            == CharacterCreationMagicResonanceKinds.Mundane, "SETUP: ribbon fixture must be Mundane.");
+        // A fully spent budget does not need a shortcut, regardless of type or talent.
         string[] magicBudgetIds = [CharacterCreationBudgetIds.SpellsFormsPrograms,
             CharacterCreationMagicResonancePresentationBudgetIds.Tradition,
             CharacterCreationMagicResonancePresentationBudgetIds.Stream,
@@ -115,37 +114,37 @@ internal static partial class AfterRunAuthorityHarness
             CharacterCreationMagicResonancePresentationBudgetIds.ComplexForms];
         var emptyMagic = magicBudgetIds.Select(id => snapshot.Budgets[0] with
             { BudgetId = id, IsExact = true, Total = 0, Used = 0, Remaining = 0, Blockers = [] }).ToArray();
-        foreach (var budget in emptyMagic)
+        var spent = ids.Append(CharacterCreationBudgetIds.Resources).Select(id => snapshot.Budgets[0] with
+            { BudgetId = id, IsExact = true, Total = 12, Used = 12, Remaining = 0, Blockers = [] }).ToArray();
+        foreach (var budget in emptyMagic.Concat(spent))
         {
-            Require(!BuildPageUiProjection.ShowCreationBudget(budget, true),
-                "An exact empty Mundane magic budget should not take a card.");
-            Require(BuildPageUiProjection.ShowCreationBudget(budget, false),
-                "A missing/stale or non-Mundane authority must not hide budgets.");
+            Require(!BuildPageUiProjection.ShowCreationBudget(budget), "Fully allocated budget still visible.");
             foreach (var visible in new[]
             {
                 budget with { IsExact = false },
                 budget with { Blockers = ["budget-authority-pending"] },
                 budget with { Total = 1 },
-                budget with { Used = 1, Remaining = -1 },
-                budget with { Remaining = 1 },
-                budget with { BudgetId = CharacterCreationBudgetIds.SpecialAttributes },
-                budget with { BudgetId = CharacterCreationBudgetIds.Resources },
-                budget with { BudgetId = "unknown-budget" }
+                budget with { Used = budget.Total + 1, Remaining = -1 },
+                budget with { Used = 0, Total = 1, Remaining = 1 },
+                budget with { Used = -1, Total = -1 }
             })
-                Require(BuildPageUiProjection.ShowCreationBudget(visible, true),
-                    "Compact cards concealed points, a blocker or an unrelated budget.");
+                Require(BuildPageUiProjection.ShowCreationBudget(visible),
+                    "A budget with available points, overspend, uncertainty or a blocker disappeared.");
         }
         foreach (bool magicReady in new[] { false, true })
         {
             var page = new BuildPage(runtime.Coordinator);
             var readiness = new CreationDashboardRenderReadiness(
                 () => false, () => false, () => false, () => magicReady, () => false, () => false);
+            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+            int originalCount = body.Count;
+            render.Invoke(page, [snapshot with { Budgets = [.. spent, .. emptyMagic] },
+                attributes, skills, readiness, null, null, null]);
+            Require(body.Count == originalCount, "Fully spent budgets left an empty heading or card.");
             render.Invoke(page, [snapshot with { Budgets = [.. snapshot.Budgets, .. emptyMagic] },
                 attributes, skills, readiness, null, null, null]);
-            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
-            var cards = CreationBudgetRows(body).ToArray();
-            Require(cards.Length == (magicReady ? snapshot.Budgets.Count : snapshot.Budgets.Count + 6),
-                "The rendered ribbon did not follow current Mundane authority.");
+            Require(CreationBudgetRows(body).Count() == snapshot.Budgets.Count,
+                "The ribbon must keep pending budgets and hide fully allocated ones.");
             Require(body.Children.OfType<Label>().Any(label => label.AutomationId == "creation-budget-status"),
                 "Unrelated inexact budgets lost their explanation.");
         }
@@ -174,94 +173,122 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             var page = new BuildPage(runtime.Coordinator, resourcesPresenter, runtime.Presenter);
-            var nav = new NavigationPage(page);
-            _ = new Window(nav);
-            var readiness = new CreationDashboardRenderReadiness(
-                () => true, () => true, () => false, () => false, () => false, () => true);
-            var stages = typeof(BuildPage).GetMethod("AddWizardStages", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var routes = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
-                [snapshot, null, null, attributes, skills, null, resources, readiness])!;
-            var attributeRoute = routes[CharacterCreationWizardStepIds.Attributes];
-            Require(attributeRoute.CanOpen && attributeRoute.OpenForBudget is not null,
-                "The admitted Attributes route lost its normal/special section hint.");
-            // Feed the real shared stage routes to the budget cards. Generic
-            // budget readiness is not a grant to a different destination.
-            var pending = new CreationDashboardRenderReadiness(
-                () => false, () => false, () => false, () => false, () => false, () => false);
-            render.Invoke(page, [snapshot, attributes, skills, pending, routes, null, 0]);
-            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
-            var buttons = CreationBudgetRows(body)
-                .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).ToArray();
-            foreach (int i in new[] { 0, 1, 3, 4, 5 })
+            var previous = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            var nav = new Shell();
+            var scrollController = (IScrollViewController)(ScrollView)page.Content!;
+            scrollController.ScrollToRequested += (_, _) => scrollController.SendScrollFinished();
+            nav.Items.Add(new ShellContent { Content = page });
+            window.Page = nav;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            try
             {
-                await ui.BeginAsyncVoid(() => ((IButtonController)buttons[i]).SendClicked());
-                Require(i < 2 ? nav.Navigation.NavigationStack.Last() is CreationAttributesPage
-                    : nav.Navigation.NavigationStack.Last() is CreationSkillsPage,
-                    $"Budget {ids[i]} did not open its actual typed editor.");
-                if (nav.CurrentPage is CreationAttributesPage attributePage)
-                    await AssertAttributeBudgetFocusAsync(ui, attributePage,
-                        i == 0 ? "creation-attributes-normal-heading" : "creation-attributes-special-heading");
-                await nav.PopAsync(false);
-            }
-            // Opening the general stage (or an unrelated budget hint) must
-            // retain the ordinary top-of-page entry rather than guessing.
-            foreach (bool ordinary in new[] { true, false })
-            {
-                if (ordinary) await attributeRoute.Open();
-                else await attributeRoute.OpenBudgetAsync("unknown-budget");
-                await AssertAttributeBudgetFocusAsync(ui, (CreationAttributesPage)nav.CurrentPage, null);
-                await nav.PopAsync(false);
-            }
-            // Resources remains generically inexact before the typed overlay.
-            // Its budget link must still open the real Resources page.
-            render.Invoke(page, [snapshot with { Budgets = [resourceFallback] },
-                attributes, skills, pending, routes, projection, null]);
-            var resourceButton = CreationBudgetRows(body)
-                .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).Single();
-            await ui.BeginAsyncVoid(() => ((IButtonController)resourceButton).SendClicked());
-            Require(nav.Navigation.NavigationStack.Last() is CreationResourcesPage,
-                "Inexact Resources did not open the admitted Resources editor.");
-            await nav.PopAsync(false);
-            var karma = snapshot.Budgets.Single(row => row.BudgetId == CharacterCreationBudgetIds.Karma)
-                with { Blockers = [CharacterCreationQualitiesBlockers.AttributesDraftRequired] };
-            render.Invoke(page, [snapshot with { Budgets = [karma] },
-                attributes, skills, pending, routes, projection, null]);
-            var dependencyButton = CreationBudgetRows(body)
-                .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).Single();
-            await ui.BeginAsyncVoid(() => ((IButtonController)dependencyButton).SendClicked());
-            Require(nav.Navigation.NavigationStack.Last() is CreationAttributesPage,
-                "A blocked Qualities/Karma budget did not lead to its missing Attributes prerequisite.");
-            await AssertAttributeBudgetFocusAsync(ui, (CreationAttributesPage)nav.CurrentPage, null);
-            await nav.PopAsync(false);
-            foreach (string interruption in new[] { "departure", "covered", "owner-aba" })
-            {
-                await attributeRoute.OpenBudgetAsync(CharacterCreationBudgetIds.SpecialAttributes);
-                var attributePage = (CreationAttributesPage)nav.CurrentPage;
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(attributePage, "OnAppearing")));
-                var scroll = (ScrollView)attributePage.Content!;
-                int requests = 0;
-                ((IScrollViewController)scroll).ScrollToRequested += (_, _) =>
+                var readiness = new CreationDashboardRenderReadiness(
+                    () => true, () => true, () => false, () => false, () => false, () => true);
+                var stages = typeof(BuildPage).GetMethod("AddWizardStages", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var routes = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
+                    [snapshot, null, null, attributes, skills, null, resources, readiness])!;
+                async Task PopBudgetPageAsync()
                 {
-                    requests++;
-                    ((IScrollViewController)scroll).SendScrollFinished();
-                };
-                LayoutAttributeBudgetPage(attributePage);
-                if (interruption == "departure") IssuedPageLifecycle(attributePage, "OnDisappearing");
-                else if (interruption == "covered") await nav.PushAsync(new ContentPage(), false);
-                else { owners.Set(ContactsOwnerB); owners.Set(ContactsOwnerA); }
-                await ui.DrainDispatchedAsyncVoidAsync();
-                Require(requests == 0, "A queued attribute jump survived " + interruption);
-                if (interruption == "covered") await nav.PopAsync(false);
-                IssuedPageLifecycle(attributePage, "OnDisappearing");
-                await nav.PopAsync(false);
+                    await nav.Navigation.PopAsync(false);
+                    // Shell also reactivates the dashboard when an editor closes.
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                }
+                var attributeRoute = routes[CharacterCreationWizardStepIds.Attributes];
+                Require(attributeRoute.CanOpen && attributeRoute.OpenForBudget is not null,
+                    "The admitted Attributes route lost its normal/special section hint.");
+                // Feed the real shared stage routes to the budget cards. Generic
+                // budget readiness is not a grant to a different destination.
+                var pending = new CreationDashboardRenderReadiness(
+                    () => false, () => false, () => false, () => false, () => false, () => false);
+                // Shell has already rendered the live runner. Append the mixed
+                // readiness fixture so CreationBudgetRows selects that exact list.
+                render.Invoke(page, [snapshot, attributes, skills, pending, routes, null, null]);
+                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                var buttons = CreationBudgetRows(body)
+                    .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).ToArray();
+                foreach (int i in new[] { 0, 1, 3, 4, 5 })
+                {
+                    await ui.BeginAsyncVoid(() => ((IButtonController)buttons[i]).SendClicked());
+                    Require(i < 2 ? nav.Navigation.NavigationStack.Last() is CreationAttributesPage
+                        : nav.Navigation.NavigationStack.Last() is CreationSkillsPage,
+                        $"Budget {ids[i]} opened {nav.CurrentPage?.GetType().Name} instead of the expected typed editor.");
+                    if (nav.CurrentPage is CreationAttributesPage attributePage)
+                        await AssertAttributeBudgetFocusAsync(ui, attributePage,
+                            i == 0 ? "creation-attributes-normal-heading" : "creation-attributes-special-heading");
+                    await PopBudgetPageAsync();
+                }
+                // Opening the general stage (or an unrelated budget hint) must
+                // retain the ordinary top-of-page entry rather than guessing.
+                foreach (bool ordinary in new[] { true, false })
+                {
+                    if (ordinary) await attributeRoute.Open();
+                    else await attributeRoute.OpenBudgetAsync("unknown-budget");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                    await AssertAttributeBudgetFocusAsync(ui, (CreationAttributesPage)nav.CurrentPage, null);
+                    await PopBudgetPageAsync();
+                }
+                // Resources remains generically inexact before the typed overlay.
+                // Its budget link must still open the real Resources page.
+                render.Invoke(page, [snapshot with { Budgets = [resourceFallback] },
+                    attributes, skills, pending, routes, projection, null]);
+                var resourceButton = CreationBudgetRows(body)
+                    .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).Single();
+                await ui.BeginAsyncVoid(() => ((IButtonController)resourceButton).SendClicked());
+                Require(nav.Navigation.NavigationStack.Last() is CreationResourcesPage,
+                    "Inexact Resources did not open the admitted Resources editor.");
+                await PopBudgetPageAsync();
+                var karma = snapshot.Budgets.Single(row => row.BudgetId == CharacterCreationBudgetIds.Karma)
+                    with { Blockers = [CharacterCreationQualitiesBlockers.AttributesDraftRequired] };
+                render.Invoke(page, [snapshot with { Budgets = [karma] },
+                    attributes, skills, pending, routes, projection, null]);
+                var dependencyButton = CreationBudgetRows(body)
+                    .Select(card => ((Grid)card.Content!).Children.OfType<Button>().Single()).Single();
+                await ui.BeginAsyncVoid(() => ((IButtonController)dependencyButton).SendClicked());
+                Require(nav.Navigation.NavigationStack.Last() is CreationAttributesPage,
+                    "A blocked Qualities/Karma budget did not lead to its missing Attributes prerequisite.");
+                await AssertAttributeBudgetFocusAsync(ui, (CreationAttributesPage)nav.CurrentPage, null);
+                await PopBudgetPageAsync();
+                foreach (string interruption in new[] { "departure", "covered", "owner-aba" })
+                {
+                    await attributeRoute.OpenBudgetAsync(CharacterCreationBudgetIds.SpecialAttributes);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                    var attributePage = (CreationAttributesPage)nav.CurrentPage;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(attributePage, "OnAppearing")));
+                    var scroll = MinimalVisible(attributePage).OfType<ScrollView>().Single();
+                    int requests = 0;
+                    ((IScrollViewController)scroll).ScrollToRequested += (_, _) =>
+                    {
+                        requests++;
+                        ((IScrollViewController)scroll).SendScrollFinished();
+                    };
+                    LayoutAttributeBudgetPage(attributePage);
+                    if (interruption == "departure") IssuedPageLifecycle(attributePage, "OnDisappearing");
+                    else if (interruption == "covered") await nav.Navigation.PushAsync(new ContentPage(), false);
+                    else { owners.Set(ContactsOwnerB); owners.Set(ContactsOwnerA); }
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests == 0, "A queued attribute jump survived " + interruption);
+                    if (interruption == "covered") await PopBudgetPageAsync();
+                    IssuedPageLifecycle(attributePage, "OnDisappearing");
+                    await PopBudgetPageAsync();
+                }
+                // The card is retained across an A→B→A switch. Matching names must
+                // not revive the old click or navigate to another runner's editor.
+                owners.Set(ContactsOwnerB);
+                owners.Set(ContactsOwnerA);
+                await ui.BeginAsyncVoid(() => ((IButtonController)buttons[0]).SendClicked());
+                Require(nav.Navigation.NavigationStack.Count == 1,
+                    "A retained budget card reopened an editor after owner transition.");
             }
-            // The card is retained across an A→B→A switch. Matching names must
-            // not revive the old click or navigate to another runner's editor.
-            owners.Set(ContactsOwnerB);
-            owners.Set(ContactsOwnerA);
-            await ui.BeginAsyncVoid(() => ((IButtonController)buttons[0]).SendClicked());
-            Require(nav.Navigation.NavigationStack.Count == 1,
-                "A retained budget card reopened an editor after owner transition.");
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Application.Current = previous;
+            }
             ui.AssertHealthy();
         });
         var cold = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
@@ -273,7 +300,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static void LayoutAttributeBudgetPage(CreationAttributesPage page)
     {
-        var scroll = (ScrollView)page.Content!;
+        var scroll = MinimalVisible(page).OfType<ScrollView>().Single();
         ((IView)scroll).Arrange(new Microsoft.Maui.Graphics.Rect(0, 0, 400, 600));
         foreach (var heading in ((VerticalStackLayout)scroll.Content!).Children.OfType<Label>()
             .Where(label => label.AutomationId is "creation-attributes-normal-heading" or "creation-attributes-special-heading"))
@@ -287,7 +314,7 @@ internal static partial class AfterRunAuthorityHarness
         CreationAttributesPage page, string? expected)
     {
         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-        var scroll = (ScrollView)page.Content!;
+        var scroll = MinimalVisible(page).OfType<ScrollView>().Single();
         var requests = new List<Element?>();
         ((IScrollViewController)scroll).ScrollToRequested += (_, request) =>
         {

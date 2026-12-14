@@ -603,7 +603,6 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         _startupProgress.IsRunning = false;
         RetireRunnerActionButtons();
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("Chummer"));
         _body.Add(NativeTheme.Title(PhoneStrings.Get("HomeYourRunners", "Your runners")));
 
         OpenWorkspaceState[] otherRunners = Coordinator.State.OpenWorkspaces
@@ -704,7 +703,9 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             ColumnSpacing = 10,
             RowSpacing = 10
         };
-        Button open = NativeTheme.PrimaryButton(PhoneStrings.Get("OpenChum5File", "Open character XML (.chum5)"));
+        Button open = Coordinator.State.Profile is null
+            ? NativeTheme.PrimaryButton(PhoneStrings.Get("OpenChum5File", "Open character XML (.chum5)"))
+            : NativeTheme.SecondaryButton(PhoneStrings.Get("OpenChum5File", "Open character XML (.chum5)"));
         open.AutomationId = "home-open-file";
         TrackRunnerAction(open);
         open.Clicked += async (_, _) => await RunAsync(async () =>
@@ -1797,7 +1798,6 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         _onlineRunnersRefreshButton = null;
         AndroidAccountLinkSnapshot account = Coordinator.Account;
         VerticalStackLayout online = new() { Spacing = 10 };
-        online.Add(NativeTheme.Eyebrow("Chummer.run"));
         online.Add(NativeTheme.Title(
             account.IsLinked
                 ? PhoneStrings.Get("HomeOnlineRunners", "Online runners")

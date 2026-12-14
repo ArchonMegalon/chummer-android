@@ -923,7 +923,7 @@ Attack Rating (Close / Near / Medium / Far / Extreme): {3}</value></data>
   <data name="Attributes.NormalPointsExceeded" xml:space="preserve"><value>Not enough normal attribute points remain.</value></data>
   <data name="Attributes.KarmaExceeded" xml:space="preserve"><value>Not enough creation Karma remains.</value></data>
   <data name="Attributes.MaximumCountExceeded" xml:space="preserve"><value>Too many attributes are at their natural maximum. Lower another attribute first.</value></data>
-  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>This change is unavailable with the current choices and limits. Technical details contain the exact reason.</value></data>
+  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>This change is unavailable with the current choices and limits.</value></data>
   <data name="Attributes.MaximumReached" xml:space="preserve"><value>{0} has reached its creation maximum of {1}. Remaining points cannot raise it further.</value></data>
   <data name="AttributeAllocation.Checking" xml:space="preserve"><value>Checking points…</value></data>
   <data name="AttributeAllocation.CheckFailed" xml:space="preserve"><value>Couldn't check the points. Your choices are still in this draft; nothing was saved. Check again to continue.</value></data>
@@ -1005,7 +1005,7 @@ Attack Rating (Close / Near / Medium / Far / Extreme): {3}</value></data>
   <data name="Skills.Message.SavedReopen" xml:space="preserve"><value>Your skills were saved, but this view could not refresh. Reopen the runner; do not save these choices again.</value></data>
   <data name="Skills.Message.Reopen" xml:space="preserve"><value>The runner or rules changed since this view was prepared. Reopen Skills to review the current choices.</value></data>
   <data name="Skills.Message.Review" xml:space="preserve"><value>Review the complete proposal and confirm it explicitly. Opening this page does not save changes.</value></data>
-  <data name="Skills.Message.Unknown" xml:space="preserve"><value>This choice cannot be confirmed. Check the current choices; technical details contain the exact reason.</value></data>
+  <data name="Skills.Message.Unknown" xml:space="preserve"><value>This choice cannot be confirmed. Check your skill selections.</value></data>
   <data name="Skills.CheckChoices" xml:space="preserve"><value>Check your choices</value></data>
   <data name="SkillsReReview.UnavailableSpecialization" xml:space="preserve"><value>Previously selected specialization (not in the current catalog)</value></data>
   <data name="QualitiesReReview.Title" xml:space="preserve"><value>Keep saved qualities?</value></data>

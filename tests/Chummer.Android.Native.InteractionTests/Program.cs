@@ -16,6 +16,13 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        // Start in player mode. Later disclosure tests deliberately exercise
+        // the additional automation controls used by instrumented builds.
+        var diagnostics = NativeTheme.TechnicalDetails(NativeTheme.Body("private id"), "player-details");
+        if (diagnostics.IsVisible || diagnostics.Children.Count != 0)
+            throw new InvalidOperationException("Player mode must omit the technical details button and content.");
+        NativeTheme.TechnicalDetailsEnabled = true;
+
         if (args is ["--sr5-career-adapsin", var adapsinRoot])
         {
             await AfterRunAuthorityHarness.RunCareerAdapsinAsync(adapsinRoot);
