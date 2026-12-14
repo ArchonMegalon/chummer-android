@@ -13,7 +13,7 @@ parser.add_argument("--assembly", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=False)
-cases = ["probe-review", "success", "review-success", "review-false", "review-throw",
+cases = ["probe-review", "after-run-ack", "after-run-changed", "success", "review-success", "review-false", "review-throw",
          "applying-false", "applying-throw", "owner-false", "resolution-false",
          "owner-remove-false", "remove-success", "remove-false", "remove-throw",
          "switch-owner", "switch-runner", "depart", "review-switch-owner",

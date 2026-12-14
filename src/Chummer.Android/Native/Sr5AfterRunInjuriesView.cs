@@ -93,6 +93,11 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         finally
         {
             _loading = false;
+            // A Play action can temporarily suspend the display while a read
+            // drains. If it discarded the result, let the current view offer
+            // the same explicit retry as a failed read. Never replay a write.
+            if (_playtimeEntry && _monitor is null && !token.IsCancellationRequested)
+                _retry = true;
             if (_pageLifetime is not null ? !_pageLifetime().IsCancellationRequested
                 : !token.IsCancellationRequested) Refresh();
         }

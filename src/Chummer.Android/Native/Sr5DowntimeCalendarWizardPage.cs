@@ -53,6 +53,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private Chummer.Application.Owners.OwnerContextStamp? _loadOwner;
     private Sr5DowntimeCalendarDesktopSession? _session;
     private Sr5DowntimeCalendarJournal? _journal;
+    private WorkspaceWizardResult? _recordedResult;
+    private long _recordedAppearance;
+    private bool _recordedRefreshFailed;
     private bool _loaded;
     private bool _loading;
     private bool _loadFailed;
@@ -535,21 +538,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         long current = _load.Binding!.WorkspaceRevision;
         if (durable?.Applied == true)
         {
-            var load = _load;
-            var recovered = await RunJournalAsync(() =>
-            {
-                bool success = _journalStore.TryRecoverCommitted(journal, load.Binding!, load.Editor!, durable,
-                    journal.CoreOwnerId, out var applied, out string blocker);
-                return (Success: success, Journal: applied, Blocker: blocker);
-            }, cancellationToken);
-            if (recovered.Success)
-            {
-                _journal = recovered.Journal;
-                _status.Text = RecoveryReceiptText(recovered.Journal);
-                _receiptStatus.Text = _status.Text;
-                NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
-            }
-            else MarkOutcomeUnknown(recovered.Blocker);
+            await RecoverCommittedJournalAsync(journal, durable, cancellationToken);
             return;
         }
         if (current == journal.Review.WorkspaceRevision)
@@ -581,6 +570,27 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         MarkOutcomeUnknown(Text("Runner revision moved outside the one-step Calendar CAS boundary."));
     }
 
+    private async Task RecoverCommittedJournalAsync(Sr5DowntimeCalendarJournal journal,
+        WorkspaceWizardResult durable, CancellationToken cancellationToken)
+    {
+        var load = _load!;
+        var recovered = await RunJournalAsync(() =>
+        {
+            bool success = _journalStore.TryRecoverCommitted(journal, load.Binding!, load.Editor!, durable,
+                journal.CoreOwnerId, out var applied, out string blocker);
+            return (Success: success, Journal: applied, Blocker: blocker);
+        }, cancellationToken);
+        if (recovered.Success)
+        {
+            _journal = recovered.Journal;
+            _session = null;
+            _status.Text = RecoveryReceiptText(recovered.Journal);
+            _receiptStatus.Text = _status.Text;
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
+        }
+        else MarkOutcomeUnknown(recovered.Blocker);
+    }
+
     private string RecoveryReceiptText(Sr5DowntimeCalendarJournal journal)
         => Text(_load!.Binding!.WorkspaceRevision > journal.Review.WorkspaceRevision + 1
             ? "Earlier calendar change saved. Your runner has later saved changes; this receipt does not describe the current calendar."
@@ -590,6 +600,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     {
         _load = null; _journal = null; _session = null;
         _receiptScope = null; _receiptContext = null;
+        _recordedResult = null; _recordedRefreshFailed = false;
         _status.Text = string.Empty; _receiptStatus.Text = string.Empty;
     }
 
@@ -743,11 +754,26 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         if (!transition.Success) throw new InvalidOperationException(transition.Blocker);
         Sr5DowntimeCalendarJournal applying = transition.Journal;
         _journal = applying;
+        _recordedResult = null;
+        _recordedRefreshFailed = false;
         _status.Text = Text("Saving calendar change…");
         NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         RefreshEnabledState();
         Coordinator.ResetWizardMutationObservation();
         ReceiptScope? receiptScope = null;
+        void ObserveRecordedResult(WorkspaceWizardRequest observedRequest, WorkspaceWizardResult result)
+        {
+            if (observedRequest.WorkspaceId != request.WorkspaceId || observedRequest.OperationId != request.OperationId)
+                return;
+            // RunAsync defers ordinary coordinator refreshes. Publish this receipt-only feedback
+            // on the page dispatcher, without another read or releasing the action/journal gate.
+            try
+            {
+                Dispatcher.Dispatch(() => TryShowRecordedChange(applying, request, result, appearance));
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
+        }
+        Coordinator.CalendarMutationResultObserved += ObserveRecordedResult;
         try
         {
             // An immediately granted lease still reads its durable owner before
@@ -759,6 +785,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                     throw new InvalidOperationException(Text("The saved runner changed before Applying. Reopen Downtime."));
                 receiptScope = new(applying, Coordinator.State,
                     Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration, appearance);
+                _receiptScope = receiptScope;
                 _ = preview.Operation switch
                 {
                     Sr5DowntimeCalendarOperation.Add => await Coordinator.ApplyCareerCalendarAddAsync(add!),
@@ -770,6 +797,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         }
         catch
         {
+            TryShowRecordedChange(applying, request, Coordinator.LastWizardMutationResult, appearance);
+            if (HasRecordedChange()) { ShowRecordedRefreshFailure(); return; }
             if (!Coordinator.WizardMutationDispatched
                 && Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
                 && CurrentBindingMatches() && await ReturnJournalToReviewAsync(applying))
@@ -778,6 +807,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             // receipt may resolve a dispatched operation.
             MarkOutcomeUnknown(Text("Calendar save was interrupted. Keep this identity for receipt recovery."));
         }
+        finally { Coordinator.CalendarMutationResultObserved -= ObserveRecordedResult; }
+        TryShowRecordedChange(applying, request, Coordinator.LastWizardMutationResult, appearance);
         if (Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
             && CurrentBindingMatches()
             && await ReturnJournalToReviewAsync(applying))
@@ -788,7 +819,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             try { await ReconcileDispatchedAsync(receiptScope); }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                if (!ReceiptScopeIsCurrent(receiptScope)) ClearRecoveryDisplay();
+                if (!ReceiptScopeIsCurrent(receiptScope)) ClearOrRetainRecordedChange();
                 else MarkOutcomeUnknown(Text("Calendar save was interrupted. Keep this identity for receipt recovery."));
             }
         }
@@ -812,14 +843,16 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private async Task ReconcileDispatchedAsync(ReceiptScope scope)
     {
-        if (!ReceiptScopeIsCurrent(scope)) { ClearRecoveryDisplay(); return; }
+        if (!ReceiptScopeIsCurrent(scope)) { ClearOrRetainRecordedChange(); return; }
         var context = Coordinator.State;
-        var refreshed = await _authority.LoadAsync();
+        var refreshed = await _authority.LoadAfterApplyAsync(scope.Applying.CoreRequest!,
+            Coordinator.LastWizardMutationResult, _entryOwner);
         if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
         if (!refreshed.IsReady)
         { MarkOutcomeUnknown(Text("The saved runner could not be projected after Calendar apply.")); return; }
         var applying = scope.Applying;
-        var durable = await Coordinator.LookupWizardMutationAsync(applying.CoreRequest!, CancellationToken.None, applying.CoreOwnerId);
+        var durable = refreshed.CommittedResult
+            ?? await Coordinator.LookupWizardMutationAsync(applying.CoreRequest!, CancellationToken.None, applying.CoreOwnerId);
         if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
         _load = refreshed;
         _loadOwner = context.DisplayOwnerContext;
@@ -857,6 +890,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _receiptScope = scope;
         _receiptContext = context;
         _outcomeUnknown = false;
+        _loadFailed = false; _canRetryRead = false;
+        _recordedResult = null; _recordedRefreshFailed = false;
         _status.Text = RecoveryReceiptText(_journal!);
         _receiptStatus.Text = _status.Text;
         NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
@@ -869,6 +904,70 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         // Finish an admitted local fence even on departure; callers must check
         // the same fresh context again before displaying or clearing anything.
         return await Task.Run(operation);
+    }
+
+    private void TryShowRecordedChange(Sr5DowntimeCalendarJournal applying, WorkspaceWizardRequest request,
+        WorkspaceWizardResult? result, long appearance)
+    {
+        try
+        {
+            if (!IsCurrentAppearanceGeneration(appearance) || !RecordedReceiptSelectionIsCurrent()
+                || !ReferenceEquals(_journal, applying) || applying.Phase != Sr5DowntimeCalendarJournalPhase.Applying
+                || ReferenceEquals(_recordedResult, result)
+                || !ReferenceEquals(result, Coordinator.LastWizardMutationResult)
+                || applying.CoreRequest is not { } retained
+                || retained.OperationId != request.OperationId || retained.WorkspaceId != request.WorkspaceId
+                || !Coordinator.IsRecordedCalendarMutationCurrent(retained, result, _entryOwner, applying.CoreOwnerId))
+                return;
+            _recordedResult = result;
+            _recordedAppearance = appearance;
+            _recordedRefreshFailed = false;
+            _receiptStatus.Text = Text("Calendar change recorded.");
+            _status.Text = Text("Loading updated runner and week…");
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+            RefreshEnabledState();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Feedback must never interrupt the admitted write or its authoritative rereads.
+        }
+    }
+
+    // A recorded acknowledgement may arrive while the presenter reloads. Keep
+    // the selected phone feedback, but bind it to the admitted activation rather
+    // than the reward handoff that the successful Calendar commit expires.
+    private bool RecordedReceiptSelectionIsCurrent()
+        => _receiptScope is { } scope && ReferenceEquals(_journal, scope.Applying)
+            && IsCurrentAppearanceGeneration(scope.Appearance)
+            && _entryOwner is { IsValid: true } && _entryOwner == scope.Origin.DisplayOwnerContext
+            && _entryOwner == scope.Origin.Session.OwnerContext
+            && _entryWorkspaceId == scope.Origin.WorkspaceId?.Value
+            && Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration == scope.Activation;
+
+    private bool HasRecordedChange()
+        => _recordedResult is not null && IsCurrentAppearanceGeneration(_recordedAppearance) && RecordedReceiptSelectionIsCurrent()
+            && _journal is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: { } request } journal
+            && Coordinator.IsRecordedCalendarMutationCurrent(request, _recordedResult, _entryOwner, journal.CoreOwnerId);
+
+    private void ClearOrRetainRecordedChange()
+    {
+        // A refresh error can block full receipt recovery while the original
+        // owner/activation still holds an exact recorded acknowledgement.
+        if (HasRecordedChange()) ShowRecordedRefreshFailure();
+        else ClearRecoveryDisplay();
+    }
+
+    private void ShowRecordedRefreshFailure()
+    {
+        _recordedRefreshFailed = true;
+        _loadFailed = true;
+        _canRetryRead = false;
+        _outcomeUnknown = false;
+        _session = null;
+        _receiptStatus.Text = Text("Calendar change recorded.");
+        _status.Text = Text("Updated runner and week could not be loaded. Reopen Downtime to read the saved result.");
+        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+        RefreshEnabledState();
     }
 
     private bool VerifiedReceiptIsCurrent()
@@ -955,6 +1054,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private void MarkOutcomeUnknown(string message)
     {
+        if (HasRecordedChange()) { ShowRecordedRefreshFailure(); return; }
         _outcomeUnknown = true;
         _status.Text = Format("{0} The retained journal remains locked.", message);
         _receiptStatus.Text = string.Empty;
@@ -966,16 +1066,21 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     {
         RefreshTrainingState();
         bool entryCurrent = EntryIsCurrent();
+        bool recorded = HasRecordedChange();
         bool receiptCurrent = VerifiedReceiptIsCurrent();
         _lifestyles.IsEnabled = CanOpenLifestyles();
         bool loading = entryCurrent && !_loadFailed && (_loading || !_loaded);
-        _loadProgress.IsVisible = loading;
-        _loadProgress.IsRunning = loading;
+        bool saving = (entryCurrent || recorded) && !_loadFailed && !_outcomeUnknown
+            && _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applying;
+        _loadProgress.IsVisible = loading || saving;
+        _loadProgress.IsRunning = loading || saving;
+        SemanticProperties.SetDescription(_loadProgress, Text(recorded && !_recordedRefreshFailed
+            ? "Loading updated runner and week…" : saving ? "Saving calendar change…" : "Loading calendar…"));
         bool current = !_loading && !_loadFailed && entryCurrent
             && _load is { IsReady: true } && !_outcomeUnknown && CurrentBindingMatches();
         _retryLoad.IsVisible = _loadFailed && _canRetryRead && entryCurrent;
         _retryLoad.IsEnabled = _retryLoad.IsVisible && !_loading;
-        if (!entryCurrent && !receiptCurrent)
+        if (!entryCurrent && !receiptCurrent && !recorded)
         {
             _status.Text = Text("The saved runner changed. Reopen Downtime before reviewing.");
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
@@ -1016,9 +1121,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _apply.IsEnabled = ready && _apply.IsVisible;
         _clear.IsVisible = applied; _clear.IsEnabled = applied;
         _outcomeUnknownStatus.IsVisible = _outcomeUnknown;
-        _receiptStatus.IsVisible = applied;
+        _receiptStatus.IsVisible = applied || recorded;
         _outcomeUnknownCard.IsVisible = _outcomeUnknownStatus.IsVisible && !_loadFailed && entryCurrent;
-        _receiptCard.IsVisible = applied;
+        _receiptCard.IsVisible = applied || recorded;
         _statusCard.IsVisible = !applied && !_outcomeUnknownCard.IsVisible && !string.IsNullOrWhiteSpace(_status.Text)
             && (_loadFailed || !entryCurrent || current || _journal?.Phase != Sr5DowntimeCalendarJournalPhase.Applied);
     }

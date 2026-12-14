@@ -1,4 +1,6 @@
 using Chummer.Presentation.Overview;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Workspaces;
 
 namespace Chummer.Android.Native;
 
@@ -8,6 +10,7 @@ internal sealed record Sr5DowntimeCalendarPhoneLoadResult(
     string? Blocker)
 {
     public bool IsReady => Binding is not null && Editor is not null && Blocker is null;
+    internal WorkspaceWizardResult? CommittedResult { get; init; }
 }
 
 /// <summary>
@@ -19,6 +22,26 @@ internal sealed record Sr5DowntimeCalendarPhoneLoadResult(
 internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
     RunnerSessionCoordinator coordinator)
 {
+    internal async Task<Sr5DowntimeCalendarPhoneLoadResult> LoadAfterApplyAsync(
+        WorkspaceWizardRequest request, WorkspaceWizardResult? result, OwnerContextStamp? originalOwner,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Only a successful result from this invocation can use the shorter
+            // observation. Unknown/legacy outcomes keep the normal read-only recovery.
+            var observed = await coordinator.ObserveSr5CareerWizardDisplayAsync(
+                token => coordinator.TryObserveCommittedCalendarAsync(request, result, originalOwner, token),
+                cancellationToken).ConfigureAwait(false);
+            return observed ?? await LoadAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return new(null, null, "The typed SR5 Downtime Calendar authority is unavailable.");
+        }
+    }
+
     public async Task<Sr5DowntimeCalendarPhoneLoadResult> LoadAsync(
         CancellationToken cancellationToken = default)
     {

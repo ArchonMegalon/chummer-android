@@ -31,7 +31,7 @@ internal sealed partial class Sr5LocalPlayPanel
         var all = NativeTheme.SecondaryButton(Text("Open all Play actions"));
         all.AutomationId = "sr5-local-play-open-all-actions";
         all.IsEnabled = !_initialEdgeOpening;
-        all.Clicked += async (_, _) => await OpenInitialEdgeAsync(review, context, reviewSpend: false);
+        all.Clicked += async (_, _) => await OpenInitialEdgeAsync(review, context, reviewSpend: false, openAll: all);
         body.Add(all);
         return true;
     }
@@ -49,17 +49,37 @@ internal sealed partial class Sr5LocalPlayPanel
         };
 
     private async Task OpenInitialEdgeAsync(CharacterInitialEdgeReview review,
-        Sr5LocalPlayContext context, bool reviewSpend)
+        Sr5LocalPlayContext context, bool reviewSpend, Button? openAll = null)
     {
-        if (_initialEdgeOpening || _working || !_visible || Capture() != context
-            || !ReferenceEquals(_initialEdgeReview, review)) return;
+        if (_initialEdgeOpening || _working || !_visible || _appearance != context.Appearance
+            || _initialEdgeContext != context || !ReferenceEquals(_initialEdgeReview, review)) return;
+        if (!reviewSpend && (openAll is null || !body.Children.Contains(openAll))) return;
+        if (reviewSpend && Capture() != context) return;
         _initialEdgeOpening = true;
-        foreach (var button in body.Children.OfType<Button>()) button.IsEnabled = false;
         bool failed = false;
         try
         {
+            foreach (var button in body.Children.OfType<Button>()) button.IsEnabled = false;
             if (!reviewSpend)
             {
+                // Acknowledge the click before waiting on a saved-injury read or an owner lease.
+                // Keep elapsed feedback on this view only. Admission still needs a live capture.
+                openAll!.Text = Text("Preparing runner actions…");
+                var status = NativeTheme.Body("", NativeTheme.Muted);
+                status.AutomationId = "sr5-local-play-expanding";
+                status.IsVisible = false;
+                body.Add(status);
+                var account = coordinator.Account;
+                bool CurrentView() => _visible && _initialEdgeOpening && body.Children.Contains(status)
+                    && coordinator.IsLocalPlayOpeningViewCurrent(context, account);
+                using var progress = new NativePlayOpeningProgress(TimeProvider.System, body.Dispatcher.CreateTimer(),
+                    CurrentView, seconds =>
+                    {
+                        status.Text = Format("Still working. {0} s elapsed.", seconds);
+                        status.IsVisible = true;
+                    });
+                await Task.Yield();
+                if (!CurrentView() || _appearance != context.Appearance || Capture() != context) return;
                 await AppearAsync(CancellationToken.None, openAllActions: true);
                 return;
             }
