@@ -17,6 +17,8 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private CareerSocialEntry? _entry;
     private readonly Func<CancellationToken>? _pageLifetime;
     private CancellationToken _readLifetime;
+    private readonly Func<long>? _playAdmission;
+    private long? _readAdmission;
     private readonly Func<bool> _canLeave;
     private readonly Func<Func<Task>, Task> _run;
     private readonly Func<Sr5PlaytimeDamageWizardPage, Task> _open;
@@ -32,11 +34,13 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Func<bool> canLeave, Func<Func<Task>, Task> run,
         Func<Sr5PlaytimeDamageWizardPage, Task> open,
         Sr5CareerMutationOwnerStore? mutations = null,
-        Func<CancellationToken>? pageLifetime = null, bool playtimeEntry = false)
+        Func<CancellationToken>? pageLifetime = null, bool playtimeEntry = false,
+        Func<long>? playAdmission = null)
     {
         _coordinator = coordinator;
         _admittedEntry = coordinator.CaptureCareerSocialEntry();
         _pageLifetime = pageLifetime;
+        _playAdmission = playAdmission;
         _canLeave = canLeave;
         _run = run;
         _open = open;
@@ -61,6 +65,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         var entry = CaptureCurrentEntry();
         _entry = entry;
         _readLifetime = token;
+        _readAdmission = _playAdmission?.Invoke();
         _monitor = null;
         _notice = null;
         _retry = false;
@@ -101,7 +106,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         if (_pageLifetime is not null && !_loading
             && _pageLifetime() is { IsCancellationRequested: false } lifetime
             && CaptureCurrentEntry() is { } current
-            && (current != _entry || lifetime != _readLifetime))
+            && (current != _entry || lifetime != _readLifetime || _readAdmission != _playAdmission?.Invoke()))
         {
             _ = LoadAsync(lifetime);
             return;
@@ -153,6 +158,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private bool IsReadCurrent(CareerSocialEntry entry, CancellationToken token)
         => !token.IsCancellationRequested && ReferenceEquals(_entry, entry)
             && (_pageLifetime is null || _pageLifetime() == token)
+            && _readAdmission == _playAdmission?.Invoke()
             && _coordinator.IsCareerSocialEntryCurrent(entry);
 
     private bool IsCurrent() => _entry is { } entry && IsReadCurrent(entry, _readLifetime);

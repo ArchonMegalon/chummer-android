@@ -341,8 +341,17 @@ internal static partial class AfterRunAuthorityHarness
                         Require(Find(play, "sr5-table-playtime-damage-physical").IsEnabled
                             && Find(play, "sr5-table-playtime-damage-stun").IsEnabled,
                             "The initial Play view did not admit saved injury review.");
+                        object SavedMonitor()
+                        {
+                            var injuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", fields)!.GetValue(play);
+                            return typeof(Sr5AfterRunInjuriesView).GetField("_monitor", fields)!.GetValue(injuries)
+                                ?? throw new InvalidOperationException("The saved injury observation is missing.");
+                        }
+                        object initialMonitor = SavedMonitor();
                         await Click(play, Find(play, "sr5-local-play-open-all-actions"));
-                        await ui.DrainDispatchedAsyncVoidAsync();
+                        await ReadWounds();
+                        Require(!ReferenceEquals(initialMonitor, SavedMonitor()),
+                            "Full Play reused the initial injury observation across admission.");
                     }
                     var ordinaryFrame = Presenter()?.Screen.Frame
                         ?? throw new InvalidOperationException("Ordinary Play entry has no current frame.");

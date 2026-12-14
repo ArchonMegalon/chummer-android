@@ -1625,6 +1625,9 @@ Group name: {8}</value></data>
   <data name="Saving your damage change. Please wait." xml:space="preserve">
     <value>Saving your damage change. Please wait.</value>
   </data>
+  <data name="Waiting for confirmation. Do not repeat this change." xml:space="preserve">
+    <value>Waiting for confirmation. Do not repeat this change.</value>
+  </data>
   <data name="The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again." xml:space="preserve">
     <value>The save result could not be confirmed. Check the original runner for the saved result. Do not save this change again.</value>
   </data>
