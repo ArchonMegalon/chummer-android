@@ -407,23 +407,11 @@ public static class BuildPageUiProjection
     public static string BudgetRemaining(decimal remaining)
         => PhoneStrings.Format("CreationRemaining", "{0:0.##} left", remaining);
 
-    public static bool ShowCreationBudget(
-        CharacterCreationBudgetState budget,
-        bool currentMundaneAuthority)
-    {
-        // Presentation only: never turn a hidden empty card into readiness.
-        // Preserve unknown, blocked, allocated and inconsistent values, as well
-        // as every non-magic family. The actual Magic stage/editor stays intact.
-        bool magicBudget = budget.BudgetId is CharacterCreationBudgetIds.SpellsFormsPrograms
-            or CharacterCreationMagicResonancePresentationBudgetIds.Tradition
-            or CharacterCreationMagicResonancePresentationBudgetIds.Stream
-            or CharacterCreationMagicResonancePresentationBudgetIds.AdeptPowerPoints
-            or CharacterCreationMagicResonancePresentationBudgetIds.Spells
-            or CharacterCreationMagicResonancePresentationBudgetIds.ComplexForms;
-        return !currentMundaneAuthority || !magicBudget || !budget.IsExact
-            || budget.Blockers.Count != 0 || budget.Total != 0
-            || budget.Used != 0 || budget.Remaining != 0;
-    }
+    // Filter the effective ledger only, after typed projections have replaced
+    // placeholders. Stage navigation remains available to revise allocations.
+    public static bool ShowCreationBudget(CharacterCreationBudgetState budget)
+        => !budget.IsExact || budget.Blockers.Count != 0 || budget.Remaining != 0
+            || budget.Total < 0 || budget.Used != budget.Total;
 
     /// <summary>
     /// Lets an exact, revision-bound typed domain projection rehydrate a Creation route whose
@@ -2629,8 +2617,11 @@ public sealed class BuildPage : NativePageBase
                     ? CreationFlowStrings.Get("Qualities.HideDetails", "Hide technical details")
                     : CreationFlowStrings.Get("Qualities.ShowDetails", "Show technical details");
             };
-            card.Add(details);
-            card.Add(diagnostics);
+            if (NativeTheme.TechnicalDetailsEnabled)
+            {
+                card.Add(details);
+                card.Add(diagnostics);
+            }
         }
         _body.Add(border);
     }
@@ -3098,7 +3089,6 @@ public sealed class BuildPage : NativePageBase
     {
         int index = insertAt ?? _body.Count;
         var prerequisite = projection?.Prerequisite;
-        _body.Insert(index++, NativeTheme.Eyebrow(PhoneStrings.Get("CreationBudgets", "Budgets")));
         if (snapshot.Budgets.Count == 0)
         {
             _body.Insert(index, NativeTheme.Body(
@@ -3151,10 +3141,7 @@ public sealed class BuildPage : NativePageBase
                     },
                 _ => projectedBudget
             };
-            if (!BuildPageUiProjection.ShowCreationBudget(budget,
-                    readiness.MagicResonance
-                    && Coordinator.State.CreationMagicResonanceEditor?.Talent.Kind
-                        == CharacterCreationMagicResonanceKinds.Mundane))
+            if (!BuildPageUiProjection.ShowCreationBudget(budget))
                 continue;
             hasInexactBudget |= !budget.IsExact;
             // Typed ledgers can use a different ID and an English source label.
@@ -3200,14 +3187,30 @@ public sealed class BuildPage : NativePageBase
                 ? CreationAllocationStrings.Format("Budget.Open", "Review {0}", route.Title)
                 : CreationAllocationStrings.Get("Budget.Check", "Check what is missing");
             var displayed = Coordinator.State;
-            Label actionHint = NativeTheme.Body(action, NativeTheme.Muted);
-            actionHint.FontSize = 13;
-            actionHint.AutomationId = $"creation-budget-action-{Token(projectedBudget.BudgetId)}";
+            // Keep the action in the accessibility description. Only show a
+            // separate status line while opening a step or explaining a refusal.
+            VerticalStackLayout? budgetText = null;
+            Label? actionHint = null;
             Button? budgetInteraction = null;
             long appearance = _creationDashboardAppearanceGeneration;
             void ShowAction(string message)
             {
-                actionHint.Text = message;
+                if (budgetText is not null && message != action)
+                {
+                    if (actionHint is null)
+                    {
+                        actionHint = NativeTheme.Body(message, NativeTheme.Muted);
+                        actionHint.FontSize = 13;
+                        actionHint.AutomationId = $"creation-budget-action-{Token(projectedBudget.BudgetId)}";
+                        budgetText.Add(actionHint);
+                    }
+                    else actionHint.Text = message;
+                }
+                else if (actionHint is not null)
+                {
+                    budgetText?.Remove(actionHint);
+                    actionHint = null;
+                }
                 if (budgetInteraction is not null)
                     SemanticProperties.SetDescription(budgetInteraction,
                         $"{budgetLabel}. {amount}. " + (budget.IsExact ? $"{detail}. " : string.Empty) + message);
@@ -3274,7 +3277,7 @@ public sealed class BuildPage : NativePageBase
             budgetCard.Padding = new Thickness(14, 8);
             Grid budgetRow = (Grid)budgetCard.Content!;
             budgetRow.MinimumHeightRequest = 48;
-            budgetRow.Children.OfType<VerticalStackLayout>().Single().Add(actionHint);
+            budgetText = budgetRow.Children.OfType<VerticalStackLayout>().Single();
             Button interaction = budgetRow.Children.OfType<Button>().Single();
             budgetInteraction = interaction;
             string accessibleCopy = $"{budgetLabel}. {amount}. "
@@ -3287,6 +3290,8 @@ public sealed class BuildPage : NativePageBase
                     Margin = new Thickness(14, 0), InputTransparent = true }, global::Microsoft.Maui.Controls.BoxView.ColorProperty));
             ribbon.Add(budgetCard);
         }
+        if (ribbon.Count == 0) return;
+        _body.Insert(index++, NativeTheme.Eyebrow(PhoneStrings.Get("CreationBudgets", "Budgets")));
         if (hasInexactBudget)
         {
             // Use effective typed values, not conservative overview placeholders.
@@ -3699,8 +3704,11 @@ public sealed class BuildPage : NativePageBase
                 ? CreationFlowStrings.Get("Qualities.HideDetails", "Hide technical details")
                 : CreationFlowStrings.Get("Qualities.ShowDetails", "Show technical details");
         };
-        blockers.Add(details);
-        blockers.Add(diagnostics);
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            blockers.Add(details);
+            blockers.Add(diagnostics);
+        }
         _body.Add(card);
     }
 
@@ -4161,6 +4169,14 @@ public sealed class BuildPage : NativePageBase
     private static string MagicResonanceStageDetail(
         CharacterCreationMagicResonanceEditorState state)
     {
+        if (state.HasPendingDraft && (state.Selections.Tradition ?? state.Selections.Stream) is { } selected)
+        {
+            var options = state.Selections.Tradition is null ? state.Streams : state.Traditions;
+            var matches = options.Where(row => row.Identity == selected).Take(2).ToArray();
+            if (matches.Length == 1)
+                return CreationMagicResonancePage.KindLabel(state.Talent.Kind) + " · "
+                    + MagicCatalogStrings.OptionName(selected.Kind, selected.SourceId, matches[0].Name);
+        }
         return state.HasPendingDraft
             ? PhoneStrings.Format("CreationMagicResume", "Review saved choices for {0}.", CreationMagicResonancePage.KindLabel(state.Talent.Kind))
             : PhoneStrings.Format("CreationMagicChoose", "Choose options for {0}.", CreationMagicResonancePage.KindLabel(state.Talent.Kind));

@@ -149,13 +149,26 @@ internal static partial class NativeTheme
         Content = content
     }, global::Microsoft.Maui.Controls.Border.BackgroundColorProperty, global::Microsoft.Maui.Controls.Border.StrokeProperty);
 
-    // Exact machine values remain available for troubleshooting, but do not
-    // compete with player choices or get read aloud by default. Never alter
-    // the underlying values (or filter arbitrary player names/book prose).
+    // Proof builds inspect exact IDs and digests. Normal play needs only the
+    // actionable guidance shown alongside each choice.
+#if ANDROID && CHUMMER_API36_PROOF_INSTRUMENTATION
+    internal static bool TechnicalDetailsEnabled => true;
+#elif ANDROID
+    internal static bool TechnicalDetailsEnabled => System.Diagnostics.Debugger.IsAttached;
+#else
+    // The managed interaction harness exercises both views without a device.
+    internal static bool TechnicalDetailsEnabled { get; set; }
+#endif
+
     public static VerticalStackLayout TechnicalDetails(View content, string automationId, Func<bool>? canToggle = null)
     {
         VerticalStackLayout panel = new() { Spacing = 8, AutomationId = automationId };
         content.IsVisible = false;
+        if (!TechnicalDetailsEnabled)
+        {
+            panel.IsVisible = false;
+            return panel;
+        }
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         content.IsVisible = true;
 #endif

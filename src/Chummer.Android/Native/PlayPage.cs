@@ -21,8 +21,6 @@ public sealed class PlayPage : NativePageBase
     {
         _diceRender++;
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("At the table"));
-        _body.Add(NativeTheme.Title("Play"));
 
         if (Coordinator.State.Profile is null)
         {
@@ -45,7 +43,6 @@ public sealed class PlayPage : NativePageBase
         string runner = Coordinator.State.Profile?.Alias
             ?? Coordinator.State.Profile?.Name
             ?? "Runner";
-        context.Add(NativeTheme.Eyebrow("Loaded runner"));
         context.Add(NativeTheme.Title(runner, 22));
 
         if (Coordinator.Groups.Count > 0)

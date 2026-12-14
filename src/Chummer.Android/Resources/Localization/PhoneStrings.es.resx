@@ -414,8 +414,8 @@ En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la en
   <data name="NewRunnerMethodLifePath" xml:space="preserve"><value>Trayectoria vital</value></data>
   <data name="NewRunnerMethodKarmaSr6" xml:space="preserve"><value>Karma (SR6)</value></data>
   <data name="NewRunnerMethodBp" xml:space="preserve"><value>Puntos de creación</value></data>
-  <data name="NewRunnerFixedSettingsAllSources" xml:space="preserve"><value>Reglas de creación estándar · todas las fuentes activadas. El perfil sigue tu método de creación.</value></data>
-  <data name="NewRunnerFixedSettings" xml:space="preserve"><value>Reglas de creación estándar. El perfil sigue tu sistema de reglas y método de creación.</value></data>
+  <data name="NewRunnerFixedSettingsAllSources" xml:space="preserve"><value>El método de creación determina el perfil automáticamente. Todas las fuentes están activadas.</value></data>
+  <data name="NewRunnerFixedSettings" xml:space="preserve"><value>El reglamento y el método de creación determinan el perfil automáticamente.</value></data>
   <data name="SettingsDiagnostics" xml:space="preserve"><value>Diagnóstico técnico</value></data>
   <data name="SettingsDiagnosticsLocal" xml:space="preserve"><value>Chummer guarda hasta 128 eventos técnicos durante dos días en este teléfono: versión, categoría de página, operación, duración y categoría de error. Sin datos de personajes, libros, cuentas ni textos de error.</value></data>
   <data name="SettingsDiagnosticsShare" xml:space="preserve"><value>Compartir informe técnico</value></data>

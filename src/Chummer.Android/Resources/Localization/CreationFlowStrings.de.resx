@@ -188,7 +188,7 @@
   <data name="Gear.Filter.All" xml:space="preserve"><value>Alle Ausrüstungstypen</value></data>
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>Dieser Assistent unterstützt noch nicht alle Regeln für diese Auswahl. Wähle eine verfügbare Option, um fortzufahren.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Dein Runner oder die Regeln haben sich geändert. Gehe zur Bauart zurück und öffne die Auswahl erneut.</value></data>
-  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Diese Auswahl ist nicht verfügbar. Den genauen Grund findest du unter Technische Details.</value></data>
+  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Diese Auswahl ist mit deinen aktuellen Prioritäten nicht möglich.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Vor dem Abschluss</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>Dieser Erschaffungsschritt ist noch nicht verfügbar.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den Charakter erneut, um die Ansicht zu aktualisieren.</value></data>
@@ -496,9 +496,9 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Einige Optionen konnten nicht geladen werden. Lade sie erneut oder öffne diesen Runner noch einmal.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Einige Schritte konnten nicht geladen werden. Du kannst die bereiten Schritte verwenden oder die übrigen erneut laden.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Erneut laden</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Nur lesbar: Prioritäten, Herkunft und Talent sind durch die gespeicherten Attribute gesperrt. Wähle Weiter für den nächsten Schritt.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Durch gespeicherte Attribute gesperrt. Fahre mit dem nächsten Schritt fort.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>Die Hintergrundgeschichte kann in dieser Version nicht bearbeitet werden.</value></data>
-  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Prüfe diesen Schritt, bevor du fortfährst. Den genauen Grund findest du in den technischen Details.</value></data>
+  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Prüfe diesen Schritt, bevor du fortfährst.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>Für diese gewährte Qualität ist noch keine Beschreibung verfügbar.</value></data>
   <data name="Qualities.Review.Empty" xml:space="preserve"><value>Keine zusätzlichen Vor- oder Nachteile ausgewählt.</value></data>
   <data name="Qualities.Receipt.Continue" xml:space="preserve"><value>Weiter</value></data>
@@ -507,7 +507,7 @@
   <data name="Magic.Catalog.Showing" xml:space="preserve"><value>Einträge {0}–{1} von {2}</value></data>
   <data name="Magic.Catalog.Previous" xml:space="preserve"><value>Zurück</value></data>
   <data name="Magic.Catalog.Next" xml:space="preserve"><value>Weiter</value></data>
-  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>Diese Auswahl kann noch nicht bestätigt werden. Den Grund findest du unter Technische Details. Wiederhole keinen Speichervorgang mit unklarem Ergebnis.</value></data>
+  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>Diese Auswahl kann noch nicht bestätigt werden. Wiederhole keinen Speichervorgang mit unklarem Ergebnis.</value></data>
   <data name="Magic.Blocker.Load" xml:space="preserve"><value>Die Magieauswahl konnte nicht geladen werden. Öffne diesen Runner und anschließend Magie / Resonanz erneut.</value></data>
   <data name="Magic.Blocker.Attributes" xml:space="preserve"><value>Öffne Attribute, überprüfe deine Verteilung und speichere sie vor der Magieauswahl.</value></data>
   <data name="Magic.Blocker.Method" xml:space="preserve"><value>Öffne Bauart und überprüfe und speichere deinen Metatyp und dein Talent.</value></data>
@@ -2336,7 +2336,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Kontakt bearbeiten</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Änderungen prüfen</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Kontakt wird geprüft…</value></data>
-  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>Dieser Kontakt konnte nicht geprüft werden. Prüfe seine Angaben und versuche es erneut. Den genauen Grund findest du unter Technische Details.</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>Dieser Kontakt konnte nicht geprüft werden. Prüfe seine Angaben und versuche es erneut.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Kontaktdaten</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Erst nach Prüfung und Bestätigung wird die Änderung gespeichert.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>Ich habe diese Angaben und Kosten geprüft und möchte die Änderung speichern.</value></data>

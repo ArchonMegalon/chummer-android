@@ -18,9 +18,9 @@ internal static class NewRunnerDialogStrings
         bool sr5 = dialog?.Fields.SingleOrDefault(item => item.Id == "newCharacterRulesetId")?.Value == "sr5";
         return sr5
             ? PhoneStrings.Get("NewRunnerFixedSettingsAllSources",
-                "Standard creation rules · all sources enabled. The profile follows your build method.")
+                "Your build method sets the profile automatically. All sources are enabled.")
             : PhoneStrings.Get("NewRunnerFixedSettings",
-                "Standard creation rules. The profile follows your ruleset and build method.");
+                "Your ruleset and build method set the profile automatically.");
     }
 
     internal static NativeDialogScopedField Project(DesktopDialogState dialog, DesktopDialogField field,

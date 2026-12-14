@@ -923,7 +923,7 @@ Valor de ataque (Muy cerca / Cerca / Media / Lejos / Muy lejos): {3}</value></da
   <data name="Attributes.NormalPointsExceeded" xml:space="preserve"><value>No quedan suficientes puntos de atributo normal.</value></data>
   <data name="Attributes.KarmaExceeded" xml:space="preserve"><value>No queda suficiente Karma de creación.</value></data>
   <data name="Attributes.MaximumCountExceeded" xml:space="preserve"><value>Demasiados atributos están en su máximo natural. Reduce primero otro atributo.</value></data>
-  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>Este cambio no está disponible con las elecciones y límites actuales. Los detalles técnicos contienen el motivo exacto.</value></data>
+  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>Este cambio no está disponible con las elecciones y límites actuales.</value></data>
   <data name="Attributes.MaximumReached" xml:space="preserve"><value>{0} ha alcanzado su máximo durante la creación: {1}. Los puntos restantes no pueden aumentarlo más.</value></data>
   <data name="AttributeAllocation.Checking" xml:space="preserve"><value>Comprobando puntos…</value></data>
   <data name="AttributeAllocation.CheckFailed" xml:space="preserve"><value>No se pudieron comprobar los puntos. Tus elecciones siguen en este borrador; no se ha guardado nada. Comprueba de nuevo para continuar.</value></data>
@@ -1002,7 +1002,7 @@ Valor de ataque (Muy cerca / Cerca / Media / Lejos / Muy lejos): {3}</value></da
   <data name="Skills.Message.SavedReopen" xml:space="preserve"><value>Tus habilidades se guardaron, pero la vista no pudo actualizarse. Vuelve a abrir el personaje; no guardes de nuevo estas selecciones.</value></data>
   <data name="Skills.Message.Reopen" xml:space="preserve"><value>El personaje o las reglas cambiaron desde que se preparó esta vista. Vuelve a abrir Habilidades para revisar las selecciones actuales.</value></data>
   <data name="Skills.Message.Review" xml:space="preserve"><value>Revisa la propuesta completa y confírmala expresamente. Abrir esta página no guarda cambios.</value></data>
-  <data name="Skills.Message.Unknown" xml:space="preserve"><value>No se puede confirmar esta selección. Revísala; los detalles técnicos contienen el motivo exacto.</value></data>
+  <data name="Skills.Message.Unknown" xml:space="preserve"><value>No se puede confirmar esta selección. Revisa las habilidades elegidas.</value></data>
   <data name="Skills.CheckChoices" xml:space="preserve"><value>Revisa tus selecciones</value></data>
   <data name="SkillsReReview.UnavailableSpecialization" xml:space="preserve"><value>Especialización anterior (no está en el catálogo actual)</value></data>
   <data name="QualitiesReReview.Title" xml:space="preserve"><value>¿Conservar las cualidades guardadas?</value></data>

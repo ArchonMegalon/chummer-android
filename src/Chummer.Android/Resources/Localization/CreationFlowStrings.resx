@@ -117,7 +117,7 @@
   <data name="Gear.Filter.All" xml:space="preserve"><value>All equipment types</value></data>
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>This wizard does not yet support all rules for this choice. Choose an available option to continue.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Your runner or rules changed. Return to Build method and reopen the choices.</value></data>
-  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>This choice is unavailable. Open Technical details for the exact reason.</value></data>
+  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>This choice is unavailable with your current priorities.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Before you can finish</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>This creation step is not available yet.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Saved. Reopen the character to refresh this view.</value></data>
@@ -425,9 +425,9 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Some choices could not be loaded. Try loading them again or reopen this runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Some steps could not be loaded. You can use the ready steps or try loading the others again.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Try loading again</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Read-only: priorities, heritage and talent are locked by saved Attributes. Use Continue for the next step.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Locked because Attributes are saved. Continue with the next step.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>Story details cannot be edited in this build.</value></data>
-  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>This step needs attention before you can continue. See technical details for the exact reason.</value></data>
+  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Review this step before continuing.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>The description for this granted quality is not available yet.</value></data>
   <data name="Qualities.Review.Empty" xml:space="preserve"><value>No additional qualities selected.</value></data>
   <data name="Qualities.Receipt.Continue" xml:space="preserve"><value>Continue</value></data>
@@ -436,7 +436,7 @@
   <data name="Magic.Catalog.Showing" xml:space="preserve"><value>Showing {0}–{1} of {2}</value></data>
   <data name="Magic.Catalog.Previous" xml:space="preserve"><value>Previous</value></data>
   <data name="Magic.Catalog.Next" xml:space="preserve"><value>Next</value></data>
-  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>This choice cannot be confirmed yet. Open Technical details for the reason; do not repeat a save whose result is still unknown.</value></data>
+  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>This choice cannot be confirmed yet. If a save is still pending, check its result before trying again.</value></data>
   <data name="Magic.Blocker.Load" xml:space="preserve"><value>Magic choices could not be loaded. Reopen this runner and try opening Magic / Resonance again.</value></data>
   <data name="Magic.Blocker.Attributes" xml:space="preserve"><value>Open Attributes, review your allocation and save it before choosing magic.</value></data>
   <data name="Magic.Blocker.Method" xml:space="preserve"><value>Open Build method and review and save your metatype and talent choices.</value></data>
@@ -3560,7 +3560,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Edit contact</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Review changes</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Checking contact…</value></data>
-  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>This contact could not be reviewed. Check its details and try again. Open Technical details for the exact reason.</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>This contact could not be reviewed. Check its details and try again.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Contact details</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Nothing is saved until you review and confirm the change.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>I have reviewed these details and costs and want to save this change.</value></data>

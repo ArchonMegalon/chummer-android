@@ -35,8 +35,6 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("Chummer"));
-        _body.Add(NativeTheme.Title(PhoneStrings.Get("ShellMore", "More")));
         AddFiles();
         AddAccount();
         AddApp();
@@ -46,7 +44,7 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
     {
         VerticalStackLayout files = new() { Spacing = 10 };
         files.Add(NativeTheme.Eyebrow(PhoneStrings.Get("MoreRunnerFile", "Runner file")));
-        Button open = NativeTheme.SecondaryButton(PhoneStrings.Get("OpenFile", "Open file"));
+        Button open = NativeTheme.PrimaryButton(PhoneStrings.Get("OpenFile", "Open file"));
         open.AutomationId = "more-open-file";
         open.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -87,7 +85,7 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
         files.Add(linkedRecovery);
         if (_showUnrestrictedActions)
         {
-            Button allActions = NativeTheme.PrimaryButton(PhoneStrings.Get("AllActions", "All actions"));
+            Button allActions = NativeTheme.SecondaryButton(PhoneStrings.Get("AllActions", "All actions"));
             allActions.AutomationId = "more-all-actions";
             allActions.Clicked += async (_, _) => await Navigation.PushAsync(new NativeCommandPage(Coordinator));
             files.Add(allActions);
@@ -215,9 +213,6 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
     {
         VerticalStackLayout app = new() { Spacing = 10 };
         app.Add(NativeTheme.Eyebrow(PhoneStrings.Get("App", "App")));
-        app.Add(NativeTheme.Metric(
-            PhoneStrings.Get("Version", "Version"),
-            AppInfo.Current.VersionString));
         app.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("ApplicationSettings", "Settings"),
             PhoneStrings.Get(
@@ -237,6 +232,9 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
             NativeTheme.Muted);
         updateAuthority.AutomationId = "more-updates-play-managed";
         app.Add(updateAuthority);
+        app.Add(NativeTheme.Metric(
+            PhoneStrings.Get("Version", "Version"),
+            AppInfo.Current.VersionString));
         _body.Add(NativeTheme.Card(app));
     }
 

@@ -370,8 +370,11 @@ public sealed class CreationFinalizationPage : NativePageBase
                 : CreationFlowStrings.Get("Qualities.ShowDetails", "Show technical details");
         };
         _body.Add(changes);
-        _body.Add(details);
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            _body.Add(details);
+            _body.Add(binding);
+        }
 
         foreach (CharacterCreationFinalizationDelta delta in _review.OrderedDeltas
                      .OrderBy(static item => item.Order))
@@ -617,6 +620,7 @@ public sealed class CreationFinalizationReceiptPage : NativePageBase
         };
         _body.Add(done);
 
+        if (!NativeTheme.TechnicalDetailsEnabled) return;
         VerticalStackLayout technical = new() { Spacing = 6, IsVisible = false,
             AutomationId = "creation-finalization-receipt-technical-details" };
         technical.Add(NativeTheme.Metric("Receipt", Short(_receipt.ReceiptDigest)));

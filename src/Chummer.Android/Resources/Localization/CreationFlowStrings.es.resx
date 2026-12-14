@@ -117,7 +117,7 @@
   <data name="Gear.Filter.All" xml:space="preserve"><value>Todos los tipos</value></data>
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>Este asistente aún no admite todas las reglas de esta elección. Elige una opción disponible para continuar.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Tu personaje o las reglas han cambiado. Vuelve al método de creación y abre las opciones de nuevo.</value></data>
-  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Esta elección no está disponible. Abre Detalles técnicos para conocer el motivo exacto.</value></data>
+  <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Esta opción no está disponible con tus prioridades actuales.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Guardado. Vuelve a abrir el personaje para actualizar esta vista.</value></data>
   <data name="Purchases.OutcomeUnknown" xml:space="preserve"><value>No se pudo verificar el resultado. Vuelve a abrir el personaje antes de realizar otra compra.</value></data>
   <data name="Qualities.Loading" xml:space="preserve"><value>Cargando ventajas y desventajas…</value></data>
@@ -407,9 +407,9 @@
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>No se pudieron cargar algunas opciones. Vuelve a cargarlas o abre de nuevo este runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>No se pudieron cargar algunos pasos. Puedes usar los pasos disponibles o volver a cargar los demás.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Volver a cargar</value></data>
-  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Solo lectura: las prioridades, la herencia y el talento quedan bloqueados por los Atributos guardados. Usa Continuar para el siguiente paso.</value></data>
+  <data name="Dashboard.MethodLocked" xml:space="preserve"><value>Bloqueado por los atributos guardados. Continúa con el siguiente paso.</value></data>
   <data name="Dashboard.IdentityUnavailable" xml:space="preserve"><value>La historia de fondo no se puede editar en esta versión.</value></data>
-  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Revisa este paso antes de continuar. Consulta los detalles técnicos para conocer el motivo exacto.</value></data>
+  <data name="Dashboard.StepBlocked" xml:space="preserve"><value>Revisa este paso antes de continuar.</value></data>
   <data name="Qualities.Info.MissingSource" xml:space="preserve"><value>La descripción de esta cualidad otorgada aún no está disponible.</value></data>
   <data name="Qualities.Review.Empty" xml:space="preserve"><value>No se han seleccionado cualidades adicionales.</value></data>
   <data name="Qualities.Receipt.Continue" xml:space="preserve"><value>Continuar</value></data>
@@ -418,7 +418,7 @@
   <data name="Magic.Catalog.Showing" xml:space="preserve"><value>Mostrando {0}–{1} de {2}</value></data>
   <data name="Magic.Catalog.Previous" xml:space="preserve"><value>Anterior</value></data>
   <data name="Magic.Catalog.Next" xml:space="preserve"><value>Siguiente</value></data>
-  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>Esta elección aún no se puede confirmar. Consulta el motivo en Detalles técnicos; no repitas un guardado cuyo resultado aún sea desconocido.</value></data>
+  <data name="Magic.Blocker.Unknown" xml:space="preserve"><value>Esta elección aún no se puede confirmar. No repitas un guardado cuyo resultado aún sea desconocido.</value></data>
   <data name="Magic.Blocker.Load" xml:space="preserve"><value>No se pudieron cargar las opciones de magia. Vuelve a abrir este personaje y después Magia / Resonancia.</value></data>
   <data name="Magic.Blocker.Attributes" xml:space="preserve"><value>Abre Atributos, revisa tu distribución y guárdala antes de elegir magia.</value></data>
   <data name="Magic.Blocker.Method" xml:space="preserve"><value>Abre Método de creación, revisa y guarda tu metatipo y tu talento.</value></data>
@@ -2247,7 +2247,7 @@
   <data name="Contacts.Edit" xml:space="preserve"><value>Editar contacto</value></data>
   <data name="Contacts.Review" xml:space="preserve"><value>Revisar cambios</value></data>
   <data name="Contacts.Checking" xml:space="preserve"><value>Comprobando contacto…</value></data>
-  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>No se pudo revisar este contacto. Comprueba sus datos e inténtalo de nuevo. Abre Detalles técnicos para ver el motivo exacto.</value></data>
+  <data name="Contacts.PreviewRejected" xml:space="preserve"><value>No se pudo revisar este contacto. Comprueba sus datos e inténtalo de nuevo.</value></data>
   <data name="Contacts.Changes" xml:space="preserve"><value>Datos del contacto</value></data>
   <data name="Contacts.DraftHelp" xml:space="preserve"><value>Nada se guarda hasta que revises y confirmes el cambio.</value></data>
   <data name="Contacts.ConfirmHelp" xml:space="preserve"><value>He revisado estos datos y costes y quiero guardar el cambio.</value></data>

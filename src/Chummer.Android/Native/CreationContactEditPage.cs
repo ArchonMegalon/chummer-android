@@ -280,7 +280,7 @@ public sealed class CreationContactEditPage : NativePageBase
             {
                 string message = CreationKarmaCopy.Blocker(blocker);
                 return string.Equals(message, blocker, StringComparison.Ordinal)
-                    ? Copy("PreviewRejected", "This contact could not be reviewed. Check its details and try again. Open Technical details for the exact reason.")
+                    ? Copy("PreviewRejected", "This contact could not be reviewed. Check its details and try again.")
                     : message;
             }).Distinct(StringComparer.Ordinal).ToArray();
             Label feedback = NativeTheme.Body(string.Join(Environment.NewLine, messages), NativeTheme.Danger);

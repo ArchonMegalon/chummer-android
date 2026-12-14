@@ -923,7 +923,7 @@ Angriffswert (Sehr nah / Nah / Mittel / Weit / Sehr weit): {3}</value></data>
   <data name="Attributes.NormalPointsExceeded" xml:space="preserve"><value>Es sind nicht genug normale Attributspunkte übrig.</value></data>
   <data name="Attributes.KarmaExceeded" xml:space="preserve"><value>Es ist nicht genug Erschaffungs-Karma übrig.</value></data>
   <data name="Attributes.MaximumCountExceeded" xml:space="preserve"><value>Zu viele Attribute erreichen ihr natürliches Maximum. Senke zuerst ein anderes Attribut.</value></data>
-  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>Diese Änderung ist mit der aktuellen Auswahl und den Grenzen nicht verfügbar. Den genauen Grund findest du in den technischen Details.</value></data>
+  <data name="Attributes.ChangeUnavailable" xml:space="preserve"><value>Diese Änderung ist mit der aktuellen Auswahl und den Grenzen nicht verfügbar.</value></data>
   <data name="Attributes.MaximumReached" xml:space="preserve"><value>{0} hat den Höchstwert bei der Erschaffung erreicht: {1}. Übrige Punkte können den Wert nicht weiter erhöhen.</value></data>
   <data name="AttributeAllocation.Checking" xml:space="preserve"><value>Punkte werden geprüft…</value></data>
   <data name="AttributeAllocation.CheckFailed" xml:space="preserve"><value>Die Punkte konnten nicht geprüft werden. Deine Auswahl bleibt im Entwurf; nichts wurde gespeichert. Prüfe erneut, um fortzufahren.</value></data>
@@ -1005,7 +1005,7 @@ Angriffswert (Sehr nah / Nah / Mittel / Weit / Sehr weit): {3}</value></data>
   <data name="Skills.Message.SavedReopen" xml:space="preserve"><value>Deine Fertigkeiten sind gespeichert, aber die Ansicht konnte nicht aktualisiert werden. Öffne den Runner erneut; speichere diese Auswahl nicht nochmals.</value></data>
   <data name="Skills.Message.Reopen" xml:space="preserve"><value>Der Runner oder die Regeln haben sich seit dem Laden geändert. Öffne die Fertigkeiten erneut, um die aktuelle Auswahl zu prüfen.</value></data>
   <data name="Skills.Message.Review" xml:space="preserve"><value>Prüfe den vollständigen Vorschlag und bestätige ihn ausdrücklich. Das Öffnen dieser Seite speichert keine Änderungen.</value></data>
-  <data name="Skills.Message.Unknown" xml:space="preserve"><value>Diese Auswahl kann nicht bestätigt werden. Prüfe die aktuelle Auswahl; die technischen Details enthalten den genauen Grund.</value></data>
+  <data name="Skills.Message.Unknown" xml:space="preserve"><value>Diese Auswahl kann nicht bestätigt werden. Prüfe deine Fertigkeiten.</value></data>
   <data name="Skills.CheckChoices" xml:space="preserve"><value>Auswahl prüfen</value></data>
   <data name="SkillsReReview.UnavailableSpecialization" xml:space="preserve"><value>Frühere Spezialisierung (nicht im aktuellen Katalog)</value></data>
   <data name="QualitiesReReview.Title" xml:space="preserve"><value>Vor-/Nachteile beibehalten?</value></data>

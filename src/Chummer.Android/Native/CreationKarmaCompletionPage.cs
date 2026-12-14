@@ -149,7 +149,7 @@ internal sealed class CreationKarmaCompletionPage : NativePageBase
                     ? CreationFlowStrings.Get("Qualities.HideDetails", "Hide technical details")
                     : CreationFlowStrings.Get("Qualities.ShowDetails", "Show technical details");
             };
-            details.Add(toggle);
+            if (NativeTheme.TechnicalDetailsEnabled) details.Add(toggle);
             foreach (var delta in current.OrderedDeltas.OrderBy(item => item.Order))
             {
                 // Display the name already sealed into Core's review; never
