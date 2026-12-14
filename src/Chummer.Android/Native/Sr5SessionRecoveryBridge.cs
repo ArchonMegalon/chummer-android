@@ -147,6 +147,11 @@ public sealed class Sr5SessionRecoveryBridge(FileWorkspaceStore workspace,
         return SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(new(noEffect.OperationId,
             CharacterSr5NaturalRecoveryTransaction.Digest(command)));
     }
+    internal SessionApiResult<SessionNaturalRecoveryReview> ReviewExisting(OwnerContextStamp owner,
+        IOwnerContextLease lease, Sr5RecoveryRequest request, long savedRevision)
+        => Bound(owner, lease).ReviewExistingNaturalRecovery(owner.Owner, request.WorkspaceId.Value, request,
+            RecoveryStore(owner, lease), savedRevision);
+
     public SessionApiResult<SessionNaturalRecoveryReview> Review(OwnerContextStamp owner, IOwnerContextLease lease, Sr5RecoveryRequest request)
         => Bound(owner, lease).ReviewNaturalRecovery(owner.Owner, request.WorkspaceId.Value, request, RecoveryStore(owner, lease));
     public SessionApiResult<SessionNaturalRecoveryReceipt> Execute(OwnerContextStamp owner, IOwnerContextLease lease, SessionNaturalRecoveryReview review, CancellationToken token)

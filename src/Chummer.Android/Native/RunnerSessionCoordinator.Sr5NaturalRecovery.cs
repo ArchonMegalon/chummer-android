@@ -119,6 +119,9 @@ public sealed partial class RunnerSessionCoordinator
             {
                 if (!current() || _naturalRecoveryJournal!.Read(screen.Entry.Owner, request.WorkspaceId) is not null
                     || _naturalRecoveryJournal.ReadTransfer(screen.Entry.Owner, request.WorkspaceId) is not null) return false;
+                // The concrete bridge checks the existing Play session, live
+                // condition and pending checkpoint inside the Core review below.
+                if (screen.Session?.HasJournal == true && _sessionRecovery is Sr5SessionRecoveryBridge) return true;
                 var now = ReadRecoverySession(screen.Entry, lease);
                 return now.HasJournal == (screen.Session?.HasJournal == true) && now.Blocker is null
                     && (!now.NeedsTransfer || request.Action == Sr5RecoveryAction.Cancel);
@@ -127,7 +130,9 @@ public sealed partial class RunnerSessionCoordinator
                 return WithRecoveryOwner<NativeRecoveryReview?>(screen.Entry, true, lease =>
                 {
                     if (!Admit(lease)) return null;
-                    var live = _sessionRecovery!.Review(screen.Entry.Owner, lease, request);
+                    var live = _sessionRecovery is Sr5SessionRecoveryBridge bridge
+                        ? bridge.ReviewExisting(screen.Entry.Owner, lease, request, screen.Entry.Runner.SavedRevision)
+                        : _sessionRecovery!.Review(screen.Entry.Owner, lease, request);
                     return live.Failure is null && live.Payload is { } liveReview ? new NativeRecoveryReview(screen, liveReview.Recovery, liveReview) : null;
                 });
             var canonical = WithCanonicalRecoveryOwner(screen.Entry, true, current, Admit,
@@ -278,7 +283,10 @@ public sealed partial class RunnerSessionCoordinator
             if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry) || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            await SyncShellAsync(token);
+            // The owner-bound reload has already refreshed this runner. Rebuilding
+            // the presenter context here can hide that fresh display before the
+            // saved condition and the original operation have been checked.
+            await RefreshShellAfterPresenterSyncAsync(token);
             if (!current() || token.IsCancellationRequested || !IsNaturalRecoveryEntryCurrent(fresh) || !RecoveryIdentityCurrent(entry)) return unknown;
             var cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
