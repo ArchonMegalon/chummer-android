@@ -23,6 +23,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private string? _notice;
     private string? _recoveryStatus;
     private Label? _recoveryStatusLabel;
+    private Sr5NaturalRecoveryPending? _checkedReservation;
     private readonly Sr5NaturalRecoveryCampaignTime _campaignTime = new();
     private readonly Sr5CareerMutationOwnerStore _mutations = Sr5CareerMutationOwnerStore.CreateDefault();
     public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator) : base(coordinator)
@@ -44,6 +45,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null; _notice = null; _busy = false; base.OnDisappearing();
         _recoveryStatus = null; _recoveryStatusLabel = null;
+        _checkedReservation = null;
     }
     private bool Current(long generation) => generation == _generation && _lifetime is { IsCancellationRequested: false }
         && (_context is null || Coordinator.IsNaturalRecoverySelectionCurrent(_context));
@@ -57,6 +59,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true)
     {
+        _checkedReservation = null;
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         var next = Coordinator.CaptureNaturalRecoveryEntry();
@@ -109,6 +112,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null;
             ++_generation; _busy = false;
             _recoveryStatus = null;
+            _checkedReservation = null;
             _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
         long render = ++_render;
@@ -117,9 +121,10 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _body.Add(NativeTheme.Title(Text("After Run · Play changes and recovery")));
         bool aiCondition = _screen?.Session?.LiveAi is not null || _transferReview?.Review.AiCondition is not null
             || _screen?.TransferPending?.Review.AiCondition is not null;
-        _body.Add(NativeTheme.Body(aiCondition
-            ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
-            : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
+        if (_screen is not { Pending: not null, TransferPending: null })
+            _body.Add(NativeTheme.Body(aiCondition
+                ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
+                : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
         if ((!_busy || _recoveryStatus is null) && _notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
             _body.Add(NativeTheme.Body(_notice));
@@ -180,6 +185,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         else if (_screen is { } screen)
         {
+            // Keep the unresolved result and both explicit choices above the condition details.
+            if (screen.TransferPending is null && screen.Pending is { } pending)
+                AddPendingRecovery(screen, pending);
             var ammunitionStatus = NativeTheme.Body(screen.TransferPending is not null
                 ? PendingPlaySaveNotice() : Sr5AmmunitionSettlementSummary5712.Status(screen.Session, false));
             ammunitionStatus.AutomationId = "sr5-healing-ammunition-status";
@@ -205,27 +213,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)));
                 AddButton(Text("Check original Play save result"), "sr5-healing-condition-recover", () => ExecuteTransferAsync(true));
             }
-            else if (screen.Pending is { } pending)
-            {
-                _body.Add(NativeTheme.Body(PendingRecoveryNotice(pending.Command.Request.Action)));
-                var savedActivity = screen.State.Activities.FirstOrDefault(a =>
-                    a.Reservation.Plan.ActivityId == pending.Command.Request.ActivityId);
-                if ((savedActivity ?? pending.OriginalReview?.Activity) is { } originalActivity)
-                    _body.Add(NativeTheme.Body(RecoveryActivitySummary(originalActivity)));
-                string checkExplanation = pending.Command.Request.Action == Sr5RecoveryAction.Roll
-                    && savedActivity is { Phase: Sr5RecoveryPhase.RollUnresolved }
-                    ? RecoveryPhase(savedActivity)
-                    : Text("This check sends no new action. If the result is still unconfirmed, check again later before continuing.");
-                _body.Add(NativeTheme.Body(checkExplanation));
-                AddButton(PendingRecoveryCheckLabel(pending.Command.Request.Action), "sr5-healing-recover", RecoverAsync);
-                if (screen.Pending is { IsValid: true, SessionReview: not null }
-                    && screen.Pending.Command.Request.Action == Sr5RecoveryAction.Reserve)
-                {
-                    _body.Add(NativeTheme.Body(Text("Dismiss only if the saved record proves this reservation was never applied. Your wounds, time and any recorded result stay unchanged.")));
-                    AddButton(Text("Check and dismiss unapplied reservation"), "sr5-healing-dismiss-reservation", DismissReservationAsync);
-                }
-            }
-            else if (screen.Session is { NeedsTransfer: true, Blocker: null })
+            else if (screen.Pending is null && screen.Session is { NeedsTransfer: true, Blocker: null })
             {
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
                 if (active is null)
@@ -246,7 +234,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     }
                 }
             }
-            else if (screen.Session?.Blocker is null)
+            else if (screen.Pending is null && screen.Session?.Blocker is null)
             {
                 foreach (var track in screen.State.Tracks)
                     _body.Add(NativeTheme.Body(RecoveryTrack(track)));
@@ -293,6 +281,33 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         AddButton(Text("Reload saved recovery"), "sr5-healing-reload", () => ReloadAsync(_generation, _lifetime?.Token ?? new CancellationToken(true)));
         var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };
         back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
+    }
+    private static bool CanCheckReservationAbsence(Sr5NaturalRecoveryPending? pending)
+        => pending is { IsValid: true, SessionReview: not null }
+            && pending.Command.Request.Action == Sr5RecoveryAction.Reserve;
+
+    private void AddPendingRecovery(NativeRecoveryScreen screen, Sr5NaturalRecoveryPending pending)
+    {
+        bool canDismiss = CanCheckReservationAbsence(pending);
+        bool checkedReservation = canDismiss && _checkedReservation?.SameOriginal(pending) == true;
+        _body.Add(NativeTheme.Body(checkedReservation
+            ? Text("Reservation checked. The result is still unconfirmed.")
+            : PendingRecoveryNotice(pending.Command.Request.Action)));
+        if (canDismiss)
+            _body.Add(NativeTheme.Body(Text("Chummer will dismiss this request only if it can confirm that no time was reserved.")));
+        AddButton(PendingRecoveryCheckLabel(pending.Command.Request.Action), "sr5-healing-recover", RecoverAsync);
+        if (canDismiss)
+            AddButton(Text("Check and dismiss unapplied reservation"), "sr5-healing-dismiss-reservation", DismissReservationAsync);
+
+        var savedActivity = screen.State.Activities.FirstOrDefault(a =>
+            a.Reservation.Plan.ActivityId == pending.Command.Request.ActivityId);
+        if ((savedActivity ?? pending.OriginalReview?.Activity) is { } originalActivity)
+            _body.Add(NativeTheme.Body(RecoveryActivitySummary(originalActivity)));
+        if (!canDismiss)
+            _body.Add(NativeTheme.Body(pending.Command.Request.Action == Sr5RecoveryAction.Roll
+                && savedActivity is { Phase: Sr5RecoveryPhase.RollUnresolved }
+                ? RecoveryPhase(savedActivity)
+                : Text("This check sends no new action. If the result is still unconfirmed, check again later before continuing.")));
     }
     private void AddRecoveryTime(long render, string label)
     {
@@ -514,6 +529,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private async Task ExecuteAsync(bool recover)
     {
         if (_busy || _screen is null || _lifetime is null || !recover && _review is null) return;
+        var pending = _screen.Pending;
+        _checkedReservation = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
         long generation = _generation; var token = _lifetime.Token; _busy = true;
         _savedOutcome = null; _notice = null;
@@ -532,6 +549,16 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 : result.Result.Outcome == Sr5RecoveryOutcome.NotFound ? Text("The original action was not applied.")
                 : result.Result.Operation is { } op ? RecoveryPhase(op.Activity) : Text("Saved recovery refreshed.");
             await ReloadAsync(generation, token);
+            // A completed lookup is feedback, never proof of absence. Bind it only
+            // to the same retained request on the current, reloaded screen.
+            if (Current(generation) && recover && result is { Pending: true }
+                && CanCheckReservationAbsence(pending) && _screen is { TransferPending: null }
+                && _screen.Entry.Owner == result.Entry.Owner
+                && pending!.SameOriginal(_screen.Pending))
+            {
+                _checkedReservation = pending;
+                _notice = null;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) { _review = null; _screen = null; _notice = PendingRecoveryNotice(action) + " " + Text("Reload to check the original saved result."); } }
