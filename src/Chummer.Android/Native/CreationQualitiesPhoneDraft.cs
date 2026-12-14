@@ -52,8 +52,8 @@ internal sealed class CreationQualitiesPhoneDraft
             return false;
         _binding = state.Binding;
         _snapshotDigest = state.SnapshotDigest;
-        foreach (string optionId in state.PendingDraft?.SelectedOptionIds ?? [])
-            _selectedOptionIds.Add(optionId);
+        foreach (var selection in state.Preview.Selections)
+            _selectedOptionIds.Add(selection.OptionId);
         _preview = state.Preview;
         return true;
     }

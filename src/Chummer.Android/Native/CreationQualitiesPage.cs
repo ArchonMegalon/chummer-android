@@ -86,7 +86,7 @@ public sealed class CreationQualitiesPage : NativePageBase
         layout.Add(_actions, 0, 1);
         Content = WithReviewNavigation(layout, () => _loaded?.Value is { } state
             && _draft.SelectedOptionIds.SequenceEqual(
-                (state.PendingDraft?.SelectedOptionIds ?? []).OrderBy(id => id, StringComparer.Ordinal)));
+                state.Preview.Selections.Select(row => row.OptionId).OrderBy(id => id, StringComparer.Ordinal)));
         Refresh();
     }
 

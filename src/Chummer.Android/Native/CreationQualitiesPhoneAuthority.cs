@@ -29,9 +29,10 @@ internal static class CreationQualitiesPhoneAuthority
         CharacterCreationQualitiesState state,
         CharacterOverviewState overview)
         => IsExactState(state, overview) && state.CanEdit && state.Blockers.Count == 0
-           && (state.PendingDraft is null
-               ? state.Preview.Selections.Count == 0
-               : PendingDraftMatches(state.PendingDraft, state));
+           && (state.Preview.CompositeReviewDigest is not null
+               || (state.PendingDraft is null
+                   ? state.Preview.Selections.Count == 0
+                   : PendingDraftMatches(state.PendingDraft, state)));
 
     // Separate exception to ordinary editing. Core admits only unchanged,
     // receipted choices with an older Attributes binding and a legal current budget.
@@ -39,6 +40,7 @@ internal static class CreationQualitiesPhoneAuthority
         CharacterOverviewState overview)
         => Canonical(review.HistoricalReceiptDigest)
            && IsExactState(review.Current, overview)
+           && review.Current.Preview.CompositeReviewDigest is null
            && !review.Current.CanEdit
            && review.Current.Blockers.SequenceEqual([CharacterCreationQualitiesBlockers.DraftInvalid])
            && review.Current.Preview is { CanConfirm: true, Blockers.Count: 0 }
@@ -93,7 +95,7 @@ internal static class CreationQualitiesPhoneAuthority
             new CharacterCreationQualitiesInput(
                 state.Binding,
                 state.Authority,
-                state.PendingDraft?.SelectedOptionIds ?? []),
+                state.Preview.Selections.Select(static row => row.OptionId).ToArray()),
             PersistedReceipts: [],
             ReservedTransactionIds: []);
         CharacterCreationQualitiesEditorState editor = CharacterCreationQualitiesWorkflow.Project(snapshot);
@@ -102,12 +104,14 @@ internal static class CreationQualitiesPhoneAuthority
             || editor.SavedRevision != state.Binding.SavedRevision
             || !Equal(editor.AuthorityDigest, state.Binding.AuthorityDigest)
             || !Equal(editor.RuntimeDigest, state.Binding.RuntimeDigest)
-            || !Equal(editor.Preview.PreviewDigest, state.Preview.PreviewDigest))
+            || !PreviewMatchesEvaluation(state.Preview, editor.Preview))
         {
             throw new InvalidOperationException(
                 "Presentation did not preserve the exact Core quality projection.");
         }
-        return editor;
+        // Presentation evaluates the quality rules; only Core's verified state
+        // carries the saved composite review binding. Retain that exact preview.
+        return editor with { Preview = state.Preview };
     }
 
     public static bool BindingEquals(
@@ -404,12 +408,12 @@ internal static class CreationQualitiesPhoneAuthority
 
     private static bool PreviewMatchesState(CharacterCreationQualitiesState state)
     {
-        IReadOnlyList<string> selected = state.PendingDraft?.SelectedOptionIds ?? [];
-        CharacterCreationQualitiesPreview expected = CharacterCreationQualitiesRules.Evaluate(new(
-            state.Binding,
-            state.Authority,
-            selected));
-        return Equal(expected.PreviewDigest, state.Preview.PreviewDigest);
+        // Core marks an owner-verified composite baseline with its review digest.
+        // Its saved choices can supersede an older (or absent) ordinary draft.
+        IReadOnlyList<string> selected = state.Preview.CompositeReviewDigest is not null
+            ? state.Preview.Selections.Select(static row => row.OptionId).ToArray()
+            : state.PendingDraft?.SelectedOptionIds ?? [];
+        return CanonicalPreviewMatches(state, state.Preview, selected);
     }
 
     private static bool CanonicalPreviewMatches(
@@ -417,12 +421,26 @@ internal static class CreationQualitiesPhoneAuthority
         CharacterCreationQualitiesPreview preview,
         IReadOnlyList<string> selectedOptionIds)
     {
+        // Edited composites have their own review digest, not the baseline's.
+        // Require the binding on both projections without equating those reviews.
+        if ((state.Preview.CompositeReviewDigest is null) != (preview.CompositeReviewDigest is null))
+            return false;
         CharacterCreationQualitiesPreview expected = CharacterCreationQualitiesRules.Evaluate(new(
             state.Binding,
             state.Authority,
             selectedOptionIds.OrderBy(static item => item, StringComparer.Ordinal).ToArray()));
-        return Equal(expected.PreviewDigest, preview.PreviewDigest);
+        return PreviewMatchesEvaluation(preview, expected);
     }
+
+    private static bool PreviewMatchesEvaluation(
+        CharacterCreationQualitiesPreview preview,
+        CharacterCreationQualitiesPreview expected)
+        => (preview.CompositeReviewDigest is null || Canonical(preview.CompositeReviewDigest))
+           && BindingEquals(expected.Binding, preview.Binding)
+           && Canonical(preview.PreviewDigest)
+           && Equal(preview.PreviewDigest, CharacterCreationQualitiesRules.ComputePreviewDigest(preview))
+           && Equal(preview.PreviewDigest, CharacterCreationQualitiesRules.ComputePreviewDigest(
+               expected with { CompositeReviewDigest = preview.CompositeReviewDigest }));
 
     private static bool PendingDraftMatches(
         CharacterCreationQualitiesDraft draft,
