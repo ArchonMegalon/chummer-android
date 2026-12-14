@@ -31,6 +31,19 @@ internal sealed class Sr5QuickActionStore(Func<string, string?> read, Action<str
         return saved;
     }
 
+    // A compact opening must never hide an existing favorite or its read error.
+    // These device preferences decide layout only. Core still admits each read.
+    public bool CanOpenWithInitialEdge(Sr5LocalPlayContext context)
+    {
+        if (!context.CleanSaved) return false;
+        try { return Read(context) is { PerceptionPinned: false, PrimaryPinned: false }; }
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException
+            or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
     public bool Write(Sr5LocalPlayContext context, Sr5QuickActionFavorites selection, Func<bool> isCurrent)
     {
         if (!isCurrent()) return false;

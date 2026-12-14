@@ -187,10 +187,9 @@ public sealed class Sr5TableWizardPage : NativePageBase
         _playDamageLifetime = _loadLifetime.Token;
         if (_durablePlay is not null)
         {
-            // Ordinary Playtime opens the current action projection so persisted
-            // favorites have current pools on reopen. Early/advanced Edge review
-            // remains available through the existing presenter and panel flow.
-            var load = _durablePlay.AppearAsync(cancellationToken, ShowPlayOpeningStage, openAllActions: true);
+            // Let the panel check this runner's favorites after owner admission.
+            // Full actions remain available through the initial Edge view.
+            var load = _durablePlay.AppearAsync(cancellationToken, ShowPlayOpeningStage);
             var feedback = StartOpeningFeedback(cancellationToken);
             try { _playAppearanceRendered = await load; }
             finally
