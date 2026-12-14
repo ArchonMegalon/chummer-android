@@ -32,11 +32,11 @@ public sealed partial class RunnerSessionCoordinator
         && _shellPresenter.State.OwnerContext == owner
         && TryCaptureWorkspaceOwner(out var active) && active == owner;
 
-    private bool MagicRevisionCurrent(CharacterOverviewState display) => MagicOwnerCurrent(display)
+    private bool MagicRevisionCurrent(CharacterOverviewState display, bool allowError = false) => MagicOwnerCurrent(display)
         && State.Profile?.Created == true && string.Equals(State.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
         && State.ContentRevision == display.ContentRevision && State.SavedRevision == display.SavedRevision
         && State.ContentRevision == State.SavedRevision && !State.IsDirty && !State.IsBusy
-        && State.Error is null && State.ConflictState is null;
+        && (allowError || State.Error is null) && State.ConflictState is null;
 
     internal bool IsCareerMagicScreenCurrent(CareerMagicScreen screen) => _careerMagicScreens.TryGetValue(screen, out var issue)
         && CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending }) == issue.Digest
@@ -53,16 +53,21 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (_careerMagicTransactions is null || _careerMagicPendingStore is null) return null;
         var display = State;
-        if (!MagicRevisionCurrent(display) || !currentPage()) return null;
+        if (!MagicRevisionCurrent(display, allowError: true) || !currentPage() || token.IsCancellationRequested) return null;
         if (!await _careerMagicGate.WaitAsync(0, token)) throw new InvalidOperationException("Magic action busy.");
         try
         {
             var owner = display.DisplayOwnerContext!.Value;
             var id = display.WorkspaceId!.Value;
             var pending = await Task.Run(() => _careerMagicPendingStore.Read(owner, id), token);
+            // A failed refresh may leave an error on an otherwise clean display. Only
+            // its retained operation can be checked; fresh choices still require no error.
+            if (!currentPage() || token.IsCancellationRequested
+                || !MagicRevisionCurrent(display, allowError: pending is not null)) return null;
             // Recovery does not require the old source catalog to remain available.
             var catalog = pending is null ? await Task.Run(() => _careerMagicTransactions.Read(owner, id), token) : null;
-            if (!currentPage() || !MagicRevisionCurrent(display) || catalog is not null && !MagicCatalogMatches(catalog, display)) return null;
+            if (!currentPage() || token.IsCancellationRequested || !MagicRevisionCurrent(display, allowError: pending is not null)
+                || catalog is not null && !MagicCatalogMatches(catalog, display)) return null;
             if (pending is null && (catalog is null || !catalog.Applicable)) return null;
             var screen = new CareerMagicScreen(display, catalog, pending);
             _careerMagicScreens.Add(screen, new(CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending })));
