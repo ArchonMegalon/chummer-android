@@ -5544,4 +5544,6 @@ Configuración {3}</value>
   <data name="Calendar change recorded." xml:space="preserve"><value>Cambio de calendario guardado.</value></data>
   <data name="Loading updated runner and week…" xml:space="preserve"><value>Cargando el personaje y la semana actualizados…</value></data>
   <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>No se pudieron cargar el personaje y la semana actualizados. Vuelve a abrir Descanso para ver el resultado guardado.</value></data>
+  <data name="Search by name, book or page" xml:space="preserve"><value>Buscar por nombre, libro o página</value></data>
+  <data name="No matching complex forms." xml:space="preserve"><value>No hay formas complejas que coincidan.</value></data>
 </root>

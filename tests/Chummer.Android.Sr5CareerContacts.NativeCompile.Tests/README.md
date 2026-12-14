@@ -118,3 +118,19 @@ dispatch. `SpellLearningBoundary.cs` supplies only coordinator/journal doubles.
 These cases exercise MAUI controls without an Android device or emulator and run
 with the existing English harness culture. They do not verify Core admission or
 actual learning persistence.
+
+The host also links the production `CareerComplexFormLearningPage.cs` and
+`CareerComplexFormLearningModel.cs`. Two focused managed cases use real MAUI
+controls to cover sixteen distinct source IDs across twelve-row pages, duplicate
+names, live name/book/page search, availability filtering, unavailable and
+unpriced rows, and stale rows after paging or filtering. Review coverage checks
+the exact source and nondefault expense date, visible source/date evidence,
+explicit cancellation retaining search, availability, result page and date,
+then a fresh review followed by exactly one confirmation despite a repeated tap.
+Detached selection, cancellation and confirmation controls must remain inert.
+`ComplexFormLearningBoundary.cs` supplies a typed coordinator double and a
+presence-only pending type; it records every dispatch without deduplicating it.
+Fixture costs and outcomes do not verify Core admission, rules, persistence,
+provider behavior, recovery, or Android device lifecycle/handlers. These cases
+use the existing English harness culture. This worker checked the diff only;
+compilation and execution were not performed and remain with the controller.

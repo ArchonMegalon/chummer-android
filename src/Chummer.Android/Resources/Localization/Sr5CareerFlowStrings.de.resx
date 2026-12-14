@@ -5545,4 +5545,6 @@ Konfiguration {3}</value>
   <data name="Calendar change recorded." xml:space="preserve"><value>Kalenderänderung gespeichert.</value></data>
   <data name="Loading updated runner and week…" xml:space="preserve"><value>Aktualisierter Runner und Kalenderwoche werden geladen…</value></data>
   <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>Der aktualisierte Runner und die Kalenderwoche konnten nicht geladen werden. Öffne die Auszeit erneut, um das gespeicherte Ergebnis zu sehen.</value></data>
+  <data name="Search by name, book or page" xml:space="preserve"><value>Nach Name, Buch oder Seite suchen</value></data>
+  <data name="No matching complex forms." xml:space="preserve"><value>Keine passenden komplexen Formen.</value></data>
 </root>
