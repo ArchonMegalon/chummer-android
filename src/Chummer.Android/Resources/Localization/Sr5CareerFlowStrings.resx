@@ -5545,4 +5545,33 @@ Setup {3}</value>
   <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>Updated runner and week could not be loaded. Reopen Downtime to read the saved result.</value></data>
   <data name="Search by name, book or page" xml:space="preserve"><value>Search by name, book or page</value></data>
   <data name="No matching complex forms." xml:space="preserve"><value>No matching complex forms.</value></data>
+  <data name="Recovery could not be loaded. Reload to check your saved progress." xml:space="preserve"><value>Recovery could not be loaded. Reload to check your saved progress.</value></data>
+  <data name="Home Matrix {0}/{1} · {2}" xml:space="preserve"><value>Home Matrix {0}/{1} · {2}</value></data>
+  <data name="Home damage is unavailable." xml:space="preserve"><value>Home damage is unavailable.</value></data>
+  <data name="The selected runner or account changed. Reopen recovery for the current runner." xml:space="preserve"><value>The selected runner or account changed. Reopen recovery for the current runner.</value></data>
+  <data name="Review and save Core and Home damage. Recovery is unavailable for this runner." xml:space="preserve"><value>Review and save Core and Home damage. Recovery is unavailable for this runner.</value></data>
+  <data name="Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock." xml:space="preserve"><value>Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.</value></data>
+  <data name="Checking your saved progress…" xml:space="preserve"><value>Checking your saved progress…</value></data>
+  <data name="Compare saved wounds and ammunition with Play before saving them together." xml:space="preserve"><value>Compare saved wounds and ammunition with Play before saving them together.</value></data>
+  <data name="Play has changes to save. Review ammunition and wounds before continuing." xml:space="preserve"><value>Play has changes to save. Review ammunition and wounds before continuing.</value></data>
+  <data name="Save and reopen an SR5 Career runner to use recovery." xml:space="preserve"><value>Save and reopen an SR5 Career runner to use recovery.</value></data>
+  <data name="Choose both campaign fields, then use the selected date and time." xml:space="preserve"><value>Choose both campaign fields, then use the selected date and time.</value></data>
+  <data name="Save this runner's Physical and Stun damage before recovering." xml:space="preserve"><value>Save this runner's Physical and Stun damage before recovering.</value></data>
+  <data name="Save a campaign week, then reload recovery to check the saved wounds." xml:space="preserve"><value>Save a campaign week, then reload recovery to check the saved wounds.</value></data>
+  <data name="Condition and calendar changes are unavailable for this runner. Review the runner in Windows." xml:space="preserve"><value>Condition and calendar changes are unavailable for this runner. Review the runner in Windows.</value></data>
+  <data name="The reservation is still unconfirmed. Check its original result." xml:space="preserve"><value>The reservation is still unconfirmed. Check its original result.</value></data>
+  <data name="No damage to heal." xml:space="preserve"><value>No damage to heal.</value></data>
+  <data name="No recovery dice are available. Review attributes and recovery modifiers in Windows, then reload recovery." xml:space="preserve"><value>No recovery dice are available. Review attributes and recovery modifiers in Windows, then reload recovery.</value></data>
+  <data name="Review the saved glitch with your GM. Healing from this roll is unavailable here." xml:space="preserve"><value>Review the saved glitch with your GM. Healing from this roll is unavailable here.</value></data>
+  <data name="Review the runner's wounds, campaign weeks and SR5 rules in Windows, then sync or import it and reload recovery." xml:space="preserve"><value>Review the runner's wounds, campaign weeks and SR5 rules in Windows, then sync or import it and reload recovery.</value></data>
+  <data name="Your Play save is unconfirmed. Check its result before planning recovery or saving again." xml:space="preserve"><value>Your Play save is unconfirmed. Check its result before planning recovery or saving again.</value></data>
+  <data name="Keep this Play session. Check the original runner's actual wounds, then import a separate corrected runner for future Play and recovery. Do not record the same damage again." xml:space="preserve"><value>Keep this Play session. Check the original runner's actual wounds, then import a separate corrected runner for future Play and recovery. Do not record the same damage again.</value></data>
+  <data name="Check any unconfirmed Play result, then reopen Play and reload recovery. Do not repeat the action." xml:space="preserve"><value>Check any unconfirmed Play result, then reopen Play and reload recovery. Do not repeat the action.</value></data>
+  <data name="Check the original roll result. Do not roll again or apply healing while it is unconfirmed." xml:space="preserve"><value>Check the original roll result. Do not roll again or apply healing while it is unconfirmed.</value></data>
+  <data name="Conscious" xml:space="preserve"><value>Conscious</value></data>
+  <data name="Unconscious" xml:space="preserve"><value>Unconscious</value></data>
+  <data name="Dying" xml:space="preserve"><value>Dying</value></data>
+  <data name="Dead" xml:space="preserve"><value>Dead</value></data>
+  <data name="Core and Home damage checked. Recovery is unavailable for this runner." xml:space="preserve"><value>Core and Home damage checked. Recovery is unavailable for this runner.</value></data>
+  <data name="Play condition checked. Review natural recovery below." xml:space="preserve"><value>Play condition checked. Review natural recovery below.</value></data>
 </root>

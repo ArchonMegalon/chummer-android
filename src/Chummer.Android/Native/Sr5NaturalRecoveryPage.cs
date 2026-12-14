@@ -82,13 +82,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) _notice = Text("Recovery could not be loaded. Saved state and any original operation remain retained."); }
+        { if (Current(generation)) _notice = Text("Recovery could not be loaded. Reload to check your saved progress."); }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
     private static string AiSummary10984(string label, CharacterSheetAiConditionValues? ai)
         => ai is null ? Format("{0}: unavailable", label) : Format("{0}: Core {1}/{2}\n", label, ai.Core.Filled, ai.Core.Maximum)
-            + (ai.HomeMatrix is { } home ? Format("Home Matrix {0}/{1} · {2}\nHome instance: {3}\nSource: {4}",
-                home.Condition.Filled, home.Condition.Maximum, home.Name, home.OwnerId.ToString("D"), home.SourceId.ToString("D")) : Text("No supported Home"));
+            + (ai.HomeMatrix is { } home ? Format("Home Matrix {0}/{1} · {2}",
+                home.Condition.Filled, home.Condition.Maximum, home.Name) : Text("Home damage is unavailable."));
 
     protected override void Refresh()
     {
@@ -101,7 +101,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
             _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null;
             ++_generation; _busy = false;
-            _notice = Text("The selected runner or owner changed. Reopen saved recovery for the current runner.");
+            _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
         long render = ++_render;
         _body.Clear();
@@ -109,8 +109,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         bool aiCondition = _screen?.Session?.LiveAi is not null || _transferReview?.Review.AiCondition is not null
             || _screen?.TransferPending?.Review.AiCondition is not null;
         _body.Add(NativeTheme.Body(aiCondition
-            ? Text("Save reviewed AI Core and selected Home damage. Recovery, reboot, migration and terminal effects are unavailable.")
-            : Text("Downtime · source-enabled SR5 natural Stun and Physical recovery. Campaign time is entered explicitly; the phone clock never heals damage.")));
+            ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
+            : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
         if (_notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
             _body.Add(NativeTheme.Body(_notice));
@@ -126,19 +126,19 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
             _body.Add(NativeTheme.Body(_screen is null
                 ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
-                : Text("Working… Your request and any saved result are retained.")));
+                : Text("Checking your saved progress…")));
         }
         if (_transferReview is { } transferReview)
         {
             if (transferReview.Review.AiCondition is { } ai)
             {
-                _body.Add(NativeTheme.Body(Text("Review Core and the selected Home. Confirmation saves these damage values to this runner. Recovery and terminal effects remain unavailable.")));
+                _body.Add(NativeTheme.Body(Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")));
                 _body.Add(NativeTheme.Body(AiSummary10984(Text("Saved condition"), transferReview.Review.Canonical.Authority.AiCondition10904?.Initial)));
                 _body.Add(NativeTheme.Body(AiSummary10984(Text("Condition to save"), ai.Current)));
             }
             else
             {
-                _body.Add(NativeTheme.Body(Text("Review the saved and live Play state. Confirmation saves the displayed ammunition and wounds together.")));
+                _body.Add(NativeTheme.Body(Text("Compare saved wounds and ammunition with Play before saving them together.")));
                 _body.Add(NativeTheme.Body(ConditionSummary(Text("Saved condition"), transferReview.Screen.Session?.Canonical)));
                 _body.Add(NativeTheme.Body(ConditionSummary(Text("Live condition to save"), transferReview.Review.Condition!.Current)));
             }
@@ -164,8 +164,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         else if (_screen is { } screen)
         {
-            var ammunitionStatus = NativeTheme.Body(Sr5AmmunitionSettlementSummary5712.Status(
-                screen.Session, screen.TransferPending is not null));
+            var ammunitionStatus = NativeTheme.Body(screen.TransferPending is not null
+                ? PendingPlaySaveNotice() : Sr5AmmunitionSettlementSummary5712.Status(screen.Session, false));
             ammunitionStatus.AutomationId = "sr5-healing-ammunition-status";
             _body.Add(ammunitionStatus);
             if (screen.Session is { HasJournal: true } session)
@@ -180,13 +180,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     _body.Add(NativeTheme.Body(ConditionSummary(Text("Current live wounds"), session.Live)));
                     _body.Add(NativeTheme.Body(ConditionSummary(Text("Saved wounds"), session.Canonical)));
                 }
-                if (session.Blocker is { } blocker) _body.Add(NativeTheme.Body(blocker));
+                if (session.Blocker is { } blocker) _body.Add(NativeTheme.Body(PlayRecoveryBlocker(blocker)));
                 if (session.Live is { Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead })
                     _body.Add(NativeTheme.Body(Text("Natural recovery for overflow or death is unavailable. This page does not perform medical treatment.")));
             }
             if (screen.TransferPending is not null)
             {
-                _body.Add(NativeTheme.Body(Text("The original Play save needs readback. Check its result before planning recovery or saving again.")));
                 _body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)));
                 AddButton(Text("Check original Play save result"), "sr5-healing-condition-recover", () => ExecuteTransferAsync(true));
             }
@@ -215,7 +214,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
                 if (active is null)
                 {
-                    _body.Add(NativeTheme.Body(screen.Session.LiveAi is null ? Text("Play has changes to save. Review ammunition, wounds and retained Play history before continuing.") : Text("Play has Core/Home damage to save. Review the exact Home and both values.")));
+                    _body.Add(NativeTheme.Body(screen.Session.LiveAi is null ? Text("Play has changes to save. Review ammunition and wounds before continuing.") : Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")));
                     AddButton(screen.Session.LiveAi is null ? Text("Review ammunition and wounds") : Text("Review Core and Home damage"), "sr5-healing-condition-review", PreviewTransferAsync);
                 }
                 else
@@ -229,7 +228,6 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                         AddButton(active.Phase == Sr5RecoveryPhase.Reserved ? Text("Cancel reservation") : Text("Interrupt recovery"),
                             "sr5-healing-cancel", () => PreviewAsync(Sr5RecoveryAction.Cancel, active.Quote.Track, active));
                     }
-                    else _body.Add(NativeTheme.Body(Text("The original roll is unresolved. It cannot be cancelled or rolled again.")));
                 }
             }
             else if (screen.Session?.Blocker is null)
@@ -250,9 +248,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                         foreach (var track in screen.State.Tracks)
                         {
                             var selected = track;
-                            if (track.Quote.CanPlan) AddButton(Format("Plan {0} recovery", Text(track.Track.ToString())), "sr5-healing-plan-" + track.Track,
+                            if (track.Quote.CanPlan) AddButton(Format("Plan {0} recovery", RecoveryTrackLabel(track.Track)), "sr5-healing-plan-" + track.Track,
                                 () => PreviewAsync(Sr5RecoveryAction.Reserve, selected.Track, null));
-                            else _body.Add(NativeTheme.Body(Format("{0}: {1}. No recovery interval can be planned.", Text(track.Track.ToString()), track.Quote.Blocker)));
+                            else _body.Add(NativeTheme.Body(Format("{0}: {1}", RecoveryTrackLabel(track.Track), RecoveryBlocker(track.Quote.Blocker))));
                         }
                     }
                     else
@@ -273,7 +271,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             _body.Add(NativeTheme.Body(Sr5AmmunitionSettlementSummary5712.Status(null, false)));
             _body.Add(NativeTheme.Body(_context is null
-                ? Text("Save and reopen an SR5 Career runner to load recovery. Missing dependencies do not grant healing authority.")
+                ? Text("Save and reopen an SR5 Career runner to use recovery.")
                 : Text("Reload saved recovery to check which actions are available.")));
         }
         AddButton(Text("Reload saved recovery"), "sr5-healing-reload", () => ReloadAsync(_generation, _lifetime?.Token ?? new CancellationToken(true)));
@@ -318,7 +316,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         };
         if (!_campaignTime.HasValue)
         {
-            _body.Add(NativeTheme.Body(Text("Choose both campaign fields, then use the selected date and time. No device default is submitted automatically.")));
+            _body.Add(NativeTheme.Body(Text("Choose both campaign fields, then use the selected date and time.")));
             AddButton(Text("Use campaign date and time"), "sr5-healing-time-use", () =>
             {
                 if (!Current(_generation)) { Refresh(); return Task.CompletedTask; }
@@ -371,7 +369,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             var review = await Coordinator.PreviewNaturalRecoveryAsync(screen, request, () => Current(generation), token);
             if (Current(generation) && Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) { _review = review; _notice = review is null ? Text("This action is unavailable or changed. Reload the saved runner and review again.") : null; }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { if (Current(generation)) _notice = Text("Review unavailable. No healing was authorized."); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { if (Current(generation)) _notice = Text("This action is unavailable or changed. Reload the saved runner and review again."); }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
     private bool CanOpenPrerequisite(NativeRecoveryScreen screen)
@@ -393,11 +391,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     {
         var prerequisites = screen.State.Prerequisites;
         if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Missing)
-            _body.Add(NativeTheme.Body(Text("Explicit saved Physical/Stun values are missing. No healthy state is assumed.")));
+            _body.Add(NativeTheme.Body(Text("Save this runner's Physical and Stun damage before recovering.")));
         else if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Unavailable)
-            _body.Add(NativeTheme.Body(Text(prerequisites.Calendar == Sr5RecoveryPrerequisiteState.Missing
-                ? "Save a campaign week, then reload recovery to validate the saved condition against its rules. Recovery remains unavailable until those checks pass."
-                : "Saved condition data is invalid or uses an unsupported track or overflow. Review the original runner in Windows before syncing or importing it again.")));
+            _body.Add(NativeTheme.Body(prerequisites.Calendar == Sr5RecoveryPrerequisiteState.Missing
+                ? Text("Save a campaign week, then reload recovery to check the saved wounds.")
+                : RecoveryUnavailableNotice()));
         if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Missing)
             _body.Add(NativeTheme.Body(Text("Review the actual table wounds in Live / playtime. Missing saved values must be confirmed from play before recovery; opening Play does not save a healthy condition.")));
         if (prerequisites?.Condition is Sr5RecoveryPrerequisiteState.Available or Sr5RecoveryPrerequisiteState.Missing)
@@ -417,11 +415,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     CanOpenPrerequisite(screen) && ConditionTab() is not null);
             }
         }
-        if (screen.State.UnavailableReason is { } unavailable && prerequisites is null)
-            _body.Add(NativeTheme.Body(unavailable));
+        if (screen.State.UnavailableReason is not null && prerequisites is null)
+            _body.Add(NativeTheme.Body(RecoveryUnavailableNotice()));
         else if (screen.State.UnavailableReason is not null
             && prerequisites is { Condition: Sr5RecoveryPrerequisiteState.Available, Calendar: Sr5RecoveryPrerequisiteState.Available })
-            _body.Add(NativeTheme.Body(Text("Saved wound values and campaign weeks exist. Core still cannot validate recovery authority. Review the runner's SR5 rules, sources and condition in Windows, then sync or import it and reload recovery.")));
+            _body.Add(NativeTheme.Body(RecoveryUnavailableNotice()));
         if (prerequisites?.Calendar == Sr5RecoveryPrerequisiteState.Unavailable)
             _body.Add(NativeTheme.Body(Text("The saved campaign calendar is invalid. Review the original calendar in Windows, then sync or import the runner and reload recovery.")));
         else
@@ -431,7 +429,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 "sr5-healing-calendar", OpenCalendarAsync, CanOpenPrerequisite(screen));
         }
         if (screen.Entry.Runner.ContentRevision == long.MaxValue)
-            _body.Add(NativeTheme.Body(Text("This runner has reached its saved revision limit. Condition and calendar changes are unavailable.")));
+            _body.Add(NativeTheme.Body(Text("Condition and calendar changes are unavailable for this runner. Review the runner in Windows.")));
         else if (!CanOpenPrerequisite(screen))
             _body.Add(NativeTheme.Body(Text("Finish or resolve the current action before opening condition or calendar changes. Reopen recovery if the runner or account changed.")));
     }
@@ -483,11 +481,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             bool dismissed = await Coordinator.DismissUncommittedRecoveryReservationAsync(screen, () => Current(generation), token);
             if (!Current(generation)) return;
             _notice = dismissed ? Text("The unapplied reservation was dismissed. Review a new reservation when ready.")
-                : Text("The reservation could not be proven unapplied. It remains retained; check its original result.");
+                : Text("The reservation is still unconfirmed. Check its original result.");
             await ReloadAsync(generation, token);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) _notice = Text("The original reservation remains retained. Check its result."); }
+        { if (Current(generation)) _notice = Text("The reservation is still unconfirmed. Check its original result."); }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
@@ -536,32 +534,69 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     });
     private static string CampaignTimeLabel(DateTimeOffset value) => value.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture);
 
+    private static string RecoveryTrackLabel(CharacterSr5HealingTrack track) => Text(track switch
+    {
+        CharacterSr5HealingTrack.Stun => "Stun",
+        CharacterSr5HealingTrack.Physical => "Physical",
+        _ => "Unknown"
+    });
+
+    private static string RecoveryBlocker(CharacterSr5HealingBlocker blocker) => blocker switch
+    {
+        CharacterSr5HealingBlocker.NotCareerCharacter or CharacterSr5HealingBlocker.UnsupportedRuleset
+            => Text("Save and reopen an SR5 Career runner to use recovery."),
+        CharacterSr5HealingBlocker.NoDamage => Text("No damage to heal."),
+        CharacterSr5HealingBlocker.NoDicePool
+            => Text("No recovery dice are available. Review attributes and recovery modifiers in Windows, then reload recovery."),
+        CharacterSr5HealingBlocker.GlitchRequiresResolution
+            => Text("Review the saved glitch with your GM. Healing from this roll is unavailable here."),
+        _ => Text("Reload saved recovery to check which actions are available.")
+    };
+
+    private static string RecoveryUnavailableNotice()
+        => Text("Review the runner's wounds, campaign weeks and SR5 rules in Windows, then sync or import it and reload recovery.");
+
+    private static string PendingPlaySaveNotice()
+        => Text("Your Play save is unconfirmed. Check its result before planning recovery or saving again.");
+
+    private static string PlayRecoveryBlocker(string blocker)
+    {
+        // The bridge also includes optional legacy counters in this explanation.
+        // They are not saved wounds and cannot authorize a second damage entry.
+        if (blocker.Contains("This Play journal began without retained saved-condition authority.", StringComparison.Ordinal))
+            return Text("Keep this Play session. Check the original runner's actual wounds, then import a separate corrected runner for future Play and recovery. Do not record the same damage again.");
+        if (blocker is "Saved condition authority is unavailable. Reopen the saved runner."
+            or "Saved condition authority is unavailable.")
+            return Text("This action is unavailable or changed. Reload the saved runner and review again.");
+        return Text("Check any unconfirmed Play result, then reopen Play and reload recovery. Do not repeat the action.");
+    }
+
     private static string RecoveryActivitySummary(Sr5RecoveryActivity activity) =>
         Format("{0}: {1} damage · {2} dice · {3}–{4} campaign time (UTC)",
-            Text(activity.Quote.Track.ToString()), activity.Quote.DamageBoxesBefore, activity.Quote.DicePool,
+            RecoveryTrackLabel(activity.Quote.Track), activity.Quote.DamageBoxesBefore, activity.Quote.DicePool,
             CampaignTimeLabel(activity.Reservation.Plan.StartsAtUtc), CampaignTimeLabel(activity.Reservation.Plan.CompletesAtUtc));
 
     private static string RecoveryTrack(Sr5RecoveryTrack track) => Format(
         Text("{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hours · ¥{7}"),
-        Text(track.Track.ToString()), track.SavedDamage, track.Capacity, track.Quote.DicePool,
+        RecoveryTrackLabel(track.Track), track.SavedDamage, track.Capacity, track.Quote.DicePool,
         track.Quote.Body, track.Quote.Willpower, track.Quote.Interval.TotalHours, track.Quote.NuyenCost);
 
     private static string RecoveryPhase(Sr5RecoveryActivity activity) => activity.Phase switch
     {
         Sr5RecoveryPhase.Reserved => Text("Time reserved. Start recovery after confirming the prerequisites."),
         Sr5RecoveryPhase.Started => Text("Recovery started. Finish the in-game interval, then record one roll. Time alone does not heal."),
-        Sr5RecoveryPhase.RollUnresolved => Text("The original roll outcome is unresolved. Rolling again and applying healing are blocked."),
-        Sr5RecoveryPhase.Rolled when activity.Roll?.Glitch == true => Text("The saved roll has a glitch or critical glitch. Healing is blocked until supported resolution authority is available."),
+        Sr5RecoveryPhase.RollUnresolved => Text("Check the original roll result. Do not roll again or apply healing while it is unconfirmed."),
+        Sr5RecoveryPhase.Rolled when activity.Roll?.Glitch == true => RecoveryBlocker(CharacterSr5HealingBlocker.GlitchRequiresResolution),
         Sr5RecoveryPhase.Rolled => Format("Saved roll: {0} hits. Review {1} boxes of healing before applying.", activity.Roll!.Hits, activity.Completion!.BoxesHealed),
         Sr5RecoveryPhase.Completed => Format("Recovery saved: {0} → {1} damage. Currency unchanged.", activity.Completed!.DamageBoxesBefore, activity.Completed.DamageBoxesAfter),
         Sr5RecoveryPhase.Cancelled => Text("Recovery cancelled or interrupted. No damage healed and no currency refunded."),
-        _ => Text("Recovery unavailable.")
+        _ => Text("Reload saved recovery to check which actions are available.")
     };
 
     private static string RecoveryReview(Sr5RecoveryReview review)
     {
         var a = review.Activity;
-        string interval = Format("{0} · {1} to {2} campaign time (UTC). ", Text(a.Quote.Track.ToString()),
+        string interval = Format("{0} · {1} to {2} campaign time (UTC). ", RecoveryTrackLabel(a.Quote.Track),
             CampaignTimeLabel(a.Reservation.Plan.StartsAtUtc), CampaignTimeLabel(a.Reservation.Plan.CompletesAtUtc));
         return interval + (review.Command.Request.Action switch
         {
@@ -570,18 +605,27 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             Sr5RecoveryAction.Roll => Format("Confirm this in-game interval is finished. Roll {0} dice once and retain the result, including zero hits or a glitch.", a.Quote.DicePool),
             Sr5RecoveryAction.Complete => Format("Apply the saved roll: {0} → {1} damage. Calendar time is consumed; currency stays unchanged.", review.Completion!.DamageBoxesBefore, review.Completion.DamageBoxesAfter),
             Sr5RecoveryAction.Cancel => Format("Cancel or interrupt at {0} campaign time (UTC). Retain {1:g} elapsed hours. No healing or refund.", CampaignTimeLabel(review.Command.Request.GameTimeUtc), review.Cancellation!.Elapsed.TotalHours),
-            _ => Text("Unavailable.")
+            _ => Text("Reload saved recovery to check which actions are available.")
         });
     }
 
     private static string ConditionSummary(string title, SessionPlayConditionState5412? state)
     {
-        if (state is null) return Format("{0}: unavailable; no healthy state is assumed.", title);
+        if (state is null) return Format("{0}: {1}", title, Text("Reload saved recovery to check which actions are available."));
         string stable = state.Stabilized is null ? Text("Unknown") : state.Stabilized.Value ? Text("stable") : Text("not stable");
         return Format("{0}: Physical {1}/{2}; Stun {3}/{4}; overflow {5}/{6}; stabilization {7}; health {8}; excess Stun carry {9}.",
             title, state.Physical, state.PhysicalMaximum, state.Stun, state.StunMaximum,
-            state.Overflow, state.OverflowLimit, stable, state.Health?.ToString() ?? Text("Unknown"), state.ExcessStunRemainder);
+            state.Overflow, state.OverflowLimit, stable, HealthLabel(state.Health), state.ExcessStunRemainder);
     }
+
+    private static string HealthLabel(SessionPlayCrashHealth? health) => Text(health switch
+    {
+        SessionPlayCrashHealth.Conscious => "Conscious",
+        SessionPlayCrashHealth.Unconscious => "Unconscious",
+        SessionPlayCrashHealth.Dying => "Dying",
+        SessionPlayCrashHealth.Dead => "Dead",
+        _ => "Unknown"
+    });
 
     private async Task PreviewTransferAsync()
     {
@@ -596,7 +640,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _notice = review is null ? Text("Condition review is unavailable or changed. Reload saved recovery and review again.") : null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) _notice = Text("Condition review is unavailable. No condition save was authorized."); }
+        { if (Current(generation)) _notice = Text("Condition review is unavailable or changed. Reload saved recovery and review again."); }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
@@ -614,13 +658,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             bool ai = _transferReview?.Review.AiCondition is not null || _screen?.Session?.LiveAi is not null || _screen?.TransferPending?.Review.AiCondition is not null;
             _transferReview = null; _screen = null;
             _notice = result is { Pending: false }
-                ? Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry) ? ai ? Text("Saved Core and selected Home verified. AI recovery remains unavailable.") : Text("Saved and live condition verified. Review natural recovery below.")
+                ? Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry) ? ai ? Text("Core and Home damage checked. Recovery is unavailable for this runner.") : Text("Play condition checked. Review natural recovery below.")
                     : Text("The saved runner changed. Reload to view current condition.")
-                : Text("Condition save unresolved. Check original Play save result; the original save will not be sent again.");
+                : PendingPlaySaveNotice();
             await ReloadAsync(generation, token);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) { _transferReview = null; _screen = null; _notice = Text("Condition save unresolved. Reload and check its original result."); } }
+        { if (Current(generation)) { _transferReview = null; _screen = null; _notice = PendingPlaySaveNotice() + " " + Text("Reload to check the original saved result."); } }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
