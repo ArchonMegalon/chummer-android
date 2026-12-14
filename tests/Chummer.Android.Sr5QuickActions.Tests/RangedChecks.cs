@@ -97,6 +97,14 @@ internal static partial class Checks
         Preferences.Default.Data.Clear();
         Sr5QuickDiceRollView.Calls = 0;
         var frame = RangedFrame();
+        // General frame modifiers are deliberately different: the explanation
+        // must prefer the reviewed ranged action's own authoritative terms.
+        frame = frame with { Snapshot = frame.Snapshot with { Play = frame.Snapshot.Play! with
+        {
+            Derived = frame.Snapshot.Play!.Derived with
+            { Condition = frame.Snapshot.Play!.Derived.Condition! with { WoundModifier = -9 } },
+            MechanicalEffects = new("private-general-effect-authority", [], [], 4, -8)
+        } } };
         var (coordinator, client) = Coordinator(frame);
         string? explanation = null;
         var panel = new Sr5LocalPlayPanel(coordinator, (_, detail) => { explanation = detail; return Task.CompletedTask; });
@@ -115,13 +123,47 @@ internal static partial class Checks
             "unreviewed favorite never rolls even from retained native callback");
         FillShot(panel);
         Check(panel.Label("sr5-quick-primary-pool").Text.Contains("7 dice"), "explicit no specialization short shot uses live total");
+        panel.Button("sr5-quick-primary-why").Tap();
+        Check(explanation?.Contains("specialization: None.") == true
+            && !explanation.Contains("Applicable specialization bonus"),
+            "explicitly choosing no specialization explains its exclusion despite learned specializations");
         panel.Picker("sr5-quick-ranged-specialization").SelectedIndex = 1;
         Check(panel.Label("sr5-quick-primary-pool").Text.Contains("9 dice"), "actual specialization picker changes authoritative total");
         panel.Picker("sr5-quick-ranged-range").SelectedIndex = 1;
         Check(panel.Label("sr5-quick-primary-pool").Text.Contains("8 dice"), "actual range picker changes authoritative total");
         panel.Button("sr5-quick-primary-why").Tap();
-        Check(explanation?.Contains("LOG") == true && explanation.Contains("medium") && explanation.Contains("Semi-Automatics")
-            && explanation.Contains("-1"), "why preserves current skill, choice and live sustaining facts");
+        Check(explanation?.Contains("Pool source: Pistols.") == true
+            && explanation.Contains("Effective skill rating: 4; attribute LOG: Unavailable.")
+            && explanation.Contains("Attack pool before wounds, sustaining, range and specialization: 10 dice.")
+            && explanation.Contains("Fire mode: SA; range: medium; specialization: Semi-Automatics.")
+            && explanation.Contains("Applicable specialization bonus: 2 dice (already included).")
+            && explanation.Contains("Range modifier: -1 (already included).")
+            && explanation.Contains("Current wound modifier: -2 (already included).")
+            && explanation.Contains("Current sustaining modifier: -1 (already included).")
+            && !explanation.Contains("-9") && !explanation.Contains("-8"),
+            "ranged Why names reviewed skill, signed basis, selected specialization, range and action-scoped live modifiers");
+        Check(explanation!.Contains("Amendment attribution is unavailable") && !explanation.Contains(Digest)
+            && !explanation.Contains("amended light pistol") && !explanation.Contains("private-general"),
+            "range/catalog evidence cannot identify a specific amendment impact or expose private authority data");
+        var explanationCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (culture, specialization, range) in new[]
+            {
+                ("de", "Bonus der passenden Spezialisierung: 2 Würfel", "Reichweitenmodifikator: -1"),
+                ("es", "Bonificación de la especialización aplicable: 2 dados", "Modificador de alcance: -1")
+            })
+            {
+                CultureInfo.CurrentUICulture = new(culture);
+                panel.Button("sr5-quick-primary-why").Tap();
+                Check(explanation!.Contains(specialization) && explanation.Contains(range)
+                    && !explanation.Contains("already included") && !explanation.Contains("{0}"),
+                    "ranged explanation localizes the selected contributions in " + culture);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = explanationCulture; }
+        Check(Sr5QuickDiceRollView.Calls == 0 && panel.Label("sr5-quick-primary-pool").Text.Contains("8 dice"),
+            "repeated localized Why reviews neither roll nor alter the authoritative total");
         string before = JsonSerializer.Serialize(new { coordinator.FreshFrame, client.Section });
         var oldRoll = panel.Button("sr5-quick-primary-roll");
         oldRoll.Tap();

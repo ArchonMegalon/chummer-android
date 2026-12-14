@@ -116,8 +116,11 @@ public sealed partial class CareerContactsPage : NativePageBase
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
         if (!Coordinator.IsCareerContactsIdentityCurrent(_entry)
+            || _draft is not null && !Coordinator.IsCareerSocialEntryCurrent(_entry)
             || _screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
         { _screen = null; _actions = null; _draft = null; _review = null; _message = null; }
+        // A retained draft cannot conceal durable recovery after an uncertain preview.
+        if (_actions?.Pending is not null) _draft = null;
         if (_message is not null) AddNotice(_message, "sr5-career-contacts-status");
         if (_actions is null)
         {
