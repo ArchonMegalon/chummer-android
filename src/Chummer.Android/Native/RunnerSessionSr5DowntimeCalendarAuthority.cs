@@ -64,6 +64,8 @@ internal sealed class RunnerSessionSr5DowntimeCalendarAuthority(
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var observed = await coordinator.TryObserveSavedCalendarAsync(cancellationToken).ConfigureAwait(false);
+        if (observed is not null) return observed;
         var owner = coordinator.State.DisplayOwnerContext;
         if (coordinator.State.Profile?.Created != true
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(

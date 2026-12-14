@@ -788,9 +788,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 _receiptScope = receiptScope;
                 _ = preview.Operation switch
                 {
-                    Sr5DowntimeCalendarOperation.Add => await Coordinator.ApplyCareerCalendarAddAsync(add!),
-                    Sr5DowntimeCalendarOperation.Edit => await Coordinator.ApplyCareerCalendarEditAsync(edit!),
-                    Sr5DowntimeCalendarOperation.Delete => await Coordinator.ApplyCareerCalendarDeleteAsync(delete!),
+                    Sr5DowntimeCalendarOperation.Add => await Coordinator.ApplySr5DowntimeCalendarAsync(add!),
+                    Sr5DowntimeCalendarOperation.Edit => await Coordinator.ApplySr5DowntimeCalendarAsync(edit!),
+                    Sr5DowntimeCalendarOperation.Delete => await Coordinator.ApplySr5DowntimeCalendarAsync(delete!),
                     _ => false
                 };
             }
