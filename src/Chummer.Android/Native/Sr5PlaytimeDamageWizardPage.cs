@@ -2,6 +2,7 @@ using System.Globalization;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
+using Microsoft.Maui.Dispatching;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
@@ -589,6 +590,12 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private readonly OwnerContextStamp? _originalOwner;
     private long _renderGeneration;
     private long _confirmationAppearanceGeneration;
+    private readonly TimeProvider _saveFeedbackClock;
+    private readonly Func<IDispatcherTimer>? _saveFeedbackTimerFactory;
+    private IDispatcherTimer? _saveFeedbackTimer;
+    private EventHandler? _saveFeedbackTick;
+    private Label? _saveElapsed;
+    private long _saveFeedbackGeneration;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -598,8 +605,18 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     public Sr5PlaytimeDamageReviewPage(
         RunnerSessionCoordinator coordinator,
         Sr5PlaytimeDamageJournalStore store,
-        Sr5PlaytimeDamageJournal journal) : base(coordinator)
+        Sr5PlaytimeDamageJournal journal)
+        : this(coordinator, store, journal, TimeProvider.System, null) { }
+
+    internal Sr5PlaytimeDamageReviewPage(
+        RunnerSessionCoordinator coordinator,
+        Sr5PlaytimeDamageJournalStore store,
+        Sr5PlaytimeDamageJournal journal,
+        TimeProvider saveFeedbackClock,
+        Func<IDispatcherTimer>? saveFeedbackTimerFactory) : base(coordinator)
     {
+        _saveFeedbackClock = saveFeedbackClock;
+        _saveFeedbackTimerFactory = saveFeedbackTimerFactory;
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _reviewFrame = coordinator.State;
@@ -618,6 +635,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
 
     protected override void Refresh()
     {
+        StopSavingFeedback();
         long renderGeneration = ++_renderGeneration;
         long appearanceGeneration = CaptureAppearanceGeneration();
         // A replaced tree must not keep animating its detached indicator.
@@ -664,6 +682,9 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             IsRunning = confirming
         };
         SemanticProperties.SetDescription(progress, saving);
+        Label elapsed = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        elapsed.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving-elapsed";
+        elapsed.IsVisible = false;
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
             if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
@@ -678,10 +699,12 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             progress.IsRunning = true;
             try
             {
+                StartSavingFeedback(elapsed, renderGeneration, appearanceGeneration);
                 await ConfirmAsync(renderGeneration, appearanceGeneration);
             }
             finally
             {
+                StopSavingFeedback();
                 _confirmationAppearanceGeneration = 0;
                 // Also stop the original indicator when the page just closed.
                 // RunAsync refreshes the current appearance after the action joins.
@@ -691,6 +714,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         });
         _body.Add(confirm);
         _body.Add(progress);
+        _body.Add(elapsed);
         cancel.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-cancel";
         cancel.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -699,6 +723,96 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             await Navigation.PopAsync();
         });
         _body.Add(cancel);
+    }
+
+    protected override void OnAppearing()
+    {
+        StopSavingFeedback();
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        StopSavingFeedback();
+        base.OnDisappearing();
+    }
+
+    private void StartSavingFeedback(Label status, long render, long appearance)
+    {
+        StopSavingFeedback();
+        long generation = Volatile.Read(ref _saveFeedbackGeneration);
+        _saveElapsed = status;
+        try
+        {
+            var culture = CultureInfo.CurrentUICulture;
+            string waiting = Text("Waiting for confirmation. Do not repeat this change.");
+            string elapsed = Text("Still working. {0} s elapsed.");
+            status.Text = waiting;
+            status.IsVisible = true;
+            SemanticProperties.SetDescription(status, waiting);
+            Coordinator.Changed += OnSavingContextChanged;
+            long started = _saveFeedbackClock.GetTimestamp();
+            _saveFeedbackTimer = _saveFeedbackTimerFactory?.Invoke() ?? _body.Dispatcher.CreateTimer();
+            _saveFeedbackTick = (_, _) =>
+            {
+                try
+                {
+                    // UI lifetime only: never query the owner or character on a tick.
+                    bool current = generation == Volatile.Read(ref _saveFeedbackGeneration)
+                        && render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
+                        && _confirmationAppearanceGeneration == appearance && _body.Children.Contains(status);
+                    if (!current)
+                    {
+                        if (ReferenceEquals(_saveElapsed, status)) StopSavingFeedback();
+                        return;
+                    }
+                    long seconds = (long)_saveFeedbackClock.GetElapsedTime(started).TotalSeconds;
+                    if (seconds >= 5) status.Text = $"{waiting}\n{string.Format(culture, elapsed, seconds)}";
+                    // Keep the accessible description stable; do not announce every tick.
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { StopSavingFeedback(); }
+            };
+            // Match the Play opening feedback's monotonic clock and five-second cadence.
+            _saveFeedbackTimer.Interval = TimeSpan.FromSeconds(5);
+            _saveFeedbackTimer.IsRepeating = true;
+            _saveFeedbackTimer.Tick += _saveFeedbackTick;
+            _saveFeedbackTimer.Start();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { StopSavingFeedback(); }
+    }
+
+    private void OnSavingContextChanged(object? sender, EventArgs args)
+    {
+        // Changed can arrive on a worker. Invalidate immediately, then retire UI
+        // on its dispatcher without reading state or waiting for the owner lease.
+        long generation = Interlocked.Increment(ref _saveFeedbackGeneration);
+        try
+        {
+            _body.Dispatcher.Dispatch(() =>
+            {
+                if (generation == Volatile.Read(ref _saveFeedbackGeneration)) StopSavingFeedback();
+            });
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+    }
+
+    private void StopSavingFeedback()
+    {
+        Interlocked.Increment(ref _saveFeedbackGeneration);
+        Coordinator.Changed -= OnSavingContextChanged;
+        var timer = _saveFeedbackTimer;
+        var tick = _saveFeedbackTick;
+        var status = _saveElapsed;
+        _saveFeedbackTimer = null;
+        _saveFeedbackTick = null;
+        _saveElapsed = null;
+        // Optional feedback must never replace a mutation outcome or mask a receipt.
+        try { if (timer is not null && tick is not null) timer.Tick -= tick; }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        try { timer?.Stop(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        try { if (status is not null) status.IsVisible = false; }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
     }
 
     private string ReviewGuidance()

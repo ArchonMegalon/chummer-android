@@ -8,6 +8,7 @@ using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Internals;
+using Microsoft.Maui.Dispatching;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -19,6 +20,15 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            foreach (var (language, expected) in new[]
+            {
+                ("en", "Waiting for confirmation. Do not repeat this change."),
+                ("de", "Die Bestätigung steht noch aus. Wiederhole diese Änderung nicht."),
+                ("es", "Esperando la confirmación. No repitas este cambio.")
+            })
+                DamageReviewDispatchRequire(Sr5CareerFlowStrings.Text(
+                        "Waiting for confirmation. Do not repeat this change.", CultureInfo.GetCultureInfo(language)) == expected,
+                    "Missing localized pending-confirmation/no-repeat guidance: " + language);
             try { await PreflightDamageReviewNavigationAsync(); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -26,7 +36,8 @@ internal static partial class AfterRunAuthorityHarness
                 throw;
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
-                "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry"];
+                "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry",
+                "feedback-start-failure", "feedback-stop-failure"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -103,7 +114,14 @@ internal static partial class AfterRunAuthorityHarness
             privacyBackend.FailAppliedWrites = true;
         }
 
-        var page = new Sr5PlaytimeDamageReviewPage(runtime.Coordinator, store, review);
+        var feedbackClock = new DamageSaveFeedbackClock();
+        var feedbackTimer = new DamageSaveFeedbackTimer
+        {
+            FailStart = scenario == "feedback-start-failure",
+            FailStop = scenario == "feedback-stop-failure"
+        };
+        var page = new Sr5PlaytimeDamageReviewPage(runtime.Coordinator, store, review,
+            feedbackClock, () => feedbackTimer);
         var rootPage = new ContentPage { Title = "Original damage route" };
         var navigation = new NavigationPage(rootPage);
         await navigation.PushAsync(page, animated: false);
@@ -124,6 +142,7 @@ internal static partial class AfterRunAuthorityHarness
         Page expectedTop = page;
         Button? reenteredConfirm = null;
         string? applyingBytes = null, applyingReservation = null;
+        Label? issuedElapsed = null;
         int clicks = 0;
         var deliveries = new List<string>();
         try
@@ -151,6 +170,10 @@ internal static partial class AfterRunAuthorityHarness
             Require(originalButton.IsEnabled, "SETUP: genuine original review confirmation is not enabled.");
             Label originalIdentity = IssuedElements(page).OfType<Label>()
                 .Single(label => label.AutomationId == "sr5-playtime-damage-review-identity");
+            Label elapsed = issuedElapsed = IssuedElements(page).OfType<Label>()
+                .Single(label => label.AutomationId == "sr5-playtime-damage-physical-saving-elapsed");
+            DamageReviewDispatchRequire(!elapsed.IsVisible && !feedbackTimer.IsRunning,
+                "An unconfirmed review started elapsed feedback.");
             DamageReviewDispatchRequire(originalIdentity.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm."),
                 "An unconfirmed review did not show the pre-confirm guidance.");
 
@@ -208,6 +231,26 @@ internal static partial class AfterRunAuthorityHarness
                 Require(applyingReservation.Length > 0, "SETUP: queued Applying has no durable shared reservation.");
                 DamageReviewDispatchRequire(owners.ActiveLeases == 0,
                     "The queued review retained an account lease across await.");
+                string waiting = Sr5CareerFlowStrings.Text("Waiting for confirmation. Do not repeat this change.");
+                DamageReviewDispatchRequire(feedbackTimer.IsRunning && feedbackTimer.Interval == TimeSpan.FromSeconds(5)
+                        && feedbackTimer.IsRepeating && elapsed.IsVisible && elapsed.Text == waiting,
+                    "A held save did not immediately explain that confirmation is pending and must not be repeated.");
+                foreach (long advance in new long[] { 5, 271 })
+                {
+                    feedbackClock.Advance(advance);
+                    int ownerReads = owners.ReadCount;
+                    feedbackTimer.Fire();
+                    DamageReviewDispatchRequire(elapsed.Text == waiting + "\n"
+                            + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", feedbackClock.Seconds)
+                            && owners.ReadCount == ownerReads
+                            && SemanticProperties.GetDescription(elapsed) == waiting
+                            && !pending.IsCompleted && actionGate.IsClaimed && owners.ActiveLeases == 0
+                            && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation
+                            && !originalButton.IsEnabled && saving.IsRunning && saving.IsVisible
+                            && originalIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")
+                            && alerts.Titles.Count == 0 && navigationObserver.PopCalls == 0,
+                        "Elapsed feedback lost the held save, stable accessible guidance, spinner or no-replay boundary.");
+                }
                 if (scenario is "queued-b" or "queued-aba") await ChangeOwnerAsync(scenario == "queued-aba", hydrate: false);
                 if (scenario == "departure")
                 {
@@ -215,6 +258,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(IssuedPageField<int>(page, "_subscribed") == 0
                             && IssuedPageField<long>(page, "_appearanceGeneration") > appearance,
                         "SETUP: actual departure did not retire this appearance.");
+                    CheckRetiredFeedback();
                     expectedTop = new ContentPage { Title = "Newer route" };
                     await navigation.PushAsync(expectedTop, animated: false);
                 }
@@ -249,6 +293,7 @@ internal static partial class AfterRunAuthorityHarness
                             && !IssuedElements(page).Contains(saving)
                             && !saving.IsRunning && !saving.IsVisible,
                         "SETUP: mid-save Refresh did not replace the controls on the same queued review.");
+                    CheckRetiredFeedback();
                     DamageReviewDispatchRequire(redrawnIdentity.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")
                             && redrawnConfirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…")
                             && !redrawnConfirm.IsEnabled && !IssuedElements(page).OfType<Button>().Single(button =>
@@ -292,7 +337,9 @@ internal static partial class AfterRunAuthorityHarness
                                     == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
                                 && IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
                                     indicator.AutomationId == "sr5-playtime-damage-physical-saving")
-                                    is { IsVisible: false, IsRunning: false },
+                                    is { IsVisible: false, IsRunning: false }
+                                && !IssuedElements(page).OfType<Label>().Single(label =>
+                                    label.AutomationId == "sr5-playtime-damage-physical-saving-elapsed").IsVisible,
                             "A new appearance inherited progress or retry controls from the departed save.");
                     }
                 }
@@ -300,7 +347,9 @@ internal static partial class AfterRunAuthorityHarness
                 gateHeld = false;
             }
             await JoinPendingAsync();
-            if (scenario is "same" or "duplicate" or "departure" or "private-save" or "saving-refresh" or "saving-reentry")
+            CheckRetiredFeedback();
+            if (scenario is "same" or "duplicate" or "departure" or "private-save" or "saving-refresh" or "saving-reentry"
+                or "feedback-start-failure" or "feedback-stop-failure")
             {
                 // Only the retired departure view needs an explicit render. All
                 // other checks observe the visible tree left by the joined callback.
@@ -322,6 +371,8 @@ internal static partial class AfterRunAuthorityHarness
                             button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
                         && IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
                             indicator.AutomationId == "sr5-playtime-damage-physical-saving") is { IsVisible: false, IsRunning: false }
+                        && !IssuedElements(page).OfType<Label>().Single(label =>
+                            label.AutomationId == "sr5-playtime-damage-physical-saving-elapsed").IsVisible
                         && !IssuedElements(page).OfType<Label>().Any(label =>
                             label.Text == Sr5CareerFlowStrings.Text("Nothing is saved until you confirm.")
                             || label.Text == Sr5CareerFlowStrings.Text("Saving your damage change. Please wait.")),
@@ -380,7 +431,7 @@ internal static partial class AfterRunAuthorityHarness
         DamageReviewDispatchRequire(found && journal is not null && journal.IsExact()
                 && journal.Quote == quote && bBackend.Read().Length == 0,
             "Dispatch lost its original A review binding or wrote a foreign journal.");
-        bool positive = scenario is "same" or "duplicate";
+        bool positive = scenario is "same" or "duplicate" or "feedback-start-failure" or "feedback-stop-failure";
         if (positive || privacyBackend is not null)
         {
             var expected = XDocument.Parse(originalXml);
@@ -473,9 +524,50 @@ internal static partial class AfterRunAuthorityHarness
             clicks++;
             deliveries.Add(delivery);
         }
+        void CheckRetiredFeedback()
+        {
+            Label elapsed = issuedElapsed ?? throw new InvalidOperationException("SETUP: elapsed label was not issued.");
+            string prior = elapsed.Text;
+            feedbackClock.Advance(300);
+            feedbackTimer.FireQueued();
+            DamageReviewDispatchRequire(!feedbackTimer.IsRunning && !elapsed.IsVisible && elapsed.Text == prior,
+                "Retired elapsed feedback kept running, remained visible or accepted a queued tick.");
+        }
         static object Summary(Dictionary<string, JournalAccountRow> rows)
             => rows.ToDictionary(pair => pair.Key, pair => new
             { pair.Value.Content, pair.Value.Saved, pair.Value.Filled, pair.Value.Digest, pair.Value.DocumentDigest });
+    }
+
+    private sealed class DamageSaveFeedbackClock : TimeProvider
+    {
+        public long Seconds { get; private set; }
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+        public void Advance(long seconds) => Seconds += seconds;
+    }
+
+    private sealed class DamageSaveFeedbackTimer : IDispatcherTimer
+    {
+        private EventHandler? _queued;
+        public bool FailStart { get; init; }
+        public bool FailStop { get; init; }
+        public TimeSpan Interval { get; set; }
+        public bool IsRepeating { get; set; }
+        public bool IsRunning { get; private set; }
+        public event EventHandler? Tick;
+        public void Start()
+        {
+            _queued = Tick;
+            if (FailStart) throw new InvalidOperationException("Synthetic feedback start failure.");
+            IsRunning = true;
+        }
+        public void Stop()
+        {
+            IsRunning = false;
+            if (FailStop) throw new InvalidOperationException("Synthetic feedback stop failure.");
+        }
+        public void Fire() { if (IsRunning) Tick?.Invoke(this, EventArgs.Empty); }
+        public void FireQueued() => _queued?.Invoke(this, EventArgs.Empty);
     }
 
     private const string DamagePrivateSentinel = "PRIVATE-DAMAGE-SENTINEL /private/account/runner token=synthetic";

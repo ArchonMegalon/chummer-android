@@ -41,6 +41,10 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     private Sr5LocalPlayFrame? _threadingFrame;
     private Sr5ComplexFormThreadingInput _threadingInput = new();
 
+    // Expanding the initial Edge view admits a new Play projection without
+    // changing the page lifetime or the saved character revision.
+    internal long AdmissionGeneration => _appearance;
+
     internal bool CanRefreshSavedDamage => _visible && !_openingPlay && !_working && !_initialEdgeOpening
         && _nextActionsLifetime is null && _presenter is not { IsBusy: true };
 

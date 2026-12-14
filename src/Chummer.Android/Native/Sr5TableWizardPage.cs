@@ -90,7 +90,7 @@ public sealed class Sr5TableWizardPage : NativePageBase
                 // cleanup must not start another read during Play admission.
                 pageLifetime: () => _durablePlay.CanRefreshSavedDamage
                     ? _playDamageLifetime : new CancellationToken(true),
-                playtimeEntry: true);
+                playtimeEntry: true, playAdmission: () => _durablePlay.AdmissionGeneration);
         }
         _authority = new RunnerSessionSr5TableWizardPhoneAuthority(coordinator);
         _transactionStore = new Sr5TableWizardTransactionStore(
