@@ -424,11 +424,122 @@ internal static partial class AfterRunAuthorityHarness
                 Require(probe.UnexpectedCalls == 0, "Saved-result and prerequisite observations must never dispatch a write.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
+                await CheckLoadedRecoveryHistoryAsync(runtime, ui, probe, entry, saved);
                 await CheckRecoveryReloadFeedbackAsync(runtime, ui, probe, entry, command, saved);
                 await CheckPendingReservationFeedbackAsync(runtime, ui, owners, probe, entry, command, saved, priorSave);
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
+    }
+
+    private static async Task CheckLoadedRecoveryHistoryAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
+        SavedHealingOutcomeProbe probe, CareerSocialEntry entry, Sr5RecoveryActivity template)
+    {
+        // Read-only display receipts; these projections never authorize a mutation.
+        Sr5RecoveryActivity Completed(int? hits, int after = 0)
+        {
+            var id = Guid.NewGuid();
+            var start = template.Reservation.Plan.StartsAtUtc;
+            var node = JsonSerializer.SerializeToNode(template with
+            {
+                Quote = template.Quote with { ActivityId = id },
+                Reservation = template.Reservation with { Plan = template.Reservation.Plan with { ActivityId = id } },
+                Phase = Sr5RecoveryPhase.Completed,
+                Roll = hits is { } count ? new CharacterSr5HealingRollReceipt(Guid.NewGuid(), id, 7,
+                    Enumerable.Repeat(5, count).Concat(Enumerable.Repeat(2, 7 - count)).ToArray(),
+                    count, 0, false, false, start.AddHours(1), "start", "roll") : null
+            })!;
+            node["Completed"] = JsonSerializer.SerializeToNode(new { DamageBoxesBefore = 3, DamageBoxesAfter = after });
+            return node.Deserialize<Sr5RecoveryActivity>() ?? throw new Exception("Completed recovery display fixture was not read.");
+        }
+
+        var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
+        var reader = (PendingHealingReadProbe)(object)service;
+        var state = new Sr5RecoveryScreen(runtime.Id, entry.Runner.SavedRevision, "auxiliary", "ledger", [], [], []);
+        var serviceField = typeof(RunnerSessionCoordinator).GetField("_naturalRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var journalField = typeof(RunnerSessionCoordinator).GetField("_naturalRecoveryJournal", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var priorService = serviceField.GetValue(runtime.Coordinator);
+        var priorJournal = journalField.GetValue(runtime.Coordinator);
+        var priorSaved = probe.Saved;
+        var priorSession = probe.Session;
+        int recoveries = probe.Recoveries;
+        serviceField.SetValue(runtime.Coordinator, service);
+        journalField.SetValue(runtime.Coordinator, new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "loaded-healing-history")));
+        probe.Session = new(false);
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var navigation = new NavigationPage(page);
+        Label[] Labels() => IssuedElements(page).OfType<Label>().ToArray();
+        Label Outcome() => Labels().Single(x => x.AutomationId == "sr5-healing-completed-outcome");
+        void RequireReadOnly() => Require(!IssuedElements(page).OfType<Button>().Any(x => x.IsEnabled
+            && x.AutomationId is "sr5-healing-start" or "sr5-healing-roll" or "sr5-healing-confirm"
+                or "sr5-healing-complete" or "sr5-healing-cancel"),
+            "Completed history must never offer another roll or apply healing.");
+        async Task Open(params Sr5RecoveryActivity[] activities)
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            reader.Screen = state with { Activities = activities };
+            probe.Saved = activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        }
+        try
+        {
+            var latest = Completed(5);
+            var earlier = Completed(2, after: 1);
+            var cancelled = template with { Phase = Sr5RecoveryPhase.Cancelled };
+            await Open(earlier, latest, cancelled);
+            // Reopen a fully loaded screen, rather than exercising only its loading receipt.
+            await Open(earlier, latest, cancelled);
+            var text = Outcome().Text;
+            var plan = latest.Reservation.Plan;
+            Require(reader.Reads >= 2 && text.Contains("Stun · ", StringComparison.Ordinal)
+                && text.Contains(plan.StartsAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                && text.Contains(plan.CompletesAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                && text.Contains("Saved roll: 5 hits.", StringComparison.Ordinal)
+                && text.Contains("Recovery saved: 3 → 0 damage.", StringComparison.Ordinal),
+                "A reopened loaded history must show the completed track, interval, actual saved hits and before/after damage.");
+            Require(Labels().Count(x => x.Text?.Contains("Recovery saved: 3 → 0 damage.", StringComparison.Ordinal) == true) == 1
+                && !Labels().Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                && !Labels().Any(x => x.Text?.Contains("Saved roll: 2 hits.", StringComparison.Ordinal) == true)
+                && !text.Contains("Review", StringComparison.Ordinal) && !text.Contains("applying", StringComparison.Ordinal),
+                "A terminal result must appear once without actionable roll-review wording or a duplicate loading receipt.");
+            RequireReadOnly();
+
+            // Zero is a saved fact; absent rolls must not be reconstructed from healed boxes.
+            var cancellations = Enumerable.Range(0, 4).Select(_ => Completed(null) with
+                { Phase = Sr5RecoveryPhase.Cancelled, Completed = null }).ToArray();
+            foreach (var hits in new int?[] { 0, null })
+            {
+                int after = hits.HasValue ? 3 : 1;
+                await Open(new[] { Completed(hits, after) }.Concat(cancellations).ToArray());
+                text = Outcome().Text;
+                Require(text.Contains($"Recovery saved: 3 → {after} damage.", StringComparison.Ordinal)
+                    && (hits.HasValue ? text.Contains("Saved roll: 0 hits.", StringComparison.Ordinal)
+                        : !text.Contains("Saved roll:", StringComparison.Ordinal)),
+                    "The latest completed rest must survive the recent-history limit, retain zero hits and omit missing roll facts.");
+                RequireReadOnly();
+            }
+            foreach (var (language, expected) in new[]
+            {
+                ("de", "Gespeicherter Wurf: 0 Erfolge."), ("es", "Tirada guardada: 0 éxitos.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                await Open(Completed(0, after: 3));
+                Require(Outcome().Text.Contains(expected, StringComparison.Ordinal), "Saved terminal hits must be localized.");
+            }
+            Require(reader.UnexpectedCalls == 0 && reader.Recoveries == 0
+                && probe.UnexpectedCalls == 0 && probe.Recoveries == recoveries,
+                "Loading and reopening completed history must never dispatch a recovery write.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            serviceField.SetValue(runtime.Coordinator, priorService);
+            journalField.SetValue(runtime.Coordinator, priorJournal);
+            probe.Saved = priorSaved; probe.Session = priorSession;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            GC.KeepAlive(navigation);
+        }
     }
 
     private static async Task CheckPendingReservationFeedbackAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
@@ -858,11 +969,13 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal Sr5RecoveryScreen? Screen { get; set; }
         internal int Reads { get; private set; }
+        internal int Recoveries { get; private set; }
         internal int UnexpectedCalls { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read)) { Reads++; return Screen; }
-            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Recover)) return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown);
+            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Recover))
+            { Recoveries++; return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown); }
             UnexpectedCalls++;
             throw new InvalidOperationException("Only recovery reads are expected.");
         }

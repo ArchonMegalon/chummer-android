@@ -2118,6 +2118,9 @@ Source: {4}</value>
   <data name="Saved recovery refreshed." xml:space="preserve">
     <value>Saved recovery refreshed.</value>
   </data>
+  <data name="Saved roll: {0} hits." xml:space="preserve">
+    <value>Saved roll: {0} hits.</value>
+  </data>
   <data name="Saved roll: {0} hits. Review {1} boxes of healing before applying." xml:space="preserve">
     <value>Saved roll: {0} hits. Review {1} boxes of healing before applying.</value>
   </data>

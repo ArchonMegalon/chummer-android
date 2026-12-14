@@ -286,7 +286,18 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (screen.State.Calendar.Count > 0)
                     _body.Add(NativeTheme.Body(Format("Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time.", screen.State.Calendar.Count)));
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
-                foreach (var a in screen.State.Activities.TakeLast(4)) _body.Add(NativeTheme.Body(RecoveryPhase(a)));
+                var completed = screen.State.Activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed);
+                if (completed is not null)
+                {
+                    var outcome = NativeTheme.Body(Format("{0} · {1} to {2} campaign time (UTC). ",
+                        RecoveryTrackLabel(completed.Quote.Track), CampaignTimeLabel(completed.Reservation.Plan.StartsAtUtc),
+                        CampaignTimeLabel(completed.Reservation.Plan.CompletesAtUtc)) + RecoveryPhase(completed)
+                        + (completed.Roll is { } roll ? "\n" + Format("Saved roll: {0} hits.", roll.Hits) : ""));
+                    outcome.AutomationId = "sr5-healing-completed-outcome";
+                    _body.Add(outcome);
+                }
+                foreach (var a in screen.State.Activities.TakeLast(4).Where(a => a != completed))
+                    _body.Add(NativeTheme.Body(RecoveryPhase(a)));
                 if (screen.State.UnavailableReason is null && screen.Session?.Live is not ({ Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead }))
                 {
                     if (active is null || active.Phase is Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)

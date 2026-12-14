@@ -1978,6 +1978,9 @@ Quelle: {4}</value>
   <data name="Saved recovery refreshed." xml:space="preserve">
     <value>Gespeicherte Genesung aktualisiert.</value>
   </data>
+  <data name="Saved roll: {0} hits." xml:space="preserve">
+    <value>Gespeicherter Wurf: {0} Erfolge.</value>
+  </data>
   <data name="Saved roll: {0} hits. Review {1} boxes of healing before applying." xml:space="preserve">
     <value>Gespeicherter Wurf: {0} Erfolge. Prüfe {1} Kästchen Heilung vor dem Anwenden.</value>
   </data>
