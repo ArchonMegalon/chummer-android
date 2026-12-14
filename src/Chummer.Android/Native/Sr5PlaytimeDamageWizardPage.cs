@@ -912,7 +912,12 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     Sr5PlaytimeDamageWizardPage.ProjectWithHeldOwner(Coordinator, lease,
                         applying.Quote.Original.WorkspaceId, applying.Quote.Original.Track) == observed
                     && _store.TryComplete(applying, observed, out applied, out blocker)));
-        if (!IsCurrentReview() || ProjectCurrent() != observed) return;
+        // The confirmation belongs to the reviewed journal, even if a refresh
+        // replaced its button while the original save was completing. Only the
+        // issuing render may show a dialog or navigate.
+        if (!IsCurrentAppearanceGeneration(appearanceGeneration) || ProjectCurrent() != observed) return;
+        if (completed) _journal = applied;
+        if (!IsCurrentReview()) return;
         if (!completed)
         {
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
@@ -922,8 +927,6 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                 Text("OK"));
             return;
         }
-        _journal = applied;
-        if (!IsCurrentReview() || ProjectCurrent() != observed) return;
         await DisplayAlertAsync(
             Text("Damage saved"),
             Format(
