@@ -206,12 +206,29 @@ public sealed partial class RunnerSessionCoordinator
         {
             return await Task.Run(() => WithRecoveryOwner(screen.Entry, true, lease =>
             {
-                if (!current() || token.IsCancellationRequested
-                    || !pending.SameOriginal(_naturalRecoveryJournal!.Read(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId))) return false;
+                bool OriginalCurrent() => current() && !token.IsCancellationRequested && RecoveryScreenCurrent(screen)
+                    && pending.Matches(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId)
+                    // A lost dismissal response can outlive a later unrelated save.
+                    // The screen must still be current. Core proves the *original* review.
+                    && pending.Command.WorkspaceRevision <= screen.Entry.Runner.SavedRevision
+                    && pending.SameOriginal(_naturalRecoveryJournal!.Read(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId))
+                    && _naturalRecoveryJournal.ReadTransfer(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId) is null;
+                if (!OriginalCurrent()) return false;
                 var proof = _sessionRecovery?.InspectUncommittedReservation(screen.Entry.Owner, lease, review);
-                if (proof?.Failure is not null || proof?.Payload is not { } absent
+                if (proof is { IsImplemented: true, Payload: null, Failure: { Code: "recovery-original-needs-inspection" } failure }
+                    && (failure.OperationId is null || failure.OperationId == pending.Command.Request.OperationId.ToString("D")))
+                {
+                    // This explicit dismissal authorizes only the still-current original.
+                    // Never resolve from ordinary checking, or automatically retry a lost response.
+                    if (!OriginalCurrent()) return false;
+                    proof = _sessionRecovery?.ResolveInterruptedReservation(screen.Entry.Owner, lease, review);
+                }
+                // Only an exact retained Core intent can explain an older pending
+                // request. Never accept a simple missing-intent result across revisions.
+                else if (pending.Command.WorkspaceRevision != screen.Entry.Runner.SavedRevision) return false;
+                if (proof is not { IsImplemented: true, Failure: null, Payload: { } absent }
                     || absent.OperationId != pending.Command.Request.OperationId || absent.CommandDigest != pending.CommandDigest
-                    || !current() || token.IsCancellationRequested || !RecoveryScreenCurrent(screen)) return false;
+                    || !OriginalCurrent()) return false;
                 _naturalRecoveryJournal!.ClearResolved(pending);
                 return true;
             }), token);
