@@ -3881,6 +3881,8 @@ internal static partial class AfterRunAuthorityHarness
         public Action? AfterConfirm { get; set; }
         public Action? BeforeRead { get; set; }
         public int LoadCalls { get; private set; }
+        public bool RefusePreview { get; set; }
+        public bool RefuseConfirmation { get; set; }
         public int PreviewCalls { get; private set; }
         public int ConfirmCalls { get; private set; }
         public CharacterCreationFoundationResult<CharacterCreationAttributesState> Load(OwnerContextStamp owner,
@@ -3888,11 +3890,19 @@ internal static partial class AfterRunAuthorityHarness
         { LoadCalls++; BeforeRead?.Invoke(); return inner.Load(owner, request); }
         public CharacterCreationFoundationResult<CharacterCreationAttributesPreview> Preview(OwnerContextStamp owner,
             CharacterCreationAttributesPreviewRequest request)
-        { PreviewCalls++; BeforeRead?.Invoke(); return inner.Preview(owner, request); }
+        {
+            PreviewCalls++;
+            BeforeRead?.Invoke();
+            return RefusePreview
+                ? new(CharacterCreationFoundationOutcomes.Conflict, null, [CharacterCreationAttributesBlockers.StaleWorkspaceRevision])
+                : inner.Preview(owner, request);
+        }
         public CharacterCreationFoundationResult<CharacterCreationAttributesReceipt> Confirm(OwnerContextStamp owner,
             CharacterCreationAttributesConfirmRequest request)
         {
             ConfirmCalls++;
+            if (RefuseConfirmation)
+                return new(CharacterCreationFoundationOutcomes.Conflict, null, [CharacterCreationAttributesBlockers.PreviewDigestMismatch]);
             var result = inner.Confirm(owner, request);
             AfterConfirm?.Invoke();
             return result;
