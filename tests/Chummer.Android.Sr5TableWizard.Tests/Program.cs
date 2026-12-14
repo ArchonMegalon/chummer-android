@@ -700,6 +700,9 @@ namespace Chummer.Android.Native
         // This read-only fixture never supplies mutation/recovery authority.
         private readonly ICharacterOverviewPresenter? _presenter = null;
         private readonly bool _disposed = false;
+        private sealed record InactiveSelection(long ActivationGeneration);
+        private InactiveSelection CaptureAfterRunRewardBinding(Guid _) => new(0);
+        private bool IsNativePersistenceOwnerCurrent(OwnerContextStamp _) => false;
 
         public RunnerSessionCoordinator(IChummerClient? client = null)
         {

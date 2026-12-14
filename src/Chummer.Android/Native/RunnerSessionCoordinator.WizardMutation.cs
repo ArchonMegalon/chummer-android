@@ -32,6 +32,35 @@ public sealed partial class RunnerSessionCoordinator
             && IsNativePersistenceOwnerCurrent(owner) && IsWizardRecoveryContextCurrent(current);
     }
 
+    // A later matching skill and expense cannot prove that the local operation
+    // committed. Ask the original typed store for its exact, owner-bound receipt.
+    internal async Task<Func<bool>?> VerifySavedActiveSkillAsync(
+        CharacterWorkspaceId workspace, long originalRevision, long displayedRevision,
+        WorkspaceActiveSkillAdvance action, CancellationToken token)
+    {
+        var captured = State;
+        if (captured.DisplayOwnerContext is not { IsValid: true } owner
+            || captured.WorkspaceId != workspace || captured.ContentRevision != displayedRevision
+            || originalRevision <= 0 || originalRevision >= long.MaxValue
+            || displayedRevision <= originalRevision + 1 || !action.Confirmed) return null;
+        long activation = CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        bool Current() => activation > 0 && IsWizardReceiptSelectionCurrent(captured, activation)
+            && IsWizardRecoveryContextCurrent(captured) && State.ContentRevision == displayedRevision
+            && State.SavedRevision == displayedRevision && State.DisplayOwnerContext == owner;
+        if (!Current()) return null;
+
+        var operation = Chummer.Application.Workspaces.WorkspaceWizardTransaction.OperationIdentity(
+            workspace, originalRevision, action);
+        var request = new WorkspaceWizardRequest(workspace, originalRevision, operation, action);
+        var found = await LookupWizardMutationAsync(request, token, owner.Owner.NormalizedValue)
+            .ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (found.Outcome != WorkspaceWizardOutcome.Replayed || !Current()
+            || !Sr5WizardReceiptRecovery.Matches(found.Receipt, request, owner.Owner.NormalizedValue,
+                workspace, displayedRevision)) return null;
+        return Current;
+    }
+
     public async Task<WorkspaceWizardResult> LookupWizardMutationAsync(WorkspaceWizardRequest request, CancellationToken token, string? expectedOwnerId = null)
     {
         token.ThrowIfCancellationRequested();

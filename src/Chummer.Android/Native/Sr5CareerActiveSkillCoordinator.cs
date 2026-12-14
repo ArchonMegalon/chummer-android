@@ -4,6 +4,72 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
+// Only the active-skill coordinator reconstructs a typed Core operation.
+// Other Career wizards share the checkpoint without that operation dependency.
+public sealed partial record Sr5CareerDraftCheckpoint
+{
+    internal bool TryRestoreActiveSkillLookup(out WorkspaceActiveSkillAdvance action)
+    {
+        action = null!;
+        // Reviewed -> Applying -> Reviewed/Applied increments the version each time.
+        if (Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            || Version < 2
+            || (Phase == Sr5CareerCheckpointPhase.Applying && Version % 2 != 0)
+            || (Phase == Sr5CareerCheckpointPhase.Applied && (Version < 3 || Version % 2 != 1))
+            || ExpectedContentRevision == long.MaxValue
+            || PreviousRating is < 0 or > CharacterCareerActiveSkillAdvanceRules.MaximumRating
+            || ExpenseDateLocal.Kind != DateTimeKind.Unspecified
+            || string.IsNullOrEmpty(IdempotencyKey)
+            || !IsStructurallyValid())
+        {
+            return false;
+        }
+
+        decimal previousKarma = SavedKarma - ExpenseAmount;
+        if (previousKarma > CharacterCareerActiveSkillAdvanceRules.MaximumKarma)
+        {
+            return false;
+        }
+        CharacterCareerActiveSkillAdvanceQuote quote = new(
+            new CharacterCareerActiveSkillIdentity(SkillId, SourceSkillId),
+            SkillName,
+            SkillCategory,
+            BasePoints,
+            PreviousKarmaPoints,
+            PreviousRating,
+            RatingMaximum,
+            AvailableKarma: (int)previousKarma,
+            KarmaCost: (int)-ExpenseAmount,
+            CanAdvance: true,
+            Blocker: CharacterCareerActiveSkillAdvanceBlocker.None,
+            LogicalRevision,
+            SourceRevision,
+            RuleDigest);
+        if (!CharacterCareerActiveSkillAdvanceRules.IsCoherent(quote)
+            || !CharacterCareerActiveSkillAdvanceRules.TryPlanAdvance(
+                quote, RuleDigest, confirmed: true, ActionId, ExpenseDateLocal, out var plan))
+        {
+            return false;
+        }
+        Sr5CareerActiveSkillDraft draft = new(
+            OwnerId, new CharacterWorkspaceId(WorkspaceId), ExpectedContentRevision, quote, plan);
+        if (!MatchesActionDraft(draft))
+        {
+            return false;
+        }
+
+        CareerActiveSkillAdvanceRequest request = draft.ToRequest();
+        action = new WorkspaceActiveSkillAdvance(
+            request.ExpectedSkill, request.ExpectedRuleDigest, request.Confirmed,
+            request.ExpenseId, request.ExpenseDateLocal);
+        return true;
+    }
+}
+
+internal delegate Task<Func<bool>?> VerifySavedActiveSkill(
+    CharacterWorkspaceId workspace, long originalRevision, long displayedRevision,
+    WorkspaceActiveSkillAdvance action, CancellationToken token);
+
 public interface ISr5CareerActiveSkillPresenter
 {
     Sr5CareerRunnerBinding Binding { get; }
@@ -23,20 +89,24 @@ internal sealed class RunnerSessionSr5CareerActiveSkillPresenter(
     // Keep an acknowledgement tied to the issuing account and the saved
     // purchase while retaining its receipt, including across asynchronous I/O.
     internal static Func<bool> CaptureReceiptContext(
-        RunnerSessionCoordinator coordinator, Sr5CareerActiveSkillReceipt receipt)
+        RunnerSessionCoordinator coordinator, Sr5CareerActiveSkillReceipt receipt,
+        Func<bool>? stillVerified = null)
     {
         var issued = coordinator.State;
         var owner = issued.DisplayOwnerContext;
         var session = issued.Session.OwnerContext;
+        long displayedRevision = issued.ContentRevision;
         bool issuedForReceipt = issued.WorkspaceId == receipt.WorkspaceId
-            && issued.ContentRevision == receipt.SavedContentRevision;
+            && (displayedRevision == receipt.SavedContentRevision
+                || displayedRevision > receipt.SavedContentRevision && stillVerified?.Invoke() == true);
         return () =>
         {
             var state = coordinator.State;
             return issuedForReceipt && owner is not null && coordinator.IsCareerNavigationOwnerCurrent(owner)
                 && state.DisplayOwnerContext == owner && state.Session.OwnerContext == session
                 && state.WorkspaceId == receipt.WorkspaceId
-                && state.ContentRevision == receipt.SavedContentRevision
+                && state.ContentRevision == displayedRevision
+                && (displayedRevision == receipt.SavedContentRevision || stillVerified?.Invoke() == true)
                 && state.SavedRevision == state.ContentRevision
                 && state.ConflictState is null && !state.IsDirty
                 && string.IsNullOrWhiteSpace(state.Error);
@@ -193,11 +263,54 @@ public sealed class Sr5CareerActiveSkillCoordinator(
         return Resolve(checkpoint, after, skills, expenses);
     }
 
+    // Only the live presenter can obtain a fresh Core lookup. A retained local
+    // receipt alone must never authorize a later revision, including after import.
+    internal async Task<Sr5VerifiedSkillHistory?> ObserveHistoryAsync(
+        VerifySavedActiveSkill lookup, Sr5CareerDraftCheckpoint checkpoint,
+        Sr5CareerActiveSkillReceipt? retained, CancellationToken token)
+    {
+        var before = presenter.Binding;
+        if (ownerAuthority.CurrentOwnerId != checkpoint.OwnerId
+            || before.WorkspaceId is not { } workspace || workspace.Value != checkpoint.WorkspaceId
+            || before.ContentRevision != before.SavedRevision || before.IsDirty
+            || checkpoint.ExpectedContentRevision >= long.MaxValue
+            || before.ContentRevision <= checkpoint.ExpectedContentRevision + 1
+            || retained is not null && (checkpoint.Phase != Sr5CareerCheckpointPhase.Applied
+                || !Sr5CareerDraftCheckpointStore.ReceiptMatchesCheckpoint(checkpoint, retained))
+            || !string.IsNullOrWhiteSpace(before.Error)
+            || !Sr5CareerWizardCatalog.IsSr5CareerRunner(before.Created, before.GameEdition)
+            || !checkpoint.TryRestoreActiveSkillLookup(out var action)) return null;
+
+        var current = await lookup(workspace,
+            checkpoint.ExpectedContentRevision, before.ContentRevision, action, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (current is null) return null;
+        bool SameRunner() => ownerAuthority.CurrentOwnerId == checkpoint.OwnerId
+            && presenter.Binding == before && current();
+        if (!SameRunner()) return null;
+        var skills = await presenter.LoadActiveSkillsAsync(token).ConfigureAwait(false);
+        if (!SameRunner()) return null;
+        var expenses = await presenter.LoadKarmaExpensesAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (!SameRunner()) return null;
+        var result = ResolveCore(checkpoint, before, skills, expenses, true, retained);
+        if (result.Status != Sr5CareerRecoveryStatus.AppliedVerified || result.Receipt is null
+            || !Sr5CareerDraftCheckpointStore.ReceiptMatchesCheckpoint(checkpoint, result.Receipt)
+            || retained is not null && retained != result.Receipt || !SameRunner()) return null;
+        return new(checkpoint, result, SameRunner);
+    }
+
     internal static Sr5CareerRecoveryResolution Resolve(
         Sr5CareerDraftCheckpoint checkpoint,
         Sr5CareerRunnerBinding binding,
         CareerActiveSkillAdvanceEditorState? skills,
         CareerKarmaExpenseEditorState? expenses)
+        => ResolveCore(checkpoint, binding, skills, expenses, false, null);
+
+    private static Sr5CareerRecoveryResolution ResolveCore(
+        Sr5CareerDraftCheckpoint checkpoint, Sr5CareerRunnerBinding binding,
+        CareerActiveSkillAdvanceEditorState? skills, CareerKarmaExpenseEditorState? expenses,
+        bool historyVerified, Sr5CareerActiveSkillReceipt? retained)
     {
         if (!checkpoint.IsStructurallyValid()
             || binding.WorkspaceId?.Value != checkpoint.WorkspaceId
@@ -239,18 +352,27 @@ public sealed class Sr5CareerActiveSkillCoordinator(
             && loadedSkill.BasePoints == checkpoint.BasePoints
             && checkpoint.PreviousKarmaPoints < int.MaxValue
             && loadedSkill.KarmaPoints == checkpoint.PreviousKarmaPoints + 1
-            && loadedSkill.RatingMaximum == checkpoint.RatingMaximum
-            && loadedSkill.AvailableKarma == checkpoint.SavedKarma;
-        // A retained Android receipt proves the earlier R+1 observation only.
-        // A later workspace can diverge under the same ID; these projections
-        // carry no Core operation/lineage proof. Do not relax this to >=.
+            && loadedSkill.RatingMaximum == checkpoint.RatingMaximum;
+        // Both normal recovery and all projection-only readers remain R+1.
         bool appliedRevision = checkpoint.ExpectedContentRevision < long.MaxValue
             && binding.ContentRevision == checkpoint.ExpectedContentRevision + 1
             && binding.SavedRevision == binding.ContentRevision;
         bool skillApplied = loadedSkill.TotalBaseRating == checkpoint.TargetRating;
         bool expenseApplied = matchingExpenses.Length == 1
             && ExpenseMatches(checkpoint, matchingExpenses[0]);
-        if (appliedRevision
+        bool later = historyVerified && checkpoint.ExpectedContentRevision < long.MaxValue
+            && binding.ContentRevision > checkpoint.ExpectedContentRevision + 1
+            && binding.SavedRevision == binding.ContentRevision && skills.OmittedSkillCount == 0;
+        if (later && retained is not null && checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+            && sourceMatches && exactSuccessorQuote && skillApplied && expenseApplied
+            && loadedSkill.AvailableKarma == expenses.AvailableKarma
+            && Sr5CareerDraftCheckpointStore.ReceiptMatchesCheckpoint(checkpoint, retained))
+        {
+            return Sr5CareerRecoveryProof.Create(checkpoint, Sr5CareerRecoveryStatus.AppliedVerified,
+                retained, "The original saved receipt and the current skill and expense agree.");
+        }
+        if ((appliedRevision || later)
+            && loadedSkill.AvailableKarma == checkpoint.SavedKarma
             && sourceMatches
             && exactSuccessorQuote
             && skillApplied
@@ -278,7 +400,7 @@ public sealed class Sr5CareerActiveSkillCoordinator(
                 Sr5CareerWizardRoutes.ActiveSkillReceipt,
                 skills.WorkspaceId,
                 checkpoint.ExpectedContentRevision,
-                binding.ContentRevision,
+                checked(checkpoint.ExpectedContentRevision + 1),
                 loadedSkill.Identity.SkillId,
                 loadedSkill.Identity.SourceSkillId,
                 loadedSkill.Name,
@@ -401,4 +523,20 @@ public sealed class Sr5CareerActiveSkillCoordinator(
             Sr5CareerRecoveryStatus.OutcomeUnknown,
             receipt: null,
             message);
+}
+
+// Bound to one in-memory observation. An Applying checkpoint may progress to
+// its exact Applied successor. It can never return to Reviewed on this proof.
+internal sealed record Sr5VerifiedSkillHistory(
+    Sr5CareerDraftCheckpoint Original, Sr5CareerRecoveryResolution Resolution, Func<bool> Current)
+{
+    internal bool Matches(Sr5CareerDraftCheckpoint checkpoint)
+        => (checkpoint == Original || Original.Phase == Sr5CareerCheckpointPhase.Applying
+            && Original.Version < long.MaxValue && checkpoint == (Original with
+                { Phase = Sr5CareerCheckpointPhase.Applied, Version = Original.Version + 1 }))
+            && Resolution.Status == Sr5CareerRecoveryStatus.AppliedVerified
+            && Resolution.Receipt is { } receipt
+            && Sr5CareerRecoveryProof.Verifies(Original, Resolution)
+            && Sr5CareerDraftCheckpointStore.ReceiptMatchesCheckpoint(checkpoint, receipt)
+            && Current();
 }

@@ -886,7 +886,7 @@ public enum Sr5CareerCheckpointPhase
     Applied
 }
 
-public sealed record Sr5CareerDraftCheckpoint(
+public sealed partial record Sr5CareerDraftCheckpoint(
     int SchemaVersion,
     long Version,
     string RouteId,

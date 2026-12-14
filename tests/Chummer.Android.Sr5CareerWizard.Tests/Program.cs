@@ -29,15 +29,17 @@ internal static partial class Program
         SwitchingAccountInvalidatesTheOpenSkillReview();
         await AppliedCheckpointAcknowledgementRequiresLiveOwnerAndExactReceiptAsync();
         await AppliedReceiptSurvivesRestartAndMalformedStorageFailsClosedAsync();
+        await ActiveSkillLookupRestoresOnlyExactRetainedActionAsync();
         await AppliedReceiptWriteMustSurviveExactReadBackAsync();
         await LaterActiveSkillRecoveryRequiresOperationLineageAsync();
+        await LaterActiveSkillLookupVerifiesOriginalReceiptAsync();
         PriorSchemaCheckpointRemainsAReplayBlockingLock();
         await ApplyingCrashIsResolvedWithoutReplayAsync();
 #if AUTHORITY_LIGHTWEIGHT
         await SavedExpenseXmlProjectionIsPresenceAwareAndMalformedValuesFailClosedAsync();
-        Console.WriteLine("SR5 Career authority tests passed: 14");
+        Console.WriteLine("SR5 Career authority tests passed: 16");
 #else
-        Console.WriteLine("SR5 Career authority tests passed: 13");
+        Console.WriteLine("SR5 Career authority tests passed: 15");
 #endif
     }
 
@@ -274,6 +276,165 @@ internal static partial class Program
             "Legacy immediate recovery must still verify fresh R+1 projections without replay.");
     }
 
+    private static async Task ActiveSkillLookupRestoresOnlyExactRetainedActionAsync()
+    {
+        var draft = Draft();
+        var request = draft.ToRequest();
+        var expected = new WorkspaceActiveSkillAdvance(
+            request.ExpectedSkill, request.ExpectedRuleDigest, request.Confirmed,
+            request.ExpenseId, request.ExpenseDateLocal);
+        string expectedJson = JsonSerializer.Serialize(expected);
+        var run = await ApplyForReceiptRetentionAsync();
+        var applying = RestoreRetained(run.Backend.Read(), Sr5CareerCheckpointPhase.Applying);
+        Require(run.Store.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(run.Applying),
+            run.Result.Resolution, out _, out var blocker), blocker);
+        var applied = RestoreRetained(run.Backend.Read(), Sr5CareerCheckpointPhase.Applied);
+        Require(run.Presenter.ApplyCalls == 1,
+            "Restoring retained lookup actions must not replay the purchase.");
+
+        foreach (var retried in new[] { applying with { Version = 4 }, applied with { Version = 5 } })
+        {
+            Require(retried.TryRestoreActiveSkillLookup(out var action) && action == expected,
+                "Later valid checkpoint versions must retain the same originally confirmed lookup action.");
+        }
+
+        Sr5CareerDraftCheckpoint[] invalidContexts =
+        [
+            Sr5CareerDraftCheckpoint.FromDraft(draft),
+            applying with { Phase = (Sr5CareerCheckpointPhase)(-1) },
+            applying with { Version = 0 },
+            applying with { Version = 1 },
+            applying with { Version = 3 },
+            applied with { Version = 2 },
+            applied with { Version = 4 },
+            applying with { SchemaVersion = Sr5CareerDraftCheckpoint.CurrentSchemaVersion - 1 },
+            applying with { SchemaVersion = Sr5CareerDraftCheckpoint.CurrentSchemaVersion + 1 },
+            applying with { RouteId = Sr5CareerWizardRoutes.ActiveSkillChoose },
+            applying with { Kind = (Sr5CareerActionKind)(-1) },
+            applying with { WorkspaceId = null! },
+            applying with { OwnerId = Guid.Empty },
+            applying with { ExpectedContentRevision = 0 },
+            Rebind(applying with { ExpectedContentRevision = long.MaxValue }),
+            Rebind(applied with { ExpectedContentRevision = long.MaxValue }),
+            applying with { ActionId = Guid.Empty },
+            applying with { SkillId = Guid.Empty },
+            applying with { SourceSkillId = Guid.Empty },
+            applying with { LogicalRevision = null! },
+            applying with { SourceRevision = null! },
+            applying with { RuleDigest = null! },
+            applying with { SkillName = null! },
+            applying with { SkillCategory = null! },
+            applying with { ExpenseReason = null! },
+            applying with { ExpenseType = null! },
+            applying with { KarmaUndoType = null! },
+            applying with { NuyenUndoType = null! },
+            applying with { UndoObjectId = null! },
+            applying with { UndoExtra = null! },
+            applying with { IdempotencyKey = null! },
+            applying with { IdempotencyKey = string.Empty },
+            applying with { IdempotencyKey = new string('a', 63) },
+            applying with { IdempotencyKey = new string('g', 64) },
+            applying with { IdempotencyKey = applying.IdempotencyKey.ToUpperInvariant() },
+            applying with { IdempotencyKey = new string('0', 64) },
+            applying with { ExpenseDateLocal = DateTime.SpecifyKind(SerializedExpenseDate, DateTimeKind.Local) },
+            applying with { ExpenseDateLocal = DateTime.SpecifyKind(SerializedExpenseDate, DateTimeKind.Utc) },
+            applying with { ExpenseDateLocal = SerializedExpenseDate.AddTicks(1) },
+            applying with { ExpenseDateLocal = DateTime.MinValue },
+            applying with { ExpenseAmount = 0m },
+            applying with { ExpenseAmount = 1m },
+            applying with { ExpenseAmount = -0.5m },
+            applying with { ExpenseAmount = decimal.MinValue },
+            applying with { SavedKarma = -1 },
+            applying with { SavedKarma = int.MaxValue },
+            applying with { PreviousRating = int.MaxValue, TargetRating = int.MinValue },
+            applying with { ExpenseType = "Nuyen" },
+            applying with { ExpenseRefund = true },
+            applying with { ExpenseForceCareerVisible = true },
+            applying with { UndoQuantity = 1m }
+        ];
+        foreach (var invalid in invalidContexts)
+        {
+            Require(!invalid.TryRestoreActiveSkillLookup(out var action) && action is null,
+                "Invalid checkpoint context must fail closed without a lookup action.");
+        }
+
+        foreach (string missing in new[] { "OwnerId", "RuleDigest", "IdempotencyKey", "UndoExtra", "SavedKarma" })
+        {
+            var document = JsonSerializer.SerializeToNode(applying)!.AsObject();
+            document.Remove(missing);
+            var incomplete = document.Deserialize<Sr5CareerDraftCheckpoint>()!;
+            Require(!incomplete.TryRestoreActiveSkillLookup(out var action) && action is null,
+                $"Retained JSON missing {missing} must not produce a lookup action.");
+        }
+
+        Guid foreignSkillId = Guid.NewGuid();
+        Sr5CareerDraftCheckpoint[] alteredFields =
+        [
+            applying with { ExpenseReason = "Different expense" },
+            applying with { KarmaUndoType = "AddSkill" },
+            applying with { NuyenUndoType = "ImproveSkill" },
+            applying with { UndoObjectId = applying.SkillId.ToString("B") },
+            applying with { UndoExtra = "foreign undo data" },
+            applying with { SkillId = foreignSkillId, UndoObjectId = foreignSkillId.ToString("D") },
+            applying with { SourceSkillId = Guid.NewGuid() },
+            applying with { SkillName = "Different skill" },
+            applying with { SkillCategory = "Different category" },
+            applying with { BasePoints = applying.BasePoints + 1 },
+            applying with { PreviousKarmaPoints = applying.PreviousKarmaPoints + 1 },
+            applying with { RatingMaximum = applying.RatingMaximum - 1 },
+            applying with { PreviousRating = applying.PreviousRating + 1, TargetRating = applying.TargetRating + 1 },
+            applying with { SavedKarma = applying.SavedKarma + 1 },
+            applying with { SavedKarma = int.MaxValue },
+            applying with { ExpenseAmount = applying.ExpenseAmount - 1m },
+            applying with { LogicalRevision = new string('0', 64) },
+            applying with { SourceRevision = new string('0', 64) },
+            applying with { RuleDigest = new string('0', 64) },
+            applying with { LogicalRevision = new string('G', 64) },
+            applying with { SourceRevision = new string('G', 64) },
+            applying with { RuleDigest = new string('G', 64) }
+        ];
+        foreach (var altered in alteredFields)
+        {
+            var rebound = Rebind(altered);
+            Require(rebound.IsStructurallyValid(),
+                "Altered quote and plan cases must exercise Core and complete-plan checks beyond the checkpoint digest.");
+            Require(!rebound.TryRestoreActiveSkillLookup(out var action) && action is null,
+                "Recomputing a checkpoint key must not admit an altered quote or mangled expense/undo plan.");
+        }
+
+        Sr5CareerDraftCheckpoint RestoreRetained(string payload, Sr5CareerCheckpointPhase phase)
+        {
+            var backend = new MemoryBackend(payload);
+            var restarted = new Sr5CareerDraftCheckpointStore(backend);
+            Require(restarted.TryRead(out var recovered, out var receipt, out var readBlocker), readBlocker);
+            Require(recovered.Phase == phase && (phase == Sr5CareerCheckpointPhase.Applied
+                ? receipt == run.Result.Receipt : receipt is null),
+                "Restart must read the actual retained checkpoint and its existing receipt shape.");
+            Require(recovered.TryRestoreActiveSkillLookup(out var action) && action == expected
+                && JsonSerializer.Serialize(action) == expectedJson
+                && action.ExpenseDateLocal.Kind == DateTimeKind.Unspecified
+                && action.ExpenseDateLocal == request.ExpenseDateLocal,
+                "Retained JSON must restore every original confirmed action field exactly as draft.ToRequest().");
+            Require(backend.Read() == payload,
+                "Restoring a lookup must preserve the retained JSON without inventing a receipt or writing storage.");
+            return recovered;
+        }
+
+        static Sr5CareerDraftCheckpoint Rebind(Sr5CareerDraftCheckpoint checkpoint)
+            => checkpoint with
+            {
+                IdempotencyKey = Sr5CareerActionPlan.ComputeActiveSkillIdempotencyKey(
+                    checkpoint.OwnerId, checkpoint.WorkspaceId, checkpoint.ExpectedContentRevision,
+                    checkpoint.ActionId, checkpoint.SkillId, checkpoint.SourceSkillId,
+                    checkpoint.LogicalRevision, checkpoint.SourceRevision, checkpoint.RuleDigest,
+                    checkpoint.SkillName, checkpoint.SkillCategory, checkpoint.BasePoints,
+                    checkpoint.PreviousKarmaPoints, checkpoint.RatingMaximum, checkpoint.ExpenseDateLocal,
+                    checkpoint.ExpenseAmount, checkpoint.ExpenseReason, checkpoint.KarmaUndoType,
+                    checkpoint.NuyenUndoType, checkpoint.UndoObjectId, checkpoint.UndoQuantity,
+                    checkpoint.UndoExtra, checkpoint.PreviousRating, checkpoint.TargetRating, checkpoint.SavedKarma)
+            };
+    }
+
     private static async Task AppliedReceiptWriteMustSurviveExactReadBackAsync()
     {
         foreach (bool flatten in new[] { true, false })
@@ -299,6 +460,108 @@ internal static partial class Program
                 && receipt == run.Result.Receipt && run.Presenter.ApplyCalls == 1,
                 "Recording a verified result after a failed storage write must not execute the purchase again.");
         }
+    }
+
+    private static async Task LaterActiveSkillLookupVerifiesOriginalReceiptAsync()
+    {
+        var draft = Draft();
+        var owner = new FixedOwnerAuthority(OwnerId);
+        var presenter = FakePresenter.BeforeApply();
+        var backend = new MemoryBackend();
+        var mutations = new MemoryBackend();
+        var live = new Sr5CareerLiveReviewedCheckpointAuthority(owner, presenter.Skills!, () => presenter.Binding);
+        var store = new Sr5CareerDraftCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(mutations));
+        Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out var review, out var blocker), blocker);
+        Require(store.TryBeginApply(Sr5CareerCheckpointCas.From(review), out var applying, out blocker), blocker);
+        presenter.ApplyHandler = _ =>
+        {
+            presenter.PublishApplied(draft, includeExpense: true);
+            throw new InvalidOperationException("reply lost");
+        };
+        var first = new Sr5CareerActiveSkillCoordinator(presenter, owner);
+        await RequireThrowsAsync<InvalidOperationException>(
+            () => first.ApplyAsync(draft, applying, store), "The response must be lost after one durable application.");
+        var savedSkill = presenter.Skills!.Skills.Single();
+        var savedExpense = presenter.Expenses!.Expenses.Single();
+        void Advance(long revision, CharacterCareerActiveSkillAdvanceQuote skill)
+        {
+            presenter.BindingValue = presenter.BindingValue with { ContentRevision = revision, SavedRevision = revision };
+            presenter.Skills = new(WorkspaceId, revision, [skill], 0);
+            presenter.Expenses = new(WorkspaceId, revision, skill.AvailableKarma, [savedExpense]);
+        }
+        Advance(43, savedSkill);
+        var authority = new Sr5CareerActiveSkillCoordinator(presenter, owner);
+        bool accountCurrent = true;
+        live = new(owner, presenter.Skills!, () => presenter.Binding, () => accountCurrent);
+        store = new(backend, live, new Sr5CareerMutationOwnerStore(mutations));
+        Require(store.TryRead(out var pending, out var retained, out blocker)
+            && pending == applying && retained is null, blocker);
+
+        bool found = false;
+        bool current = true;
+        var request = draft.ToRequest();
+        Task<Func<bool>?> Lookup(CharacterWorkspaceId workspace, long original, long displayed,
+            WorkspaceActiveSkillAdvance action, CancellationToken token)
+        {
+            Require(workspace == WorkspaceId && original == 41 && displayed == presenter.Binding.ContentRevision
+                && action == new WorkspaceActiveSkillAdvance(request.ExpectedSkill, request.ExpectedRuleDigest,
+                    request.Confirmed, request.ExpenseId, request.ExpenseDateLocal),
+                "Only the exact original action may be looked up after a later save.");
+            return Task.FromResult<Func<bool>?>(found ? () => current : null);
+        }
+        async Task<Sr5VerifiedSkillHistory?> Observe(Sr5CareerDraftCheckpoint checkpoint,
+            Sr5CareerActiveSkillReceipt? receipt = null)
+            => await authority.ObserveHistoryAsync(Lookup, checkpoint, receipt, CancellationToken.None);
+
+        Require(await Observe(pending) is null, "A foreign import with matching projections has no receipt.");
+        found = true;
+        presenter.Expenses = new(WorkspaceId, 43, savedSkill.AvailableKarma, []);
+        Require(await Observe(pending) is null, "A removed expense cannot verify a lost response.");
+        presenter.Expenses = new(WorkspaceId, 43, savedSkill.AvailableKarma, [savedExpense, savedExpense]);
+        Require(await Observe(pending) is null, "Duplicate expense identities must remain unresolved.");
+        Advance(43, savedSkill);
+        presenter.Skills = new(WorkspaceId, 43, [savedSkill], 1);
+        Require(await Observe(pending) is null, "A partial skill projection must stay locked.");
+        Advance(43, Quote(2, 4, 30));
+        Require(await Observe(pending) is null, "Do not invent an original receipt from a different balance.");
+        Advance(43, savedSkill);
+        var proof = await Observe(pending) ?? throw new InvalidOperationException("An alias save must allow recovery.");
+        live.Remember(proof);
+        var cas = Sr5CareerCheckpointCas.From(pending);
+        Require(!live.OwnsCurrentRunner(pending), "Historical proof must never grant a new dispatch.");
+        accountCurrent = false;
+        Require(!store.TryRecordAuthoritativeResolution(cas, proof.Resolution, out _, out _),
+            "Changing account before recording the result must keep the original lock.");
+        accountCurrent = true;
+        current = false;
+        Require(!store.TryRecordAuthoritativeResolution(cas, proof.Resolution, out _, out _),
+            "A stale lookup cannot authorize completion.");
+        current = true;
+        live.Remember(await Observe(pending));
+        Require(store.TryRecordAuthoritativeResolution(cas, live.HistoricalResult(pending)!,
+            out var applied, out blocker), blocker);
+        Require(store.TryRead(out var saved, out retained, out blocker) && saved == applied
+            && retained?.SavedContentRevision == 42 && live.HistoricalResult(saved)?.Receipt == retained,
+            "The original receipt must remain at R+1 even when read from R+2.");
+
+        Advance(44, Quote(2, 4, 30));
+        Require(!live.OwnsCurrentRunner(saved), "Another save must expire the previous proof.");
+        Require(await Observe(saved, retained! with { SavedContentRevision = 44 }) is null,
+            "Changing the original receipt revision cannot authorize a later save.");
+        var verified = await Observe(saved, retained)
+            ?? throw new InvalidOperationException("Retained receipts allow unrelated changes to Karma.");
+        live.Remember(verified);
+        Require(verified.Resolution.Receipt == retained && live.OwnsCurrentRunner(saved),
+            "The current balance must never replace the saved receipt.");
+        Require(!store.TryDeleteApplied(Sr5CareerCheckpointCas.From(saved), retained!, out _,
+                () => { current = false; return true; }, () => true)
+            && store.TryRead(out var stillSaved, out var stillRetained, out _) && stillSaved == saved
+            && stillRetained == retained, "A context switch during retention must keep the receipt.");
+        current = true;
+        live.Remember(await Observe(saved, retained));
+        Require(store.TryDeleteApplied(Sr5CareerCheckpointCas.From(saved), retained!, out blocker,
+            () => true, () => true), blocker);
+        Require(presenter.ApplyCalls == 1, "Historical readback and acknowledgment must never repeat the debit.");
     }
 
     private static async Task LaterActiveSkillRecoveryRequiresOperationLineageAsync()

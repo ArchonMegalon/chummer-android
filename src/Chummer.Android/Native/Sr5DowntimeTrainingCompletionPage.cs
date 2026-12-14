@@ -23,6 +23,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     private Sr5CareerWizardBinding? _binding;
     private Sr5CareerDraftCheckpointStore? _checkpoints;
     private Sr5CareerActiveSkillCoordinator? _career;
+    private Sr5CareerLiveReviewedCheckpointAuthority? _skillAuthority;
     private readonly HorizontalStackLayout _progressRow;
     private readonly ActivityIndicator _progress;
     private readonly Label _progressMessage;
@@ -226,10 +227,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
             || load.Binding.WorkspaceRevision != _editor.ContentRevision)
             throw new InvalidOperationException("The exact saved skill and rule environment are unavailable.");
         _binding = load.Binding;
-        var owner = new GuardedAuthority(new Sr5CareerLiveReviewedCheckpointAuthority(
-            _localOwner, _editor, () => presenter.Binding), EntryCurrent);
-        _checkpoints = Sr5CareerDraftCheckpointStore.CreateDefault(owner);
-        _career = new Sr5CareerActiveSkillCoordinator(presenter, owner);
+        _skillAuthority = new Sr5CareerLiveReviewedCheckpointAuthority(
+            _localOwner, _editor, () => presenter.Binding, EntryCurrent);
+        _checkpoints = Sr5CareerDraftCheckpointStore.CreateDefault(_skillAuthority);
+        _career = new Sr5CareerActiveSkillCoordinator(presenter, _skillAuthority);
         _skills.ItemsSource = _editor.Skills.Select(s => $"{s.Name} · {s.TotalBaseRating} → {s.TotalBaseRating + 1} · {s.KarmaCost} Karma · {s.Identity.SkillId:D}").ToArray();
         _skills.SelectedIndex = -1; // A player must select; never infer from the free-text plan.
         Refresh();
@@ -293,16 +294,21 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     }
 
     private bool ReadMatching(out Sr5CareerDraftCheckpoint checkpoint)
+        => ReadMatching(out checkpoint, out _);
+
+    private bool ReadMatching(out Sr5CareerDraftCheckpoint checkpoint, out Sr5CareerActiveSkillReceipt? receipt)
     {
         checkpoint = null!;
+        receipt = null;
         if (_checkpoints is null || _plan.Advancement is not { } link) return false;
-        bool found = _checkpoints.TryRead(out var current, out var blocker);
+        bool found = _checkpoints.TryRead(out var current, out var original, out var blocker);
         if (!string.IsNullOrWhiteSpace(blocker)) throw new InvalidOperationException(blocker);
         if (!found) return false;
         // Compare all immutable reviewed fields, not just the action GUID.
         if ((current with { Phase = link.Checkpoint.Phase, Version = link.Checkpoint.Version }) != link.Checkpoint)
             return false;
         checkpoint = current;
+        receipt = original;
         return true;
     }
 
@@ -338,14 +344,36 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         if (IsKnowledge) { await RecoverKnowledgeSkillAsync(); return; }
         RequireEntry();
         _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
-        if (_plan.Advancement is not { } link || _career is null) return;
+        if (_plan.Advancement is not { } link || _career is null || _skillAuthority is not { } live) return;
+        live.Remember(null);
+        bool retained = ReadMatching(out var checkpoint, out var original);
+        Sr5VerifiedSkillHistory? history = null;
+        if (retained && checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            && checkpoint.ExpectedContentRevision < long.MaxValue
+            && Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1)
+        {
+            long appearance = CaptureAppearanceGeneration();
+            history = await _career.ObserveHistoryAsync(Coordinator.VerifySavedActiveSkillAsync,
+                checkpoint, original ?? link.Receipt, CancellationToken.None);
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            RequireEntry();
+            if (live != _skillAuthority || history is null || !history.Matches(checkpoint)
+                || link.Receipt is not null && history.Resolution.Receipt != link.Receipt
+                || !ReadMatching(out var latest, out var currentReceipt)
+                || latest != checkpoint || currentReceipt != original)
+            {
+                _attempted = true;
+                _status.Text = Text("The purchase result is unknown. Check the saved result again. The purchase will not be repeated.");
+                return;
+            }
+            live.Remember(history);
+        }
         if (link.Receipt is not null)
         {
             AcknowledgeLinkedReceipt(link);
             _status.Text = Text("Original saved advancement linked. This receipt is historical; it does not assert the runner's current rating.");
             return;
         }
-        bool retained = ReadMatching(out var checkpoint);
         // Reviewed is the ordinary workflow's pre-mutation state. Resume its exact
         // frozen review without invoking the expense *editor*, which legitimately
         // has no editable row for runners with no previous Karma expenses.
@@ -357,7 +385,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
                 : "Original reviewed skill restored. Confirm once or cancel; nothing has been charged.");
             return;
         }
-        var resolution = await _career.ResolveAsync(retained ? checkpoint : link.Checkpoint);
+        var resolution = history?.Resolution ?? await _career.ResolveAsync(retained ? checkpoint : link.Checkpoint);
         RequireEntry();
         if (resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown)
         { _attempted = true; _status.Text = Text(resolution.Message); return; }
@@ -368,6 +396,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         }
         if (resolution.Receipt is { } receipt)
         {
+            if (history is not null && live.HistoricalResult(checkpoint) != resolution)
+                throw new InvalidOperationException("The saved advancement context changed.");
             // Save/read back the original receipt before acknowledging the shared Career checkpoint.
             _plan = _plans.Link(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId, link with { Receipt = receipt });
             AcknowledgeLinkedReceipt(_plan.Advancement!);
@@ -388,7 +418,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     private void AcknowledgeLinkedReceipt(Sr5TrainingAdvancementLink link)
     {
         if (!ReadMatching(out var current) || current.Phase != Sr5CareerCheckpointPhase.Applied) return;
-        var currentReceipt = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(Coordinator, link.Receipt!);
+        var currentReceipt = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(Coordinator, link.Receipt!,
+            () => _skillAuthority?.HistoricalResult(current)?.Receipt == link.Receipt);
         if (!_checkpoints!.TryDeleteApplied(Sr5CareerCheckpointCas.From(current), link.Receipt!,
                 out var blocker, ConfirmLinkedReceipt, () => EntryCurrent() && currentReceipt()))
             throw new InvalidOperationException(blocker);
@@ -475,14 +506,6 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         _recover.IsVisible = link is not null;
         _recover.IsEnabled = ready;
         if (_expired) _status.Text = Text("The account or runner changed. Reopen training from the intended runner.");
-    }
-
-    private sealed class GuardedAuthority(ISr5CareerReviewedCheckpointAuthority inner, Func<bool> current)
-        : ISr5CareerReviewedCheckpointAuthority
-    {
-        public Guid CurrentOwnerId => current() ? inner.CurrentOwnerId : Guid.Empty;
-        public bool Owns(Sr5CareerDraftCheckpoint checkpoint) => current() && inner.Owns(checkpoint);
-        public bool OwnsCurrentRunner(Sr5CareerDraftCheckpoint checkpoint) => current() && inner.OwnsCurrentRunner(checkpoint);
     }
 
     private sealed class GuardedPresenter(ISr5CareerActiveSkillPresenter inner, Action require) : ISr5CareerActiveSkillPresenter

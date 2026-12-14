@@ -19,12 +19,21 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
+    private Sr5VerifiedSkillHistory? _history;
+
+    internal void Remember(Sr5VerifiedSkillHistory? history) => _history = history;
+
+    internal Sr5CareerRecoveryResolution? HistoricalResult(Sr5CareerDraftCheckpoint checkpoint)
+        => CurrentOwnerId == checkpoint.OwnerId && _history is { } history && history.Matches(checkpoint)
+            ? history.Resolution : null;
+
     public Guid CurrentOwnerId =>
         isAccountCurrent is null || isAccountCurrent() ? _ownerAuthority.CurrentOwnerId : Guid.Empty;
 
     public bool Owns(Sr5CareerDraftCheckpoint checkpoint)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
+        if (CurrentOwnerId == Guid.Empty || CurrentOwnerId != checkpoint.OwnerId) return false;
         if (!checkpoint.TryResume(
                 _editor,
                 out Sr5CareerActiveSkillDraft draft,
@@ -45,6 +54,7 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     public bool OwnsCurrentRunner(Sr5CareerDraftCheckpoint checkpoint)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
+        if (CurrentOwnerId == Guid.Empty || CurrentOwnerId != checkpoint.OwnerId) return false;
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (!checkpoint.IsStructurallyValid()
             || CurrentOwnerId == Guid.Empty
@@ -65,7 +75,7 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
                 OwnsExactCleanReviewedRevision(binding, checkpoint)
                 || OwnsExactSavedSuccessor(binding, checkpoint),
             Sr5CareerCheckpointPhase.Applied =>
-                OwnsExactSavedSuccessor(binding, checkpoint),
+                OwnsExactSavedSuccessor(binding, checkpoint) || HistoricalResult(checkpoint) is not null,
             _ => false
         };
     }
@@ -241,7 +251,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
         _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted apply"));
         _resolve.AutomationId = "sr5-career-active-skill-resolve-outcome";
-        _resolve.Clicked += async (_, _) => await RunAsync(ResolveCheckpointAsync);
+        _resolve.Clicked += async (_, _) => await RunAsync(RefreshAndResolveCheckpointAsync);
         body.Add(_resolve);
 
         _abandon = NativeTheme.SecondaryButton(Text("Abandon reviewed draft"));
@@ -266,7 +276,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         RefreshEnabledState();
         if (_checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
             or Sr5CareerCheckpointPhase.Applied)
-            && _reviewedAuthority.OwnsCurrentRunner(_checkpoint)
+            && (_reviewedAuthority.OwnsCurrentRunner(_checkpoint) || HistoricalResult(_checkpoint) is not null)
             && Interlocked.CompareExchange(ref _automaticResolutionStarted, 1, 0) == 0)
         {
             await RunAsync(ResolveCheckpointAsync);
@@ -341,7 +351,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             or Sr5CareerCheckpointPhase.Applied);
         _resolve.IsEnabled = _resolve.IsVisible
             && _checkpoint is not null
-            && _reviewedAuthority.OwnsCurrentRunner(_checkpoint);
+            && (_reviewedAuthority.OwnsCurrentRunner(_checkpoint) || CanInspectLaterSave(_checkpoint));
         _abandon.IsVisible = reviewedOwned;
         _abandon.IsEnabled = revisionMatches && reviewedOwned;
     }
@@ -443,21 +453,46 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             _reviewedAuthority));
     }
 
+    private Sr5CareerRecoveryResolution? HistoricalResult(Sr5CareerDraftCheckpoint checkpoint)
+        => (_reviewedAuthority as Sr5CareerLiveReviewedCheckpointAuthority)?.HistoricalResult(checkpoint);
+
+    private bool CanInspectLaterSave(Sr5CareerDraftCheckpoint checkpoint)
+        => _reviewedAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
+            && live.CurrentOwnerId == checkpoint.OwnerId
+            && Coordinator.State.WorkspaceId?.Value == checkpoint.WorkspaceId
+            && checkpoint.ExpectedContentRevision < long.MaxValue
+            && Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1;
+
+    private async Task RefreshAndResolveCheckpointAsync()
+    {
+        if (_checkpoint is not { } expected) return;
+        if (CanInspectLaterSave(expected))
+        {
+            long appearance = CaptureAppearanceGeneration();
+            await LoadRecoveryCheckpointAsync();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            RefreshEnabledState();
+            if (_checkpoint != expected || HistoricalResult(expected) is null) return;
+        }
+        await ResolveCheckpointAsync();
+    }
+
     private async Task ResolveCheckpointAsync()
     {
         long appearance = CaptureAppearanceGeneration();
         if (_checkpoint is null
             || _checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying
                 or Sr5CareerCheckpointPhase.Applied)
-            || !_reviewedAuthority.OwnsCurrentRunner(_checkpoint))
+            || !(_reviewedAuthority.OwnsCurrentRunner(_checkpoint) || HistoricalResult(_checkpoint) is not null))
         {
             _recovery.Text = Text("This recovery lock belongs to another local owner or SR5 runner context.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
 
+        var historical = HistoricalResult(_checkpoint);
         Sr5CareerRecoveryResolution resolution =
-            await _authority.ResolveAsync(_checkpoint);
+            historical ?? await _authority.ResolveAsync(_checkpoint);
         if (!IsCurrentAppearanceGeneration(appearance)) return;
         if (resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown)
         {
@@ -484,6 +519,12 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 return;
             }
             stored = outcome.Saved;
+        }
+        if (historical is not null && HistoricalResult(stored) != historical)
+        {
+            _recovery.Text = Text("This runner changed. Reopen advancement.");
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+            return;
         }
         _checkpoint = stored;
 
@@ -554,10 +595,12 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         _checkpoint = null;
         _recoveryDraft = null;
         long appearance = CaptureAppearanceGeneration();
+        var live = _reviewedAuthority as Sr5CareerLiveReviewedCheckpointAuthority;
+        live?.Remember(null);
         var loaded = await Task.Run(() =>
         {
-            bool found = _store.TryRead(out var saved, out var failure);
-            return (Found: found, Saved: saved, Blocker: failure);
+            bool found = _store.TryRead(out var saved, out var receipt, out var failure);
+            return (Found: found, Saved: saved, Receipt: receipt, Blocker: failure);
         });
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsCurrentAppearanceGeneration(appearance)) return;
@@ -594,9 +637,28 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             _skills.SelectedIndex = selectedIndex;
             return;
         }
-        if (!_reviewedAuthority.OwnsCurrentRunner(checkpoint))
+        if (live is not null && CanInspectLaterSave(checkpoint))
         {
-            _recovery.Text = Text("A saved apply lock is not authorized for this current local owner and SR5 runner.");
+            var history = await _authority.ObserveHistoryAsync(
+                Coordinator.VerifySavedActiveSkillAsync, checkpoint, loaded.Receipt, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            live.Remember(history);
+        }
+        if (!_reviewedAuthority.OwnsCurrentRunner(checkpoint) && HistoricalResult(checkpoint) is null)
+        {
+            // The same runner may have advanced beyond an unresolved purchase.
+            // Keep the lock visible and block a second review until we have proof.
+            if (live is not null && live.CurrentOwnerId == checkpoint.OwnerId
+                && Coordinator.State.WorkspaceId?.Value == checkpoint.WorkspaceId)
+            {
+                _checkpoint = checkpoint;
+                _recovery.Text = Text("The purchase result is unknown. Check the saved result again. The purchase will not be repeated.");
+            }
+            else
+            {
+                _recovery.Text = Text("A saved apply lock is not authorized for this current local owner and SR5 runner.");
+            }
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;
         }
@@ -897,7 +959,9 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
-        var isCurrent = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(coordinator, receipt);
+        var isCurrent = RunnerSessionSr5CareerActiveSkillPresenter.CaptureReceiptContext(coordinator, receipt,
+            () => _checkpointAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
+                && live.HistoricalResult(checkpoint)?.Receipt == receipt);
         acknowledge.AutomationId = "sr5-career-active-skill-receipt-acknowledge";
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {

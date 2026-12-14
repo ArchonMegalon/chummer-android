@@ -434,7 +434,11 @@ public sealed class Sr5CareerDraftCheckpointStore
                     if (expected.Phase != Sr5CareerCheckpointPhase.Applying
                         || !TryRequireCasLocked(expected, out Sr5CareerDraftCheckpoint current, out casBlocker)
                         || _reviewedAuthority is null
-                        || !_reviewedAuthority.OwnsCurrentRunner(current))
+                        // Only the read-only resolution path may settle a later
+                        // observation. Applying leases still require R or R+1.
+                        || !(_reviewedAuthority.OwnsCurrentRunner(current)
+                            || _reviewedAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
+                                && live.HistoricalResult(current) == resolution))
                     {
                         string ownedBlocker = string.IsNullOrWhiteSpace(casBlocker)
                             ? "Only the live authenticated SR5 owner and runner may record this exact Applying outcome."
