@@ -5534,4 +5534,15 @@ Konfiguration {3}</value>
   <data name="The damage quote belongs to another account, runner or track." xml:space="preserve"><value>Die Schadensberechnung gehört zu einem anderen Konto, Runner oder Zustandsmonitor.</value></data>
   <data name="The damage resolution belongs to another account, runner or track." xml:space="preserve"><value>Die Schadensauswertung gehört zu einem anderen Konto, Runner oder Zustandsmonitor.</value></data>
   <data name="Resolve the existing Playtime damage transaction first." xml:space="preserve"><value>Schließe zuerst den laufenden Playtime-Schadensvorgang ab.</value></data>
+  <data name="Search by name, category, book or page" xml:space="preserve"><value>Nach Name, Kategorie, Buch oder Seite suchen</value></data>
+  <data name="Show available choices only" xml:space="preserve"><value>Nur verfügbare Einträge anzeigen</value></data>
+  <data name="Previous results" xml:space="preserve"><value>Vorherige Treffer</value></data>
+  <data name="Next results" xml:space="preserve"><value>Weitere Treffer</value></data>
+  <data name="No matching spells or rituals." xml:space="preserve"><value>Keine passenden Zauber oder Rituale.</value></data>
+  <data name="Results {0}–{1} of {2}" xml:space="preserve"><value>Treffer {0}–{1} von {2}</value></data>
+  <data name="{0} · page {1}" xml:space="preserve"><value>{0} · Seite {1}</value></data>
+  <data name="Choose an expense date." xml:space="preserve"><value>Wähle ein Ausgabedatum.</value></data>
+  <data name="Calendar change recorded." xml:space="preserve"><value>Kalenderänderung gespeichert.</value></data>
+  <data name="Loading updated runner and week…" xml:space="preserve"><value>Aktualisierter Runner und Kalenderwoche werden geladen…</value></data>
+  <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>Der aktualisierte Runner und die Kalenderwoche konnten nicht geladen werden. Öffne die Auszeit erneut, um das gespeicherte Ergebnis zu sehen.</value></data>
 </root>

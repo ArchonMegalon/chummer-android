@@ -74,6 +74,8 @@ internal static partial class Program
                 await Case($"{change} switch then failing {read} reload", () => IdentityChangeAsync(change, true, actionsRead));
             }
         }
+        await Case("spell chooser paging, filters and detached rows", SpellChooserAsync);
+        await Case("spell review date, cancellation and exact confirmation", SpellReviewAsync);
         await Case("departure during reload rejects late completion", DepartureAsync);
         foreach (var selection in new[] { "owner", "workspace", "revision", "departure" })
             await Case($"lifestyle {selection} change during reload", () => LifestyleStaleAsync(selection));
