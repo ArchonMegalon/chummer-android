@@ -151,6 +151,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             long renderGeneration = _renderGeneration;
             void ReportStage(Sr5LocalPlayLoadStage stage)
             {
+                if (stageChanged is null) return;
                 body.Dispatcher.Dispatch(() =>
                 {
                     // Recheck inside the dispatcher: queued work may outlive this
@@ -158,9 +159,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                     if (!ct.IsCancellationRequested && _visible && _appearance == appearance
                         && _renderGeneration == renderGeneration
                         && ReferenceEquals(_appearanceLifetime, lifetime)
-                        && ReferenceEquals(_presenter, presenter) && Capture() is not null)
+                        && ReferenceEquals(_presenter, presenter) && IsOpeningViewCurrent())
                     {
-                        stageChanged?.Invoke(stage);
+                        stageChanged(stage);
                     }
                 });
             }
