@@ -1,5 +1,8 @@
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Presentation;
 namespace Chummer.Android.Native;
 public sealed partial class RunnerSessionCoordinator
 {
@@ -7,6 +10,104 @@ public sealed partial class RunnerSessionCoordinator
     public WorkspaceWizardResult? LastWizardMutationResult => WizardPresenter?.LastWizardMutationResult;
     public void ResetWizardMutationObservation() => WizardPresenter?.ResetWizardMutationObservation();
     public bool WizardMutationDispatched => WizardPresenter?.WizardMutationDispatched ?? true;
+
+    internal event Action<WorkspaceWizardRequest, WorkspaceWizardResult>? CalendarMutationResultObserved
+    {
+        add { if (WizardPresenter is { } presenter) presenter.CalendarMutationResultObserved += value; }
+        remove { if (WizardPresenter is { } presenter) presenter.CalendarMutationResultObserved -= value; }
+    }
+
+    // A durable typed receipt acknowledges this operation, not a refreshed Calendar projection.
+    // The presenter may still show the reviewed revision while its authoritative reload runs.
+    internal bool IsRecordedCalendarMutationCurrent(WorkspaceWizardRequest request,
+        WorkspaceWizardResult? result, OwnerContextStamp? originalOwner, string? journalOwnerId)
+    {
+        var current = State;
+        return !_disposed && result?.Applied == true && result.Receipt is { } receipt
+            && request.Action is (WorkspaceCalendarAdd or WorkspaceCalendarEdit or WorkspaceCalendarDelete)
+            && originalOwner is { IsValid: true } owner
+            && journalOwnerId == owner.Owner.NormalizedValue
+            && _client is IOwnerBoundWorkspaceMutationClient bound && bound.CaptureOwnerContext() == owner
+            && current.DisplayOwnerContext == owner && current.Session.OwnerContext == owner
+            && current.WorkspaceId == request.WorkspaceId
+            && current.Profile?.Created == true
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(true, current.Rules?.GameEdition)
+            && !current.IsDirty && current.ConflictState is null
+            && current.SavedRevision == current.ContentRevision
+            && (current.ContentRevision == request.ExpectedContentRevision
+                || current.ContentRevision == receipt.CommittedRevision)
+            && request.ExpectedContentRevision < long.MaxValue
+            && receipt.CommittedRevision == request.ExpectedContentRevision + 1
+            && Sr5WizardReceiptRecovery.Matches(receipt, request, journalOwnerId,
+                request.WorkspaceId, receipt.CommittedRevision);
+    }
+
+    internal async Task<Sr5DowntimeCalendarPhoneLoadResult?> TryObserveCommittedCalendarAsync(
+        WorkspaceWizardRequest request, WorkspaceWizardResult? result, OwnerContextStamp? originalOwner,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var captured = State;
+        if (result?.Applied != true || result.Receipt is not { } receipt
+            || request.Action is not (WorkspaceCalendarAdd or WorkspaceCalendarEdit or WorkspaceCalendarDelete)
+            || originalOwner is not { IsValid: true } owner
+            || _client is not IOwnerBoundWorkspaceMutationClient bound
+            || _client is not IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true })
+            return null;
+
+        bool Current() => IsWizardRecoveryContextCurrent(captured)
+            && captured.DisplayOwnerContext == owner && captured.Session.OwnerContext == owner
+            && captured.WorkspaceId == request.WorkspaceId
+            && captured.ContentRevision == receipt.CommittedRevision
+            && captured.SavedRevision == receipt.CommittedRevision
+            && captured.Profile?.Created == true
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(true, captured.Rules?.GameEdition)
+            && bound.CaptureOwnerContext() == owner
+            && ReferenceEquals(result, LastWizardMutationResult);
+
+        if (!Current() || !Sr5WizardReceiptRecovery.Matches(receipt, request,
+                owner.Owner.NormalizedValue, request.WorkspaceId, captured.ContentRevision))
+            return new(null, null, "The saved Calendar result no longer matches the original runner.");
+
+        // Both reads still admit the live owner, exact saved document, continuation
+        // and frozen archives. Project Calendar once from those admitted bytes;
+        // do not run two nested double-reads plus another receipt lookup.
+        var before = RequireWorkspaceSnapshot(
+            await bound.GetWorkspaceAsync(owner, request.WorkspaceId, token).ConfigureAwait(false), request.WorkspaceId);
+        token.ThrowIfCancellationRequested();
+        if (!Current() || before.ContentRevision != receipt.CommittedRevision
+            || before.SavedRevision != receipt.CommittedRevision
+            || before.Document.Format != WorkspaceDocumentFormat.NativeXml || before.Document.RulesetId != "sr5"
+            || WorkspaceWizardTransaction.Hash(before.Document.Content) != receipt.PayloadDigest
+            || !WorkspaceWizardTransaction.ValidLedger(before.Id, before.ContentRevision,
+                before.Document.AuxiliaryState.WorkspaceWizardReceipts)
+            || before.Document.AuxiliaryState.WorkspaceWizardReceipts?.Any(
+                saved => saved == receipt) != true)
+            return new(null, null, "The saved Calendar receipt does not match the current document.");
+
+        var editor = await Task.Run(() => CareerCalendarEditorState.ProjectSavedDocument(before), token).ConfigureAwait(false);
+        var after = RequireWorkspaceSnapshot(
+            await bound.GetWorkspaceAsync(owner, request.WorkspaceId, token).ConfigureAwait(false), request.WorkspaceId);
+        token.ThrowIfCancellationRequested();
+        string expectedSource = request.Action switch
+        {
+            WorkspaceCalendarAdd add => add.SourceAuthorityDigest,
+            WorkspaceCalendarEdit edit => edit.SourceAuthorityDigest,
+            WorkspaceCalendarDelete delete => delete.SourceAuthorityDigest,
+            _ => string.Empty
+        };
+        if (!Current() || !AuthoritySnapshotsMatch(before, after)
+            || before.CurrentDisplayRecordFingerprint != after.CurrentDisplayRecordFingerprint
+            || editor.SourceAuthorityDigest != expectedSource)
+            return new(null, null, "The runner changed while the typed Downtime Calendar was projected.");
+
+        var binding = Sr5DowntimeCalendarPhoneProjection.CreateBinding(
+            new Sr5DowntimeCalendarWorkspaceAuthority(after.Id.Value, after.ContentRevision, after.SavedRevision,
+                Sha256Hex(after.Document.Content), ComputeDocumentAuthoritySha256(after.Document)), editor);
+        _ = new Sr5DowntimeCalendarDesktopSession().Bind(binding, editor);
+        return new(binding, editor, null) { CommittedResult = result };
+    }
+
     internal bool IsWizardRecoveryContextCurrent(CharacterOverviewState captured)
     {
         var current = State;

@@ -309,6 +309,9 @@ Noch wurde nichts gespeichert.</value></data>
   <data name="LocalRunnerAdoptionQuestion" xml:space="preserve"><value>„{0}“ samt Buch auf diesem Gerät deinem aktuell verknüpften Konto zuordnen? Ohne Kontoverknüpfung wird der Runner danach nicht mehr angezeigt. Vorhandene Konto-Runner bleiben erhalten.</value></data>
   <data name="LocalRunnerAdoptionConfirm" xml:space="preserve"><value>Meinem Konto zuordnen</value></data>
   <data name="LocalRunnerAdoptionReload" xml:space="preserve"><value>Liste neu laden</value></data>
+  <data name="LocalRunnerAdoptionFrozenRulesUnsupported" xml:space="preserve"><value>Dieser Runner bleibt auf dem Gerät, weil seine gespeicherten Regeln zum lokalen Profil gehören. Runner und Buch bleiben unverändert.
+
+Öffne unter Windows einen Runner, den du mit deinem verknüpften Konto erstellt hast. Prüfe die ursprüngliche Regeländerung, wende sie an und synchronisiere den Runner mit diesem Handy.</value></data>
   <data name="LocalRunnerAdoptionUnavailable" xml:space="preserve"><value>Dieser Runner kann gerade nicht sicher übernommen werden. Es wurde nichts geändert.</value></data>
   <data name="LocalRunnerAdoptionPending" xml:space="preserve"><value>Die Runner-Übernahme ist noch nicht abgeschlossen. Deine ursprünglichen Daten bleiben erhalten. Setze dieselbe Übernahme erneut fort.</value></data>
   <data name="LocalRunnerAdoptionRecovered" xml:space="preserve"><value>Runner-Übernahme abgeschlossen. Deine Runner sind bereit.</value></data>

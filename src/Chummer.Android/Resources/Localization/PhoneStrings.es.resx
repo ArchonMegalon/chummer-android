@@ -309,6 +309,9 @@ Todavía no se ha guardado ningún cambio.</value></data>
   <data name="LocalRunnerAdoptionQuestion" xml:space="preserve"><value>¿Transferir «{0}» y su libro a tu cuenta vinculada en este dispositivo? Dejará de aparecer en el modo sin cuenta. Se conservan los runners existentes de la cuenta.</value></data>
   <data name="LocalRunnerAdoptionConfirm" xml:space="preserve"><value>Transferir a mi cuenta</value></data>
   <data name="LocalRunnerAdoptionReload" xml:space="preserve"><value>Recargar lista</value></data>
+  <data name="LocalRunnerAdoptionFrozenRulesUnsupported" xml:space="preserve"><value>Este runner se queda en el dispositivo porque sus reglas guardadas pertenecen al perfil local. El runner y su libro se conservan sin cambios.
+
+En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la enmienda original y sincroniza el runner con este teléfono.</value></data>
   <data name="LocalRunnerAdoptionUnavailable" xml:space="preserve"><value>Este runner no puede transferirse de forma segura ahora. No se ha cambiado nada.</value></data>
   <data name="LocalRunnerAdoptionPending" xml:space="preserve"><value>La transferencia del runner no ha terminado. Se conservan tus datos originales. Reintenta para finalizar la misma transferencia.</value></data>
   <data name="LocalRunnerAdoptionRecovered" xml:space="preserve"><value>Transferencia terminada. Tus runners están listos.</value></data>

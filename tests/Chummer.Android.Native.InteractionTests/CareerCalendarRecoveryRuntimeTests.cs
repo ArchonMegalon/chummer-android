@@ -1,7 +1,11 @@
 using System.Xml.Linq;
+using System.Reflection;
+using System.Globalization;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
 using Microsoft.Extensions.DependencyInjection;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
@@ -15,18 +19,27 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             var previousApp = Application.Current;
+            var previousCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
             var app = new ReviewRouteApplication();
             Application.Current = app;
             var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
             try
             {
                 await RunCalendarStaleReviewJourneyAsync(contentRoot, ui, window);
+                await CalendarRecordedReceiptAdmissionAsync(contentRoot, ui, window);
+                await CalendarTypedLostReplyAsync(contentRoot, ui, window);
+                await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: false);
+                await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: true);
+                foreach (string transition in new[] { "owner", "owner-aba", "activation", "workspace" })
+                    await CalendarLateReceiptAsync(contentRoot, ui, window, transition);
                 ui.AssertHealthy();
             }
             finally
             {
                 app.CloseWindow(window);
                 Application.Current = previousApp!;
+                CultureInfo.CurrentUICulture = previousCulture;
             }
         });
     }
@@ -158,5 +171,402 @@ internal static partial class AfterRunAuthorityHarness
             if (window.Page is Sr5DowntimeCalendarWizardPage page)
                 IssuedPageLifecycle(page, "OnDisappearing");
         }
+    }
+    private static async Task<Sr5DowntimeCalendarWizardPage> OpenCalendarReceiptReviewAsync(
+        NativeRewardRuntime runtime, IssuedPageUiContext ui, Window window)
+    {
+        if (window.Page is Sr5DowntimeCalendarWizardPage previous)
+            IssuedPageLifecycle(previous, "OnDisappearing");
+        var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+        window.Page = page;
+        await ui.DrainDispatchedAsyncVoidAsync();
+        IssuedPageLifecycle(page, "OnDisappearing");
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+        await ui.DrainDispatchedAsyncVoidAsync();
+        RefreshCalendar(page);
+        Require(PageButton(page, "sr5-downtime-calendar-review").IsEnabled,
+            "Receipt fixture did not load real Calendar authority.");
+        CalendarField<Entry>(page, "_year").Text = "2078";
+        CalendarField<Entry>(page, "_week").Text = "12";
+        await InvokePageActionAsync(page, "ReviewAsync");
+        var session = CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session");
+        Require(session.TryConfirm(session.State.Preview!.PreviewDigest),
+            "Receipt fixture could not confirm its real reviewed week.");
+        return page;
+    }
+
+    private static void RequireNoEarlyCalendarReceipt(Sr5DowntimeCalendarWizardPage page, string boundary)
+    {
+        RefreshCalendar(page);
+        Require(CalendarField<WorkspaceWizardResult?>(page, "_recordedResult") is null
+                && !CalendarField<View>(page, "_receiptCard").IsVisible
+                && !CalendarField<Label>(page, "_receiptStatus").IsVisible
+                && !PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible,
+            "A Legacy/obsolete reply became a typed recorded receipt at " + boundary);
+        Require(!PageButton(page, "sr5-downtime-calendar-review").IsEnabled
+                && !PageButton(page, "sr5-downtime-calendar-apply").IsEnabled,
+            "An unresolved/obsolete Calendar operation offered another write at " + boundary);
+    }
+
+    private static async Task CalendarTypedLostReplyAsync(
+        string contentRoot, IssuedPageUiContext ui, Window window)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(
+            contentRoot, linkedOwners: owners, retainedRuleSources: true, creationFinalization: true);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+        PrepareActualFinalizationReadyContext(runtime);
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        var ready = runtime.Coordinator.LoadCreationFinalization().Value!;
+        var quote = await runtime.Coordinator.ReviewCreationFinalizationAsync(ready.Binding, FinalizationFixtureCash(ready));
+        Require(quote.Value is { CanConfirm: true }, "Calendar fixture finalization review failed.");
+        var final = await runtime.Coordinator.ConfirmCreationFinalizationAsync(quote.Value!, "calendar-receipt-finalization");
+        Require(final.Outcome == Chummer.Contracts.Characters.CharacterCreationFinalizationOutcomes.Applied,
+            "Calendar fixture did not enter Career.");
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        await CaptureNativeRunnerRulesAsync(runtime, runtime.Id);
+        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var owner = owners.Capture();
+        WorkspaceStoredDocument ReadSaved() =>
+            store.WithCurrentRuleEnvironment(owners, owner, runtime.Id, (document, _) => document);
+        var before = ReadSaved();
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+        var mutation = (AfterRunCalendarProjectionProxy)(object)client;
+        mutation.Inner = runtime.Client;
+        mutation.PauseProjection = false;
+        mutation.MutationFault = "lost-write-response";
+        var field = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = field.GetValue(runtime.Presenter);
+        try
+        {
+            field.SetValue(runtime.Presenter, client);
+            // The retained environment reopens the saved rule sources on each fenced read.
+            // Use the managed Play journey's bounded wait for this slow path.
+            var apply = typeof(Sr5DowntimeCalendarWizardPage).GetMethod("ApplyAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await ((Task)apply.Invoke(page, null)!).WaitAsync(TimeSpan.FromSeconds(110));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var saved = ReadSaved();
+            Require(mutation.ApplyCalls == 1 && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Applied
+                    && mutation.ApplyResult.Receipt is not null && mutation.Pending is not null
+                    && saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision,
+                $"Expected one typed retained-rule Calendar commit before reply loss, saw {mutation.ApplyCalls} dispatches, {mutation.ApplyResult?.Outcome}.");
+            var receipt = mutation.ApplyResult!.Receipt!;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            var lookups = new List<WorkspaceWizardResult>();
+            mutation.AfterLookup = result =>
+            {
+                lookups.Add(result);
+                return Task.FromResult(result);
+            };
+            page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+            window.Page = page;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RefreshCalendar(page);
+            var restored = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
+            Require(lookups.Count > 0 && lookups.All(r => r.Outcome == WorkspaceWizardOutcome.Replayed
+                        && r.Receipt?.ReceiptDigest == receipt.ReceiptDigest)
+                    && restored.Phase == Sr5DowntimeCalendarJournalPhase.Applied
+                    && restored.CommittedReceipt?.ReceiptDigest == receipt.ReceiptDigest
+                    && PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible
+                    && CalendarField<Label>(page, "_receiptStatus").IsVisible,
+                $"Reopened Calendar did not display the recovered typed receipt ({lookups.Count} lookups, {restored?.Phase}).");
+            var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
+            Require(mutation.ApplyCalls == 1 && editor?.Weeks.Count == 1
+                    && editor.Weeks[0].Year == 2078 && editor.Weeks[0].Week == 12,
+                "Calendar recovery changed or repeated the committed week.");
+            RequireSameRewardDocument(saved, ReadSaved());
+            Console.WriteLine("PASS Calendar retained-rule typed commit and lost response: exact visible replay, one saved week, unchanged on page reopen.");
+        }
+        finally
+        {
+            field.SetValue(runtime.Presenter, originalClient);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+    }
+
+
+    private static async Task CalendarRecordedReceiptAdmissionAsync(
+        string contentRoot, IssuedPageUiContext ui, Window window)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+        await runtime.Coordinator.InitializeAsync();
+        await runtime.LoadRunnerAsync();
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        try
+        {
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            var owner = owners.Capture();
+            var add = CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session").CreateAddRequest();
+            var action = new WorkspaceCalendarAdd(add.ExpectedCalendarRevision, add.ExpectedSourceAuthorityDigest,
+                add.NewIdentity, add.RequestedFirstYear, add.RequestedFirstWeek);
+            var request = new WorkspaceWizardRequest(original.Id, original.ContentRevision,
+                WorkspaceWizardTransaction.OperationIdentity(original.Id, original.ContentRevision, action), action);
+
+            // This is an admission contract, not an imported-runner typed commit.
+            // Core builds the exact receipt; it is never injected into the presenter,
+            // the store, or a mutation-client response to manufacture authorization.
+            var proposed = WorkspaceWizardTransaction.Build(original, request, owner.Owner.NormalizedValue,
+                runtime.SourceResolver, out var receipt);
+            Require(WorkspaceWizardTransaction.ValidLedger(original.Id, receipt.CommittedRevision,
+                        proposed.AuxiliaryState.WorkspaceWizardReceipts)
+                    && proposed.AuxiliaryState.WorkspaceWizardReceipts?.Single() == receipt
+                    && proposed.Content != original.Document.Content
+                    && receipt.PreviousRevision == request.ExpectedContentRevision
+                    && receipt.CommittedRevision == request.ExpectedContentRevision + 1
+                    && receipt.CommandDigest == WorkspaceWizardTransaction.RequestDigest(request)
+                    && receipt.PayloadDigest == WorkspaceWizardTransaction.Hash(proposed.Content),
+                "The contract must use a real Core-valid typed Calendar receipt.");
+            var result = new WorkspaceWizardResult(WorkspaceWizardOutcome.Applied, Receipt: receipt);
+            bool Admits(WorkspaceWizardRequest reviewed, WorkspaceWizardResult? observed)
+                => runtime.Coordinator.IsRecordedCalendarMutationCurrent(reviewed, observed, owner,
+                    owner.Owner.NormalizedValue);
+            Require(runtime.Coordinator.State.ContentRevision == request.ExpectedContentRevision
+                    && runtime.Coordinator.State.SavedRevision == request.ExpectedContentRevision
+                    && Admits(request, result)
+                    && Admits(request, new(WorkspaceWizardOutcome.Replayed, Receipt: receipt)),
+                "A Core-valid recorded receipt was refused while the display still has the reviewed revision.");
+
+            // All mismatched receipts below are also produced by Core. A failure
+            // cannot be explained solely by an invented/invalid receipt digest.
+            var otherOperation = request with { OperationId = Guid.NewGuid() };
+            _ = WorkspaceWizardTransaction.Build(original, otherOperation, owner.Owner.NormalizedValue,
+                runtime.SourceResolver, out var otherOperationReceipt);
+            var otherWeek = request with { Action = action with { FirstWeek = 13 } };
+            _ = WorkspaceWizardTransaction.Build(original, otherWeek, owner.Owner.NormalizedValue,
+                runtime.SourceResolver, out var otherWeekReceipt);
+            _ = WorkspaceWizardTransaction.Build(original, request, ContactsOwnerB.NormalizedValue,
+                runtime.SourceResolver, out var otherOwnerReceipt);
+            foreach (var foreign in new[] { otherOperationReceipt, otherWeekReceipt, otherOwnerReceipt })
+            {
+                Require(WorkspaceWizardTransaction.ValidLedger(original.Id, foreign.CommittedRevision, [foreign]),
+                    "Negative admission fixture is not a coherent Core receipt.");
+                Require(!Admits(request, new(WorkspaceWizardOutcome.Applied, Receipt: foreign)),
+                    "Recorded admission accepted a receipt for another operation, week, or owner.");
+            }
+            Require(!Admits(otherWeek, result)
+                    && !Admits(request with { WorkspaceId = new("another-calendar-runner") }, result)
+                    && !Admits(request, null)
+                    && !Admits(request, new(WorkspaceWizardOutcome.Legacy))
+                    && !Admits(request, new(WorkspaceWizardOutcome.Unknown))
+                    && !Admits(request, new(WorkspaceWizardOutcome.Applied))
+                    && !Admits(request, new(WorkspaceWizardOutcome.Applied,
+                        Receipt: receipt with { ReceiptDigest = new string('0', 64) }))
+                    && !runtime.Coordinator.IsRecordedCalendarMutationCurrent(request, result, null, owner.Owner.NormalizedValue)
+                    && !runtime.Coordinator.IsRecordedCalendarMutationCurrent(request, result, owner, ContactsOwnerB.NormalizedValue),
+                "Recorded admission accepted a changed review, missing authority, or malformed receipt.");
+            RequireSameRewardDocument(original, store.Get(original.Id).Value!);
+
+            var originalSelection = runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == original.Id);
+            await runtime.LoadRunnerAsync();
+            Require(runtime.Coordinator.State.WorkspaceId != original.Id && !Admits(request, result),
+                "A late recorded receipt followed the user to another workspace.");
+            await runtime.Coordinator.SwitchWorkspaceAsync(originalSelection);
+            Require(Admits(request, result), "Returning to the unchanged runner did not restore admission prerequisites.");
+            // Activation fencing belongs to the page and is exercised below;
+            // this method independently enforces the live Core owner stamp.
+            owners.Set(ContactsOwnerB);
+            Require(!Admits(request, result), "A late recorded receipt crossed an owner change.");
+            owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+            Require(owners.Capture() != owner && !Admits(request, result),
+                "An owner ABA transition revived the old receipt authority.");
+            RequireSameRewardDocument(original, store.Get(original.Id).Value!);
+            Console.WriteLine("PASS Calendar typed receipt admission contract: Core-built receipt at reviewed revision; mismatched operation/week/owner, Legacy, unknown, corrupt, workspace and owner-ABA refusal; no typed commit claimed.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+    }
+
+    private static async Task CalendarLegacySavedReplyAsync(
+        string contentRoot, IssuedPageUiContext ui, Window window, bool depart)
+    {
+        await using var runtime = new NativeRewardRuntime(contentRoot);
+        await runtime.LoadRunnerAsync();
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, CalendarSavedResponseProxy>();
+        var mutation = (CalendarSavedResponseProxy)(object)client;
+        mutation.Inner = runtime.Client;
+        mutation.PauseProjection = false;
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var clientField = typeof(CharacterOverviewPresenter).GetField("_client", fields)!;
+        var originalClient = clientField.GetValue(runtime.Presenter);
+        mutation.ShouldPause = () => store.Get(original.Id).Value is { } saved
+            && saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision;
+        Task? applying = null;
+        try
+        {
+            clientField.SetValue(runtime.Presenter, client);
+            applying = InvokePageActionAsync(page, "ApplyAsync");
+            await Task.WhenAny(mutation.Saved.Task, applying).WaitAsync(TimeSpan.FromSeconds(30));
+            Require(mutation.Saved.Task.IsCompletedSuccessfully && !applying.IsCompleted,
+                "Calendar did not pause the real saved response before completion/refresh.");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(mutation.ApplyCalls == 1 && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Legacy,
+                "The imported fixture must explicitly exercise Core's Legacy path, not claim a typed commit.");
+            var saved = store.Get(original.Id).Value!;
+            Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                    && CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal").Phase == Sr5DowntimeCalendarJournalPhase.Applying,
+                "The saved-response gate was not after one durable Calendar save with the journal still locked.");
+            RequireNoEarlyCalendarReceipt(page, "saved response held before completion/refresh");
+            if (depart) IssuedPageLifecycle(page, "OnDisappearing");
+            mutation.ReleaseSaved.TrySetResult();
+            await applying.WaitAsync(TimeSpan.FromSeconds(30));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RefreshCalendar(page);
+            if (depart) RequireNoEarlyCalendarReceipt(page, "departed page's late save reply");
+            else
+            {
+                Require(PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible
+                        && CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal") is
+                            { Phase: Sr5DowntimeCalendarJournalPhase.Applied, CommittedReceipt: null }
+                        && CalendarField<WorkspaceWizardResult?>(page, "_recordedResult") is null,
+                    "A completed Legacy save did not recover its compatibility receipt honestly.");
+            }
+            Require(mutation.ApplyCalls == 1, "Calendar refresh dispatched the saved operation again.");
+            RequireSameRewardDocument(saved, store.Get(original.Id).Value!);
+            Console.WriteLine("PASS Calendar Legacy durable save with its reply held before completion/refresh: no early typed receipt; "
+                + (depart ? "departed page rejects late reply." : "ordinary compatibility receipt after refresh."));
+        }
+        finally
+        {
+            mutation.ReleaseSaved.TrySetResult();
+            try { if (applying is not null) await applying.WaitAsync(TimeSpan.FromSeconds(30)); }
+            finally
+            {
+                clientField.SetValue(runtime.Presenter, originalClient);
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
+    }
+
+    private static async Task CalendarLateReceiptAsync(
+        string contentRoot, IssuedPageUiContext ui, Window window, string transition)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+        await runtime.Coordinator.InitializeAsync();
+        await runtime.LoadRunnerAsync();
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+        var probe = (AfterRunCalendarProjectionProxy)(object)client;
+        probe.Inner = runtime.Client;
+        probe.PauseProjection = false;
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        probe.AfterLookup = async result =>
+        {
+            probe.AfterLookup = null;
+            observed.TrySetResult();
+            await release.Task;
+            return result; // The actual Core reply, never a fabricated receipt.
+        };
+        var field = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = field.GetValue(runtime.Presenter);
+        Task? applying = null;
+        try
+        {
+            field.SetValue(runtime.Presenter, client);
+            applying = InvokePageActionAsync(page, "ApplyAsync");
+            await Task.WhenAny(observed.Task, applying).WaitAsync(TimeSpan.FromSeconds(30));
+            Require(observed.Task.IsCompletedSuccessfully && !applying.IsCompleted
+                    && probe.ApplyResult?.Outcome == WorkspaceWizardOutcome.Legacy,
+                "Late-reply fixture did not reach its real Legacy receipt lookup.");
+            var saved = store.Get(original.Id).Value!;
+            Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision,
+                "Late-reply transition started before the Calendar save was durable.");
+            RequireNoEarlyCalendarReceipt(page, "pending receipt lookup");
+            var owner = owners.Capture();
+            var activation = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid()).ActivationGeneration;
+            if (transition is "owner" or "owner-aba")
+            {
+                owners.Set(ContactsOwnerB);
+                if (transition == "owner-aba") owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+                Require(owners.Capture() != owner, "Owner transition did not change the live owner stamp.");
+            }
+            else if (transition == "activation")
+            {
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == original.Id));
+                Require(runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid()).ActivationGeneration != activation,
+                    "The same-workspace transition did not advance activation.");
+            }
+            else
+            {
+                await runtime.LoadRunnerAsync();
+                Require(runtime.Coordinator.State.WorkspaceId != original.Id,
+                    "The workspace transition did not activate another runner.");
+            }
+            release.TrySetResult();
+            await applying.WaitAsync(TimeSpan.FromSeconds(30));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RequireNoEarlyCalendarReceipt(page, "late reply after " + transition);
+            await ExpectConsequencesRejectedAsync(() => InvokePageActionAsync(page, "ApplyAsync"));
+            Require(probe.ApplyCalls == 1, "A late receipt permitted a second Calendar dispatch.");
+            RequireSameRewardDocument(saved, store.Get(original.Id).Value!);
+            Console.WriteLine("PASS Calendar late real Legacy receipt refusal after " + transition + "; no duplicate save.");
+        }
+        finally
+        {
+            release.TrySetResult();
+            try { if (applying is not null) await applying.WaitAsync(TimeSpan.FromSeconds(30)); }
+            finally
+            {
+                field.SetValue(runtime.Presenter, originalClient);
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
+    }
+}
+
+// Extend the existing forwarding client seam. Hold a successful owner-bound
+// save reply only after the actual store proves the reviewed change is durable.
+// This does not substitute a mutation result or an overview implementation.
+public class CalendarSavedResponseProxy : AfterRunCalendarProjectionProxy
+{
+    internal Func<bool> ShouldPause = null!;
+    internal readonly TaskCompletionSource Saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly TaskCompletionSource ReleaseSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _paused;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        var result = base.Invoke(method, args);
+        return method!.DeclaringType == typeof(IOwnerBoundWorkspacePersistenceClient)
+            && method.Name == nameof(IOwnerBoundWorkspacePersistenceClient.SaveAsync)
+            && result is Task<CommandResult<WorkspaceSaveReceipt>> save
+            ? HoldSavedReplyAsync(save) : result;
+    }
+
+    private async Task<CommandResult<WorkspaceSaveReceipt>> HoldSavedReplyAsync(
+        Task<CommandResult<WorkspaceSaveReceipt>> save)
+    {
+        var result = await save;
+        if (result.Success && ShouldPause() && Interlocked.CompareExchange(ref _paused, 1, 0) == 0)
+        {
+            Saved.TrySetResult();
+            await ReleaseSaved.Task;
+        }
+        return result;
     }
 }

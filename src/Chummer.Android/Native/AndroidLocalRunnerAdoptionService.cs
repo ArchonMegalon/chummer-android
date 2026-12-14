@@ -12,6 +12,10 @@ namespace Chummer.Android.Native;
 
 internal sealed record NativeLocalRunnerCandidate(OwnerContextStamp Owner, CharacterWorkspaceId WorkspaceId, string Name);
 
+internal enum NativeLocalRunnerAdoptionAvailability { ReviewRequired, FrozenRulesUnsupported, Unavailable, Suppressed }
+internal sealed record NativeLocalRunnerAdoptionCheck(NativeLocalRunnerAdoptionAvailability Availability,
+    NativeLocalRunnerAdoptionReview? Review = null);
+
 internal sealed class NativeLocalRunnerAdoptionReview
 {
     internal required AndroidLocalRunnerAdoptionService Issuer { get; init; }
@@ -50,6 +54,14 @@ public sealed class AndroidLocalRunnerAdoptionService(
             {
                 using var lease = Acquire(owner);
                 ct.ThrowIfCancellationRequested();
+                if (store is IWorkspaceLocalAdoptionReadCapability metadata)
+                {
+                    var listed = metadata.ListLocalAdoptionCandidates(owners, owner, lease, ct);
+                    if (!listed.Success || listed.Value is null)
+                        throw new IOException("The local runner list could not be read completely.");
+                    return listed.Value.Select(row => new NativeLocalRunnerCandidate(owner, row.Runner.Id,
+                        AdoptionName(row.Runner.Summary.Alias, row.Runner.Summary.Name))).ToArray();
+                }
                 var inventory = (store as IWorkspaceStoreInventory)?.Inspect();
                 if (inventory?.Success != true || inventory.Value is null)
                     throw new IOException("The local runner list could not be read completely.");
@@ -68,6 +80,42 @@ public sealed class AndroidLocalRunnerAdoptionService(
                 return result;
             }
         }, ct);
+
+    private static string AdoptionName(string? alias, string? name) =>
+        !string.IsNullOrWhiteSpace(alias) ? alias : !string.IsNullOrWhiteSpace(name) ? name
+            : PhoneStrings.Get("RunnerFallback", "Runner");
+
+    internal async Task<NativeLocalRunnerAdoptionCheck> CheckAsync(OwnerContextStamp owner,
+        CharacterWorkspaceId workspace, CancellationToken ct = default)
+    {
+        var availability = await Task.Run(() =>
+        {
+            lock (_gate)
+            {
+                using var lease = Acquire(owner);
+                ct.ThrowIfCancellationRequested();
+                if (store is not IWorkspaceLocalAdoptionReadCapability metadata)
+                    return NativeLocalRunnerAdoptionAvailability.ReviewRequired;
+                var listed = metadata.ListLocalAdoptionCandidates(owners, owner, lease, ct);
+                ct.ThrowIfCancellationRequested();
+                if (!listed.Success || listed.Value is null)
+                    return NativeLocalRunnerAdoptionAvailability.Unavailable;
+                var selected = listed.Value.SingleOrDefault(row => row.Runner.Id == workspace);
+                return selected is null ? NativeLocalRunnerAdoptionAvailability.Suppressed
+                    : selected.Kind == WorkspaceLocalAdoptionCandidateKind.FrozenRulesUnsupported
+                        ? NativeLocalRunnerAdoptionAvailability.FrozenRulesUnsupported
+                        : NativeLocalRunnerAdoptionAvailability.ReviewRequired;
+            }
+        }, ct);
+        ct.ThrowIfCancellationRequested();
+        if (availability != NativeLocalRunnerAdoptionAvailability.ReviewRequired) return new(availability);
+        // Metadata grants no permission to claim. Keep the existing Core review and
+        // private-book conflict checks as the only route to confirmation.
+        var review = await ReviewAsync(owner, workspace, ct);
+        ct.ThrowIfCancellationRequested();
+        return review is null ? new(NativeLocalRunnerAdoptionAvailability.Unavailable)
+            : new(NativeLocalRunnerAdoptionAvailability.ReviewRequired, review);
+    }
 
     internal Task<NativeLocalRunnerAdoptionReview?> ReviewAsync(OwnerContextStamp owner,
         CharacterWorkspaceId workspace, CancellationToken ct = default)
@@ -243,7 +291,7 @@ public sealed class AndroidLocalRunnerAdoptionService(
             OriginAdoptionFiles.Digest(inputs.ReadForAdoption(local, id)));
     }
 
-    private IDisposable Acquire(OwnerContextStamp owner)
+    private IOwnerContextLease Acquire(OwnerContextStamp owner)
     {
         OriginAdoptionFiles.RequireAccount(owner.Owner.NormalizedValue);
         if (!owner.IsValid || owners is not IOwnerContextLeaseAccessor authority)

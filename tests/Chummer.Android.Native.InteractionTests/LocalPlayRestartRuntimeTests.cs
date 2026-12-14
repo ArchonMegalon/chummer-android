@@ -245,6 +245,12 @@ internal static partial class AfterRunAuthorityHarness
                 try
                 {
                     var click = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    if (button.AutomationId == "sr5-local-play-open-all-actions")
+                    {
+                        Require(!click.IsCompleted && !button.IsEnabled
+                                && button.Text == Sr5CareerFlowStrings.Text("Preparing runner actions…"),
+                            "Play expansion must acknowledge the tap before loading the full set of actions.");
+                    }
                     if (button.AutomationId is "sr5-playtime-damage-physical-confirm" or "sr5-playtime-damage-stun-confirm")
                         await click.WaitAsync(TimeSpan.FromSeconds(110));
                     else
@@ -349,6 +355,8 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         object initialMonitor = SavedMonitor();
                         await Click(play, Find(play, "sr5-local-play-open-all-actions"));
+                        Require(!IssuedElements(play).OfType<Label>().Any(l => l.AutomationId == "sr5-local-play-expanding"),
+                            "Play expansion left a loading status attached to the completed page.");
                         await ReadWounds();
                         Require(!ReferenceEquals(initialMonitor, SavedMonitor()),
                             "Full Play reused the initial injury observation across admission.");
@@ -614,6 +622,10 @@ internal static partial class AfterRunAuthorityHarness
                     // First Play admission retains its source authority. Baseline
                     // that storage before the action, while independently checking
                     // that admission itself preserved the canonical character XML.
+                    // Opening Play also refreshes the saved injury panel. Join that read
+                    // before this independent synchronous probe requests the same owner lease.
+                    await runtime.Coordinator.WaitForConditionMonitorReadsAsync(default)
+                        .WaitAsync(TimeSpan.FromSeconds(110));
                     admittedSources = true;
                     Require(ReadSaved().Document.Content == savedXml,
                         "Opening Play changed the canonical character XML.");
@@ -674,6 +686,11 @@ internal static partial class AfterRunAuthorityHarness
                             && result.OperationId == original.Operation.Intent.OperationId
                             && JsonSerializer.Serialize(result) == JsonSerializer.Serialize(original.Operation.Result),
                             "Recovery did not return the original persisted result.");
+                        var savedInjuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", fields)!.GetValue(play)!;
+                        Require(savedInjuries.GetType().GetField("_monitor", fields)!.GetValue(savedInjuries) is not null
+                            || IssuedElements(play).OfType<Button>().Any(b => b.AutomationId == "sr5-after-run-injuries-retry"
+                                && b.IsVisible && b.IsEnabled),
+                            "Recovery left saved injuries unavailable without a read retry.");
                         await Click(play, Find(play, "sr5-local-play-reload"));
                         Require(Presenter().Screen.Frame is { } frame && Presenter().IsCurrent(frame), "Recovered runner has no usable current frame.");
                         var entry = IssuedElements(play).OfType<Entry>().Single(e => e.AutomationId == "sr5-local-play-note");
@@ -791,6 +808,7 @@ internal static partial class AfterRunAuthorityHarness
             finally
             {
                 IssuedPageLifecycle(play, "OnDisappearing");
+                await runtime.Coordinator.WaitForConditionMonitorReadsAsync(default).WaitAsync(TimeSpan.FromSeconds(110));
                 await ui.DrainDispatchedAsyncVoidAsync();
                 foreach (var alerts in pageAlerts.AsEnumerable().Reverse()) alerts.Dispose();
             }

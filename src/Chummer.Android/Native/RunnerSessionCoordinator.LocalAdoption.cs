@@ -1,3 +1,4 @@
+using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
 
@@ -45,8 +46,38 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (!CanAdoptLocalRunner || !TryCaptureWorkspaceOwner(out var owner) || owner is null)
             return [];
-        var result = await _localRunnerAdoption!.ListAsync(owner.Value, ct);
-        return CanAdoptLocalRunner && IsNativePersistenceOwnerCurrent(owner.Value) ? result : [];
+        try
+        {
+            var result = await _localRunnerAdoption!.ListAsync(owner.Value, ct);
+            ct.ThrowIfCancellationRequested();
+            return IsLocalRunnerAdoptionOwnerCurrent(owner.Value) ? result : [];
+        }
+        catch (Exception error) when ((error is IOException or InvalidOperationException or UnauthorizedAccessException)
+            && !IsNativePersistenceOwnerCurrent(owner.Value))
+        {
+            ct.ThrowIfCancellationRequested();
+            return [];
+        }
+    }
+
+    internal bool IsLocalRunnerAdoptionOwnerCurrent(OwnerContextStamp owner)
+        => CanAdoptLocalRunner && IsNativePersistenceOwnerCurrent(owner);
+
+    internal async Task<NativeLocalRunnerAdoptionCheck> CheckLocalRunnerAdoptionAsync(
+        NativeLocalRunnerCandidate candidate, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsLocalRunnerAdoptionOwnerCurrent(candidate.Owner))
+            return new(NativeLocalRunnerAdoptionAvailability.Suppressed);
+        NativeLocalRunnerAdoptionCheck result;
+        try { result = await _localRunnerAdoption!.CheckAsync(candidate.Owner, candidate.WorkspaceId, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.Text.Json.JsonException)
+        { result = new(NativeLocalRunnerAdoptionAvailability.Unavailable); }
+        ct.ThrowIfCancellationRequested();
+        return IsLocalRunnerAdoptionOwnerCurrent(candidate.Owner) ? result
+            : new(NativeLocalRunnerAdoptionAvailability.Suppressed);
     }
 
     internal Task<NativeLocalRunnerAdoptionReview?> ReviewLocalRunnerAdoptionAsync(
@@ -75,12 +106,22 @@ public sealed partial class RunnerSessionCoordinator
             // The claim and all private book placements are complete. Refresh
             // the actual account roster before activating the same workspace.
             // Do not import XML, manufacture a restore receipt or generate a book.
-            await _shellPresenter.InitializeAsync(ct);
-            await _presenter.InitializeAsync(ct);
+            // The account owns the runner now. Complete roster refresh even when the
+            // page closes, and suppress activation requested by the departed page.
+            await _shellPresenter.InitializeAsync(CancellationToken.None);
+            if (!IsNativePersistenceOwnerCurrent(review.Owner)) return false;
+            await _presenter.InitializeAsync(CancellationToken.None);
             if (!IsWorkspaceOwnerInitialized() || !IsNativePersistenceOwnerCurrent(review.Owner)) return false;
+            if (ct.IsCancellationRequested)
+            {
+                NotifyChanged();
+                return false;
+            }
             AdvanceAfterRunRewardSelection();
-            await _presenter.SwitchWorkspaceAsync(review.Core.WorkspaceId, ct);
-            await SyncShellAsync(ct);
+            await _presenter.SwitchWorkspaceAsync(review.Core.WorkspaceId, CancellationToken.None);
+            if (!IsNativePersistenceOwnerCurrent(review.Owner)) return false;
+            await SyncShellAsync(CancellationToken.None);
+            if (!IsNativePersistenceOwnerCurrent(review.Owner)) return false;
             RestorePlayState();
             _notice = PhoneStrings.Get("LocalRunnerAdoptionComplete",
                 "Runner and book transferred to this account on this device.");

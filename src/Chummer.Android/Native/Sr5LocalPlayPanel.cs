@@ -151,6 +151,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             long renderGeneration = _renderGeneration;
             void ReportStage(Sr5LocalPlayLoadStage stage)
             {
+                if (stageChanged is null) return;
                 body.Dispatcher.Dispatch(() =>
                 {
                     // Recheck inside the dispatcher: queued work may outlive this
@@ -158,9 +159,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                     if (!ct.IsCancellationRequested && _visible && _appearance == appearance
                         && _renderGeneration == renderGeneration
                         && ReferenceEquals(_appearanceLifetime, lifetime)
-                        && ReferenceEquals(_presenter, presenter) && Capture() is not null)
+                        && ReferenceEquals(_presenter, presenter) && IsOpeningViewCurrent())
                     {
-                        stageChanged?.Invoke(stage);
+                        stageChanged(stage);
                     }
                 });
             }
@@ -696,7 +697,18 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         {
             _noticeAppearance = appearance;
             _notice = null;
-            if (readOnly) await action();
+            if (readOnly)
+            {
+                // A saved-injury refresh may still hold the owner's credential
+                // lease. Wait for it before the single recovery or reload read.
+                var token = _appearanceLifetime?.Token ?? CancellationToken.None;
+                if (waitForSavedDamageRead is not null)
+                    await waitForSavedDamageRead(token);
+                if (token.IsCancellationRequested || !_visible || _appearance != appearance
+                    || _admission != owner || !ReferenceEquals(_presenter, presenter)
+                    || contextBefore is null || Capture() != contextBefore) return;
+                await action();
+            }
             else if (Capture() is { } context)
             {
                 var blocker = await coordinator.RunLocalPlayMutationAsync(context,
