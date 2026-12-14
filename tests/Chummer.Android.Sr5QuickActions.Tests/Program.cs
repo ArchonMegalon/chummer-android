@@ -69,9 +69,20 @@ internal static partial class Checks
         Dictionary<string, string> disk = [];
         Sr5QuickActionStore Open() => new(key => disk.GetValueOrDefault(key), (key, value) => disk[key] = value);
         var a = Context(); var b = Context("runner-b");
+        Check(Open().CanOpenWithInitialEdge(a), "a new runner can read injuries without all Play projections");
+        Check(!Open().CanOpenWithInitialEdge(a with { CleanSaved = false }), "dirty saves need ordinary admission");
+        Check(Open().Write(a, Pins() with { PerceptionPinned = false, PrimaryPinned = false }, () => true)
+            && Open().CanOpenWithInitialEdge(a), "remembered but unpinned identities are not favorites");
+        Check(Open().Write(a, Pins() with { PrimaryPinned = false }, () => true)
+            && !Open().CanOpenWithInitialEdge(a), "Perception alone needs the current pool");
         Check(Open().Write(a, Pins(), () => true), "pin runner A");
+        Check(!Open().CanOpenWithInitialEdge(a) && Open().CanOpenWithInitialEdge(b),
+            "a favorite requires full Play on its own runner only");
+        Check(Open().CanOpenWithInitialEdge(a with { Owner = a.Owner with { Owner = new("owner-b") } }),
+            "opening decisions must not follow a runner ID between accounts");
         Check(Open().Read(b) == new Sr5QuickActionFavorites(), "runner B does not inherit A pins");
         Open().Write(b, Pins(Club) with { PerceptionPinned = false }, () => true);
+        Check(!Open().CanOpenWithInitialEdge(b), "a pinned weapon alone needs the current projection");
         Check(Open().Read(a).PrimaryWeaponId == Sword && Open().Read(b).PrimaryWeaponId == Club, "reopen preserves exact runner choices");
         Check(Open().Read(a with { Owner = a.Owner with { TransitionRevision = 7 }, Revision = 20, Appearance = 9 }) == Pins(), "preference identities survive reopening, revisions and owner transitions");
         Check(Open().Read(a with { Owner = a.Owner with { Owner = new("owner-b") } }) == new Sr5QuickActionFavorites(), "another owner cannot inherit pins");
@@ -80,6 +91,9 @@ internal static partial class Checks
         disk[disk.Keys.First()] = "{\"Schema\":7}";
         bool rejected = false; try { Open().Read(a); } catch (InvalidDataException) { rejected = true; }
         Check(rejected, "unknown schema fails closed instead of silently clearing pins");
+        Check(!Open().CanOpenWithInitialEdge(a), "unknown schema keeps ordinary error handling visible");
+        var inaccessible = new Sr5QuickActionStore(_ => throw new IOException(), (_, _) => throw new Exception());
+        Check(!inaccessible.CanOpenWithInitialEdge(a), "unreadable preferences must not hide an error");
     }
 
     private static void IdentityAndAvailability()
@@ -365,8 +379,13 @@ internal static partial class Checks
         if (root is null) throw new Exception("Set CHUMMER_QUICK_ACTION_REPO to verify the actual ordinary routes.");
         string Read(string file) => File.ReadAllText(Path.Combine(root, "src/Chummer.Android/Native", file));
         Check(Read("PhoneShellPages.cs").Contains("Sr5TableWizardLane.Playtime") && Read("Sr5CareerWizardPage.cs").Contains("new Sr5TableWizardPage(Coordinator, Sr5TableWizardLane.Playtime)"), "ordinary Table and Career enter actual wizard");
-        Check(Read("Sr5TableWizardPage.cs").Contains("ShowPlayOpeningStage, openAllActions: true")
-            && Read("Sr5LocalPlayPanel.cs").Contains("RenderQuickActions(presenter);"), "actual wizard loads and renders favorites");
+        var panel = Read("Sr5LocalPlayPanel.cs");
+        Check(Read("Sr5TableWizardPage.cs").Contains("AppearAsync(cancellationToken, ShowPlayOpeningStage)")
+            && panel.Contains("_quickFavorites.CanOpenWithInitialEdge(initialContext)")
+            && panel.Contains("RenderQuickActions(presenter);"), "ordinary Play keeps full projection for favorites");
+        Check(panel.Contains("await coordinator.ReadInitialPlayEdgeAsync(initialContext, ct)")
+            && Read("Sr5LocalPlayPanel.InitialEdge.cs").Contains("openAllActions: true"),
+            "the initial view uses Core and exposes full Play through the existing action");
         Check(Read("Sr5LocalPlayPanel.QuickActions.cs").Contains("Sr5QuickDiceRollView.ShowAsync"), "actual panel uses sibling shared UI entry point");
     }
 }

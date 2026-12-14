@@ -308,13 +308,6 @@ internal static partial class AfterRunAuthorityHarness
             {
                 if (woundsPhase)
                 {
-                    var ordinaryFrame = Presenter()?.Screen.Frame
-                        ?? throw new InvalidOperationException("Ordinary Play entry has no current frame.");
-                    Require(Presenter().IsCurrent(ordinaryFrame), "Ordinary Play entry returned a stale frame.");
-                    var perception = new Sr5QuickActionsSource(ordinaryFrame, null)
-                        .Resolve(Sr5QuickActionKind.Perception, new Sr5QuickActionFavorites());
-                    Require(perception.Skill is not null,
-                        "The callback fixture requires a current source-backed Perception skill.");
                     // This route uses the issued Play damage picker, review and
                     // confirmation. Accepted expectations come from its receipts,
                     // never from editing a saved document or supplying a screen.
@@ -340,6 +333,24 @@ internal static partial class AfterRunAuthorityHarness
                             await Click(play, retry);
                         }
                     }
+                    if (acceptedWounds is null)
+                    {
+                        // This fresh, unpinned runner has no pending recovery. Both
+                        // saved tracks must be usable before expanding full Play.
+                        await ReadWounds();
+                        Require(Find(play, "sr5-table-playtime-damage-physical").IsEnabled
+                            && Find(play, "sr5-table-playtime-damage-stun").IsEnabled,
+                            "The initial Play view did not admit saved injury review.");
+                        await Click(play, Find(play, "sr5-local-play-open-all-actions"));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
+                    var ordinaryFrame = Presenter()?.Screen.Frame
+                        ?? throw new InvalidOperationException("Ordinary Play entry has no current frame.");
+                    Require(Presenter().IsCurrent(ordinaryFrame), "Ordinary Play entry returned a stale frame.");
+                    var perception = new Sr5QuickActionsSource(ordinaryFrame, null)
+                        .Resolve(Sr5QuickActionKind.Perception, new Sr5QuickActionFavorites());
+                    Require(perception.Skill is not null,
+                        "The callback fixture requires a current source-backed Perception skill.");
                     async Task VerifyWounds(RestartPlayWounds expected)
                     {
                         await ReadWounds();

@@ -111,14 +111,23 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 await waitForSavedDamageRead(ct);
             ct.ThrowIfCancellationRequested();
             if (Capture() != admission) return false;
-            if (!openAllActions && _admission is { CleanSaved: true } initialContext)
+            if (!openAllActions && _recoveryBlock is null
+                && _admission is { CleanSaved: true } initialContext
+                && _quickFavorites.CanOpenWithInitialEdge(initialContext))
             {
                 _presenter = null;
-                body.Clear();
-                body.Add(NativeTheme.Title(Text("Local play")));
-                RenderDrugDoseEntry();
-                body.Add(new ActivityIndicator { IsRunning = true });
-                body.Add(NativeTheme.Body(Text("Loading saved runner…"), NativeTheme.Muted));
+                // Keep the page's elapsed-time feedback alive during the read
+                // and any fallback to full Play admission.
+                if (stageChanged is not null)
+                    stageChanged(Sr5LocalPlayLoadStage.RuntimeRefresh);
+                else
+                {
+                    body.Clear();
+                    body.Add(NativeTheme.Title(Text("Local play")));
+                    RenderDrugDoseEntry();
+                    body.Add(new ActivityIndicator { IsRunning = true });
+                    body.Add(NativeTheme.Body(Text("Loading saved runner…"), NativeTheme.Muted));
+                }
                 var initialEdge = await coordinator.ReadInitialPlayEdgeAsync(initialContext, ct);
                 ct.ThrowIfCancellationRequested();
                 if (Capture() != initialContext) return false;
