@@ -56,7 +56,9 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { release.Set(); }
             Console.WriteLine("PASS background scale: responsive UI, immutable capture, stale rejection, cached result");
-            foreach (string scenario in new[] { "saved", "departure", "unknown", "owner-aba", "dependent-skills" })
+            await VerifyAttributeReadContentionAsync(contentRoot);
+            foreach (string scenario in new[] { "saved", "departure", "unknown", "owner-aba", "dependent-skills",
+                         "stale-preview", "stale-confirm" })
             {
                 var owners = new ControlledLinkedOwner();
                 AttributesCommitProbe? probe = null;
@@ -91,6 +93,8 @@ internal static partial class AfterRunAuthorityHarness
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = 3));
                 await ui.DrainDispatchedAsyncVoidAsync();
                 Require(probe!.ConfirmCalls == 0, "A live drag wrote intermediate values.");
+                if (scenario == "stale-preview") probe.RefusePreview = true;
+                if (scenario == "stale-confirm") probe.RefuseConfirmation = true;
                 ((ISliderController)slider).SendDragCompleted();
                 if (scenario == "unknown") probe.AfterConfirm = () => throw new IOException("synthetic-lost-result");
                 if (scenario == "owner-aba") { var owner = owners.Current; owners.Set(ContactsOwnerB); owners.Set(owner); }
@@ -107,20 +111,32 @@ internal static partial class AfterRunAuthorityHarness
                 bool saved = await page.FlushAutosaveAsync();
                 Require(saved == (scenario is "saved" or "departure" or "dependent-skills"), "Autosave misreported " + scenario);
                 int confirms = probe.ConfirmCalls;
-                Require(confirms == (scenario == "owner-aba" ? 0 : 1), "Autosave commit count is wrong.");
+                Require(confirms == (scenario is "owner-aba" or "stale-preview" ? 0 : 1), "Autosave commit count is wrong.");
+                int previews = probe.PreviewCalls;
+                if (scenario is "stale-preview" or "stale-confirm")
+                {
+                    var reopen = MinimalVisible(page).OfType<Button>().SingleOrDefault(x =>
+                        x.AutomationId == "creation-attributes-open-runner-list");
+                    Require(reopen is { IsEnabled: true }, "Stale Attributes must offer a visible way to reopen.");
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    Require(!await page.FlushAutosaveAsync() && probe.PreviewCalls == previews && probe.ConfirmCalls == confirms,
+                        "Leaving the stale page retried the refused edit.");
+                }
                 Require(await page.FlushAutosaveAsync() == saved && probe.ConfirmCalls == confirms,
                     "Autosave replayed a completed or uncertain write.");
                 var cold = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
-                if (scenario == "owner-aba") RequireSameRewardDocument(before, cold);
+                if (scenario is "owner-aba" or "stale-preview" or "stale-confirm") RequireSameRewardDocument(before, cold);
                 else Require(cold.Document.AuxiliaryState.CharacterCreationAttributesDraft!.Attributes
                     .Single(x => x.AttributeId == "BOD").Current == 3, "Autosave lost the final attribute value on cold read.");
                 if (scenario is "saved" or "dependent-skills")
                 {
-                    var next = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "creation-attributes-continue");
+                    var next = page.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                    var command = next.Command ?? throw new InvalidOperationException("Missing Attributes Continue command.");
+                    Require(command.CanExecute(next.CommandParameter), "Continue is unavailable after a successful autosave.");
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
                     {
-                        ((IButtonController)next).SendClicked();
-                        ((IButtonController)next).SendClicked();
+                        command.Execute(next.CommandParameter);
+                        command.Execute(next.CommandParameter);
                     }));
                     bool expectedPage = scenario == "dependent-skills"
                         ? navigation.Navigation.NavigationStack.Last() is CreationSkillsReReviewPage
@@ -134,7 +150,8 @@ internal static partial class AfterRunAuthorityHarness
                                 == cold.ContentRevision,
                             "Opening the Skills repair discarded or silently rewrote historical choices.");
                 }
-                IssuedPageLifecycle(page, "OnDisappearing");
+                if (scenario is not ("stale-preview" or "stale-confirm"))
+                    IssuedPageLifecycle(page, "OnDisappearing");
                 Console.WriteLine("PASS attribute autosave: " + scenario);
             }
 
@@ -259,6 +276,62 @@ internal static partial class AfterRunAuthorityHarness
             }
             Console.WriteLine("PASS fixed allocation footer: refusal, saving precedence, saved draft, failure and uncertain write");
         });
+    }
+
+    private static async Task VerifyAttributeReadContentionAsync(string contentRoot)
+    {
+        var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+        var owners = new AndroidAccountOwnerContextAccessor(account);
+        var credentials = (SemaphoreSlim)account.GetType()
+            .GetField("_credentialCommitGate", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(account)!;
+        credentials.Wait();
+        try { account.OwnerAuthority.PublishLocal(); }
+        finally { credentials.Release(); }
+
+        AttributesCommitProbe? probe = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            creationPrerequisite: true, creationFinalization: true, creationAttributes: true, creationSkills: true,
+            productionCreationOverview: true, attributesDecorator: inner => probe = new(inner));
+        var coordinator = runtime.Coordinator;
+        await coordinator.InitializeAsync();
+        await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(before.Id, default);
+        var state = coordinator.LoadCreationAttributes().Value!;
+        var allocations = state.Attributes.Select(a =>
+            new CharacterCreationAttributeAllocation(a.AttributeId, a.AttributeId == "STR" ? 2 : 0, 0)).ToArray();
+        var preview = coordinator.PreviewCreationAttributes(state.Binding, allocations).Value!;
+        Require(preview is { CanConfirm: true }, "Expected a legal Strength preview.");
+        var owner = owners.Capture();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        Task reader = Task.Run(() => owners.RunScheduledRead(owner, () =>
+        {
+            Require(owners.TryAcquire(owner, out var lease), "Could not hold the background reader lease.");
+            using (lease)
+            {
+                entered.SetResult();
+                return release.Wait(TimeSpan.FromSeconds(15));
+            }
+        }, default));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var confirmation = coordinator.ConfirmCreationAttributesAsync(preview, allocations);
+        try
+        {
+            await Task.Delay(150);
+            Require(!confirmation.IsCompleted && probe!.ConfirmCalls == 0,
+                "The background reader caused a false stale review or a premature save.");
+        }
+        finally { release.Set(); await reader.WaitAsync(TimeSpan.FromSeconds(10)); }
+        var result = await confirmation.WaitAsync(TimeSpan.FromSeconds(60));
+        Require(result.Receipt is not null && result.RefreshedState is not null && probe!.ConfirmCalls == 1,
+            "The original Attributes review did not save exactly once after the reader left.");
+        var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+        Require(saved.Document.AuxiliaryState.CharacterCreationAttributesDraft!.Attributes
+            .Single(a => a.AttributeId == "STR").Current == 3, "The confirmed Strength was missing on reopen.");
+        Console.WriteLine("PASS attribute autosave after independent scheduled read");
     }
 
     private sealed class AllocationFeedbackProbe : CreationAutosavePage
