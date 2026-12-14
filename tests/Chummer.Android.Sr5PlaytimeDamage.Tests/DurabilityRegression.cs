@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
@@ -126,6 +127,51 @@ internal static class DamageDurabilityRegression
             if (mode == "lost-after") throw new IOException("Modeled response lost after authority commit.");
             return Task.FromResult<WorkspaceSaveReceipt?>(new(Workspace, 0, "sr5", ContentRevision: runner.Revision, SavedRevision: runner.Revision));
         };
+        if (mode is "after-run-ack" or "after-run-changed")
+        {
+            var wizard = new Sr5PlaytimeDamageWizardPage(session, track, Workspace, preserveDraftOnContextChange: true);
+            var navigation = new NavigationProbe();
+            ((Microsoft.Maui.Controls.Internals.NavigationProxy)wizard.Navigation).Inner = navigation;
+            await wizard.ModelAppearance();
+            Elements(wizard).OfType<Picker>().Single().SelectedIndex = 4;
+            async Task Click(NativePageBase source, string action)
+            {
+                var control = Elements(source).OfType<Button>().Single(b =>
+                    b.AutomationId == $"sr5-playtime-damage-{token}-{action}");
+                Require(control.IsEnabled, "Expected enabled " + action);
+                ((IButtonController)control).SendClicked();
+                await source.LastAction.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            await Click(wizard, "open-review");
+            var issued = JsonSerializer.Deserialize<Sr5PlaytimeDamageJournal>(disk.Disk[key])!;
+            if (mode == "after-run-changed")
+            {
+                // An edit not covered by the applied receipt must remain inert.
+                Elements(wizard).OfType<Picker>().Single().SelectedIndex = 6;
+            }
+            var confirmation = new Sr5PlaytimeDamageReviewPage(session, store, issued);
+            ((Microsoft.Maui.Controls.Internals.NavigationProxy)confirmation.Navigation).Inner = navigation;
+            await confirmation.ModelAppearance();
+            await Click(confirmation, "confirm");
+            Require(confirmation.Alerts.SequenceEqual(new[] { "Damage saved" }) && session.Calls == 1
+                && runner.Revision == 41 && navigation.Pops == 1, "Expected one confirmed edit.");
+            await wizard.ModelAppearance();
+            await Click(wizard, "receipt-acknowledge");
+            Require(!disk.Disk.ContainsKey(key) && session.Calls == 1 && runner.Revision == 41
+                && OtherTrackUnchanged(runner, track) && session.Leases == 0, "Acknowledgment altered damage.");
+            var retained = Elements(wizard).OfType<Label>().SingleOrDefault(l =>
+                l.AutomationId == $"sr5-playtime-damage-{token}-retained-choice");
+            var editor = Elements(wizard).OfType<Picker>().SingleOrDefault();
+            if (mode == "after-run-ack")
+                Require(retained is null && editor is { SelectedIndex: 4, IsEnabled: true },
+                    "After Run presented the acknowledged edit as an unsaved conflict.");
+            else
+                Require(retained?.Text?.Contains("6") == true && editor is null,
+                    "The receipt discarded or silently rebased an unrelated unconfirmed choice.");
+            Console.WriteLine($"PASS {track} {mode}: one save, exact receipt and subsequent editor state");
+            return;
+        }
+
         bool creating = mode.StartsWith("review-");
         Sr5PlaytimeDamageJournal review = null!;
         if (!creating) Require(store.TryWriteReview(quote, Guid.NewGuid(), out review, out _), "Review setup failed.");

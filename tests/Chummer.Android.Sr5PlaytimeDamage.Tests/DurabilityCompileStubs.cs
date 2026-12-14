@@ -31,7 +31,13 @@ namespace Chummer.Android.Native
 {
     public sealed class RunnerSessionCoordinator
     {
-        public CharacterOverviewState State { get; set; } = new();
+        private CharacterOverviewState _state = new();
+        public event EventHandler? Changed;
+        public CharacterOverviewState State
+        {
+            get => _state;
+            set { _state = value; Changed?.Invoke(this, EventArgs.Empty); }
+        }
         public Func<ConditionMonitorEditRequest, Task<WorkspaceSaveReceipt?>>? Dispatch { get; set; }
         public int Calls { get; private set; }
         public int Leases { get; private set; }
@@ -103,7 +109,13 @@ namespace Chummer.Android.Native
         public static ContentView Card(View content) => new() { Content = content };
         public static Button PrimaryButton(string text) => new() { Text = text };
         public static Button SecondaryButton(string text) => new() { Text = text };
-        public static View NavigationRow(string title, string subtitle, Func<Task> action, string automationId)
-        { var b = new Button { Text = title, AutomationId = automationId }; b.Clicked += async (_, _) => await action(); return b; }
+        public static Border NavigationRow(string title, string subtitle, Func<Task> action, string automationId)
+        {
+            var row = new Border { Content = new Label { Text = title }, AutomationId = automationId };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += async (_, _) => await action();
+            row.GestureRecognizers.Add(tap);
+            return row;
+        }
     }
 }
