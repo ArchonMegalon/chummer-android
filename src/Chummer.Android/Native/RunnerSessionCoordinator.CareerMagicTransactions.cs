@@ -87,23 +87,29 @@ public sealed partial class RunnerSessionCoordinator
     internal Task<bool> FinishCareerMagicAsync(CareerMagicScreen screen, CareerMagicResolution resolution,
         Func<bool> currentPage, CancellationToken token) => WithWorkspaceActivationGateAsync(async () =>
     {
+        var display = State;
         if (!_careerMagicScreens.TryGetValue(screen, out _) || !currentPage() || !MagicOwnerCurrent(screen.Display)
+            || !MagicRevisionCurrent(display, allowError: true) || token.IsCancellationRequested
             || !await _careerMagicGate.WaitAsync(0, token)) return false;
         try
         {
             var pending = await Task.Run(() => _careerMagicPendingStore!.Read(screen.Display.DisplayOwnerContext!.Value,
                 screen.Display.WorkspaceId!.Value));
+            if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display)
+                || !MagicRevisionCurrent(display, allowError: true)) return false;
             if (pending is not null && !CharacterCareerInitiationRules.Same(pending, resolution.Pending)) return false;
             var verified = await LookupMagicAsync(screen.Display, resolution.Pending);
             if (verified.Status != resolution.Status || verified.Status is not (CareerMagicStatus.Saved or CareerMagicStatus.NotApplied)) return false;
-            if (!currentPage() || !MagicOwnerCurrent(screen.Display)) return false;
+            // Retry must not reload over edits made before or during receipt lookup.
+            if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display)
+                || !MagicRevisionCurrent(display, allowError: true)) return false;
             if (_presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return false;
             await refresh.LoadAsync(screen.Display.DisplayOwnerContext!.Value, screen.Display.WorkspaceId!.Value, token);
-            if (!currentPage() || !MagicOwnerCurrent(screen.Display) || State.IsDirty || State.IsBusy
-                || State.ContentRevision != State.SavedRevision || State.Error is not null || State.ConflictState is not null
+            var refreshed = State;
+            if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display) || !MagicRevisionCurrent(refreshed)
                 || verified.Status == CareerMagicStatus.Saved && State.ContentRevision < resolution.Pending.TargetRevision) return false;
             await SyncShellAsync(token);
-            if (!currentPage() || !MagicOwnerCurrent(screen.Display)) return false;
+            if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display) || !MagicRevisionCurrent(refreshed)) return false;
             if (pending is not null) await Task.Run(() => _careerMagicPendingStore!.ClearResolved(resolution.Pending));
             if (!currentPage() || !MagicOwnerCurrent(screen.Display)) return false;
             NotifyChanged();

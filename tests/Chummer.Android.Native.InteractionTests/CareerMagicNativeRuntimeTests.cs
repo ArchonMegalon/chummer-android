@@ -24,6 +24,7 @@ internal static partial class AfterRunAuthorityHarness
             foreach (string scenario in new[] { "power", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
                 "initiation-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
                 "owner", "owner-aba", "revision", "unknown", "unknown-initiation", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
+                "refresh-fault", "unknown-refresh-fault", "error-without-pending",
                 "missing-binding", "stale-binding", "denied", "receipt-mismatch", "lookup-conflict", "lookup-corrupt", "lookup-missing", "pending-corrupt" })
             {
                 var previousCulture = CultureInfo.CurrentUICulture;
@@ -41,6 +42,13 @@ internal static partial class AfterRunAuthorityHarness
                     var journal = new CareerMagicPendingStore(directory);
                     SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
                     SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+                    if (scenario == "error-without-pending")
+                    {
+                        runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter,
+                            runtime.Presenter.State with { Error = "Controlled error before opening Magic." });
+                        Require(runtime.Coordinator.State.Error is not null && !runtime.Coordinator.State.IsDirty,
+                            "SETUP: failed to create the clean error state.");
+                    }
                     if (scenario == "pending-corrupt")
                     {
                         Directory.CreateDirectory(directory);
@@ -63,6 +71,15 @@ internal static partial class AfterRunAuthorityHarness
                         await ui.DrainDispatchedAsyncVoidAsync();
                     }
                     bool Has(string id) => MinimalVisible(page).OfType<VisualElement>().Any(x => x.AutomationId == id);
+                    if (scenario == "error-without-pending")
+                    {
+                        Require(Has("career-magic-reload"), "Presenter error has no retry.");
+                        await Click("career-magic-reload");
+                        Require(!Has("career-magic-power") && !Has("career-magic-initiation") && !Has("career-magic-recover")
+                            && tx.Reads == 0 && tx.Commits == 0 && tx.Lookups.Count == 0 && journal.Read(owners.Capture(), runtime.Id) is null,
+                            "Presenter error without pending intent admitted a catalog or transaction.");
+                        IssuedPageLifecycle(page, "OnDisappearing"); continue;
+                    }
                     if (scenario is "campaign" or "mundane")
                     {
                         Require(!Has("career-magic-power") && !Has("career-magic-initiation"), "Inapplicable/unauthorized runner offered spend.");
@@ -325,7 +342,100 @@ internal static partial class AfterRunAuthorityHarness
                         Require(tx.Commits == 1 && tx.Lookups.All(x => x == retained.Operation), "Recovery resubmitted or replaced the operation.");
                     }
                     Require(Has("career-magic-forward"), "Resolved operation has no forward route.");
-                    await Click("career-magic-forward");
+                    if (scenario is "refresh-fault" or "unknown-refresh-fault")
+                    {
+                        var retained = journal.Read(owners.Capture(), runtime.Id)!;
+                        int reads = tx.Reads;
+                        runtime.Settings.FailSelectedWorkspaceWrite = true;
+                        try { await Click("career-magic-forward"); }
+                        finally { runtime.Settings.FailSelectedWorkspaceWrite = false; }
+                        // This fails the selected-workspace write, which can occur after
+                        // the presenter has already loaded the saved document successfully.
+                        var interrupted = runtime.Coordinator.State;
+                        Require(runtime.Settings.RejectedWrites == 1 && !interrupted.IsDirty && !interrupted.IsBusy
+                            && interrupted.ContentRevision == interrupted.SavedRevision && interrupted.ConflictState is null
+                            && navigation.Navigation.NavigationStack.Last() == page
+                            && CharacterCareerInitiationRules.Same(journal.Read(owners.Capture(), runtime.Id), retained),
+                            "Interrupted refresh lost the exact pending operation or advanced the page.");
+                        // Cover a subsequent same-owner display error independently of that interruption.
+                        if (scenario == "refresh-fault")
+                            runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter,
+                                interrupted with { Error = "Controlled display error after interrupted refresh." });
+                        var failed = runtime.Coordinator.State;
+                        var committed = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                        tx.FailRead = true; // Recovery must not depend on the catalog remaining available.
+                        async Task Reopen()
+                        {
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            await navigation.PopAsync(animated: false);
+                            SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", new CareerMagicPendingStore(directory));
+                            page = new CareerMagicPage(runtime.Coordinator);
+                            await navigation.PushAsync(page, animated: false);
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        }
+                        int lookups = tx.Lookups.Count;
+                        await Reopen();
+                        Require(Has("career-magic-recover") && !Has("career-magic-forward") && !Has("career-magic-power")
+                            && !Has("career-magic-initiation") && tx.Reads == reads && tx.Lookups.Count == lookups && tx.Commits == 1,
+                            "Reopening after interrupted refresh lost Check result, read a catalog or automatically dispatched.");
+                        await Click("career-magic-recover");
+                        Require(Has("career-magic-forward") && MinimalVisibleText(page).Contains("Magic change saved")
+                            && tx.Lookups.All(x => x == retained.Operation)
+                            && CharacterCareerInitiationRules.Same(journal.Read(owners.Capture(), runtime.Id), retained),
+                            "Check result did not resolve and retain the original saved operation.");
+                        if (scenario == "refresh-fault")
+                        {
+                            // Controlled presenter drafts exercise the actual page's retry callbacks.
+                            // Restore only the test frame afterwards; recovery must never discard it.
+                            var stateProperty = runtime.Presenter.GetType().GetProperty("State")!;
+                            foreach (bool duringLookup in new[] { false, true })
+                            {
+                                var dirty = failed with { Session = failed.Session with
+                                {
+                                    OpenWorkspaces = failed.Session.OpenWorkspaces.Select(w => w.Id == failed.WorkspaceId
+                                        ? w with { ContentRevision = failed.ContentRevision + 1 } : w).ToArray()
+                                } };
+                                Require(dirty.IsDirty && dirty.ContentRevision != dirty.SavedRevision,
+                                    "SETUP: controlled draft did not become dirty.");
+                                using var release = new ManualResetEventSlim();
+                                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                                if (duringLookup) tx.BeforeLookup = () =>
+                                {
+                                    entered.TrySetResult();
+                                    Require(release.Wait(TimeSpan.FromSeconds(10)), "Refresh lookup release missing.");
+                                };
+                                else stateProperty.SetValue(runtime.Presenter, dirty);
+                                var retry = ui.BeginAsyncVoid(() => ((IButtonController)Button("career-magic-forward")).SendClicked());
+                                try
+                                {
+                                    if (duringLookup)
+                                    {
+                                        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                                        stateProperty.SetValue(runtime.Presenter, dirty);
+                                    }
+                                }
+                                finally { release.Set(); }
+                                await JoinIssuedPageAsync(retry);
+                                tx.BeforeLookup = null;
+                                Require(ReferenceEquals(runtime.Presenter.State, dirty) && tx.Reads == reads && tx.Commits == 1
+                                    && CharacterCareerInitiationRules.Same(journal.Read(owners.Capture(), runtime.Id), retained)
+                                    && navigation.Navigation.NavigationStack.Last() == page,
+                                    "Refresh retry discarded an unrelated draft or cleared pending intent.");
+                                await Reopen();
+                                Require(Has("career-magic-reload") && !Has("career-magic-recover") && !Has("career-magic-power")
+                                    && ReferenceEquals(runtime.Presenter.State, dirty) && tx.Reads == reads,
+                                    "Dirty error context admitted recovery or reloaded over unsaved work.");
+                                stateProperty.SetValue(runtime.Presenter, failed);
+                                await Reopen();
+                                await Click("career-magic-recover");
+                            }
+                        }
+                        await Click("career-magic-forward");
+                        Require(runtime.Coordinator.State.Error is null && tx.Reads == reads && tx.Commits == 1
+                            && tx.Lookups.All(x => x == retained.Operation), "Successful refresh replayed the operation or read a catalog.");
+                        RequireSameRewardDocument(committed, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                    }
+                    else await Click("career-magic-forward");
                     if (scenario is "not-written" or "denied")
                     {
                         Require(Has("career-magic-power") && tx.Commits == 1, "NotFound recovery failed to reopen fresh choices.");
@@ -340,6 +450,8 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Require(journal.Read(owners.Capture(), runtime.Id) is null, "Resolved operation retained a spend lock after refresh.");
                     Require(owners.ActiveLeases == 0, "Native Magic retained an owner lease.");
+                    if (scenario is "refresh-fault" or "unknown-refresh-fault")
+                        Console.WriteLine($"PASS career-magic/{scenario}: recovered without a second purchase.");
                     if (initiationConfirmation)
                     {
                         Require(tx.Commits == 1 && tx.Lookups.All(x => x == expectedInitiation!.Operation),
@@ -634,7 +746,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunMagicStaleReadAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        foreach (string scenario in new[] { "owner", "owner-aba", "revision", "departed", "reappeared", "covered", "modal", "cancel" })
+        foreach (string scenario in new[] { "owner", "owner-aba", "revision", "error", "departed", "reappeared", "covered", "modal", "cancel" })
         {
             var owners = new ControlledLinkedOwner();
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -675,6 +787,9 @@ internal static partial class AfterRunAuthorityHarness
                     tx.AdvanceFixtureRevision();
                     await runtime.Presenter.LoadAsync(runtime.Id, default);
                 }
+                else if (scenario == "error")
+                    runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter,
+                        runtime.Presenter.State with { Error = "Controlled error during catalog read." });
                 else if (scenario is "departed" or "reappeared") IssuedPageLifecycle(page, "OnDisappearing");
                 else if (scenario is "covered" or "modal")
                 {
@@ -723,6 +838,7 @@ internal static partial class AfterRunAuthorityHarness
         public int Reads;
         public CharacterCareerMagicRead? LastRead;
         public Action? BeforeCommit;
+        public Action? BeforeLookup;
         public int Commits;
         public int Reviews;
         public Guid Operation;
@@ -816,6 +932,7 @@ internal static partial class AfterRunAuthorityHarness
         }
         public CharacterCareerPowerResult LookupPower(OwnerContextStamp owner, CharacterCareerPowerPlan plan)
         {
+            BeforeLookup?.Invoke();
             Lookups.Add(plan.Command.TransactionId);
             if (scenario == "receipt-mismatch" && _powerReceipt is { } wrong)
                 return new(CharacterCareerPowerOutcome.Replayed, wrong with { Plan = wrong.Plan with { ResultCharacterDigest = new string('b', 64) } });
