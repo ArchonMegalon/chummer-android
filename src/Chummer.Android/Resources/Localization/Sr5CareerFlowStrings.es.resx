@@ -5586,4 +5586,13 @@ Karma gastado: {2} (descontado una sola vez)</value></data>
 No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="The result is still pending. Do not buy this specialization again. Check the result later." xml:space="preserve"><value>El resultado sigue pendiente. No vuelvas a comprar esta especialización. Comprueba el resultado más tarde.</value></data>
   <data name="The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result." xml:space="preserve"><value>No se pudo verificar el resultado. No vuelvas a comprar esta especialización. Vuelve a abrir este runner con la misma cuenta y comprueba el resultado.</value></data>
+  <data name="Reserving recovery time…" xml:space="preserve"><value>Reservando tiempo de recuperación…</value></data>
+  <data name="Starting rest…" xml:space="preserve"><value>Iniciando descanso…</value></data>
+  <data name="Recording recovery roll…" xml:space="preserve"><value>Guardando tirada de recuperación…</value></data>
+  <data name="Applying recovery…" xml:space="preserve"><value>Aplicando recuperación…</value></data>
+  <data name="Cancelling recovery…" xml:space="preserve"><value>Cancelando recuperación…</value></data>
+  <data name="Saving recovery action…" xml:space="preserve"><value>Guardando acción de recuperación…</value></data>
+  <data name="Checking original recovery result…" xml:space="preserve"><value>Comprobando el resultado original de recuperación…</value></data>
+  <data name="Refreshing runner…" xml:space="preserve"><value>Actualizando runner…</value></data>
+  <data name="If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action." xml:space="preserve"><value>Si se interrumpe, vuelve a abrir Cambios de juego y recuperación de este runner con la misma cuenta y comprueba el resultado original. No repitas la acción.</value></data>
 </root>

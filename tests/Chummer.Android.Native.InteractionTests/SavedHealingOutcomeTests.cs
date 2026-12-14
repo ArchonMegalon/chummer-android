@@ -156,6 +156,97 @@ internal static partial class AfterRunAuthorityHarness
 
                 var command = new Sr5RecoveryCommand(new(runtime.Id, Guid.NewGuid(), activity, Sr5RecoveryAction.Reserve,
                     quote.Track, start, start), "owner", entry.Runner.SavedRevision, "auxiliary", "ledger", "quote", "activity", true);
+                var actionStatus = typeof(Sr5NaturalRecoveryPage).GetMethod("RecoveryActionStatus", BindingFlags.Static | BindingFlags.NonPublic)!;
+                foreach (var (action, english) in new[]
+                {
+                    (Sr5RecoveryAction.Reserve, "Reserving recovery time…"),
+                    (Sr5RecoveryAction.Start, "Starting rest…"),
+                    (Sr5RecoveryAction.Roll, "Recording recovery roll…"),
+                    (Sr5RecoveryAction.Complete, "Applying recovery…"),
+                    (Sr5RecoveryAction.Cancel, "Cancelling recovery…")
+                })
+                {
+                    Require((string?)actionStatus.Invoke(null, [action]) == english,
+                        "Each confirmed recovery action must name the work being performed.");
+                    foreach (var language in new[] { "de", "es" })
+                    {
+                        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                        Require(actionStatus.Invoke(null, [action]) is string localized && localized != english,
+                            "Recovery stages must be translated in both supported phone languages.");
+                    }
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+                }
+
+                // Queue a real confirm tap behind the activation gate. The display review is
+                // deliberately unissued: these progress observations must never grant a write.
+                ShowRecovery(state);
+                T RecoveryField<T>(string field) => (T)typeof(Sr5NaturalRecoveryPage)
+                    .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                var progressScreen = RecoveryField<NativeRecoveryScreen>("_screen");
+                var displayReview = JsonSerializer.Deserialize<Sr5RecoveryReview>(JsonSerializer.Serialize(new
+                { Command = command with { ExplicitlyConfirmed = false }, Activity = saved }))!;
+                var nativeReview = new NativeRecoveryReview(progressScreen, displayReview);
+                typeof(Sr5NaturalRecoveryPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, nativeReview);
+                IssuedPageLifecycle(page, "Refresh");
+                int reports = 0;
+                Require(await runtime.Coordinator.ConfirmNaturalRecoveryAsync(nativeReview, () => true, CancellationToken.None, _ => reports++) is null
+                    && reports == 0, "An unissued review must not report recovery or runner refresh.");
+                var confirm = EnabledButtons().Single(x => x.AutomationId == "sr5-healing-confirm");
+                var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
+                var reportStage = typeof(Sr5NaturalRecoveryPage).GetMethod("ReportRecoveryStage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                long progressGeneration = RecoveryField<long>("_generation");
+                var progressToken = RecoveryField<CancellationTokenSource>("_lifetime").Token;
+                void Report(NativeRecoveryStage stage, long generation, CancellationToken token)
+                    => reportStage.Invoke(page, [generation, token, stage]);
+                Task? confirmClick = null;
+                Label? progressLabel = null;
+                await activation.WaitAsync();
+                try
+                {
+                    confirmClick = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+                    Require(!confirmClick.IsCompleted, "The confirm tap must remain queued for the progress observation.");
+                    progressLabel = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status");
+                    Require(progressLabel.Text == "Reserving recovery time…"
+                        && IssuedElements(page).OfType<ActivityIndicator>().Count(x => x.AutomationId == "sr5-healing-working" && x.IsRunning) == 1
+                        && !Copy().Contains("Saving the confirmed action", StringComparison.Ordinal)
+                        && !Copy().Contains("Checking your saved progress", StringComparison.Ordinal)
+                        && Copy().Contains("reopen this runner’s Play changes and recovery with the same account", StringComparison.Ordinal)
+                        && Copy().Contains("Do not repeat the action.", StringComparison.Ordinal),
+                        "A queued reservation must show one specific status, one spinner and interruption guidance.");
+                    Require(EnabledButtons().Any(x => x.AutomationId == "sr5-healing-back")
+                        && EnabledButtons().All(x => x.AutomationId == "sr5-healing-back"),
+                        "Busy recovery must keep action and reload controls disabled while allowing Back.");
+                    long progressRender = RecoveryField<long>("_render");
+                    int progressReads = probe.Reads, progressJournalReads = preferences.MutationReads;
+                    Report(NativeRecoveryStage.CheckingOriginalResult, progressGeneration, progressToken);
+                    Require(progressLabel.Text == "Checking original recovery result…", "Readback must have its own stage.");
+                    Report(NativeRecoveryStage.RefreshingRunner, progressGeneration - 1, progressToken);
+                    Report(NativeRecoveryStage.RefreshingRunner, progressGeneration, new CancellationToken(true));
+                    var contextField = typeof(Sr5NaturalRecoveryPage).GetField("_context", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    contextField.SetValue(page, entry with { Runner = entry.Runner with { WorkspaceId = new(Guid.NewGuid().ToString("D")) } });
+                    try { Report(NativeRecoveryStage.RefreshingRunner, progressGeneration, progressToken); }
+                    finally { contextField.SetValue(page, entry); }
+                    Require(progressLabel.Text == "Checking original recovery result…",
+                        "Stale, cancelled and other-runner callbacks must not update progress.");
+                    Report(NativeRecoveryStage.RefreshingRunner, progressGeneration, progressToken);
+                    Require(progressLabel.Text == "Refreshing runner…" && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                        && RecoveryField<bool>("_busy") && RecoveryField<long>("_render") == progressRender
+                        && ReferenceEquals(progressLabel, IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status"))
+                        && probe.Reads == progressReads && preferences.MutationReads == progressJournalReads,
+                        "Progress must update the existing label without resetting the busy page, reading again or claiming success.");
+                }
+                finally
+                {
+                    activation.Release();
+                    if (confirmClick is not null) await JoinIssuedPageAsync(confirmClick);
+                }
+                Report(NativeRecoveryStage.CheckingOriginalResult, progressGeneration, progressToken);
+                Require(progressLabel?.Text == "Refreshing runner…"
+                    && !IssuedElements(page).OfType<Label>().Any(x => x.AutomationId == "sr5-healing-status")
+                    && Copy().Contains("The result is unconfirmed.", StringComparison.Ordinal)
+                    && !Copy().Contains("Time reserved.", StringComparison.Ordinal) && probe.UnexpectedCalls == 0,
+                    "A rejected action must keep unconfirmed guidance and discard progress callbacks without claiming a save.");
                 var reserved = state with { Activities = [saved] };
                 ShowRecovery(reserved, pending: new(command, "command", true));
                 Require(EnabledButtons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == "Check reservation")

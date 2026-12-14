@@ -15,6 +15,7 @@ internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5Reco
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending);
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending);
+internal enum NativeRecoveryStage { CheckingOriginalResult, RefreshingRunner }
 
 public sealed partial class RunnerSessionCoordinator
 {
@@ -149,7 +150,8 @@ public sealed partial class RunnerSessionCoordinator
 
     internal void DiscardNaturalRecoveryReview(NativeRecoveryReview review) => _recoveryReviews.Remove(review);
     internal Task<NativeRecoveryResolution?> ConfirmNaturalRecoveryAsync(NativeRecoveryReview review,
-        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeRecoveryResolution?>(async () =>
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        => WithWorkspaceActivationGateAsync<NativeRecoveryResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(review.Screen) || !_recoveryReviews.TryGetValue(review, out _)) return null;
         token.ThrowIfCancellationRequested(); _recoveryReviews.Remove(review);
@@ -183,14 +185,15 @@ public sealed partial class RunnerSessionCoordinator
             });
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        return await ResolveNaturalRecoveryAsync(entry, pending, current, token);
+        return await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged);
     }, token);
 
     internal Task<NativeRecoveryResolution?> RecoverNaturalRecoveryAsync(NativeRecoveryScreen screen,
-        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeRecoveryResolution?>(async () =>
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        => WithWorkspaceActivationGateAsync<NativeRecoveryResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(screen) || screen.Pending is not { } pending) return null;
-        return await ResolveNaturalRecoveryAsync(screen.Entry, pending, current, token);
+        return await ResolveNaturalRecoveryAsync(screen.Entry, pending, current, token, stageChanged);
     }, token);
 
     internal Task<bool> DismissUncommittedRecoveryReservationAsync(NativeRecoveryScreen screen,
@@ -217,13 +220,14 @@ public sealed partial class RunnerSessionCoordinator
     }, token);
 
     private async Task<NativeRecoveryResolution> ResolveNaturalRecoveryAsync(CareerSocialEntry entry,
-        Sr5NaturalRecoveryPending pending, Func<bool> current, CancellationToken token)
+        Sr5NaturalRecoveryPending pending, Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged)
     {
         var unknown = new NativeRecoveryResolution(entry, new(Sr5RecoveryOutcome.Unknown), true);
         SessionNaturalRecoveryReceipt? liveReceipt = null;
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return unknown;
         try
         {
+            stageChanged?.Invoke(NativeRecoveryStage.CheckingOriginalResult);
             var result = await Task.Run(() =>
             {
                 bool Admit(IOwnerContextLease lease) => current() && !token.IsCancellationRequested
@@ -252,6 +256,9 @@ public sealed partial class RunnerSessionCoordinator
             if ((!saved && (pending.SessionReview is not null || result.Outcome != Sr5RecoveryOutcome.NotFound))
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown with { Result = result };
+            // Report on the awaiting UI continuation, after the owner lease has been released.
+            // A matched original operation permits refresh, not success; full readback below still decides that.
+            if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry) || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
             await SyncShellAsync(token);
