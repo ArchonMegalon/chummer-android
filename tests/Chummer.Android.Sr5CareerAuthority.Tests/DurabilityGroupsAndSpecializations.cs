@@ -327,7 +327,8 @@ internal static partial class Program
             else if (!stale)
             {
                 var shown = Field<SpecializationNativeOutcome?>(page, "_outcome");
-                Require(shown is not null && Field<Label>(page, "_status").Text == shown.Message,
+                Require(shown is not null && Field<Label>(page, "_status").Text == Sr5CareerFlowStrings.Text(
+                    "The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result."),
                     "Current page did not keep its completed error/result.");
                 Require(!Field<bool>(page, "_busy"), "Current page remained busy after completion.");
             }
@@ -339,9 +340,97 @@ internal static partial class Program
             }
             await coordinator.ConfirmAndCommitAsync(preview, () => true);
             Require(service.Commits == (failure || stale ? 0 : 1), "Second confirmation replayed purchase.");
+            if (!failure && !stale && mode != "depart")
+            {
+                Require(journal.TryRead(out var saved, out _) && saved is not null, "Missing specialization command.");
+                await SpecializationResultDisplayAsync(page, saved!);
+                Require(service.Commits == 1, "Displaying a result replayed the specialization purchase.");
+                Require(journal.TryRead(out var kept, out _) && kept is not null && kept.Phase == saved!.Phase
+                    && kept.Version == saved.Version && CharacterCareerSpecializationTransaction.Same(kept.Command, saved.Command),
+                    "Displaying or failing to finish a result changed the durable purchase.");
+            }
             Console.WriteLine($"PASS specialization {mode}: actual page confirmation, disk fence, dispatch and replay guards");
         }
         finally { release.Set(); }
+    }
+
+    private static async Task SpecializationResultDisplayAsync(Sr5CareerSpecializationWizardPage page,
+        SpecializationJournalEntry saved)
+    {
+        var show = typeof(Sr5CareerSpecializationWizardPage).GetMethod("ShowOutcome", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        SpecializationNativeOutcome[] outcomes =
+        [
+            new(saved, new(CharacterCareerSpecializationOutcome.Pending), false, "Internal pending operation"),
+            new(saved, new(CharacterCareerSpecializationOutcome.NotFound), false, "Internal lookup failure"),
+            new(saved, null, false, "Internal storage failure"),
+            // A terminal label alone is insufficient: both results lack original-operation proof.
+            new(saved, new(CharacterCareerSpecializationOutcome.Applied), true, "Unverified saved result"),
+            new(saved, new(CharacterCareerSpecializationOutcome.NeverApplied), true, "Unverified cancellation")
+        ];
+        foreach (var outcome in outcomes)
+        {
+            show.Invoke(page, [outcome]);
+            string expected = outcome.Authority?.Outcome == CharacterCareerSpecializationOutcome.Pending
+                ? "The result is still pending. Do not buy this specialization again. Check the result later."
+                : "The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result.";
+            Require(Field<Label>(page, "_status").Text == Sr5CareerFlowStrings.Text(expected), "Unverified result lost its player-facing warning.");
+            Require(Field<Label>(page, "_review").Text == string.Empty, "Unverified result showed a saved cost or cancellation.");
+            Require(!Field<Button>(page, "_acknowledge").IsVisible && !Field<VerticalStackLayout>(page, "_receiptStep").IsVisible,
+                "Unverified result offered completion.");
+            Require(Field<Button>(page, "_resolve").IsVisible && Field<Button>(page, "_resolve").IsEnabled, "Result checking was unavailable.");
+            Require(!Field<Button>(page, "_previewButton").IsEnabled && !Field<Button>(page, "_confirm").IsVisible,
+                "Unverified result invited another purchase.");
+            Require(!Sr5CareerSpecializationWizardPage.HasVerifiedResult(outcome)
+                && Sr5CareerSpecializationWizardPage.VerifiedReceipt(outcome) is null, "Unverified authority was accepted.");
+        }
+
+        var command = saved.Command;
+        var applied = CharacterCareerSpecializationTransaction.Seal(command, CharacterCareerSpecializationOutcome.Applied,
+            command.Binding.ContentRevision + 1, "saved-runner");
+        var rejected = CharacterCareerSpecializationTransaction.Seal(command, CharacterCareerSpecializationOutcome.Rejected,
+            command.Binding.ContentRevision, rejection: "Specialization unavailable");
+        var pending = CharacterCareerSpecializationTransaction.Seal(command, CharacterCareerSpecializationOutcome.Pending,
+            command.Binding.ContentRevision);
+        var canceled = CharacterCareerSpecializationTransaction.Original(pending) with { Outcome = CharacterCareerSpecializationOutcome.NeverApplied };
+        (CharacterCareerSpecializationResult Result, string Status, bool Applied)[] verified =
+        [
+            (new(CharacterCareerSpecializationOutcome.Applied, applied, applied.CommittedRevision,
+                Original: CharacterCareerSpecializationTransaction.Original(applied)), "Specialization saved", true),
+            (new(CharacterCareerSpecializationOutcome.Recorded, applied, applied.CommittedRevision + 1,
+                Original: CharacterCareerSpecializationTransaction.Original(applied)), "Specialization saved", true),
+            (new(CharacterCareerSpecializationOutcome.Rejected, rejected, rejected.RecordedRevision,
+                Original: CharacterCareerSpecializationTransaction.Original(rejected)), "Specialization purchase rejected.", false),
+            (new(CharacterCareerSpecializationOutcome.NeverApplied, Original: canceled), "Specialization purchase canceled.", false)
+        ];
+        foreach (var (result, status, isApplied) in verified)
+        {
+            var resolved = saved with { Version = 3, Phase = SpecializationJournalPhase.Resolved,
+                Resolution = isApplied ? CharacterCareerSpecializationOutcome.Applied : result.Outcome };
+            var outcome = new SpecializationNativeOutcome(resolved, result, true, "Internal acknowledgement instructions");
+            show.Invoke(page, [outcome]);
+            Require(Sr5CareerSpecializationWizardPage.HasVerifiedResult(outcome), "Verified result was hidden.");
+            Require(Sr5CareerSpecializationWizardPage.VerifiedReceipt(outcome) == result.Receipt, "Verified receipt changed.");
+            Require(Field<Label>(page, "_status").Text == Sr5CareerFlowStrings.Text(status), "Verified outcomes were not distinguished.");
+            var quote = command.Quote;
+            string expected = isApplied
+                ? Sr5CareerFlowStrings.Format("{0}: {1}\nKarma spent: {2} (charged once)", quote.SkillName, quote.Selection.Name,
+                    quote.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : Sr5CareerFlowStrings.Format("{0}: {1}\nNo specialization added. No Karma spent.", quote.SkillName, quote.Selection.Name);
+            Require(Field<Label>(page, "_review").Text == expected, "Result lost the exact specialization or Karma cost.");
+            Require(!Field<VerticalStackLayout>(page, "_choiceStep").IsVisible && !Field<Button>(page, "_previewButton").IsVisible
+                && !Field<Button>(page, "_resolve").IsVisible && !Field<Button>(page, "_confirm").IsVisible
+                && !Field<Button>(page, "_exclude").IsVisible,
+                "Verified result showed purchase or recovery choices.");
+            var done = Field<Button>(page, "_acknowledge");
+            Require(done.IsVisible && done.IsEnabled && done.Text == Sr5CareerFlowStrings.Text("Done")
+                && Field<VerticalStackLayout>(page, "_receiptStep").IsVisible, "Verified result could not be finished.");
+        }
+        // Done rechecks the durable operation; the modeled lookup still returns NotFound.
+        ((IButtonController)Field<Button>(page, "_acknowledge")).SendClicked(); await page.LastAction;
+        Require(Field<Label>(page, "_status").Text == Sr5CareerFlowStrings.Text(
+            "Could not close this result. Reopen this runner and check the result."), "Failed completion was hidden.");
+        Require(!Field<bool>(page, "_busy") && !Field<ActivityIndicator>(page, "_loading").IsRunning,
+            "Failed completion left the result busy.");
     }
 
     private sealed class ReadProbe(ISr5CareerCheckpointBackend inner, Action read) : ISr5CareerCheckpointBackend
