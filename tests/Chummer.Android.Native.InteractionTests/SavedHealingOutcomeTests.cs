@@ -104,6 +104,51 @@ internal static partial class AfterRunAuthorityHarness
                 void RequireNoRollOrHealing() => Require(!EnabledButtons().Any(x =>
                     x.AutomationId is "sr5-healing-roll" or "sr5-healing-confirm" or "sr5-healing-complete"),
                     "A blocker or unconfirmed result must not offer another roll or apply healing.");
+                Label? AmmunitionStatus() => IssuedElements(page).OfType<Label>()
+                    .SingleOrDefault(x => x.AutomationId == "sr5-healing-ammunition-status");
+
+                var wounds = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
+                    Physical: 3, Stun: 2, Overflow: 0, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
+                var woundOnlySession = new Sr5SessionRecoveryView(true, wounds, wounds);
+                var ammunition = new SessionPlayAmmunition("empty", [], []);
+                const string ammunitionUnavailable = "Recorded Play ammunition is unavailable. Reload the saved runner before reviewing expenditure.";
+                foreach (var emptySession in new[] { new Sr5SessionRecoveryView(false), woundOnlySession })
+                {
+                    ShowRecovery(state with { Tracks = [new(quote.Track, 3, 10, quote)] }, emptySession);
+                    Require(AmmunitionStatus() is null && !Copy().Contains(ammunitionUnavailable, StringComparison.Ordinal)
+                        && EnabledButtons().Any(x => x.AutomationId == "sr5-healing-plan-Stun"),
+                        "No Play journal or a saved wound-only session must omit unrelated ammunition guidance and preserve recovery planning.");
+                }
+                foreach (var incompleteSession in new Sr5SessionRecoveryView?[]
+                {
+                    null,
+                    woundOnlySession with { LiveAmmunition = ammunition },
+                    woundOnlySession with { CanonicalAmmunition = ammunition },
+                    woundOnlySession with { AmmunitionCheckpointPending = true }
+                })
+                {
+                    ShowRecovery(state, incompleteSession);
+                    Require(AmmunitionStatus()?.Text == ammunitionUnavailable,
+                        "An unavailable session, one-sided ammunition record or pending checkpoint without projections must retain reload guidance.");
+                }
+                foreach (var (checkpointPending, expected) in new[]
+                {
+                    (false, "No unsaved recorded Play ammunition changes. Already saved expenditure will not be deducted again."),
+                    (true, "Recorded Play ammunition has changes to review and save.")
+                })
+                {
+                    ShowRecovery(state, woundOnlySession with { LiveAmmunition = ammunition,
+                        CanonicalAmmunition = ammunition, AmmunitionCheckpointPending = checkpointPending });
+                    Require(AmmunitionStatus()?.Text == expected,
+                        "Present ammunition records must retain their saved or changed checkpoint status.");
+                }
+
+                ShowRecovery(state, new(true, Blocker: "Saved condition authority is unavailable."));
+                Require(Copy().Contains("Current live wounds: Reload saved recovery", StringComparison.Ordinal)
+                    && Copy().Contains("Saved wounds: Reload saved recovery", StringComparison.Ordinal)
+                    && Copy().Contains("This action is unavailable or changed. Reload the saved runner and review again.", StringComparison.Ordinal),
+                    "Omitting an unrelated ammunition status must preserve missing-condition guidance and the actual Play blocker.");
+                RequireNoRollOrHealing();
 
                 const string diagnostic = "session-recovery-custody-unavailable: internal-receipt-42";
                 ShowRecovery(state with { UnavailableReason = diagnostic });
@@ -120,13 +165,16 @@ internal static partial class AfterRunAuthorityHarness
 
                 var transfer = JsonSerializer.Deserialize<SessionConditionTransferReview>("{}")
                     ?? throw new Exception("Play save display fixture was not read.");
-                ShowRecovery(state, transferPending: new(transfer, true));
-                Require(Copy().Contains("Your Play save is unconfirmed.", StringComparison.Ordinal)
-                    && !Copy().Contains("readback", StringComparison.Ordinal)
-                    && EnabledButtons().Any(x => x.AutomationId == "sr5-healing-condition-recover"
-                        && x.Text == "Check original Play save result"),
-                    "An unconfirmed Play save must retain its original-result check with plain-language guidance.");
-                RequireNoRollOrHealing();
+                foreach (var transferSession in new Sr5SessionRecoveryView?[] { null, woundOnlySession })
+                {
+                    ShowRecovery(state, transferSession, transferPending: new(transfer, true));
+                    Require(AmmunitionStatus()?.Text?.StartsWith("Your Play save is unconfirmed.", StringComparison.Ordinal) == true
+                        && !Copy().Contains("readback", StringComparison.Ordinal)
+                        && EnabledButtons().Any(x => x.AutomationId == "sr5-healing-condition-recover"
+                            && x.Text == "Check original Play save result"),
+                        "An unconfirmed Play save must retain its status and original-result check even without ammunition or a session projection.");
+                    RequireNoRollOrHealing();
+                }
 
                 ShowRecovery(state, new(true, Blocker: "Recorded Play counters: Physical 3/10; Stun 2/10. "
                     + "This Play journal began without retained saved-condition authority."));
@@ -410,6 +458,22 @@ internal static partial class AfterRunAuthorityHarness
         const string proofCopy = "Chummer will dismiss this request only if it can confirm that no time was reserved.";
         string Copy() => string.Join("\n", IssuedElements(page).OfType<Label>().Select(x => x.Text));
         Button[] Buttons() => IssuedElements(page).OfType<Button>().Where(x => x.IsEnabled).ToArray();
+        void RequireReservationOrder(bool ammunitionExpected)
+        {
+            var elements = IssuedElements(page).ToArray();
+            int checkIndex = Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-recover");
+            int dismissIndex = Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-dismiss-reservation");
+            int liveIndex = Array.FindIndex(elements, x => x is Label label
+                && label.Text?.StartsWith("Current live wounds:", StringComparison.Ordinal) == true);
+            int savedIndex = Array.FindIndex(elements, x => x is Label label
+                && label.Text?.StartsWith("Saved wounds:", StringComparison.Ordinal) == true);
+            Require(checkIndex >= 0 && dismissIndex == checkIndex + 1 && liveIndex > dismissIndex && savedIndex > liveIndex
+                && elements.Take(dismissIndex).OfType<Label>().Count() == 3,
+                "Both reservation choices must precede the live and saved wounds, with only the title, pending notice and proof guidance above them.");
+            int ammunitionIndex = Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-ammunition-status");
+            Require(ammunitionExpected ? ammunitionIndex > dismissIndex && ammunitionIndex < liveIndex : ammunitionIndex < 0,
+                "A relevant ammunition status must follow the reservation choices and precede wounds; an empty category must be omitted.");
+        }
         async Task Tap(string id)
         {
             var button = Buttons().Single(x => x.AutomationId == id);
@@ -620,13 +684,17 @@ internal static partial class AfterRunAuthorityHarness
             Require(!Copy().Contains(checkedCopy, StringComparison.Ordinal)
                 && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal),
                 "The initial pending display must not claim a user check has finished.");
-            var elements = IssuedElements(page).ToArray();
-            int checkIndex = Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-recover");
-            int dismissIndex = Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-dismiss-reservation");
-            Require(checkIndex >= 0 && dismissIndex == checkIndex + 1
-                && dismissIndex < Array.FindIndex(elements, x => x.AutomationId == "sr5-healing-ammunition-status")
-                && elements.Take(dismissIndex).OfType<Label>().Count() == 3,
-                "Both separate reservation choices must precede condition details with only the title, pending notice and proof guidance above them.");
+            RequireReservationOrder(ammunitionExpected: false);
+            Require(!Copy().Contains("Recorded Play ammunition is unavailable.", StringComparison.Ordinal),
+                "A wound-only pending reservation must not acquire an unrelated ammunition reload warning.");
+            probe.Session = probe.Session! with { AmmunitionCheckpointPending = true };
+            await Tap("sr5-healing-reload");
+            RequireReservationOrder(ammunitionExpected: true);
+            Require(Copy().Contains("Recorded Play ammunition is unavailable. Reload the saved runner before reviewing expenditure.", StringComparison.Ordinal),
+                "A pending ammunition checkpoint must remain explicit when both projections are missing.");
+            probe.Session = probe.Session! with { AmmunitionCheckpointPending = false };
+            await Tap("sr5-healing-reload");
+            RequireReservationOrder(ammunitionExpected: false);
             int reads = probe.Reads, sessionReads = probe.SessionReads, planningReads = reader.Reads;
             string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "pending-healing-feedback"), "*.json").Single();
             string originalJournal = File.ReadAllText(journalPath);

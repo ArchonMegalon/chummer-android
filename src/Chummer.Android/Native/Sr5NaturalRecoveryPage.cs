@@ -229,10 +229,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             // Keep the unresolved result and both explicit choices above the condition details.
             if (screen.TransferPending is null && screen.Pending is { } pending)
                 AddPendingRecovery(screen, pending);
-            var ammunitionStatus = NativeTheme.Body(screen.TransferPending is not null
-                ? PendingPlaySaveNotice() : Sr5AmmunitionSettlementSummary5712.Status(screen.Session, false));
-            ammunitionStatus.AutomationId = "sr5-healing-ammunition-status";
-            _body.Add(ammunitionStatus);
+            if (ShowAmmunitionStatus(screen))
+            {
+                var ammunitionStatus = NativeTheme.Body(screen.TransferPending is not null
+                    ? PendingPlaySaveNotice() : Sr5AmmunitionSettlementSummary5712.Status(screen.Session, false));
+                ammunitionStatus.AutomationId = "sr5-healing-ammunition-status";
+                _body.Add(ammunitionStatus);
+            }
             if (screen.Session is { HasJournal: true } session)
             {
                 if (session.LiveAi is not null)
@@ -322,6 +325,10 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };
         back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
     }
+    private static bool ShowAmmunitionStatus(NativeRecoveryScreen screen)
+        => screen.TransferPending is not null
+            || screen.Session is not { AmmunitionCheckpointPending: false, LiveAmmunition: null, CanonicalAmmunition: null };
+
     private static bool CanCheckReservationAbsence(Sr5NaturalRecoveryPending? pending)
         => pending is { IsValid: true, SessionReview: not null }
             && pending.Command.Request.Action == Sr5RecoveryAction.Reserve;
