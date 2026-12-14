@@ -15,7 +15,7 @@ are narrow doubles. This harness does not exercise the production coordinator,
 action coalescer, Core persistence/rules, Android lifecycle/handlers, or devices.
 Receipt deltas are fixtures, not a rules assertion.
 
-The The 24 Contacts cases cover:
+The Contacts cases cover:
 
 - Confirmed save followed by a list exception, actions exception, or unavailable
   actions, in English, German, and Spanish. Saved Karma/nuyen feedback survives;
@@ -27,6 +27,16 @@ The The 24 Contacts cases cover:
   failing stale completions. Prior contact details and receipt feedback stay
   cleared. Double clicks and detached controls do not repeat reads or writes.
 - Departure during reload rejects the late result.
+- Add/Edit preview exceptions retain entered identity and ratings. Unknown journal
+  state disables preview until a read-only reload; a pending review replaces the
+  draft and remains recoverable. Explicit retries preserve the contact identity
+  and every field, and can be canceled without a write. Detached buttons stay inert.
+- Retained drafts are cleared on owner, workspace, revision or page changes while
+  a reload is pending; a late read cannot restore them.
+
+The 22 preview-failure/draft-retention cases added on 2026-12-14 have not been
+compiled or executed by this worker. They use the coordinator boundary double;
+they do not establish Core persistence or recovery across process restart.
 
 Run with the usual sibling Core checkout:
 

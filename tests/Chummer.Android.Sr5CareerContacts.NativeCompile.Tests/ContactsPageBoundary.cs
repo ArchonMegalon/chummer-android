@@ -31,6 +31,8 @@ public sealed partial class RunnerSessionCoordinator
     internal Queue<Func<Task<CareerContactsActions?>>> AsyncActionsReads { get; } = [];
     internal CharacterContactSummary SavedContact { get; private set; } = Contact("Before save");
     internal int Previews { get; private set; }
+    internal bool FailNextPreview { get; set; }
+    internal List<CharacterCareerContactChange> PreviewChanges { get; } = [];
     internal int Confirms { get; private set; }
     internal int Recoveries { get; private set; }
     internal int Cancels { get; private set; }
@@ -69,6 +71,12 @@ public sealed partial class RunnerSessionCoordinator
     {
         Calls.Add("preview");
         ++Previews;
+        PreviewChanges.Add(change);
+        if (FailNextPreview)
+        {
+            FailNextPreview = false;
+            throw new IOException("private preview error");
+        }
         var request = new CharacterCareerContactsRequest(default(CharacterWorkspaceId), Guid.NewGuid(), change);
         var binding = new CharacterCareerContactsBinding(Current.OwnerKey, request.WorkspaceId,
             Current.Revision, "source", "auxiliary", "rules", "runtime", "target");

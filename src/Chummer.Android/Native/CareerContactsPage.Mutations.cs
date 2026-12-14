@@ -37,7 +37,8 @@ public sealed partial class CareerContactsPage
                     if (ContactsPageCurrent(appearance))
                     {
                         _message = Sr5CareerFlowStrings.Text("The contact change could not be completed. Check any pending change before trying again.");
-                        _draft = null;
+                        // A failed preview may never have created a review. Keep entered
+                        // values until journal readback establishes whether recovery is needed.
                         _review = null;
                         await ReloadContactsActionsSafelyAsync(appearance);
                     }
@@ -103,7 +104,7 @@ public sealed partial class CareerContactsPage
         Flag("Group", "group", draft.IsGroup, draft.Original?.GroupEditable ?? true, value => draft.IsGroup = value);
         Flag("Family", "family", draft.Family, draft.Original?.FamilyEditable ?? true, value => draft.Family = value);
         Flag("Blackmail", "blackmail", draft.Blackmail, draft.Original?.BlackmailEditable ?? true, value => draft.Blackmail = value);
-        _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", true, render, appearance, async () =>
+        _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", CanDraft, render, appearance, async () =>
         {
             if (!int.TryParse(draft.Connection, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
                 || !int.TryParse(draft.Loyalty, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
