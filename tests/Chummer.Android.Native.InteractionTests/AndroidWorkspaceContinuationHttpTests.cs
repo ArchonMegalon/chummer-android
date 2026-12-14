@@ -21,6 +21,516 @@ internal static partial class AfterRunAuthorityHarness
         await RunContinuationDeniedOriginalRecoveryAsync();
         await RunContinuationOwnerWaitsAsync();
         await RunContinuationBoundsAsync();
+        await RunRunnerGrantsReviewAsync();
+        await RunRunnerGrantsMalformedAsync();
+        await RunRunnerGrantsOwnerWaitsAsync();
+        await RunRunnerGrantAssociationReviewAsync();
+        await RunRunnerGrantAssociationNegativeAsync();
+        await RunRunnerGrantAssociationMalformedAsync();
+        await RunRunnerGrantAssociationWaitsAsync();
+        await RunRunnerGrantAssociationUnknownAsync();
+    }
+
+    private const string RunnerGrantsGroup = "runner-review-group";
+    private const string RunnerGrantsPath = "/api/v2/android/linked/groups/runner-grants";
+    private const string RunnerGrantReviewPath = "/api/v2/android/linked/groups/runner-grant-review";
+    private const string RunnerGrantConfirmPath = RunnerGrantReviewPath + "/confirm";
+
+    private static JsonObject RunnerGrantsBody() => new()
+    {
+        ["groupId"] = RunnerGrantsGroup,
+        ["revision"] = "1234567890abcdef1234567890abcdef",
+        ["edition"] = "sr5", ["bonusKarma"] = 99999, ["bonusNuyen"] = 999999999,
+        ["qualityId"] = "12345678-90ab-cdef-1234-567890abcdef",
+        ["qualitySelection"] = "Chosen detail", ["qualityRequired"] = true,
+        ["qualityRuleExceptions"] = new JsonObject
+        {
+            ["waiveKarmaCost"] = true, ["waiveKarmaLimit"] = false,
+            ["waivePrerequisites"] = true, ["suppressKarmaReward"] = true
+        },
+        ["wareId"] = "abcdef12-3456-7890-abcd-ef1234567890", ["wareRating"] = 100,
+        ["wareRuleExceptions"] = new JsonObject
+        {
+            ["waiveNuyenCost"] = true, ["waiveAvailabilityLimit"] = false, ["waiveLegality"] = true,
+            ["waivePrerequisites"] = false, ["waiveEssenceCost"] = true
+        }
+    };
+
+    private static AndroidRunnerGrantReviewContext RunnerGrantContext(OwnerContextStamp owner) => new(
+        owner, RunnerGrantsGroup, "own-runner-ticket", "own-runner-dossier",
+        "1234567890abcdef1234567890abcdef", "selected-runner", 4294967296L,
+        new string('b', 64), "sha256:" + new string('c', 64));
+
+    private static JsonObject RunnerGrantReviewBody(AndroidRunnerGrantReviewContext context, long bindingVersion = 1) => new()
+    {
+        ["reviewId"] = "3fabce0123456789abcf111111111111", ["bindingVersion"] = bindingVersion,
+        ["runnerDossierId"] = context.RunnerDossierId, ["workspaceId"] = context.WorkspaceId,
+        ["remoteRevision"] = context.ExpectedRemoteRevision, ["continuationDigest"] = context.ExpectedContinuationDigest,
+        ["grants"] = RunnerGrantsBody()
+    };
+
+    private static async Task RunRunnerGrantAssociationReviewAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "runner-association");
+        AndroidRunnerGrantReviewContext context = RunnerGrantContext(fixture.Owner.Capture());
+        IAndroidAccountLinkService account = fixture.Account;
+        JsonObject group = new()
+        {
+            ["groupId"] = RunnerGrantsGroup, ["name"] = "Group", ["groupType"] = "campaign", ["visibility"] = "private",
+            ["role"] = "member", ["canManage"] = false, ["runnerDossierId"] = context.RunnerDossierId,
+            ["runnerHandle"] = "Runner", ["updatedAtUtc"] = DateTimeOffset.UtcNow,
+            ["members"] = new JsonArray(new JsonObject
+            {
+                ["role"] = "member", ["runnerHandle"] = "Other runner", ["runnerTicketId"] = "someone-else-ticket"
+            })
+        };
+        fixture.LinkedGroupsResponse = new JsonObject { ["groups"] = new JsonArray(group) };
+        Require((await account.ListGroupsAsync()).Single().RunnerTicketId is null,
+            "An older group response inferred a ticket from another member.");
+        group["runnerTicketId"] = context.RunnerTicketId;
+        var listed = (await account.ListGroupsAsync()).Single();
+        Require(listed.RunnerTicketId == context.RunnerTicketId && listed.RunnerDossierId == context.RunnerDossierId
+            && listed.ToString() == nameof(AndroidLinkedGroup), "Signed own-ticket parsing or diagnostic redaction failed.");
+
+        fixture.RunnerGrantReviewResponse = (confirm, _) => ContinuationJsonResponse(RunnerGrantReviewBody(context));
+        var read = await account.ReadRunnerGrantReviewAsync(context, () => context);
+        Require(read.Outcome == AndroidRunnerGrantReviewOutcome.Review && read.Review is
+            { ReviewId: "3fabce0123456789abcf111111111111", BindingVersion: 1, RemoteRevision: 4294967296L }
+            && read.Review.WorkspaceId == context.WorkspaceId && read.Review.RunnerDossierId == context.RunnerDossierId
+            && read.Review.ContinuationDigest == context.ExpectedContinuationDigest
+            && read.Review.Grants == new AndroidRunnerGrantsReview(RunnerGrantsGroup,
+                Guid.ParseExact(context.BriefRevision, "N"), "sr5", 99999, 999999999,
+                Guid.Parse("12345678-90ab-cdef-1234-567890abcdef"), "Chosen detail", true, new(true, false, true, true),
+                Guid.Parse("abcdef12-3456-7890-abcd-ef1234567890"), 100, new(true, false, true, false, true))
+            && !read.UnknownConfirmationOutcome && fixture.RunnerGrantConfirmRequests == 0,
+            "The exact signed review did not retain the matching claims or wrote an association.");
+        JsonObject request = fixture.LastRunnerGrantReviewRequest!;
+        Require(request["groupId"]!.GetValue<string>() == context.GroupId
+            && request["runnerTicketId"]!.GetValue<string>() == context.RunnerTicketId
+            && request["runnerDossierId"]!.GetValue<string>() == context.RunnerDossierId
+            && request["briefRevision"]!.GetValue<string>() == context.BriefRevision
+            && request["workspaceId"]!.GetValue<string>() == context.WorkspaceId
+            && request["expectedRemoteRevision"]!.GetValue<long>() == context.ExpectedRemoteRevision
+            && request["expectedServerToken"]!.GetValue<string>() == context.ExpectedServerToken
+            && request["expectedContinuationDigest"]!.GetValue<string>() == context.ExpectedContinuationDigest,
+            "Runner review changed the exact ticket-bound selection or truncated a long revision.");
+        var denied = await account.ConfirmRunnerGrantReviewAsync(context, false, () => context);
+        Require(denied.Outcome == AndroidRunnerGrantReviewOutcome.ConsentRequired && fixture.RunnerGrantConfirmRequests == 0,
+            "Runner association dispatched without explicit owner approval.");
+        var confirmed = await account.ConfirmRunnerGrantReviewAsync(context, true, () => context);
+        Require(confirmed.Outcome == AndroidRunnerGrantReviewOutcome.Confirmed && confirmed.Review?.BindingVersion == 1
+            && !confirmed.UnknownConfirmationOutcome && fixture.RunnerGrantConfirmRequests == 1
+            && fixture.LastRunnerGrantReviewRequest!["ownerApproved"]!.GetValue<bool>(),
+            "The first association confirmation lost explicit owner approval.");
+        fixture.RunnerGrantReviewResponse = (confirm, _) => ContinuationJsonResponse(
+            RunnerGrantReviewBody(context, confirm ? 4294967298L : 4294967297L));
+        read = await account.ReadRunnerGrantReviewAsync(context, () => context);
+        confirmed = await account.ConfirmRunnerGrantReviewAsync(context, true, () => context);
+        Require(confirmed.Outcome == AndroidRunnerGrantReviewOutcome.Confirmed && confirmed.Review?.BindingVersion == 4294967298L
+            && read.Review?.BindingVersion == 4294967297L,
+            "A runner association binding version was truncated to an integer.");
+        confirmed = await account.ConfirmRunnerGrantReviewAsync(context, true, () => context);
+        Require(confirmed.Outcome == AndroidRunnerGrantReviewOutcome.Confirmed && confirmed.Review?.BindingVersion == 4294967298L,
+            "An explicit confirmation of an already matching association required an invented version increment.");
+        Require(context.ToString() == nameof(AndroidRunnerGrantReviewContext)
+            && confirmed.ToString() == nameof(AndroidRunnerGrantReviewResult)
+            && confirmed.Review!.ToString() == nameof(AndroidRunnerGrantReview)
+            && confirmed.Review.Grants.ToString() == nameof(AndroidRunnerGrantsReview)
+            && fixture.Owner.Capture() == context.OriginalOwner && fixture.Account.Snapshot.IsLinked
+            && fixture.ContinuationRequests == 0 && fixture.BusinessPaths.Count == 0 && fixture.StarterAiPreferenceReads == 0
+            && fixture.CompletionRequests == 0 && fixture.ChapterRequests == 0 && fixture.SceneRequests == 0,
+            "Runner association leaked diagnostic context, switched account, mutated a runner or activated hosted AI.");
+    }
+
+    private static async Task RunRunnerGrantAssociationNegativeAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "runner-association-negative");
+        var context = RunnerGrantContext(fixture.Owner.Capture());
+        foreach (var invalid in new[]
+        {
+            context with { GroupId = "" }, context with { GroupId = new string('g', 129) },
+            context with { RunnerTicketId = "other ticket" }, context with { RunnerDossierId = "\0" },
+            context with { WorkspaceId = "" }, context with { BriefRevision = new string('0', 32) },
+            context with { BriefRevision = "not-a-revision" }, context with { ExpectedRemoteRevision = 0 },
+            context with { ExpectedRemoteRevision = -1 }, context with { ExpectedServerToken = "invalid" },
+            context with { ExpectedContinuationDigest = "invalid" }
+        })
+        {
+            var result = await fixture.Account.ReadRunnerGrantReviewAsync(invalid, () => invalid);
+            Require(result.Outcome == AndroidRunnerGrantReviewOutcome.InvalidRequest && result.Review is null,
+                "Invalid runner review context was accepted.");
+        }
+        foreach (var changed in new[]
+        {
+            context with { GroupId = "another-group" }, context with { RunnerTicketId = "another-ticket" },
+            context with { RunnerDossierId = "another-dossier" }, context with { WorkspaceId = "another-runner" },
+            context with { BriefRevision = new string('a', 32) }, context with { ExpectedRemoteRevision = 1 },
+            context with { ExpectedServerToken = new string('a', 64) },
+            context with { ExpectedContinuationDigest = "sha256:" + new string('a', 64) }
+        })
+        {
+            foreach (bool confirm in new[] { false, true })
+            {
+                var result = confirm
+                    ? await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => changed)
+                    : await fixture.Account.ReadRunnerGrantReviewAsync(context, () => changed);
+                Require(result.Outcome == AndroidRunnerGrantReviewOutcome.Stale && result.Review is null
+                    && !result.UnknownConfirmationOutcome, "A mismatched caller selection was dispatched.");
+            }
+        }
+        Require((await fixture.Account.ReadRunnerGrantReviewAsync(context, null!)).Outcome == AndroidRunnerGrantReviewOutcome.InvalidRequest
+            && (await fixture.Account.ReadRunnerGrantReviewAsync(context, () => null)).Outcome == AndroidRunnerGrantReviewOutcome.Stale
+            && (await fixture.Account.ReadRunnerGrantReviewAsync(context, () => throw new InvalidOperationException("private"))).Outcome
+                == AndroidRunnerGrantReviewOutcome.Stale, "Missing or failing freshness observations authorized a review.");
+        using var canceled = new CancellationTokenSource(); canceled.Cancel();
+        Require((await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => context, canceled.Token)).Outcome
+            == AndroidRunnerGrantReviewOutcome.Canceled, "A pre-canceled confirmation was admitted.");
+        await fixture.LinkAsync("other-subject", "runner-association-other");
+        await fixture.LinkAsync("subject", "runner-association-returned");
+        var ownerChanged = await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => context);
+        Require(ownerChanged.Outcome == AndroidRunnerGrantReviewOutcome.OwnerChanged && ownerChanged.Review is null
+            && !ownerChanged.UnknownConfirmationOutcome && fixture.RunnerGrantReviewRequests == 0 && fixture.RunnerGrantConfirmRequests == 0,
+            "A delayed approval survived an A-to-B-to-A owner change or a negative control sent HTTP.");
+    }
+
+    private static async Task RunRunnerGrantAssociationMalformedAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "runner-association-malformed");
+        var context = RunnerGrantContext(fixture.Owner.Capture());
+        async Task Invalid(string raw)
+        {
+            fixture.RunnerGrantReviewResponse = (_, _) => new(HttpStatusCode.OK)
+                { Content = new StringContent(raw, Encoding.UTF8, "application/json") };
+            int before = fixture.RunnerGrantReviewRequests;
+            var result = await fixture.Account.ReadRunnerGrantReviewAsync(context, () => context);
+            Require(result.Outcome == AndroidRunnerGrantReviewOutcome.InvalidResponse && result.Review is null
+                && !result.UnknownConfirmationOutcome && fixture.RunnerGrantReviewRequests == before + 1,
+                "A malformed review escaped strict parsing or replayed the read.");
+        }
+        foreach (Action<JsonObject> mutate in new Action<JsonObject>[]
+        {
+            b => b["reviewId"] = "", b => b["reviewId"] = new string('r', 129), b => b["bindingVersion"] = -1, b => b["bindingVersion"] = 0,
+            b => b["reviewId"] = Guid.Empty.ToString("N"), b => b["reviewId"] = "invalid",
+            b => b["bindingVersion"] = "1", b => b["bindingVersion"] = 1.5, b => b["bindingVersion"] = ulong.MaxValue,
+            b => b["runnerDossierId"] = "another-dossier", b => b["workspaceId"] = "another-runner",
+            b => b["remoteRevision"] = 1, b => b["remoteRevision"] = "4294967296",
+            b => b["continuationDigest"] = "sha256:" + new string('a', 64), b => b["serverToken"] = "unexpected",
+            b => b["grants"] = null, b => b["grants"]!["groupId"] = "another-group",
+            b => b["grants"]!["revision"] = new string('a', 32), b => b["grants"]!["bonusKarma"] = -1,
+            b => b["grants"]!["edition"] = "sr7", b => b["grants"]!["wareRating"] = 101,
+            b => b["grants"]!["qualityRuleExceptions"]!["waiveKarmaCost"] = "true",
+            b => b["grants"]!["prompt"] = "not grant authority", b => b["grants"]!["payload"] = "<character />"
+        })
+        {
+            JsonObject body = RunnerGrantReviewBody(context); mutate(body); await Invalid(body.ToJsonString());
+        }
+        foreach (string field in new[] { "reviewId", "bindingVersion", "runnerDossierId", "workspaceId", "remoteRevision",
+            "continuationDigest", "grants" })
+        {
+            JsonObject body = RunnerGrantReviewBody(context); body.Remove(field); await Invalid(body.ToJsonString());
+        }
+        string valid = RunnerGrantReviewBody(context).ToJsonString();
+        foreach (string raw in new[] { "null", "[]", "{}", "{", new string(' ', 16 * 1024) + valid,
+            valid.Replace("\"bindingVersion\":1", "\"bindingVersion\":1,\"bindingVersion\":1", StringComparison.Ordinal),
+            valid.Replace("\"bonusKarma\":99999", "\"bonusKarma\":99999,\"bonusKarma\":0", StringComparison.Ordinal) })
+            await Invalid(raw);
+        fixture.RunnerGrantReviewResponse = (_, _) => ContinuationJsonResponse(RunnerGrantReviewBody(context, 0));
+        var unchanged = await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => context);
+        Require(unchanged.Outcome == AndroidRunnerGrantReviewOutcome.InvalidResponse && unchanged.Review is null
+            && unchanged.UnknownConfirmationOutcome && fixture.RunnerGrantConfirmRequests == 1,
+            "An absent confirmation binding became success or a safe-to-retry failure.");
+    }
+
+    private static async Task RunRunnerGrantAssociationWaitsAsync()
+    {
+        foreach (bool confirm in new[] { false, true })
+        foreach (bool changeOwner in new[] { false, true })
+        foreach (string stage in new[] { "credentials", "signature", "headers", "body" })
+        {
+            using var fixture = new ContinuationAccountFixture();
+            await fixture.LinkAsync("subject", "runner-association-wait");
+            var context = RunnerGrantContext(fixture.Owner.Capture());
+            AndroidRunnerGrantReviewContext? current = context;
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task Wait() { started.SetResult(); await release.Task; }
+            fixture.RunnerGrantReviewResponse = (_, _) => stage == "body"
+                ? new(HttpStatusCode.OK) { Content = new RunnerGrantsWaitContent(Wait, RunnerGrantReviewBody(context, 1).ToJsonString()) }
+                : ContinuationJsonResponse(RunnerGrantReviewBody(context, 1));
+            if (stage == "credentials") fixture.Metadata.BeforeRead = async key =>
+            {
+                if (key != "chummer.account.installation-grant.v1") return;
+                fixture.Metadata.BeforeRead = null; await Wait();
+            };
+            if (stage == "signature") fixture.Keys.BeforeRelease = async () => { fixture.Keys.BeforeRelease = null; await Wait(); };
+            if (stage == "headers") fixture.BeforeHttpResponse = Wait;
+            var pending = confirm ? fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => current)
+                : fixture.Account.ReadRunnerGrantReviewAsync(context, () => current);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (changeOwner)
+            {
+                if (stage == "credentials") fixture.Clock.Now = fixture.Clock.Now.AddDays(31);
+                else await fixture.LinkAsync("other-subject", "runner-association-wait-other").WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            else current = context with { RunnerTicketId = "replacement-ticket", WorkspaceId = "replacement-runner" };
+            release.SetResult();
+            var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            bool dispatched = stage is "headers" or "body";
+            Require(result.Outcome == (changeOwner ? AndroidRunnerGrantReviewOutcome.OwnerChanged : AndroidRunnerGrantReviewOutcome.Stale)
+                && result.Review is null && result.UnknownConfirmationOutcome == (confirm && dispatched)
+                && fixture.RunnerGrantConfirmRequests + fixture.RunnerGrantReviewRequests == (dispatched ? 1 : 0),
+                "Runner review survived a selection/owner race or lost the uncertain confirmation distinction.");
+        }
+    }
+
+    private static async Task RunRunnerGrantAssociationUnknownAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "runner-association-unknown");
+        var context = RunnerGrantContext(fixture.Owner.Capture());
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.NotFound, HttpStatusCode.Conflict, HttpStatusCode.PreconditionFailed,
+            HttpStatusCode.BadRequest, HttpStatusCode.UnprocessableEntity, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
+            HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable })
+        {
+            fixture.RunnerGrantReviewResponse = (_, _) => new(status) { Content = new StringContent("private error details") };
+            foreach (bool confirm in new[] { false, true })
+            {
+                int before = fixture.RunnerGrantConfirmRequests + fixture.RunnerGrantReviewRequests;
+                var result = confirm ? await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => context)
+                    : await fixture.Account.ReadRunnerGrantReviewAsync(context, () => context);
+                var expected = status switch
+                {
+                    HttpStatusCode.NotFound => AndroidRunnerGrantReviewOutcome.Missing,
+                    HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed => AndroidRunnerGrantReviewOutcome.Stale,
+                    HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => AndroidRunnerGrantReviewOutcome.InvalidRequest,
+                    HttpStatusCode.TooManyRequests => AndroidRunnerGrantReviewOutcome.Unavailable,
+                    HttpStatusCode.ServiceUnavailable => confirm ? AndroidRunnerGrantReviewOutcome.UnknownConfirmation
+                        : AndroidRunnerGrantReviewOutcome.Unavailable,
+                    _ => AndroidRunnerGrantReviewOutcome.Rejected
+                };
+                Require(result.Outcome == expected && result.Review is null
+                    && result.UnknownConfirmationOutcome == (confirm && status == HttpStatusCode.ServiceUnavailable)
+                    && fixture.RunnerGrantConfirmRequests + fixture.RunnerGrantReviewRequests == before + 1
+                    && fixture.Owner.Capture() == context.OriginalOwner && fixture.Account.Snapshot.IsLinked,
+                    "A review refusal replayed, cleared credentials, leaked claims or lost its failure distinction.");
+            }
+        }
+        foreach (string failure in new[] { "network", "body", "cancellation" })
+        {
+            using var canceled = new CancellationTokenSource();
+            bool associated = false;
+            fixture.RunnerGrantReviewResponse = (_, _) =>
+            {
+                associated = true; // Hub may have committed before the response is lost.
+                if (failure == "body") return new(HttpStatusCode.OK) { Content = new StringContent("{") };
+                if (failure == "cancellation") { canceled.Cancel(); throw new OperationCanceledException(canceled.Token); }
+                throw new HttpRequestException("private transport context");
+            };
+            int before = fixture.RunnerGrantConfirmRequests;
+            var result = await fixture.Account.ConfirmRunnerGrantReviewAsync(context, true, () => context, canceled.Token);
+            Require(result.Outcome == (failure == "body" ? AndroidRunnerGrantReviewOutcome.InvalidResponse
+                    : failure == "cancellation" ? AndroidRunnerGrantReviewOutcome.Canceled : AndroidRunnerGrantReviewOutcome.UnknownConfirmation)
+                && result.UnknownConfirmationOutcome && result.Review is null && fixture.RunnerGrantConfirmRequests == before + 1,
+                "An uncertain confirmation became safe to replay or exposed unverified claims.");
+            fixture.RunnerGrantReviewResponse = (confirm, _) =>
+            {
+                Require(!confirm && associated, "Unknown confirmation recovery replayed the mutation.");
+                return ContinuationJsonResponse(RunnerGrantReviewBody(context, 1));
+            };
+            var observed = await fixture.Account.ReadRunnerGrantReviewAsync(context, () => context);
+            Require(observed.Outcome == AndroidRunnerGrantReviewOutcome.Review && observed.Review?.BindingVersion == 1
+                && !observed.UnknownConfirmationOutcome && fixture.RunnerGrantConfirmRequests == before + 1,
+                "Confirmation recovery was not a read-only observation of the matching association.");
+        }
+        Require(fixture.BusinessPaths.Count == 0 && fixture.StarterAiPreferenceReads == 0 && fixture.CompletionRequests == 0,
+            "Runner association recovery invoked generation or character publication.");
+    }
+
+    private static async Task RunRunnerGrantsReviewAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        var unlinked = await fixture.Account.ReadRunnerGrantsAsync(fixture.Owner.Capture(), RunnerGrantsGroup);
+        Require(unlinked.Outcome == AndroidRunnerGrantsReviewOutcome.OwnerChanged && unlinked.Review is null
+            && fixture.RunnerGrantsRequests == 0, "An unlinked runner-grant read dispatched HTTP.");
+        await fixture.LinkAsync("subject", "runner-review");
+        OwnerContextStamp owner = fixture.Owner.Capture();
+        JsonObject body = RunnerGrantsBody();
+        fixture.RunnerGrantsResponse = _ => ContinuationJsonResponse(body);
+        var result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Review
+            && result.Review == new AndroidRunnerGrantsReview(RunnerGrantsGroup,
+                Guid.ParseExact("1234567890abcdef1234567890abcdef", "N"), "sr5", 99999, 999999999,
+                Guid.Parse("12345678-90ab-cdef-1234-567890abcdef"), "Chosen detail", true,
+                new(true, false, true, true), Guid.Parse("abcdef12-3456-7890-abcd-ef1234567890"), 100,
+                new(true, false, true, false, true))
+            && fixture.RunnerGrantsRequests == 1 && fixture.Owner.Capture() == owner
+            && fixture.BusinessPaths.Count == 0 && fixture.Account.Snapshot.IsLinked,
+            "The signed runner-grant review lost its exact values or changed local account state.");
+        body["bonusKarma"] = 0;
+        Require(result.Review!.BonusKarma == 99999, "Runner-grant review retained mutable wire data.");
+        body["edition"] = "sr6"; body["bonusNuyen"] = 0;
+        body["qualityId"] = null; body["qualitySelection"] = null; body["qualityRequired"] = false;
+        body["qualityRuleExceptions"] = null; body["wareId"] = null; body["wareRating"] = null;
+        body["wareRuleExceptions"] = null;
+        result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Review
+            && result.Review is { Edition: "sr6", BonusKarma: 0, BonusNuyen: 0, QualityId: null,
+                QualitySelection: null, QualityRequired: false, QualityRuleExceptions: null,
+                WareId: null, WareRating: null, WareRuleExceptions: null }, "Empty SR6 grants were rejected.");
+        body.Remove("qualityRuleExceptions"); body.Remove("wareRuleExceptions");
+        result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Review, "Omitted optional exceptions were rejected.");
+        body = RunnerGrantsBody(); body["qualityRequired"] = false; body["qualitySelection"] = new string('x', 120);
+        body["wareRating"] = 1; body.Remove("qualityRuleExceptions"); body.Remove("wareRuleExceptions");
+        result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Review,
+            "Attached grants without optional exceptions or valid boundary values were rejected.");
+
+        int sent = fixture.RunnerGrantsRequests;
+        foreach (string invalid in new[] { null!, "", " ", "a b", "a\tb", "a\0b", new string('g', 129) })
+        {
+            result = await fixture.Account.ReadRunnerGrantsAsync(owner, invalid);
+            Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.InvalidRequest && result.Review is null,
+                "An invalid runner-grant group selector was accepted.");
+        }
+        Require(fixture.RunnerGrantsRequests == sent, "An invalid runner-grant selector dispatched HTTP.");
+        using var canceled = new CancellationTokenSource(); canceled.Cancel();
+        result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup, canceled.Token);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Canceled && result.Review is null
+            && fixture.RunnerGrantsRequests == sent, "A canceled runner-grant read dispatched HTTP.");
+        foreach (var status in new[] { HttpStatusCode.NotFound, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
+            HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable })
+        {
+            fixture.RunnerGrantsResponse = _ => new(status) { Content = new StringContent("private error body") };
+            result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+            Require(result.Outcome == (status == HttpStatusCode.NotFound
+                    ? AndroidRunnerGrantsReviewOutcome.NotFound : AndroidRunnerGrantsReviewOutcome.Rejected)
+                && result.Review is null && fixture.RunnerGrantsRequests == ++sent && fixture.Owner.Capture() == owner,
+                "Runner-grant rejection was retried, leaked a review or lost the not-found distinction.");
+        }
+        fixture.RunnerGrantsResponse = _ => throw new HttpRequestException("private network detail");
+        result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+        Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.Unavailable && result.Review is null
+            && fixture.RunnerGrantsRequests == ++sent, "A network failure became a missing grant or was retried.");
+    }
+
+    private static async Task RunRunnerGrantsMalformedAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "runner-malformed");
+        OwnerContextStamp owner = fixture.Owner.Capture();
+        async Task Invalid(HttpResponseMessage response)
+        {
+            int before = fixture.RunnerGrantsRequests;
+            fixture.RunnerGrantsResponse = _ => response;
+            var result = await fixture.Account.ReadRunnerGrantsAsync(owner, RunnerGrantsGroup);
+            Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.InvalidResponse && result.Review is null
+                && fixture.RunnerGrantsRequests == before + 1, "Malformed runner grants escaped validation or were retried.");
+        }
+        foreach (Action<JsonObject> mutate in new Action<JsonObject>[]
+        {
+            b => b["groupId"] = "another-group", b => b["groupId"] = RunnerGrantsGroup.ToUpperInvariant(),
+            b => b["revision"] = Guid.NewGuid().ToString("D"), b => b["revision"] = new string('0', 32),
+            b => b["revision"] = " " + b["revision"]!.GetValue<string>(), b => b["revision"] = null,
+            b => b["edition"] = "SR5", b => b["edition"] = null,
+            b => b["bonusKarma"] = -1, b => b["bonusKarma"] = 100000, b => b["bonusKarma"] = 1.5,
+            b => b["bonusKarma"] = "1", b => b["bonusKarma"] = null,
+            b => b["bonusNuyen"] = -1, b => b["bonusNuyen"] = 1000000000, b => b["bonusNuyen"] = long.MaxValue,
+            b => b["qualityId"] = "Lucky", b => b["qualityId"] = Guid.Empty.ToString("D"),
+            b => b["qualityId"] = Guid.NewGuid().ToString("N"), b => b["qualityId"] = null,
+            b => b["qualitySelection"] = " ", b => b["qualitySelection"] = "two\nlines",
+            b => b["qualitySelection"] = new string('x', 121), b => b["qualityRequired"] = "true",
+            b => b["qualityRuleExceptions"]!["suppressKarmaReward"] = false,
+            b => b["qualityRuleExceptions"] = null, b => b.Remove("qualityRuleExceptions"),
+            b => b["qualityRuleExceptions"]!["waiveKarmaCost"] = 1,
+            b => b["qualityRuleExceptions"]!.AsObject().Remove("waivePrerequisites"),
+            b => b["qualityRuleExceptions"]!["authorizeAll"] = true,
+            b => b["wareId"] = "ware", b => b["wareId"] = Guid.Empty.ToString("D"),
+            b => b["wareId"] = Guid.NewGuid().ToString("N"), b => b["wareId"] = null,
+            b => b["wareRating"] = 0, b => b["wareRating"] = 101, b => b["wareRating"] = 1.5,
+            b => b["wareRuleExceptions"] = new JsonArray(),
+            b => b["wareRuleExceptions"]!["waiveEssenceCost"] = "true",
+            b => b["wareRuleExceptions"]!.AsObject().Remove("waiveLegality"),
+            b => b["wareRuleExceptions"]!["authorizeAll"] = true,
+            b => b["policy"] = new JsonObject { ["authorize"] = true },
+            b => { b["qualityId"] = null; b["qualitySelection"] = null; b["qualityRequired"] = false;
+                b["qualityRuleExceptions"] = new JsonObject { ["waiveKarmaCost"] = false, ["waiveKarmaLimit"] = false,
+                    ["waivePrerequisites"] = false, ["suppressKarmaReward"] = false }; },
+            b => { b["wareId"] = null; b["wareRating"] = null;
+                b["wareRuleExceptions"] = new JsonObject { ["waiveNuyenCost"] = false, ["waiveAvailabilityLimit"] = false,
+                    ["waiveLegality"] = false, ["waivePrerequisites"] = false, ["waiveEssenceCost"] = false }; }
+        })
+        {
+            JsonObject body = RunnerGrantsBody(); mutate(body);
+            await Invalid(ContinuationJsonResponse(body));
+        }
+        foreach (string field in new[] { "groupId", "revision", "edition", "bonusKarma", "bonusNuyen", "qualityId",
+            "qualitySelection", "qualityRequired", "wareId", "wareRating" })
+        {
+            JsonObject body = RunnerGrantsBody(); body.Remove(field);
+            await Invalid(ContinuationJsonResponse(body));
+        }
+        string valid = RunnerGrantsBody().ToJsonString();
+        foreach (string raw in new[] { "[]", "null", "{", "{}", "{\"groupId\":\"runner-review-group\"," + valid[1..],
+            valid.Replace("\"waiveKarmaCost\":true", "\"waiveKarmaCost\":true,\"waiveKarmaCost\":false", StringComparison.Ordinal),
+            valid.Replace("\"waiveEssenceCost\":true", "\"waiveEssenceCost\":true,\"waiveEssenceCost\":false", StringComparison.Ordinal),
+            new string(' ', 16 * 1024) + valid })
+            await Invalid(new(HttpStatusCode.OK) { Content = new StringContent(raw, Encoding.UTF8, "application/json") });
+    }
+
+    private static async Task RunRunnerGrantsOwnerWaitsAsync()
+    {
+        using (var fixture = new ContinuationAccountFixture())
+        {
+            await fixture.LinkAsync("subject", "runner-owner-A");
+            OwnerContextStamp original = fixture.Owner.Capture();
+            await fixture.LinkAsync("other-subject", "runner-owner-B");
+            await fixture.LinkAsync("subject", "runner-owner-A2");
+            var result = await fixture.Account.ReadRunnerGrantsAsync(original, RunnerGrantsGroup);
+            Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.OwnerChanged && result.Review is null
+                && fixture.RunnerGrantsRequests == 0, "A queued runner-grant read survived A-to-B-to-A.");
+        }
+        foreach (string stage in new[] { "credentials", "signature", "headers", "body", "not-found" })
+        {
+            using var fixture = new ContinuationAccountFixture();
+            await fixture.LinkAsync("subject", "runner-wait-A");
+            OwnerContextStamp original = fixture.Owner.Capture();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task Wait() { started.SetResult(); await release.Task; }
+            fixture.RunnerGrantsResponse = _ => stage == "not-found" ? new(HttpStatusCode.NotFound)
+                : stage == "body" ? new(HttpStatusCode.OK) { Content = new RunnerGrantsWaitContent(Wait, RunnerGrantsBody().ToJsonString()) }
+                : ContinuationJsonResponse(RunnerGrantsBody());
+            if (stage == "credentials") fixture.Metadata.BeforeRead = async key =>
+            {
+                if (key != "chummer.account.installation-grant.v1") return;
+                fixture.Metadata.BeforeRead = null; await Wait();
+            };
+            if (stage == "signature") fixture.Keys.BeforeRelease = async () => { fixture.Keys.BeforeRelease = null; await Wait(); };
+            if (stage is "headers" or "not-found") fixture.BeforeHttpResponse = Wait;
+            var pending = fixture.Account.ReadRunnerGrantsAsync(original, RunnerGrantsGroup);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (stage == "credentials") fixture.Clock.Now = fixture.Clock.Now.AddDays(31);
+            else await fixture.LinkAsync("other-subject", "runner-wait-B").WaitAsync(TimeSpan.FromSeconds(5));
+            release.SetResult();
+            var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Require(result.Outcome == AndroidRunnerGrantsReviewOutcome.OwnerChanged && result.Review is null
+                && fixture.RunnerGrantsRequests == (stage is "credentials" or "signature" ? 0 : 1),
+                "A runner-grant response survived a credential, signer or HTTP owner transition.");
+        }
+    }
+
+    private sealed class RunnerGrantsWaitContent(Func<Task> wait, string json) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await wait();
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(json));
+        }
     }
 
     private static async Task RunContinuationRoundTripAsync()
@@ -665,6 +1175,14 @@ internal static partial class AfterRunAuthorityHarness
         internal Func<string, JsonObject, HttpResponseMessage>? CompletionResponse;
         internal int SceneRequests;
         internal Func<string, JsonObject, HttpResponseMessage>? SceneResponse;
+        internal int StarterAiPreferenceReads;
+        internal int RunnerGrantsRequests;
+        internal Func<JsonObject, HttpResponseMessage>? RunnerGrantsResponse;
+        internal int RunnerGrantReviewRequests;
+        internal int RunnerGrantConfirmRequests;
+        internal JsonObject? LastRunnerGrantReviewRequest;
+        internal Func<bool, JsonObject, HttpResponseMessage>? RunnerGrantReviewResponse;
+        internal JsonObject? LinkedGroupsResponse;
         private string _subject = "subject";
         private string _grant = "continuation-grant";
 
@@ -701,6 +1219,9 @@ internal static partial class AfterRunAuthorityHarness
             byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
             JsonObject body = JsonNode.Parse(bytes)!.AsObject();
             if (path.Contains("/continuation/workspaces/", StringComparison.Ordinal)
+                || path == "/api/v2/android/linked/account/ai-preference/read"
+                || path == RunnerGrantsPath
+                || path is RunnerGrantReviewPath or RunnerGrantConfirmPath or "/api/v2/android/linked/groups"
                 || path.StartsWith("/api/v2/android/linked/origin/chapters/", StringComparison.Ordinal)
                 || path.StartsWith("/api/v2/android/linked/origin/scenes/", StringComparison.Ordinal)
                 || (path.StartsWith("/api/v2/android/linked/characters/completion-rounds/", StringComparison.Ordinal)
@@ -710,7 +1231,20 @@ internal static partial class AfterRunAuthorityHarness
                 bool sceneRequest = path.StartsWith("/api/v2/android/linked/origin/scenes/", StringComparison.Ordinal);
                 bool completionRequest = (path.StartsWith("/api/v2/android/linked/characters/completion-rounds/", StringComparison.Ordinal)
                     || path == Chummer.Run.Contracts.Completion.CompletionNativeCampaignProtocol.Path);
-                if (completionRequest) CompletionRequests++;
+                bool aiPreferenceRead = path == "/api/v2/android/linked/account/ai-preference/read";
+                bool runnerGrantsRequest = path == RunnerGrantsPath;
+                bool runnerGrantReviewRequest = path is RunnerGrantReviewPath or RunnerGrantConfirmPath;
+                bool runnerGrantConfirmRequest = path == RunnerGrantConfirmPath;
+                bool linkedGroupsRequest = path == "/api/v2/android/linked/groups";
+                if (aiPreferenceRead) StarterAiPreferenceReads++;
+                else if (runnerGrantsRequest) RunnerGrantsRequests++;
+                else if (runnerGrantReviewRequest)
+                {
+                    if (runnerGrantConfirmRequest) RunnerGrantConfirmRequests++; else RunnerGrantReviewRequests++;
+                    LastRunnerGrantReviewRequest = (JsonObject)body.DeepClone();
+                }
+                else if (linkedGroupsRequest) { }
+                else if (completionRequest) CompletionRequests++;
                 else if (chapterRequest) ChapterRequests++; else if (sceneRequest) SceneRequests++;
                 else { ContinuationRequests++; LastContinuationPath = path; }
                 Require(request.Headers.Authorization?.Scheme == "Bearer"
@@ -719,7 +1253,7 @@ internal static partial class AfterRunAuthorityHarness
                     && body.All(property => !property.Key.Equals("accessToken", StringComparison.OrdinalIgnoreCase)),
                     "The real continuation packet omitted its header credential or leaked it into the body.");
                 string Header(string name) => request.Headers.GetValues(name).Single();
-                if (completionRequest)
+                if (completionRequest || runnerGrantsRequest || runnerGrantReviewRequest || linkedGroupsRequest || aiPreferenceRead)
                     Require(request.Method == HttpMethod.Post && request.RequestUri.Scheme == "https"
                         && request.RequestUri.Host == "chummer.run" && request.RequestUri.Port == 443
                         && request.RequestUri.UserInfo.Length == 0 && request.RequestUri.Query.Length == 0
@@ -735,7 +1269,35 @@ internal static partial class AfterRunAuthorityHarness
                 Require(rsa.VerifyData(Encoding.UTF8.GetBytes(canonical),
                     Convert.FromBase64String(Header("X-Chummer-Packet-Signature")), HashAlgorithmName.SHA256,
                     RSASignaturePadding.Pkcs1), "The real continuation HTTP body was not covered by the device signature.");
+                if (runnerGrantsRequest)
+                    Require(body.Count == 2 && body["groupId"]!.GetValue<string>() == RunnerGrantsGroup,
+                        "Runner-grant read sent more than the exact installation/group selectors.");
+                if (runnerGrantReviewRequest)
+                {
+                    string[] fields = ["installationId", "groupId", "runnerTicketId", "runnerDossierId", "briefRevision",
+                        "workspaceId", "expectedRemoteRevision", "expectedServerToken", "expectedContinuationDigest"];
+                    Require(body.Count == fields.Length + (runnerGrantConfirmRequest ? 1 : 0)
+                        && fields.All(body.ContainsKey)
+                        && (!runnerGrantConfirmRequest || body["ownerApproved"]!.GetValue<bool>()),
+                        "Runner review sent unexpected fields or omitted explicit confirmation consent.");
+                }
                 if (BeforeHttpResponse is not null) await BeforeHttpResponse();
+                if (aiPreferenceRead)
+                {
+                    Require(body.Count == 1, "The AI preference check must not send runner data.");
+                    return ContinuationJsonResponse(new JsonObject
+                    {
+                        ["enabled"] = false, ["revision"] = 0, ["revisionId"] = Guid.Empty.ToString("D")
+                    });
+                }
+                if (runnerGrantsRequest) return RunnerGrantsResponse?.Invoke(body) ?? new(HttpStatusCode.NotFound);
+                if (runnerGrantReviewRequest)
+                    return RunnerGrantReviewResponse?.Invoke(runnerGrantConfirmRequest, body) ?? new(HttpStatusCode.NotFound);
+                if (linkedGroupsRequest)
+                {
+                    Require(body.Count == 1, "Signed group listing sent unexpected data.");
+                    return ContinuationJsonResponse(LinkedGroupsResponse ?? new JsonObject { ["groups"] = new JsonArray() });
+                }
                 if (completionRequest) return CompletionResponse?.Invoke(path, body) ?? new(HttpStatusCode.NotFound);
                 if (sceneRequest)
                     return SceneResponse?.Invoke(path, body) ?? new(HttpStatusCode.NotFound);

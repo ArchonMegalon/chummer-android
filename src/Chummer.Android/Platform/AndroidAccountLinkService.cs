@@ -6,10 +6,38 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Chummer.Android.Native;
+using Chummer.Application.Owners;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Devices;
 
 namespace Chummer.Android.Platform;
+
+internal enum AndroidRunnerGrantsReviewOutcome
+{
+    Review, NotFound, OwnerChanged, OwnerLeaseHeld, InvalidRequest, InvalidResponse, Rejected, Canceled, Unavailable
+}
+
+public sealed record AndroidRunnerQualityExceptionsReview(
+    bool WaiveKarmaCost, bool WaiveKarmaLimit, bool WaivePrerequisites, bool SuppressKarmaReward);
+
+public sealed record AndroidRunnerWareExceptionsReview(
+    bool WaiveNuyenCost, bool WaiveAvailabilityLimit, bool WaiveLegality, bool WaivePrerequisites, bool WaiveEssenceCost);
+
+// A snapshot for review only. These values never authorize Core policy, sheet changes or membership changes.
+public sealed record AndroidRunnerGrantsReview(
+    string GroupId, Guid Revision, string Edition, int BonusKarma, int BonusNuyen,
+    Guid? QualityId, string? QualitySelection, bool QualityRequired,
+    AndroidRunnerQualityExceptionsReview? QualityRuleExceptions,
+    Guid? WareId, int? WareRating, AndroidRunnerWareExceptionsReview? WareRuleExceptions)
+{
+    public override string ToString() => nameof(AndroidRunnerGrantsReview);
+}
+
+internal sealed record AndroidRunnerGrantsReviewResult(
+    AndroidRunnerGrantsReviewOutcome Outcome, AndroidRunnerGrantsReview? Review = null)
+{
+    public override string ToString() => nameof(AndroidRunnerGrantsReviewResult);
+}
 
 public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkService, IAndroidAccountLocalIdentityInitializer
 {
@@ -1098,7 +1126,7 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
             group.RunnerDossierId,
             group.RunnerHandle,
             group.Members.Select(static member => new AndroidLinkedGroupMember(member.Role, member.RunnerHandle)).ToArray(),
-            group.UpdatedAtUtc);
+            group.UpdatedAtUtc) { RunnerTicketId = group.RunnerTicketId };
 
     private async Task<string?> ReadErasureOwnerAsync(StoredGrant grant, CancellationToken cancellationToken)
     {
@@ -1235,6 +1263,264 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
     {
         StoredGrant? grant = await ReadStoredGrantAsync(cancellationToken);
         return grant ?? throw new InvalidOperationException("Link your account first.");
+    }
+
+    public Task<AndroidRunnerGrantReviewResult> ReadRunnerGrantReviewAsync(
+        AndroidRunnerGrantReviewContext context, Func<AndroidRunnerGrantReviewContext?> captureCurrentContext,
+        CancellationToken cancellationToken = default)
+        => StartRunnerGrantReview(context, captureCurrentContext, confirm: false, ownerApproved: false,
+            cancellationToken);
+
+    public Task<AndroidRunnerGrantReviewResult> ConfirmRunnerGrantReviewAsync(
+        AndroidRunnerGrantReviewContext context, bool ownerApproved,
+        Func<AndroidRunnerGrantReviewContext?> captureCurrentContext, CancellationToken cancellationToken = default)
+        => StartRunnerGrantReview(context, captureCurrentContext, confirm: true, ownerApproved,
+            cancellationToken);
+
+    private Task<AndroidRunnerGrantReviewResult> StartRunnerGrantReview(
+        AndroidRunnerGrantReviewContext context, Func<AndroidRunnerGrantReviewContext?> captureCurrentContext,
+        bool confirm, bool ownerApproved, CancellationToken ct)
+    {
+        Task<AndroidRunnerGrantReviewResult> Fail(AndroidRunnerGrantReviewOutcome outcome)
+            => Task.FromResult(new AndroidRunnerGrantReviewResult(outcome));
+        // Check before Task.Run; a caller-held owner lease cannot be carried across an await.
+        if (OwnerAuthority.IsLeaseHeldOnCurrentThread) return Fail(AndroidRunnerGrantReviewOutcome.OwnerLeaseHeld);
+        if (context is null || captureCurrentContext is null || !ValidRunnerGrantContext(context))
+            return Fail(AndroidRunnerGrantReviewOutcome.InvalidRequest);
+        if (confirm && !ownerApproved) return Fail(AndroidRunnerGrantReviewOutcome.ConsentRequired);
+        AndroidAccountOwnerState expected;
+        try { expected = RequireContinuationOwner(context.OriginalOwner); }
+        catch (UnauthorizedAccessException) { return Fail(AndroidRunnerGrantReviewOutcome.OwnerChanged); }
+        // Capture the immutable request once. The callback observes freshness; it never replaces it.
+        return Task.Run(() => SendRunnerGrantReviewAsync(expected, context, captureCurrentContext,
+            confirm, ct));
+    }
+
+    private async Task<AndroidRunnerGrantReviewResult> SendRunnerGrantReviewAsync(
+        AndroidAccountOwnerState expected, AndroidRunnerGrantReviewContext context,
+        Func<AndroidRunnerGrantReviewContext?> captureCurrentContext, bool confirm,
+        CancellationToken ct)
+    {
+        bool proofReleased = false, received = false, knownRejected = false;
+        bool Unknown() => confirm && proofReleased && !knownRejected;
+        AndroidRunnerGrantReviewResult Fail(AndroidRunnerGrantReviewOutcome outcome) => new(outcome,
+            UnknownConfirmationOutcome: Unknown());
+        void Current()
+        {
+            RequireContinuationOwnerCurrent(expected);
+            ct.ThrowIfCancellationRequested();
+            bool matches;
+            try { matches = captureCurrentContext() == context; }
+            catch { throw new RunnerGrantContextStaleException(); }
+            RequireContinuationOwnerCurrent(expected);
+            ct.ThrowIfCancellationRequested();
+            if (!matches) throw new RunnerGrantContextStaleException();
+        }
+        try
+        {
+            Current();
+            StoredGrant grant = await ReadContinuationGrantAsync(expected, ct).ConfigureAwait(false);
+            Current();
+            // Only scalar selectors and optimistic concurrency evidence cross this boundary.
+            Dictionary<string, object> request = new(StringComparer.Ordinal)
+            {
+                ["installationId"] = grant.InstallationId,
+                ["groupId"] = context.GroupId,
+                ["runnerTicketId"] = context.RunnerTicketId,
+                ["runnerDossierId"] = context.RunnerDossierId,
+                ["briefRevision"] = context.BriefRevision,
+                ["workspaceId"] = context.WorkspaceId,
+                ["expectedRemoteRevision"] = context.ExpectedRemoteRevision,
+                ["expectedServerToken"] = context.ExpectedServerToken,
+                ["expectedContinuationDigest"] = context.ExpectedContinuationDigest
+            };
+            if (confirm) request.Add("ownerApproved", true);
+            // One signed attempt only. In particular, do not use the continuation retry helper.
+            using var response = await _httpTransport.PostJsonAsync(
+                "/api/v2/android/linked/groups/runner-grant-review" + (confirm ? "/confirm" : string.Empty),
+                request, CreateContinuationAuthority(expected, grant, () =>
+                {
+                    Current(); // Revalidate after signing, immediately before releasing the proof.
+                    proofReleased = true;
+                }), ct).ConfigureAwait(false);
+            received = true;
+            knownRejected = (int)response.StatusCode is >= 400 and < 500;
+            Current();
+            if (response.StatusCode == HttpStatusCode.NotFound) return Fail(AndroidRunnerGrantReviewOutcome.Missing);
+            if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
+                return Fail(AndroidRunnerGrantReviewOutcome.Stale);
+            if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
+                return Fail(AndroidRunnerGrantReviewOutcome.InvalidRequest);
+            if (!response.IsSuccessStatusCode)
+                return Fail(Unknown() ? AndroidRunnerGrantReviewOutcome.UnknownConfirmation
+                    : response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500
+                        ? AndroidRunnerGrantReviewOutcome.Unavailable : AndroidRunnerGrantReviewOutcome.Rejected);
+            JsonElement body = await _httpTransport.ReadJsonAsync<JsonElement>(response, ct, 16 * 1024).ConfigureAwait(false);
+            Current();
+            AndroidRunnerGrantReview review = ParseRunnerGrantReview(body, context);
+            Current();
+            return new(confirm ? AndroidRunnerGrantReviewOutcome.Confirmed : AndroidRunnerGrantReviewOutcome.Review, review);
+        }
+        catch (UnauthorizedAccessException) { return Fail(AndroidRunnerGrantReviewOutcome.OwnerChanged); }
+        catch (RunnerGrantContextStaleException) { return Fail(AndroidRunnerGrantReviewOutcome.Stale); }
+        catch (Exception error) when (IsContinuationDataError(error)
+            || error is InvalidDataException or HttpRequestException or IOException or OperationCanceledException or CryptographicException)
+        {
+            if (!ReferenceEquals(OwnerAuthority.Capture(), expected)) return Fail(AndroidRunnerGrantReviewOutcome.OwnerChanged);
+            if (ct.IsCancellationRequested) return Fail(AndroidRunnerGrantReviewOutcome.Canceled);
+            if (received && (IsContinuationDataError(error) || error is InvalidDataException))
+                return Fail(AndroidRunnerGrantReviewOutcome.InvalidResponse);
+            return Fail(Unknown() ? AndroidRunnerGrantReviewOutcome.UnknownConfirmation : AndroidRunnerGrantReviewOutcome.Unavailable);
+        }
+    }
+
+    private sealed class RunnerGrantContextStaleException : Exception { }
+
+    private static bool RunnerGrantIdentifier(string? value) => value is { Length: > 0 and <= 128 }
+        && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
+
+    private static bool ValidRunnerGrantContext(AndroidRunnerGrantReviewContext context)
+        => context.OriginalOwner.IsValid && RunnerGrantIdentifier(context.GroupId)
+            && RunnerGrantIdentifier(context.RunnerTicketId) && RunnerGrantIdentifier(context.RunnerDossierId)
+            && RunnerGrantIdentifier(context.WorkspaceId) && context.BriefRevision is { Length: 32 }
+            && Guid.TryParseExact(context.BriefRevision, "N", out Guid revision) && revision != Guid.Empty
+            && context.ExpectedRemoteRevision > 0 && IsContinuationToken(context.ExpectedServerToken)
+            && context.ExpectedContinuationDigest is { Length: 71 } digest
+            && digest.StartsWith("sha256:", StringComparison.Ordinal) && IsContinuationToken(digest[7..]);
+
+    private static AndroidRunnerGrantReview ParseRunnerGrantReview(JsonElement body, AndroidRunnerGrantReviewContext context)
+    {
+        RunnerGrantFields(body, "reviewId", "bindingVersion", "runnerDossierId", "workspaceId", "remoteRevision",
+            "continuationDigest", "grants");
+        string? reviewId = body.GetProperty("reviewId").GetString();
+        long bindingVersion = body.GetProperty("bindingVersion").GetInt64();
+        if (reviewId is not { Length: 32 } || !Guid.TryParseExact(reviewId, "N", out var id)
+            || id == Guid.Empty || bindingVersion < 1
+            || body.GetProperty("runnerDossierId").GetString() != context.RunnerDossierId
+            || body.GetProperty("workspaceId").GetString() != context.WorkspaceId
+            || body.GetProperty("remoteRevision").GetInt64() != context.ExpectedRemoteRevision
+            || body.GetProperty("continuationDigest").GetString() != context.ExpectedContinuationDigest)
+            throw new JsonException();
+        JsonElement grants = body.GetProperty("grants");
+        AndroidRunnerGrantsReview parsed = ParseRunnerGrantsReview(grants, context.GroupId);
+        if (grants.GetProperty("revision").GetString() != context.BriefRevision) throw new JsonException();
+        return new(reviewId!, bindingVersion, context.RunnerDossierId, context.WorkspaceId,
+            context.ExpectedRemoteRevision, context.ExpectedContinuationDigest, parsed);
+    }
+
+    internal Task<AndroidRunnerGrantsReviewResult> ReadRunnerGrantsAsync(
+        OwnerContextStamp owner, string groupId, CancellationToken ct = default)
+    {
+        // Check before moving off the caller's thread: the credential lease is non-reentrant.
+        if (OwnerAuthority.IsLeaseHeldOnCurrentThread)
+            return Task.FromResult(new AndroidRunnerGrantsReviewResult(AndroidRunnerGrantsReviewOutcome.OwnerLeaseHeld));
+        AndroidAccountOwnerState expected;
+        try { expected = RequireContinuationOwner(owner); }
+        catch (UnauthorizedAccessException)
+        { return Task.FromResult(new AndroidRunnerGrantsReviewResult(AndroidRunnerGrantsReviewOutcome.OwnerChanged)); }
+        if (string.IsNullOrWhiteSpace(groupId) || groupId.Length > 128
+            || groupId.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            return Task.FromResult(new AndroidRunnerGrantsReviewResult(AndroidRunnerGrantsReviewOutcome.InvalidRequest));
+        return Task.Run(() => ReadRunnerGrantsCoreAsync(expected, groupId, ct));
+    }
+
+    private async Task<AndroidRunnerGrantsReviewResult> ReadRunnerGrantsCoreAsync(
+        AndroidAccountOwnerState expected, string groupId, CancellationToken ct)
+    {
+        void Current() { RequireContinuationOwnerCurrent(expected); ct.ThrowIfCancellationRequested(); }
+        bool received = false;
+        try
+        {
+            Current();
+            var grant = await ReadContinuationGrantAsync(expected, ct).ConfigureAwait(false);
+            Current();
+            // Read-only POST: one signed attempt, no refresh, replay, local persistence or mutation.
+            using var response = await _httpTransport.PostJsonAsync("/api/v2/android/linked/groups/runner-grants",
+                new { installationId = grant.InstallationId, groupId },
+                CreateContinuationAuthority(expected, grant, static () => { }), ct).ConfigureAwait(false);
+            received = true;
+            Current();
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new(AndroidRunnerGrantsReviewOutcome.NotFound);
+            if (!response.IsSuccessStatusCode)
+                return new(AndroidRunnerGrantsReviewOutcome.Rejected);
+            var body = await _httpTransport.ReadJsonAsync<JsonElement>(response, ct, 16 * 1024).ConfigureAwait(false);
+            Current();
+            AndroidRunnerGrantsReview review = ParseRunnerGrantsReview(body, groupId);
+            Current();
+            return new(AndroidRunnerGrantsReviewOutcome.Review, review);
+        }
+        catch (UnauthorizedAccessException) { return new(AndroidRunnerGrantsReviewOutcome.OwnerChanged); }
+        catch (Exception error) when (IsContinuationDataError(error)
+            || error is InvalidDataException or HttpRequestException or IOException or OperationCanceledException or CryptographicException)
+        {
+            if (!ReferenceEquals(OwnerAuthority.Capture(), expected))
+                return new(AndroidRunnerGrantsReviewOutcome.OwnerChanged);
+            if (ct.IsCancellationRequested) return new(AndroidRunnerGrantsReviewOutcome.Canceled);
+            return new(received && (IsContinuationDataError(error) || error is InvalidDataException)
+                ? AndroidRunnerGrantsReviewOutcome.InvalidResponse : AndroidRunnerGrantsReviewOutcome.Unavailable);
+        }
+    }
+
+    private static AndroidRunnerGrantsReview ParseRunnerGrantsReview(JsonElement body, string groupId)
+    {
+        // Match the Hub's explicit response allowlist; never infer grants from prose or other JSON.
+        RunnerGrantFields(body, "groupId", "revision", "edition", "bonusKarma", "bonusNuyen", "qualityId",
+            "qualitySelection", "qualityRequired", "qualityRuleExceptions", "wareId", "wareRating", "wareRuleExceptions");
+        string? revision = body.GetProperty("revision").GetString();
+        string? edition = body.GetProperty("edition").GetString();
+        int karma = body.GetProperty("bonusKarma").GetInt32();
+        int nuyen = body.GetProperty("bonusNuyen").GetInt32();
+        if (!string.Equals(body.GetProperty("groupId").GetString(), groupId, StringComparison.Ordinal)
+            || revision is not { Length: 32 } || !Guid.TryParseExact(revision, "N", out Guid revisionId) || revisionId == Guid.Empty
+            || edition is not ("sr5" or "sr6") || karma is < 0 or > 99999 || nuyen is < 0 or > 999999999)
+            throw new JsonException();
+        Guid? qualityId = RunnerGrantCatalogId(body.GetProperty("qualityId"));
+        Guid? wareId = RunnerGrantCatalogId(body.GetProperty("wareId"));
+        string? selection = body.GetProperty("qualitySelection").GetString();
+        bool required = body.GetProperty("qualityRequired").GetBoolean();
+        JsonElement ratingValue = body.GetProperty("wareRating");
+        int? rating = ratingValue.ValueKind == JsonValueKind.Null ? null : ratingValue.GetInt32();
+        AndroidRunnerQualityExceptionsReview? qualityExceptions = null;
+        if (body.TryGetProperty("qualityRuleExceptions", out var quality) && quality.ValueKind != JsonValueKind.Null)
+        {
+            RunnerGrantFields(quality, "waiveKarmaCost", "waiveKarmaLimit", "waivePrerequisites", "suppressKarmaReward");
+            qualityExceptions = new(quality.GetProperty("waiveKarmaCost").GetBoolean(), quality.GetProperty("waiveKarmaLimit").GetBoolean(),
+                quality.GetProperty("waivePrerequisites").GetBoolean(), quality.GetProperty("suppressKarmaReward").GetBoolean());
+        }
+        AndroidRunnerWareExceptionsReview? wareExceptions = null;
+        if (body.TryGetProperty("wareRuleExceptions", out var ware) && ware.ValueKind != JsonValueKind.Null)
+        {
+            RunnerGrantFields(ware, "waiveNuyenCost", "waiveAvailabilityLimit", "waiveLegality", "waivePrerequisites", "waiveEssenceCost");
+            wareExceptions = new(ware.GetProperty("waiveNuyenCost").GetBoolean(), ware.GetProperty("waiveAvailabilityLimit").GetBoolean(),
+                ware.GetProperty("waiveLegality").GetBoolean(), ware.GetProperty("waivePrerequisites").GetBoolean(),
+                ware.GetProperty("waiveEssenceCost").GetBoolean());
+        }
+        if (selection is not null && (string.IsNullOrWhiteSpace(selection) || selection.Length > 120 || selection.Any(char.IsControl))
+            || qualityId is null && (selection is not null || required || qualityExceptions is not null)
+            || required && qualityExceptions?.SuppressKarmaReward != true
+            || rating is < 1 or > 100 || wareId is null && (rating is not null || wareExceptions is not null))
+            throw new JsonException();
+        return new(groupId, revisionId, edition, karma, nuyen, qualityId, selection, required, qualityExceptions,
+            wareId, rating, wareExceptions);
+    }
+
+    private static Guid? RunnerGrantCatalogId(JsonElement value)
+    {
+        string? id = value.GetString();
+        if (id is null) return null;
+        if (id.Length != 36 || !Guid.TryParseExact(id, "D", out Guid parsed) || parsed == Guid.Empty)
+            throw new JsonException();
+        return parsed;
+    }
+
+    private static void RunnerGrantFields(JsonElement value, params string[] allowed)
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw new JsonException();
+        HashSet<string> remaining = new(allowed, StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+            if (!remaining.Remove(property.Name)) throw new JsonException();
+        // Required fields are read explicitly. Only the two nested exception objects may be omitted.
     }
 
     private async Task<T> SendLinkedAsync<T>(
@@ -2589,7 +2875,11 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
         string? RunnerDossierId,
         string? RunnerHandle,
         IReadOnlyList<LinkedGroupMemberDto> Members,
-        DateTimeOffset UpdatedAtUtc);
+        DateTimeOffset UpdatedAtUtc)
+    {
+        public string? RunnerTicketId { get; init; }
+        public override string ToString() => nameof(LinkedGroupDto);
+    }
     private sealed record LinkedGroupMemberDto(string Role, string? RunnerHandle);
     private sealed record LinkedGroupMutationRequest(
         string InstallationId,
