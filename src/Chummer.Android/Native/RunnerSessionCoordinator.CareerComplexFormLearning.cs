@@ -80,7 +80,8 @@ public sealed partial class RunnerSessionCoordinator
 
     // Only an actual row from this issued canonical catalog can request a preview.
     internal Task<CareerComplexFormLearningPreviewState?> PreviewCareerComplexFormLearningAsync(CareerComplexFormLearningScreen screen,
-        CharacterCareerComplexFormLearningCatalogEntry selection, Func<bool> currentPage, CancellationToken token)
+        CharacterCareerComplexFormLearningCatalogEntry selection, DateTime expenseDateLocal,
+        Func<bool> currentPage, CancellationToken token)
         => WithWorkspaceActivationGateAsync<CareerComplexFormLearningPreviewState?>(async () =>
     {
         if (!currentPage() || !ComplexFormLearningScreenCurrent(screen) || screen.Pending is not null
@@ -97,7 +98,7 @@ public sealed partial class RunnerSessionCoordinator
             if (!currentPage() || _careerComplexFormLearningJournal!.Read(entry.Owner, entry.Runner.WorkspaceId) is not null)
                 return null;
             request = new(entry.Runner.WorkspaceId, Guid.NewGuid(), selection.SourceId,
-                DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Unspecified), CatalogBinding: catalog.Binding);
+                expenseDateLocal, CatalogBinding: catalog.Binding);
             return _careerComplexFormLearning is IOwnerBoundCharacterCareerComplexFormLearningService5703 bound
                     ? bound.Preview(entry.Owner, request)
                     : _careerComplexFormLearning!.Preview(entry.Owner.Owner, request);

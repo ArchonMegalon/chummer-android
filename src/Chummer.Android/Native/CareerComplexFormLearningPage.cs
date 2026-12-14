@@ -7,7 +7,11 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
 {
     private CareerSocialEntry _entry;
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
-    private readonly List<Button> _actions = [];
+    private readonly List<View> _actions = [];
+    private string _search = string.Empty;
+    private bool _availableOnly;
+    private int _firstResult;
+    private DateTime? _expenseDate = DateTime.Today;
     private CareerComplexFormLearningScreen? _screen;
     private CareerComplexFormLearningReview? _review;
     private CharacterCareerComplexFormLearningReceipt? _receipt;
@@ -126,6 +130,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         _screen = null;
         _receipt = null;
         _notice = null;
+        ResetChooser();
         base.OnDisappearing();
     }
 
@@ -152,6 +157,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
             _review = null;
             _receipt = null;
             _notice = null;
+            ResetChooser();
         }
         if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
         if (_receipt is { } receipt)
@@ -171,7 +177,10 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         {
             var quote = review.Preview.Quote;
             _body.Add(NativeTheme.FieldLabel(quote.Name));
-            _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Source: {0}, page {1}", quote.Book, quote.Page)));
+            AddNotice(SourceText(quote.Book, quote.Page), "sr5-career-complex-form-learning-review-source");
+            AddNotice(Sr5CareerFlowStrings.Format("Expense date: {0}",
+                review.Preview.Command.Request.ExpenseDateLocal.ToString("d", CultureInfo.CurrentCulture)),
+                "sr5-career-complex-form-learning-review-date");
             _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Effective Resonance: {0}",
                 quote.EffectiveResonance.ToString(CultureInfo.CurrentCulture))));
             _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Complex forms already learned: {0}",
@@ -205,7 +214,8 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
             if (catalog.Entries.Count == 0)
                 AddNotice(Sr5CareerFlowStrings.Text("No complex form sources are available for this runner."),
                     "sr5-career-complex-form-learning-empty");
-            foreach (var selection in catalog.Entries) AddSource(ready, selection, currentPage);
+            else
+                AddChooser(ready, currentPage);
             AddAction("Refresh available sources", "sr5-career-complex-form-learning-reload", "Checking complex form learning…", currentPage,
                 _ => Task.CompletedTask); // ExecuteAsync reloads once after the action.
         }
@@ -247,30 +257,137 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         _body.Add(close);
     }
 
-    private void AddSource(CareerComplexFormLearningScreen screen, CharacterCareerComplexFormLearningCatalogEntry selection,
+    private void ResetChooser()
+    {
+        _search = string.Empty;
+        _availableOnly = false;
+        _firstResult = 0;
+        _expenseDate = DateTime.Today;
+    }
+
+    private void AddChooser(CareerComplexFormLearningScreen screen, Func<bool> currentPage)
+    {
+        const int pageSize = 12;
+        var entries = screen.Catalog!.Entries;
+        var date = new DatePicker
+        {
+            Date = _expenseDate,
+            AutomationId = "sr5-career-complex-form-learning-expense-date"
+        };
+        var search = new Entry
+        {
+            Text = _search,
+            Placeholder = Sr5CareerFlowStrings.Text("Search by name, book or page"),
+            AutomationId = "sr5-career-complex-form-learning-search"
+        };
+        var available = new Switch
+        {
+            IsToggled = _availableOnly,
+            AutomationId = "sr5-career-complex-form-learning-available"
+        };
+        var previous = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Previous results"));
+        previous.AutomationId = "sr5-career-complex-form-learning-previous";
+        var next = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Next results"));
+        next.AutomationId = "sr5-career-complex-form-learning-next";
+        var count = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        count.AutomationId = "sr5-career-complex-form-learning-count";
+        var results = new VerticalStackLayout { Spacing = 10 };
+        var chooser = new VerticalStackLayout
+        {
+            Spacing = 8,
+            Children =
+            {
+                NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Expense date")), date,
+                search, NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Show available choices only")),
+                available, count, previous, next, results
+            }
+        };
+        _body.Add(chooser);
+        _actions.Add(chooser);
+
+        int generation = 0;
+        bool Editable() => currentPage() && _operation is null && Coordinator.IsCareerSocialEntryCurrent(_entry);
+        void RenderResults()
+        {
+            int issued = ++generation;
+            bool CurrentResults() => issued == generation && currentPage();
+            results.Clear();
+            var matches = CareerComplexFormLearningModel.Filter(entries, _search, _availableOnly);
+            _firstResult = Math.Min(_firstResult, Math.Max(0, matches.Count - 1) / pageSize * pageSize);
+            int end = Math.Min(_firstResult + pageSize, matches.Count);
+            count.Text = matches.Count == 0
+                ? Sr5CareerFlowStrings.Text("No matching complex forms.")
+                : Sr5CareerFlowStrings.Format("Results {0}–{1} of {2}", _firstResult + 1, end, matches.Count);
+            previous.IsVisible = previous.IsEnabled = _firstResult > 0;
+            next.IsVisible = next.IsEnabled = end < matches.Count;
+            for (int i = _firstResult; i < end; i++)
+                AddSource(results, screen, matches[i], CurrentResults);
+        }
+
+        date.DateSelected += (_, _) => { if (Editable()) _expenseDate = date.Date; };
+        search.TextChanged += (_, args) =>
+        {
+            if (!Editable()) return;
+            _search = args.NewTextValue ?? string.Empty;
+            _firstResult = 0;
+            RenderResults();
+        };
+        available.Toggled += (_, args) =>
+        {
+            if (!Editable()) return;
+            _availableOnly = args.Value;
+            _firstResult = 0;
+            RenderResults();
+        };
+        previous.Clicked += (_, _) =>
+        {
+            if (!Editable() || !previous.IsEnabled) return;
+            _firstResult -= pageSize;
+            RenderResults();
+        };
+        next.Clicked += (_, _) =>
+        {
+            if (!Editable() || !next.IsEnabled) return;
+            _firstResult += pageSize;
+            RenderResults();
+        };
+        RenderResults();
+    }
+
+    private static string SourceText(string book, string page)
+        => string.IsNullOrWhiteSpace(page) ? book
+            : Sr5CareerFlowStrings.Format("{0} · page {1}", book, page);
+
+    private void AddSource(VerticalStackLayout results, CareerComplexFormLearningScreen screen,
+        CharacterCareerComplexFormLearningCatalogEntry selection,
         Func<bool> currentPage)
     {
-        _body.Add(NativeTheme.FieldLabel(selection.Name));
-        _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Source: {0}, page {1}", selection.Book, selection.Page)));
+        results.Add(NativeTheme.FieldLabel(selection.Name));
+        results.Add(NativeTheme.Body(SourceText(selection.Book, selection.Page), NativeTheme.Muted));
         if (selection.KarmaCost is { } cost)
-            _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Karma cost: {0}", cost.ToString(CultureInfo.CurrentCulture))));
+            results.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Karma cost: {0}", cost.ToString(CultureInfo.CurrentCulture))));
         foreach (var blocker in selection.Blockers)
-            _body.Add(NativeTheme.Body(CareerComplexFormLearningModel.BlockerText(blocker), NativeTheme.Muted));
+            results.Add(NativeTheme.Body(CareerComplexFormLearningModel.BlockerText(blocker), NativeTheme.Muted));
         bool available = CareerComplexFormLearningModel.CanReview(selection);
         var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text(available ? "Review learning" : "Learning unavailable"));
         button.AutomationId = "sr5-career-complex-form-learning-review-" + selection.SourceId.ToString("D");
         button.IsEnabled = available;
         if (available) button.Clicked += async (_, _) => await ExecuteAsync("Checking eligibility and Karma cost…", currentPage, async token =>
         {
-            var result = await Coordinator.PreviewCareerComplexFormLearningAsync(screen, selection, currentPage, token);
+            if (_expenseDate is not DateTime selected)
+            {
+                _notice = Sr5CareerFlowStrings.Text("Choose an expense date.");
+                return;
+            }
+            var date = DateTime.SpecifyKind(selected.Date, DateTimeKind.Unspecified);
+            var result = await Coordinator.PreviewCareerComplexFormLearningAsync(screen, selection, date, currentPage, token);
             if (!currentPage()) return;
             if (_review is { } previous) Coordinator.CancelCareerComplexFormLearning(previous);
             _review = result?.Review;
             _receipt = null;
             _notice = result?.Review is not null ? null : CareerComplexFormLearningModel.BlockerText(result?.Blocker);
         });
-        if (available) _actions.Add(button);
-        _body.Add(button);
+        results.Add(button);
     }
 
     private void AddAction(string text, string id, string progress, Func<bool> currentPage,
@@ -291,7 +408,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
             if (!currentPage() || _lifetime is null) return;
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _operation = operation;
-            foreach (var button in _actions) button.IsEnabled = false;
+            foreach (var control in _actions) control.IsEnabled = false;
             if (_cancel is not null) _cancel.IsEnabled = true;
             if (_progress is not null) _progress.Text = Sr5CareerFlowStrings.Text(progress);
             try { await action(operation.Token); }
@@ -326,6 +443,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         if (!currentPage()) return Task.CompletedTask;
         _review = null;
         if (result is null) return Task.CompletedTask;
+        if (result.Receipt is not null) ResetChooser();
         _entry = result.Entry;
         _receipt = result.Receipt;
         _notice = result.Status == CareerComplexFormLearningStatus.NotApplied

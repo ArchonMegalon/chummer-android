@@ -5543,4 +5543,6 @@ Setup {3}</value>
   <data name="Calendar change recorded." xml:space="preserve"><value>Calendar change recorded.</value></data>
   <data name="Loading updated runner and week…" xml:space="preserve"><value>Loading updated runner and week…</value></data>
   <data name="Updated runner and week could not be loaded. Reopen Downtime to read the saved result." xml:space="preserve"><value>Updated runner and week could not be loaded. Reopen Downtime to read the saved result.</value></data>
+  <data name="Search by name, book or page" xml:space="preserve"><value>Search by name, book or page</value></data>
+  <data name="No matching complex forms." xml:space="preserve"><value>No matching complex forms.</value></data>
 </root>

@@ -29,6 +29,10 @@
     <Compile Include="GearSaleTests.cs" />
     <Compile Include="SpellLearningBoundary.cs" />
     <Compile Include="SpellLearningTests.cs" />
+    <Compile Include="ComplexFormLearningBoundary.cs" />
+    <Compile Include="ComplexFormLearningTests.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CareerComplexFormLearningPage.cs" Link="Native/CareerComplexFormLearningPage.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CareerComplexFormLearningModel.cs" Link="Native/CareerComplexFormLearningModel.cs" />
     <Compile Include="../../src/Chummer.Android/Native/CareerSpellLearningPage.cs" Link="Native/CareerSpellLearningPage.cs" />
     <Compile Include="../../src/Chummer.Android/Native/CareerSpellLearningModel.cs" Link="Native/CareerSpellLearningModel.cs" />
     <Compile Include="$(GearSourceRoot)/CareerGearSalePage.cs" Link="Native/CareerGearSalePage.cs" />

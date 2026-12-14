@@ -76,6 +76,8 @@ internal static partial class Program
         }
         await Case("spell chooser paging, filters and detached rows", SpellChooserAsync);
         await Case("spell review date, cancellation and exact confirmation", SpellReviewAsync);
+        await Case("complex form chooser paging, filters and detached rows", ComplexFormChooserAsync);
+        await Case("complex form review date, retained input, cancellation and exact confirmation", ComplexFormReviewAsync);
         await Case("departure during reload rejects late completion", DepartureAsync);
         foreach (var selection in new[] { "owner", "workspace", "revision", "departure" })
             await Case($"lifestyle {selection} change during reload", () => LifestyleStaleAsync(selection));
