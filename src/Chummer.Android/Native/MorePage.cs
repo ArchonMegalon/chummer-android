@@ -7,6 +7,9 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
     private readonly bool _showUnrestrictedActions;
     private readonly string? _runnerRouteAfterOpen;
     private string? _updateStatus;
+    private Window? _accountWindow;
+    private VerticalStackLayout? _accountCard;
+    private AndroidAccountLinkSnapshot? _displayedAccount;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -92,44 +95,120 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
         _body.Add(NativeTheme.Card(files));
     }
 
-    private void AddAccount()
+    protected override void OnAppearing()
     {
-        VerticalStackLayout account = new() { Spacing = 10 };
-        account.Add(NativeTheme.Eyebrow(PhoneStrings.Get("Account", "Account")));
-        account.Add(NativeTheme.Title(Coordinator.Account.Label, 21));
-        if (!string.IsNullOrWhiteSpace(Coordinator.Account.Detail))
+        base.OnAppearing();
+        StopObservingAccount();
+        _accountWindow = Window;
+        if (_accountWindow is not null)
         {
-            account.Add(NativeTheme.Body(Coordinator.Account.Detail, NativeTheme.Muted));
+            _accountWindow.Activated += OnAccountForegrounded;
+            _accountWindow.Resumed += OnAccountForegrounded;
+        }
+        Coordinator.Changed += OnAccountStateChanged;
+        RefreshAccountCard();
+    }
+
+    protected override void OnDisappearing()
+    {
+        StopObservingAccount();
+        base.OnDisappearing();
+    }
+
+    private void StopObservingAccount()
+    {
+        Coordinator.Changed -= OnAccountStateChanged;
+        if (_accountWindow is null) return;
+        _accountWindow.Activated -= OnAccountForegrounded;
+        _accountWindow.Resumed -= OnAccountForegrounded;
+        _accountWindow = null;
+    }
+
+    // Returning from the browser can reactivate the same Shell tab without
+    // appearing again. Read the local snapshot only. MainActivity owns the poll.
+    private void OnAccountForegrounded(object? sender, EventArgs args)
+    {
+        if (ReferenceEquals(sender, _accountWindow)) RefreshAccountCard();
+    }
+
+    private void OnAccountStateChanged(object? sender, EventArgs args)
+    {
+        // The browser action may still own the full-page refresh gate. Show
+        // progress and a late result without waiting for that action to finish.
+        if (ReferenceEquals(Volatile.Read(ref _displayedAccount), Coordinator.Account)) return;
+        long appearance = CaptureAppearanceGeneration();
+        void ApplyCurrentAccount()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) RefreshAccountCard();
         }
 
-        if (Coordinator.Account.IsLoading)
+        if (!Dispatcher.IsDispatchRequired) ApplyCurrentAccount();
+        else if (!Dispatcher.Dispatch(ApplyCurrentAccount))
+            MainThread.BeginInvokeOnMainThread(ApplyCurrentAccount);
+    }
+
+    private void AddAccount()
+    {
+        _accountCard = new VerticalStackLayout { Spacing = 10 };
+        _displayedAccount = null;
+        RefreshAccountCard();
+        _body.Add(NativeTheme.Card(_accountCard));
+    }
+
+    private void RefreshAccountCard()
+    {
+        if (_accountCard is not { } account) return;
+        AndroidAccountLinkSnapshot snapshot = Coordinator.Account;
+        if (ReferenceEquals(snapshot, _displayedAccount)) return;
+        account.Clear();
+        account.Add(NativeTheme.Eyebrow(PhoneStrings.Get("Account", "Account")));
+        account.Add(NativeTheme.Title(snapshot.Label, 21));
+        if (!string.IsNullOrWhiteSpace(snapshot.Detail))
+        {
+            account.Add(NativeTheme.Body(snapshot.Detail, NativeTheme.Muted));
+        }
+        if (snapshot.IsLoading)
+        {
             account.Add(NativeTheme.WithColors(new ActivityIndicator
             {
                 AutomationId = "account-link-progress",
                 IsRunning = true,
                 Color = NativeTheme.Ink
             }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
-        if (Coordinator.Account.IsLinked)
+        }
+        else if (snapshot.IsLinked)
         {
             Button refresh = NativeTheme.SecondaryButton(
                 PhoneStrings.Get("RefreshAccount", "Refresh account data"));
+            refresh.AutomationId = "more-refresh-account";
             refresh.Clicked += async (_, _) => await RunLinkedDataRefreshAsync(refresh);
             account.Add(refresh);
         }
         else
         {
-            Button link = NativeTheme.PrimaryButton(PhoneStrings.Get("LinkAccount", "Link account"));
-            link.IsEnabled = !Coordinator.Account.IsLoading;
-            link.Clicked += async (_, _) => await RunAsync(() => Coordinator.BeginAccountLinkAsync());
+            Button link = NativeTheme.PrimaryButton(snapshot.IsPending
+                ? PhoneStrings.Get("AccountFinishLinking", "Finish linking")
+                : PhoneStrings.Get("LinkAccount", "Link account"));
+            link.AutomationId = "more-link-account";
+            link.Clicked += async (_, _) =>
+            {
+                if (!ReferenceEquals(snapshot, Coordinator.Account) || !ReferenceEquals(account, _accountCard))
+                {
+                    RefreshAccountCard();
+                    return;
+                }
+                await RunAsync(() => Coordinator.BeginAccountLinkAsync());
+            };
             account.Add(link);
         }
+
         account.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("AccountPrivacy", "Account & privacy"),
-            Coordinator.Account.IsLinked
+            snapshot.IsLinked
                 ? PhoneStrings.Get("LinkedDeviceDeletion", "Linked device and deletion")
                 : PhoneStrings.Get("LinkingDeletion", "Linking and deletion"),
             async () => await Navigation.PushAsync(new AccountPrivacyPage(Coordinator))));
-        _body.Add(NativeTheme.Card(account));
+        Volatile.Write(ref _displayedAccount, snapshot);
     }
 
     private void AddApp()

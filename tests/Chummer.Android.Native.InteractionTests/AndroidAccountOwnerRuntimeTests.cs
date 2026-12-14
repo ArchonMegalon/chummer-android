@@ -636,9 +636,74 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS account callback progress, success and cancellation with original pending identity retained.");
     }
 
+    // Keep the real account card in place while simulating a browser that
+    // returns without a Shell tab change or a full-page redraw.
+    private sealed class ReturningMorePage(RunnerSessionCoordinator coordinator) : MorePage(coordinator)
+    {
+        protected override Task InitializeForAppearanceAsync(CancellationToken token) => Task.CompletedTask;
+        protected override bool TryDeferCoordinatorRefresh() => true;
+        protected override void Refresh()
+            => typeof(MorePage).GetMethod("AddAccount", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(this, null);
+    }
+
+    private static async Task RunMoreLinkReturnAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var fixture = new ActualAccountFixture();
+            await fixture.Owner.InitializeAsync();
+            await fixture.Account.BeginLinkAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot,
+                linkedOwners: fixture.Owner, accountService: fixture.Account);
+            var page = new ReturningMorePage(runtime.Coordinator);
+            var window = new Window(page);
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(10));
+            IEnumerable<Button> Buttons() => IssuedElements(page).OfType<Button>();
+            var old = Buttons().Single(b => b.AutomationId == "more-link-account");
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.BeforePoll = async token =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+            };
+            Task resume = fixture.Account.ResumePendingLinkAsync();
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                ((Microsoft.Maui.IWindow)window).Activated();
+                Require(!Buttons().Any(b => b.AutomationId == "more-link-account")
+                    && IssuedElements(page).OfType<ActivityIndicator>().Any(x => x.IsRunning),
+                    "The visible More card still offered a link while approval was being checked.");
+                Task queued = fixture.Account.BeginLinkAsync();
+                release.TrySetResult();
+                await Task.WhenAll(resume, queued).WaitAsync(TimeSpan.FromSeconds(10));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(Buttons().Single(b => b.AutomationId == "more-refresh-account").IsEnabled
+                    && !Buttons().Any(b => b.AutomationId == "more-link-account")
+                    && !IssuedElements(page).OfType<ActivityIndicator>().Any(),
+                    "A late browser approval needed another tab change to redraw More.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)old).SendClicked()).WaitAsync(TimeSpan.FromSeconds(5));
+                ((Microsoft.Maui.IWindow)window).Resumed();
+                Require(fixture.Account.Snapshot.IsLinked && fixture.Requests == 1
+                    && Buttons().Count(b => b.AutomationId == "more-refresh-account") == 1,
+                    "Returning or tapping an old button replayed linking or lost the new grant.");
+            }
+            finally
+            {
+                release.TrySetResult();
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+        });
+    }
+
     public static async Task RunAccountResumeAdmissionCasesAsync(string contentRoot)
     {
         await RunAccountLinkProgress9653Async();
+        await RunMoreLinkReturnAsync(contentRoot);
+        Console.WriteLine("PASS visible More tracks pending approval through return, stale tap and late completion.");
         await RunAccountInitializationCancellationUiCaseAsync(contentRoot);
         const string stagedKey = "chummer.account.staged-grant-commit.v1";
         foreach (bool linked in new[] { false, true })
