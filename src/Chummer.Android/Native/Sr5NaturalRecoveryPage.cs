@@ -21,6 +21,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private NativeConditionTransferReview? _transferReview;
     private CareerSocialEntry? _context;
     private string? _notice;
+    private string? _recoveryStatus;
+    private Label? _recoveryStatusLabel;
     private readonly Sr5NaturalRecoveryCampaignTime _campaignTime = new();
     private readonly Sr5CareerMutationOwnerStore _mutations = Sr5CareerMutationOwnerStore.CreateDefault();
     public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator) : base(coordinator)
@@ -41,6 +43,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null; _notice = null; _busy = false; base.OnDisappearing();
+        _recoveryStatus = null; _recoveryStatusLabel = null;
     }
     private bool Current(long generation) => generation == _generation && _lifetime is { IsCancellationRequested: false }
         && (_context is null || Coordinator.IsNaturalRecoverySelectionCurrent(_context));
@@ -105,9 +108,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
             _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null;
             ++_generation; _busy = false;
+            _recoveryStatus = null;
             _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
         long render = ++_render;
+        _recoveryStatusLabel = null;
         _body.Clear();
         _body.Add(NativeTheme.Title(Text("After Run · Play changes and recovery")));
         bool aiCondition = _screen?.Session?.LiveAi is not null || _transferReview?.Review.AiCondition is not null
@@ -115,7 +120,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _body.Add(NativeTheme.Body(aiCondition
             ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
             : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
-        if (_notice is not null && _notice != (_screen?.Pending is { } awaiting
+        if ((!_busy || _recoveryStatus is null) && _notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
             _body.Add(NativeTheme.Body(_notice));
         if (_savedOutcome is { } savedOutcome && (_busy || _screen is null))
@@ -128,9 +133,16 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_busy)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
-            _body.Add(NativeTheme.Body(_screen is null
+            var status = NativeTheme.Body(_recoveryStatus ?? (_screen is null
                 ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
                 : Text("Checking your saved progress…")));
+            status.AutomationId = "sr5-healing-status";
+            _body.Add(status);
+            if (_recoveryStatus is not null)
+            {
+                _recoveryStatusLabel = status;
+                _body.Add(NativeTheme.Body(Text("If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action.")));
+            }
         }
         if (_transferReview is { } transferReview)
         {
@@ -504,12 +516,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_busy || _screen is null || _lifetime is null || !recover && _review is null) return;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
         long generation = _generation; var token = _lifetime.Token; _busy = true;
-        _notice = recover ? Text("Reading the original result…") : Text("Saving the confirmed action…"); Refresh();
+        _savedOutcome = null; _notice = null;
+        _recoveryStatus = recover ? Text("Checking original recovery result…") : RecoveryActionStatus(action);
+        Refresh();
+        void StageChanged(NativeRecoveryStage stage) => ReportRecoveryStage(generation, token, stage);
         try
         {
             var result = recover
-                ? await Coordinator.RecoverNaturalRecoveryAsync(_screen, () => Current(generation), token)
-                : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token);
+                ? await Coordinator.RecoverNaturalRecoveryAsync(_screen, () => Current(generation), token, StageChanged)
+                : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token, StageChanged);
             if (!Current(generation)) return;
             _review = null; _screen = null;
             _notice = result is null || result.Pending ? PendingRecoveryNotice(action)
@@ -520,8 +535,25 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) { _review = null; _screen = null; _notice = PendingRecoveryNotice(action) + " " + Text("Reload to check the original saved result."); } }
-        finally { if (Current(generation)) { _busy = false; Refresh(); } }
+        finally { if (Current(generation)) { _busy = false; _recoveryStatus = null; _recoveryStatusLabel = null; Refresh(); } }
     }
+    private void ReportRecoveryStage(long generation, CancellationToken token, NativeRecoveryStage stage)
+    {
+        if (token.IsCancellationRequested || !Current(generation) || !_busy || _recoveryStatus is null) return;
+        _recoveryStatus = Text(stage == NativeRecoveryStage.RefreshingRunner
+            ? "Refreshing runner…" : "Checking original recovery result…");
+        // Keep the issued controls and busy page intact; progress requires no recovery reads or render.
+        if (_recoveryStatusLabel is { } label) label.Text = _recoveryStatus;
+    }
+    private static string RecoveryActionStatus(Sr5RecoveryAction? action) => Text(action switch
+    {
+        Sr5RecoveryAction.Reserve => "Reserving recovery time…",
+        Sr5RecoveryAction.Start => "Starting rest…",
+        Sr5RecoveryAction.Roll => "Recording recovery roll…",
+        Sr5RecoveryAction.Complete => "Applying recovery…",
+        Sr5RecoveryAction.Cancel => "Cancelling recovery…",
+        _ => "Saving recovery action…"
+    });
     private static string PendingRecoveryNotice(Sr5RecoveryAction? action) => Text(action switch
     {
         Sr5RecoveryAction.Reserve => "You asked to reserve a healing interval. The result is unconfirmed. Check whether the interval was saved.",

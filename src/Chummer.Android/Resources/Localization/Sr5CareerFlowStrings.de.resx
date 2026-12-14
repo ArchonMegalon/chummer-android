@@ -5587,4 +5587,13 @@ Karma ausgegeben: {2} (einmal abgezogen)</value></data>
 Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="The result is still pending. Do not buy this specialization again. Check the result later." xml:space="preserve"><value>Das Ergebnis steht noch aus. Kaufe diese Spezialisierung nicht erneut. Prüfe das Ergebnis später.</value></data>
   <data name="The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result." xml:space="preserve"><value>Das Ergebnis konnte nicht bestätigt werden. Kaufe diese Spezialisierung nicht erneut. Öffne diesen Runner mit demselben Konto erneut und prüfe das Ergebnis.</value></data>
+  <data name="Reserving recovery time…" xml:space="preserve"><value>Erholungszeit wird reserviert…</value></data>
+  <data name="Starting rest…" xml:space="preserve"><value>Ruhephase wird gestartet…</value></data>
+  <data name="Recording recovery roll…" xml:space="preserve"><value>Erholungswurf wird gespeichert…</value></data>
+  <data name="Applying recovery…" xml:space="preserve"><value>Heilung wird angewendet…</value></data>
+  <data name="Cancelling recovery…" xml:space="preserve"><value>Erholung wird abgebrochen…</value></data>
+  <data name="Saving recovery action…" xml:space="preserve"><value>Erholungsaktion wird gespeichert…</value></data>
+  <data name="Checking original recovery result…" xml:space="preserve"><value>Ursprüngliches Erholungsergebnis wird geprüft…</value></data>
+  <data name="Refreshing runner…" xml:space="preserve"><value>Runner wird aktualisiert…</value></data>
+  <data name="If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action." xml:space="preserve"><value>Bei einer Unterbrechung öffne Spieländerungen und Genesung für diesen Runner mit demselben Konto erneut und prüfe das ursprüngliche Ergebnis. Wiederhole die Aktion nicht.</value></data>
 </root>
