@@ -13,6 +13,80 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static async Task CalendarSavedReadBudgetAsync(string contentRoot)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+        await runtime.LoadRunnerAsync();
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = store.Get(runtime.Id).Value!;
+        await VerifyCalendarSavedReadBudgetAsync(runtime, owners, changeOwner: true);
+        RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+    }
+
+    // Exercise both an imported legacy runner and the real retained-rule Career
+    // fixture below. Compare to the established presenter/proof path, not a
+    // synthetic editor, and count actual owner-bound document reads.
+    private static async Task VerifyCalendarSavedReadBudgetAsync(
+        NativeRewardRuntime runtime, ControlledLinkedOwner owners, bool changeOwner = false)
+    {
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, CalendarReadBudgetProxy>();
+        var probe = (CalendarReadBudgetProxy)(object)client;
+        probe.Inner = runtime.Client;
+        Require(runtime.Client is IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true },
+            "The Calendar read regression requires the production nested observation capability.");
+        var field = typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = field.GetValue(runtime.Coordinator);
+        field.SetValue(runtime.Coordinator, client);
+        try
+        {
+            var authority = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+            probe.Nested = false;
+            var fallback = await authority.LoadAsync();
+            Require(fallback.IsReady && probe.Reads >= 4,
+                "An alternate Calendar client lost the existing full authority path: " + fallback.Blocker);
+            probe.Nested = true;
+            probe.Reads = 0;
+            var observed = await authority.LoadAsync();
+            Require(observed.IsReady && probe.Reads == 2 && observed.Binding == fallback.Binding
+                    && System.Text.Json.JsonSerializer.Serialize(observed.Editor)
+                        == System.Text.Json.JsonSerializer.Serialize(fallback.Editor),
+                "Calendar must reproduce the established editor and binding with exactly two fresh document reads: " + observed.Blocker);
+
+            probe.Reads = 0;
+            probe.ChangeSecondFingerprint = true;
+            Require(!(await authority.LoadAsync()).IsReady && probe.Reads == 2,
+                "A changed display record must fail closed without falling back to another full Calendar read.");
+            probe.ChangeSecondFingerprint = false;
+
+            using var cancellation = new CancellationTokenSource();
+            probe.Reads = 0;
+            probe.AfterRead = count => { if (count == 1) cancellation.Cancel(); };
+            bool canceled = false;
+            try { await authority.LoadAsync(cancellation.Token); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { canceled = true; }
+            Require(canceled && probe.Reads == 1, "A canceled Calendar load continued or published authority.");
+            probe.AfterRead = null;
+
+            if (changeOwner)
+            {
+                probe.Reads = 0;
+                probe.AfterRead = count =>
+                {
+                    if (count != 1) return;
+                    owners.Set(ContactsOwnerB);
+                    owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+                };
+                Require(!(await authority.LoadAsync()).IsReady && probe.Reads == 1,
+                    "Owner ABA revived the Calendar read or triggered a compatibility retry.");
+            }
+            Console.WriteLine("PASS Calendar saved reads: two-read editor/binding parity, alternate-client fallback, fingerprint and cancellation fences.");
+        }
+        finally { field.SetValue(runtime.Coordinator, originalClient); }
+    }
+
     internal static async Task RunCalendarStaleReviewAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -26,6 +100,7 @@ internal static partial class AfterRunAuthorityHarness
             var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
             try
             {
+                await CalendarSavedReadBudgetAsync(contentRoot);
                 await RunCalendarStaleReviewJourneyAsync(contentRoot, ui, window);
                 await CalendarRecordedReceiptAdmissionAsync(contentRoot, ui, window);
                 await CalendarTypedLostReplyAsync(contentRoot, ui, window);
@@ -229,6 +304,7 @@ internal static partial class AfterRunAuthorityHarness
         await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
         await CaptureNativeRunnerRulesAsync(runtime, runtime.Id);
         await runtime.Presenter.LoadAsync(runtime.Id, default);
+        await VerifyCalendarSavedReadBudgetAsync(runtime, owners);
         var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
         var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
         var owner = owners.Capture();
@@ -535,6 +611,43 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
+        }
+    }
+}
+
+// Count real reads and corrupt only returned read evidence in refusal cases.
+public class CalendarReadBudgetProxy : DispatchProxy
+{
+    internal IChummerClient Inner = null!;
+    internal bool Nested = true;
+    internal int Reads;
+    internal bool ChangeSecondFingerprint;
+    internal Action<int>? AfterRead;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == "get_SupportsNestedDisplayObservations") return Nested;
+        if (method.Name == nameof(IChummerClient.GetWorkspaceAsync)) return ReadAsync(method, args);
+        return Forward(method, args);
+    }
+
+    private async Task<CommandResult<WorkspaceDocumentSnapshot>> ReadAsync(MethodInfo method, object?[]? args)
+    {
+        int count = ++Reads;
+        var result = await (Task<CommandResult<WorkspaceDocumentSnapshot>>)Forward(method, args)!;
+        AfterRead?.Invoke(count);
+        return ChangeSecondFingerprint && count == 2 && result.Value is { } snapshot
+            ? result with { Value = snapshot with { CurrentDisplayRecordFingerprint = "changed-calendar-display" } }
+            : result;
+    }
+
+    private object? Forward(MethodInfo method, object?[]? args)
+    {
+        try { return method.Invoke(Inner, args); }
+        catch (TargetInvocationException error) when (error.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+            throw;
         }
     }
 }

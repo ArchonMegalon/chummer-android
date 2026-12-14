@@ -17,7 +17,12 @@ internal static partial class AfterRunAuthorityHarness
             var app = new ReviewRouteApplication();
             Application.Current = app;
             var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
-            await using var runtime = new NativeRewardRuntime(contentRoot);
+            bool observeShellLists = false;
+            int shellLists = 0;
+            await using var runtime = new NativeRewardRuntime(contentRoot,
+                beforeShellWorkspaceList: () => { if (observeShellLists) shellLists++; });
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
             await runtime.LoadRunnerAsync();
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             var original = store.Get(runtime.Id).Value!;
@@ -127,7 +132,11 @@ internal static partial class AfterRunAuthorityHarness
                     && CalendarField<Entry>(page!, "_week").Text == "14",
                     "Reopen restored confirmation or forgot the reviewed form values.");
                 accept = true;
+                observeShellLists = true;
                 await ClickAsync("sr5-downtime-calendar-apply");
+                observeShellLists = false;
+                Require(shellLists == 0,
+                    "An exact saved Calendar add unnecessarily repeated shell roster/inbound synchronization.");
                 var added = store.Get(runtime.Id).Value!;
                 var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
                 Require(added.ContentRevision == original.ContentRevision + 1 && editor?.Weeks.Count == 1
@@ -146,7 +155,14 @@ internal static partial class AfterRunAuthorityHarness
                 await ClickAsync("sr5-downtime-calendar-review");
                 RequireReview();
                 Require(MinimalVisibleText(page!).Contains("A quiet week."), "Reviewed notes are not shown before saving.");
+                // Incomplete shell context must still use the ordinary refresh.
+                typeof(Chummer.Presentation.Shell.ShellPresenter).GetProperty("State")!
+                    .SetValue(runtime.Shell, runtime.Shell.State with { Commands = [] });
+                shellLists = 0;
+                observeShellLists = true;
                 await ClickAsync("sr5-downtime-calendar-apply");
+                observeShellLists = false;
+                Require(shellLists > 0, "An incomplete shell skipped its required refresh after Calendar edit.");
                 var edited = store.Get(runtime.Id).Value!;
                 editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
                 Require(edited.ContentRevision == added.ContentRevision + 1 && editor!.Weeks.Single().Notes == "A quiet week.",
