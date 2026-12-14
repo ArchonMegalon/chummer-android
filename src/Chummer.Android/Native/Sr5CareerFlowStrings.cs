@@ -92,6 +92,12 @@ public static class Sr5CareerFlowStrings
             "You can leave this preview. Edge is only spent after confirmation." => ("Du kannst diese Vorschau verlassen. Edge wird erst nach Bestätigung ausgegeben.", "Puedes salir de esta vista previa. Edge solo se gasta tras confirmar."),
             "Edge review queued. Confirm later to spend Edge; cancel or leave without spending it." => ("Edge-Prüfung vorgemerkt. Bestätige später, um Edge auszugeben; Abbrechen oder Verlassen verbraucht kein Edge.", "Revisión de Edge pendiente. Confirma después para gastar Edge; cancelar o salir no lo gasta."),
             "Checking saved actions…" => ("Gespeicherte Aktionen werden geprüft…", "Comprobando acciones guardadas…"),
+            "Recovery options could not be loaded. Choose Reload saved recovery to continue." =>
+                ("Genesungsoptionen konnten nicht geladen werden. Wähle Gespeicherte Genesung neu laden, um fortzufahren.",
+                 "No se pudieron cargar las opciones de recuperación. Elige Recargar recuperación guardada para continuar."),
+            "Choose Reload saved recovery to check the original result. Do not repeat the action." =>
+                ("Wähle Gespeicherte Genesung neu laden, um das ursprüngliche Ergebnis zu prüfen. Wiederhole die Aktion nicht.",
+                 "Elige Recargar recuperación guardada para comprobar el resultado original. No repitas la acción."),
             "Reading runner rules…" => ("Runner-Regeln werden gelesen…", "Leyendo reglas del runner…"),
             "Checking runner readiness…" => ("Runner-Bereitschaft wird geprüft…", "Comprobando disponibilidad del runner…"),
             "Preparing runner actions…" => ("Runner-Aktionen werden vorbereitet…", "Preparando acciones del runner…"),

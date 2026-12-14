@@ -376,6 +376,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(probe.UnexpectedCalls == 0, "Saved-result and prerequisite observations must never dispatch a write.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
+                await CheckRecoveryReloadFeedbackAsync(runtime, ui, probe, entry, command, saved);
                 await CheckPendingReservationFeedbackAsync(runtime, ui, owners, probe, entry, command, saved, priorSave);
             }
             finally { CultureInfo.CurrentUICulture = culture; }
@@ -854,6 +855,190 @@ internal static partial class AfterRunAuthorityHarness
         {
             if (key is MutationKey or "sr5.career.mutation-owner.v2") MutationReads++;
             return _inner.Get(key, defaultValue, sharedName);
+        }
+    }
+
+    private static async Task CheckRecoveryReloadFeedbackAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
+        SavedHealingOutcomeProbe probe, CareerSocialEntry entry, Sr5RecoveryCommand template, Sr5RecoveryActivity activity)
+    {
+        // Exercise a real issued review/Confirm with an uncertain result. Accepted
+        // resolutions below are display fixtures at the coordinator/page boundary;
+        // they grant no service or mutation authority.
+        var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, RecoveryReloadReadProbe>();
+        var reader = (RecoveryReloadReadProbe)(object)service;
+        string hash = new('a', 64);
+        reader.Screen = new(runtime.Id, entry.Runner.SavedRevision, hash, hash, [], [], []);
+        reader.Activity = activity;
+        reader.Command = new(template.Request, entry.Owner.Owner.NormalizedValue,
+            entry.Runner.SavedRevision, hash, hash, hash, hash, false);
+        var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "recovery-reload-feedback"));
+        var serviceField = typeof(RunnerSessionCoordinator).GetField("_naturalRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var journalField = typeof(RunnerSessionCoordinator).GetField("_naturalRecoveryJournal", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var priorService = serviceField.GetValue(runtime.Coordinator);
+        var priorJournal = journalField.GetValue(runtime.Coordinator);
+        serviceField.SetValue(runtime.Coordinator, service);
+        journalField.SetValue(runtime.Coordinator, journal);
+        probe.Session = new(false);
+        probe.Saved = null;
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var navigation = new NavigationPage(page);
+        const string retry = "Choose Reload saved recovery to check the original result. Do not repeat the action.";
+        const string unavailable = "Recovery options could not be loaded. Choose Reload saved recovery to continue.";
+        var otherOwner = new OwnerContextStamp(ContactsOwnerB, Guid.NewGuid().ToString("N"), 1);
+        var otherRunner = new CharacterWorkspaceId(Guid.NewGuid().ToString("D"));
+        var pageType = typeof(Sr5NaturalRecoveryPage);
+        var attemptType = pageType.GetNestedType("RecoveryAttempt", BindingFlags.NonPublic)!;
+        var attemptField = pageType.GetField("_recoveryAttempt", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var screenField = pageType.GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        string Copy() => string.Join("\n", IssuedElements(page).OfType<Label>().Select(x => x.Text));
+        async Task Tap(string id)
+        {
+            var button = IssuedElements(page).OfType<Button>().Single(x => x.IsEnabled && x.AutomationId == id);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        void SetResolution(NativeRecoveryResolution resolution, CareerSocialEntry? attemptedEntry = null)
+            => attemptField.SetValue(page, Activator.CreateInstance(attemptType,
+                attemptedEntry ?? entry, Sr5RecoveryAction.Reserve, resolution));
+        void RequireReadOnly()
+        {
+            Require(IssuedElements(page).OfType<Button>().Where(x => x.IsEnabled)
+                .All(x => x.AutomationId is "sr5-healing-reload" or "sr5-healing-back"),
+                "A missing recovery screen may offer reload/back, never planning, confirmation or another action.");
+            Require(!Copy().Contains("ammunition", StringComparison.OrdinalIgnoreCase),
+                "A missing recovery screen must not diagnose unrelated Play ammunition.");
+        }
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var issued = (NativeRecoveryScreen)screenField.GetValue(page)!;
+            var review = await runtime.Coordinator.PreviewNaturalRecoveryAsync(issued, template.Request, () => true, CancellationToken.None)
+                ?? throw new Exception("Reload feedback fixture requires a coordinator-issued review.");
+            pageType.GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, review);
+            IssuedPageLifecycle(page, "Refresh");
+            reader.AfterSubmit = () => serviceField.SetValue(runtime.Coordinator, null);
+            // An older receipt must not make this new, uncertain reservation look saved.
+            probe.Saved = activity with { Quote = activity.Quote with { DamageBoxesBefore = 9 } };
+            await Tap("sr5-healing-confirm");
+            var pending = journal.Read(entry.Owner, runtime.Id) ?? throw new Exception("The confirmed request was not retained.");
+            string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "recovery-reload-feedback"), "*.json").Single();
+            string originalJournal = File.ReadAllText(journalPath);
+            Require(reader.Submits == 1 && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
+                && Copy().Contains(retry, StringComparison.Ordinal)
+                && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                "One real Confirm followed by an unavailable reload must keep the original reservation unconfirmed, without showing an older success.");
+            RequireReadOnly();
+            await Tap("sr5-healing-reload");
+            Require(reader.Submits == 1 && File.ReadAllText(journalPath) == originalJournal
+                && Copy().Contains(retry, StringComparison.Ordinal),
+                "Reload must preserve the original pending bytes and guidance without resubmitting.");
+
+            // End the uncertain fixture; accepted display observations have no pending request.
+            journal.ClearResolved(pending);
+            var acceptedResult = JsonSerializer.Deserialize<Sr5RecoveryResult>(JsonSerializer.Serialize(new
+            {
+                Outcome = Sr5RecoveryOutcome.Recovered,
+                Operation = new { Command = pending.Command, CommandDigest = pending.CommandDigest, Activity = activity }
+            }))!;
+            var accepted = new NativeRecoveryResolution(entry, acceptedResult, false);
+            foreach (bool throws in new[] { false, true })
+            {
+                serviceField.SetValue(runtime.Coordinator, throws ? service : null);
+                reader.ThrowOnRead = throws;
+                SetResolution(accepted);
+                await Tap("sr5-healing-reload");
+                var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
+                Require(saved.Text.Contains("Time reserved.", StringComparison.Ordinal)
+                    && saved.Text.Contains("3 damage", StringComparison.Ordinal)
+                    && !saved.Text.Contains("9 damage", StringComparison.Ordinal)
+                    && Copy().Contains(unavailable, StringComparison.Ordinal)
+                    && !Copy().Contains("unconfirmed", StringComparison.Ordinal),
+                    "A missing or throwing reload must preserve only the specific accepted result for the current runner/revision.");
+                RequireReadOnly();
+            }
+            foreach (var unconfirmed in new[]
+            {
+                accepted with { Pending = true },
+                accepted with { Pending = true, Result = new(Sr5RecoveryOutcome.NotFound) },
+                accepted with { Result = new(Sr5RecoveryOutcome.Unknown) },
+                accepted with { Entry = entry with { Owner = otherOwner } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { WorkspaceId = otherRunner } } }
+            })
+            {
+                SetResolution(unconfirmed);
+                await Tap("sr5-healing-reload");
+                Require(Copy().Contains(retry, StringComparison.Ordinal)
+                    && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                    && !Copy().Contains("The original action was not applied.", StringComparison.Ordinal)
+                    && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                    "Pending, unknown, other-owner/runner or stale-revision results must not become accepted outcomes after a failed reload.");
+                RequireReadOnly();
+            }
+            foreach (string language in new[] { "de", "es" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                SetResolution(accepted);
+                await Tap("sr5-healing-reload");
+                Require(Sr5CareerFlowStrings.Text(unavailable) != unavailable
+                    && Copy().Contains(Sr5CareerFlowStrings.Text(unavailable), StringComparison.Ordinal),
+                    "The accepted-result reload guidance must be translated.");
+                SetResolution(accepted with { Pending = true });
+                await Tap("sr5-healing-reload");
+                Require(Sr5CareerFlowStrings.Text(retry) != retry
+                    && Copy().Contains(Sr5CareerFlowStrings.Text(retry), StringComparison.Ordinal),
+                    "The uncertain-result reload guidance must be translated.");
+            }
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            // A late completion belonging to a different selection must be discarded,
+            // even if its supplied result happens to name the current runner.
+            SetResolution(accepted, entry with { Owner = otherOwner });
+            await Tap("sr5-healing-reload");
+            Require(attemptField.GetValue(page) is null && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                && !Copy().Contains(retry, StringComparison.Ordinal)
+                && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                "An attempt from a stale selection must not leak its result or reservation guidance into the current selection.");
+            RequireReadOnly();
+            Require(reader.Submits == 1 && reader.UnexpectedCalls == 0 && probe.UnexpectedCalls == 0,
+                "Result display and reload must never submit again or acquire new mutation authority.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            serviceField.SetValue(runtime.Coordinator, priorService);
+            journalField.SetValue(runtime.Coordinator, priorJournal);
+            probe.Session = null; probe.Saved = null;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            GC.KeepAlive(navigation);
+        }
+    }
+
+    public class RecoveryReloadReadProbe : DispatchProxy
+    {
+        internal Sr5RecoveryScreen Screen { get; set; } = null!;
+        internal Sr5RecoveryActivity Activity { get; set; } = null!;
+        internal Sr5RecoveryCommand Command { get; set; } = null!;
+        internal bool ThrowOnRead { get; set; }
+        internal Action? AfterSubmit { get; set; }
+        internal int Submits { get; private set; }
+        internal int UnexpectedCalls { get; private set; }
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read))
+                return ThrowOnRead ? throw new InvalidOperationException("Recovery reload unavailable.") : Screen;
+            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Preview) && args is [_, Sr5RecoveryRequest request, ..])
+            {
+                var command = Command with { Request = request };
+                command = command with { ReviewDigest = CharacterSr5NaturalRecoveryTransaction.ReviewDigest(command with { ExplicitlyConfirmed = true }) };
+                return new Sr5RecoveryResult(Sr5RecoveryOutcome.Available)
+                { Review = new(command, Activity, null, null) };
+            }
+            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Execute))
+            { Submits++; AfterSubmit?.Invoke(); return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown); }
+            UnexpectedCalls++;
+            throw new InvalidOperationException("Unexpected recovery feedback fixture call.");
         }
     }
 }
