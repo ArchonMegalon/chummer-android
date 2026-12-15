@@ -73,6 +73,34 @@ public sealed partial class RunnerSessionCoordinator
         return current() && IsNaturalRecoveryEntryCurrent(entry) && !token.IsCancellationRequested ? result : null;
     }, token);
 
+    // Admit only an exact retained Start before optional history, planning or live
+    // projections. This screen grants original-result lookup, never success or a
+    // new action. Resolution still requires its receipt and current condition.
+    internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryStartAsync(CareerSocialEntry entry,
+        Func<bool> current, CancellationToken token)
+        => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(async () =>
+    {
+        if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null
+            || _naturalRecoveryJournal is null || _sessionRecovery is null) return null;
+        var screen = await Task.Run(() => WithRecoveryOwner<NativeRecoveryScreen?>(entry, true, lease =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!current() || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return null;
+            var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
+            if (pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
+                || pending.Command.Request.Action != Sr5RecoveryAction.Start
+                || pending.Command.WorkspaceRevision != entry.Runner.SavedRevision
+                || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+            var state = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
+                "Check the original recovery result before planning another action.");
+            // No session projection was read: do not infer current wounds or AI
+            // eligibility from the retained review, or manufacture live authority.
+            return new NativeRecoveryScreen(entry, state, pending);
+        }), token);
+        if (screen is null || !current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested) return null;
+        _recoveryScreens.Add(screen, new()); return screen;
+    }, token);
+
     internal Task<NativeRecoveryScreen?> LoadNaturalRecoveryAsync(CareerSocialEntry entry, Func<bool> current, CancellationToken token)
         => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(() => LoadNaturalRecoveryWithinActivationAsync(entry, current, token), token);
 
