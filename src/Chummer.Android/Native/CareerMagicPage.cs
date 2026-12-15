@@ -188,7 +188,8 @@ public sealed partial class CareerMagicPage : NativePageBase
         }), selectionCurrent);
         AddButton("Cancel", "career-magic-cancel-review", () =>
         {
-            if (selectionCurrent()) { _review = null; _message = S("Canceled. Nothing was submitted."); Refresh(); }
+            if (_busy || !selectionCurrent() || !ReferenceEquals(review, _review)) return Task.CompletedTask;
+            _review = null; _message = S("Canceled. Nothing was submitted."); Refresh();
             return Task.CompletedTask;
         }, selectionCurrent);
     }

@@ -77,6 +77,15 @@ internal static class DamageDurabilityRegression
             if (applied) Require(recovered.Receipt is { } receipt && receipt.IsExact()
                 && receipt.ActionId == pending.Quote.ActionId && runner.Revision == 41
                 && (track == WorkspaceConditionMonitorTrack.Physical ? runner.Physical : runner.Stun) == 4, "Missing exact applied authority.");
+            if (applied)
+            {
+                string expected = track == WorkspaceConditionMonitorTrack.Physical ? "Physical: 1 → 4" : "Stun: 2 → 4";
+                var labels = Elements(recovery).OfType<Label>().ToArray();
+                Require(labels.Any(l => l.Text == expected)
+                    && !labels.Any(l => l.Text?.Contains("receipt", StringComparison.OrdinalIgnoreCase) == true
+                        || l.Text?.Contains("revision", StringComparison.OrdinalIgnoreCase) == true),
+                    "A recovered save must show the track change without technical details.");
+            }
             string resolved = disk.Disk[key];
             await recovery.ModelAppearance();
             Require(disk.Disk[key] == resolved && session.Calls == 0 && disk.ApplyCount == 0, "Recovery replayed or rewrote receipt.");
@@ -155,7 +164,17 @@ internal static class DamageDurabilityRegression
             await Click(confirmation, "confirm");
             Require(confirmation.Alerts.SequenceEqual(new[] { "Damage saved" }) && session.Calls == 1
                 && runner.Revision == 41 && navigation.Pops == 1, "Expected one confirmed edit.");
+            string summary = track == WorkspaceConditionMonitorTrack.Physical ? "Physical: 1 → 4" : "Stun: 2 → 4";
+            Require(confirmation.Messages.SequenceEqual(new[] { summary }),
+                "The saved alert must show the change on this track.");
             await wizard.ModelAppearance();
+            var labels = Elements(wizard).OfType<Label>().ToArray();
+            Require(labels.Any(l => l.Text == summary)
+                && !labels.Any(l => l.AutomationId == $"sr5-playtime-damage-{token}-receipt-digest"
+                    || l.Text?.Contains("revision", StringComparison.OrdinalIgnoreCase) == true)
+                && Elements(wizard).OfType<Button>().Single(b =>
+                    b.AutomationId == $"sr5-playtime-damage-{token}-receipt-acknowledge").Text == "Done",
+                "The saved damage card must show the same change without storage details.");
             await Click(wizard, "receipt-acknowledge");
             Require(!disk.Disk.ContainsKey(key) && session.Calls == 1 && runner.Revision == 41
                 && OtherTrackUnchanged(runner, track) && session.Leases == 0, "Acknowledgment altered damage.");
@@ -201,7 +220,12 @@ internal static class DamageDurabilityRegression
         // Observe navigation through MAUI's actual page proxy; native handler is absent.
         var nav = new NavigationProbe();
         ((Microsoft.Maui.Controls.Internals.NavigationProxy)page.Navigation).Inner = nav;
+        NativeTheme.TechnicalDetailsEnabled = removing;
         await page.ModelAppearance();
+        if (removing)
+            Require(Elements(page).OfType<Label>().Any(l =>
+                l.AutomationId == $"sr5-playtime-damage-{token}-receipt-digest"),
+                "Proof mode lost the saved damage digest.");
         if (creating) Elements(page).OfType<Picker>().Single().SelectedIndex = 4;
         var control = Elements(page).OfType<Button>().Single(b => b.AutomationId == button);
         Require(control.IsEnabled, "Expected control disabled.");
