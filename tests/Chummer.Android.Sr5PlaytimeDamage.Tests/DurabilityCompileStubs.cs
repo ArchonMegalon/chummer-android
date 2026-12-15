@@ -73,6 +73,7 @@ namespace Chummer.Android.Native
         private bool _busy;
         public Task LastAction { get; private set; } = Task.CompletedTask;
         public List<string> Alerts { get; } = [];
+        public List<string> Messages { get; } = [];
         protected virtual void Refresh() { }
         protected virtual Task PrepareForAppearanceRefreshAsync(CancellationToken token) => Task.CompletedTask;
         public async Task ModelAppearance() { await PrepareForAppearanceRefreshAsync(default); Refresh(); }
@@ -92,7 +93,7 @@ namespace Chummer.Android.Native
             }
         }
         protected new Task DisplayAlertAsync(string title, string message, string cancel)
-        { Alerts.Add(title); return Task.CompletedTask; }
+        { Alerts.Add(title); Messages.Add(message); return Task.CompletedTask; }
     }
     public static class Sr5TableWizardPage
     {
@@ -100,6 +101,7 @@ namespace Chummer.Android.Native
     }
     public static class NativeTheme
     {
+        public static bool TechnicalDetailsEnabled { get; set; }
         public static Color Muted => Colors.Gray;
         public static Color Danger => Colors.Red;
         public static Label Eyebrow(string text) => new() { Text = text };
