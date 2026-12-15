@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
@@ -30,6 +31,114 @@ internal static partial class AfterRunAuthorityHarness
             }
         }
         Console.WriteLine("DAMAGE_SAVE_RECEIPT_SUMMARY total=4 passed=4 failed=0 notRun=0");
+        await RunDamageCheckpointRefreshCasesAsync(contentRoot);
+    }
+
+    private static async Task RunDamageCheckpointRefreshCasesAsync(string contentRoot)
+    {
+        int passed = 0;
+        foreach (bool atomic in new[] { false, true })
+        foreach (bool incompleteShell in new[] { false, true })
+        {
+            try
+            {
+                await RunDamageCheckpointRefreshCaseAsync(contentRoot, atomic, incompleteShell);
+                passed++;
+                Console.WriteLine($"PASS damage checkpoint refresh: atomic={atomic} incompleteShell={incompleteShell}");
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Console.WriteLine($"FAIL damage checkpoint refresh: atomic={atomic} incompleteShell={incompleteShell}: {error}");
+                Console.WriteLine($"DAMAGE_CHECKPOINT_REFRESH_SUMMARY total=4 passed={passed} failed=1 notRun={3 - passed}");
+                throw;
+            }
+        }
+        Console.WriteLine("DAMAGE_CHECKPOINT_REFRESH_SUMMARY total=4 passed=4 failed=0 notRun=0");
+    }
+
+    private static async Task RunDamageCheckpointRefreshCaseAsync(string contentRoot, bool atomic, bool incompleteShell)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(ContactsOwnerA);
+        bool observing = false;
+        int shellLists = 0;
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedRuleSources: atomic,
+            beforeShellWorkspaceList: () => { if (observing) shellLists++; });
+        if (atomic) await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
+        else
+        {
+            await runtime.LoadRunnerAsync(JournalAccountLegacyRunner(contentRoot));
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var row = store.Get(ContactsOwnerA, runtime.Id).Value!;
+            Require(store.CreateWorkspaceDocument(ContactsOwnerB, runtime.Id, row.Document).Success
+                && store.SaveCheckpoint(ContactsOwnerB, runtime.Id, 1).Success,
+                "SETUP: legacy refresh B partition is absent.");
+            await HydrateJournalAccountRuntimeAsync(runtime, owners, 1);
+        }
+        CharacterOverviewState original = runtime.Coordinator.State;
+        var owner = owners.Capture();
+        Require(original.ActiveConditionMonitor?.SourceDerivedEditAvailable == atomic,
+            "SETUP: refresh fixture did not select the intended atomic/legacy checkpoint path.");
+        var before = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+        var initial = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+        if (incompleteShell)
+            typeof(ShellPresenter).GetProperty("State")!.SetValue(runtime.Shell, runtime.Shell.State with { Commands = [] });
+
+        var presenter = DispatchProxy.Create<ICorrectionPresenterProbe, CorrectionPresenterProbe>();
+        var writes = (CorrectionPresenterProbe)presenter;
+        writes.Inner = runtime.Presenter;
+        var client = DispatchProxy.Create<ICorrectionClientProbe, CorrectionClientProbe>();
+        var reads = (CorrectionClientProbe)client;
+        reads.Inner = runtime.Client;
+        reads.ExpectedOwner = owner;
+        reads.ExpectedId = runtime.Id;
+        void Inject(string name, object value) => typeof(RunnerSessionCoordinator)
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(runtime.Coordinator, value);
+        Inject("_presenter", presenter);
+        Inject("_client", client);
+        WorkspaceSaveReceipt? receipt;
+        try
+        {
+            observing = true;
+            receipt = await runtime.Coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
+                new(JournalAccountTrack, 3), original, () => true);
+        }
+        finally
+        {
+            observing = false;
+            Inject("_presenter", runtime.Presenter);
+            Inject("_client", runtime.Client);
+        }
+
+        Require(receipt is { ContentRevision: 2, SavedRevision: 2 } && receipt.Id == runtime.Id
+            && writes.Applies == 1 && writes.Saves == (atomic ? 0 : 1) && reads.Reads == (atomic ? 1 : 0),
+            "Refresh changed the one-mutation checkpoint contract or issued a second atomic save.");
+        CharacterOverviewState saved = runtime.Coordinator.State;
+        var admission = typeof(RunnerSessionCoordinator).GetMethod("CanReuseCareerNonstructuralShell",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        if (!incompleteShell)
+            Require((bool)admission.Invoke(runtime.Coordinator, [original, saved])!,
+                "The complete damage shell was not eligible for exact SR5 postcommit reuse.");
+        Require(saved.ContentRevision == 2 && saved.SavedRevision == 2 && !saved.IsDirty
+            && saved.ActiveConditionMonitor?.Tracks.Single(track => track.Track == JournalAccountTrack).Filled == 3
+            && runtime.Coordinator.Notice == "Damage saved.",
+            "Checkpoint did not retain its postcommit projection and saved feedback.");
+        Require(incompleteShell ? shellLists > 0 : shellLists == 0,
+            incompleteShell ? "An incomplete damage shell skipped its required full refresh."
+                : "A complete damage shell repeated roster/inbound synchronization after its checkpoint.");
+        var after = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+        var actual = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+        var expectedXml = XDocument.Parse(initial.Document.Content);
+        expectedXml.Root!.Element("physicalcmfilled")!.Value = "3";
+        Require(actual.ContentRevision == 2 && actual.SavedRevision == 2
+            && XDocument.Parse(actual.Document.Content).ToString(SaveOptions.DisableFormatting)
+                == expectedXml.ToString(SaveOptions.DisableFormatting)
+            && after[ContactsOwnerA] != before[ContactsOwnerA]
+            && after.Where(pair => pair.Key != ContactsOwnerA).All(pair => pair.Value == before[pair.Key])
+            && owners.Capture() == owner && owners.ActiveLeases == 0,
+            "Damage refresh replayed the checkpoint, changed extra bytes/partitions, or leaked owner authority.");
+        Console.WriteLine("DAMAGE_CHECKPOINT_REFRESH_OBSERVATION " + JsonSerializer.Serialize(new
+        { atomic, incompleteShell, shellLists, writes.Applies, writes.Saves, reads.Reads, receipt }));
     }
 
     private static async Task RunDamageSaveReceiptCaseAsync(string contentRoot, string scenario)

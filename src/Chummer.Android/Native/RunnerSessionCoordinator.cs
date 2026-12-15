@@ -4187,7 +4187,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
             using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await SyncShellAsync(postCommitBudget.Token);
+            await RefreshShellAfterCareerNonstructuralSaveAsync(expected, postCommitBudget.Token);
             if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
             _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
@@ -7990,9 +7990,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CharacterOverviewState original,
         CharacterOverviewState saved)
     {
-        // Only the four nonstructural economy edits and attribute advancement use this path. Their
-        // mutation, durable save, outbound sync and recovery reads have already
-        // completed in Presentation. Its owner-bound feedback publishes the
+        // Career economy edits, attribute advancement and verified damage
+        // checkpoints use this path after their operation-specific save/read
+        // has completed. Presentation's owner-bound feedback publishes the
         // saved roster; do not fetch the entire roster/inbound sync again.
         // Missing or changed context keeps the ordinary full refresh.
         ShellState shell = _shellPresenter.State;
