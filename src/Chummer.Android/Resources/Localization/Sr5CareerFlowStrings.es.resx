@@ -1891,6 +1891,12 @@ Fuente: {4}</value>
   <data name="Saved recovery refreshed." xml:space="preserve">
     <value>Recuperación guardada actualizada.</value>
   </data>
+  <data name="Last completed rest" xml:space="preserve">
+    <value>Último descanso completado</value>
+  </data>
+  <data name="Saved roll: {0} hits." xml:space="preserve">
+    <value>Tirada guardada: {0} éxitos.</value>
+  </data>
   <data name="Saved roll: {0} hits. Review {1} boxes of healing before applying." xml:space="preserve">
     <value>Tirada guardada: {0} éxitos. Revisa {1} casillas de curación antes de aplicarlas.</value>
   </data>
