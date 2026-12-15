@@ -15,7 +15,8 @@ internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5Reco
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending);
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
-    NativeRecoveryScreen? PreparedScreen = null);
+    NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null);
+internal enum NativeRecoveryPlanFailure { Unavailable, Stale, ReadFailed }
 internal enum NativeRecoveryStage { CheckingOriginalResult, RefreshingRunner }
 
 public sealed partial class RunnerSessionCoordinator
@@ -78,7 +79,8 @@ public sealed partial class RunnerSessionCoordinator
     // The caller already owns the activation gate. A verified readback belongs only
     // to the resolving operation; planning and owner admission still run afresh.
     private async Task<NativeRecoveryScreen?> LoadNaturalRecoveryWithinActivationAsync(CareerSocialEntry entry,
-        Func<bool> current, CancellationToken token, Sr5SessionRecoveryView? verifiedReadback = null)
+        Func<bool> current, CancellationToken token, Sr5SessionRecoveryView? verifiedReadback = null,
+        Action<NativeRecoveryPlanFailure>? planFailed = null)
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null || _naturalRecoveryJournal is null) return null;
         var screen = await Task.Run(() =>
@@ -115,7 +117,13 @@ public sealed partial class RunnerSessionCoordinator
             // Original recovery remains reachable even when current source admission is unavailable.
             if (state is null && (pending is not null || transfer is not null))
                 state = new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [], "Check the original recovery result before planning another action.");
-            if (state is null || pending is null && transfer is null && state.WorkspaceRevision != entry.Runner.SavedRevision) return null;
+            if (state is null) return null;
+            if (state.WorkspaceId != entry.Runner.WorkspaceId
+                || pending is null && transfer is null && state.WorkspaceRevision != entry.Runner.SavedRevision)
+            {
+                planFailed?.Invoke(NativeRecoveryPlanFailure.Stale);
+                return null;
+            }
             return new NativeRecoveryScreen(entry, state, pending, session, transfer);
         }, token);
         if (screen is null || !current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested) return null;
@@ -350,6 +358,7 @@ public sealed partial class RunnerSessionCoordinator
             }));
             if (!cleared || !current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             NativeRecoveryScreen? prepared = null;
+            NativeRecoveryPlanFailure? failure = null;
             if (historyOnly && (pending.Command.Request.Action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start or Sr5RecoveryAction.Roll)
                 && verifiedReadback is not null)
             {
@@ -359,13 +368,21 @@ public sealed partial class RunnerSessionCoordinator
                 readbackAccepted?.Invoke(new(fresh, result, false));
                 // The readback lease is already released; canonical planning acquires
                 // its own lease. Do not enter the activation gate again from this gate.
-                try { prepared = await LoadNaturalRecoveryWithinActivationAsync(fresh, current, token, verifiedReadback); }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { }
-                // A planning failure cannot revoke the accepted acknowledgement.
-                // The page can reload normally while retaining that saved result.
+                try
+                {
+                    prepared = await LoadNaturalRecoveryWithinActivationAsync(fresh, current, token,
+                        verifiedReadback, reason => failure = reason);
+                    if (prepared is null) failure ??= NativeRecoveryPlanFailure.Unavailable;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failure = NativeRecoveryPlanFailure.ReadFailed;
+                }
+                // A failed plan cannot revoke the accepted acknowledgement. A later
+                // explicit reload must start with fresh owner and session checks.
                 if (!current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             }
-            NotifyChanged(); return new(fresh, result, false, prepared);
+            NotifyChanged(); return new(fresh, result, false, prepared, failure);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
     }

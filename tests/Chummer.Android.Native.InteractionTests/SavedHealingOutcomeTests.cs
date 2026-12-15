@@ -1576,15 +1576,57 @@ internal static partial class AfterRunAuthorityHarness
                         else if (failure == "null") reader.Screen = null;
                         else reader.Screen = validPlan with { WorkspaceRevision = entry.Runner.SavedRevision + 1 };
                         sessions = probe.SessionReads; plans = reader.Reads; history = probe.Reads;
+                        recoveries = probe.Recoveries;
+                        int localRecoveries = reader.Recoveries;
+                        string savedCopy = action switch
+                        {
+                            Sr5RecoveryAction.Reserve => "Time reserved.",
+                            Sr5RecoveryAction.Start => "Recovery started.",
+                            _ => $"Saved roll: {roll.Hits} hits."
+                        };
                         await Tap("sr5-healing-recover");
+                        var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
                         Require(journal.Read(entry.Owner, runtime.Id) is null && screenField.GetValue(page) is null
-                            && probe.SessionReads == sessions + 2 && reader.Reads == plans + 2
+                            && reviewField.GetValue(page) is null
+                            && probe.SessionReads == sessions + 1 && reader.Reads == plans + 1
                             && probe.Reads == history && probe.Submits == submits
-                            && IssuedElements(page).OfType<Label>().Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                            && probe.Recoveries == recoveries + 1 && reader.Recoveries == localRecoveries
+                            && saved.IsVisible && saved.Text?.Contains(savedCopy, StringComparison.Ordinal) == true
                             && Copy().Contains("Recovery options could not be loaded.", StringComparison.Ordinal)
                             && !Copy().Contains("unconfirmed", StringComparison.Ordinal),
-                            "A failed prepared plan must fall back safely and retain the accepted acknowledgement without replay.");
+                            $"Accepted {action} with {failure} planning must retain its saved receipt after one failed plan read without a hidden retry or replay.");
+                        string reason = failure switch
+                        {
+                            "throw" => "sr5-healing-options-read-failed",
+                            "null" => "sr5-healing-options-unavailable",
+                            _ => "sr5-healing-options-stale"
+                        };
+                        Require(IssuedElements(page).OfType<Label>().Any(x => x.AutomationId == reason && x.IsVisible),
+                            "A failed plan must distinguish unavailable, stale and failed reads without exposing technical details.");
+                        Require(Buttons().Any(x => x.AutomationId == "sr5-healing-reload" && x.Text == "Reload saved recovery")
+                            && Buttons().Any(x => x.AutomationId == "sr5-healing-back")
+                            && Buttons().All(x => x.AutomationId is "sr5-healing-reload" or "sr5-healing-back"),
+                            "Unavailable recovery options must offer only Reload saved recovery and Back.");
                         reader.ThrowOnRead = false; reader.Screen = validPlan;
+                        sessions = probe.SessionReads; plans = reader.Reads;
+                        await Tap("sr5-healing-reload");
+                        var resumed = Issued();
+                        Require(probe.SessionReads == sessions + 1 && reader.Reads == plans + 1
+                            && probe.Reads == history && probe.Submits == submits
+                            && probe.Recoveries == recoveries + 1 && reader.Recoveries == localRecoveries
+                            && journal.Read(entry.Owner, runtime.Id) is null
+                            && resumed.Entry.Owner == entry.Owner && resumed.Entry.Runner == entry.Runner
+                            && resumed.State.Activities.Single() == completed,
+                            $"Explicit Reload after {action} with {failure} planning must read current session and plan for the same owner/runner without resubmitting or replacing the saved roll.");
+                        Require(action switch
+                        {
+                            Sr5RecoveryAction.Reserve => Buttons().Any(x => x.AutomationId == "sr5-healing-start")
+                                && !Buttons().Any(x => x.AutomationId is "sr5-healing-roll" or "sr5-healing-complete"),
+                            Sr5RecoveryAction.Start => Buttons().Any(x => x.AutomationId == "sr5-healing-roll")
+                                && !Buttons().Any(x => x.AutomationId is "sr5-healing-start" or "sr5-healing-complete"),
+                            _ => Buttons().Any(x => x.AutomationId == "sr5-healing-complete") == (completed.Completion?.CanComplete == true)
+                                && !Buttons().Any(x => x.AutomationId is "sr5-healing-start" or "sr5-healing-roll")
+                        }, "Reload must resume the saved activity with Start, Roll or the applicable completion, without offering a second roll.");
                     }
 
                     await Open(pending);
