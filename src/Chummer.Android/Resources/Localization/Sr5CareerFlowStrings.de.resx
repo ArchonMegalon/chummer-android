@@ -2741,7 +2741,7 @@ Status: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Prüfe einen vollständigen Stapel samt unterstützten Inhalten und bestätige das Entfernen.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Kosten prüfen</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>Prüfung bleibt ausstehend</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Prüfe diese Kosten und bestätige dann einmal, um den Kauf zu speichern.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Bestätige und speichere vor dem Schließen der App. Sonst musst du die Kosten beim nächsten Mal erneut prüfen.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>Speicherung hier nicht bestätigt. Kehre zum Runner zurück, um die Speicherung vor einem erneuten Versuch zu prüfen oder wiederherzustellen.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Runner speichern und neu laden</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Runner wird gespeichert…</value></data>

@@ -22,7 +22,9 @@ def test_specialization_has_four_native_deep_routes_and_entry_points() -> None:
     ):
         assert f"Sr5CareerWizardRoutes.{route}" in page
         assert f"public const string {route}" in model
-    assert "OpenSpecializationWizardAsync" in career
+    assert "Sr5CareerWizardActionIds.LearnSpecialization => new Sr5CareerSpecializationWizardPage(Coordinator)" in career
+    assert "configure.Add(_options)" in page and "configure.Add(_custom)" in page
+    assert "_choiceStep.Add(configure)" in page and "body.Add(_choiceStep)" in page
     assert "OpenSr5CareerSpecializationWizardAsync" in build
     assert "build-career-specialization" in build
 
@@ -68,8 +70,16 @@ def test_shared_mutation_owner_and_unknown_outcomes_fail_closed() -> None:
     assert 'SkillSpecializationAdd = "skill-specialization-add"' in owner
     assert "AcquireDurableApplyingLeaseAsync" in store
     assert "OutcomeUnknown" in coordinator
-    assert "do not replay or clear" in coordinator
-    assert "No complete persisted Core receipt authority exists" in coordinator
+    assert "Its original record must remain protected." in coordinator
+    assert "Sr5CareerSpecializationReceipt receipt) => false;" in coordinator
+    durable = read("Sr5CareerSpecializationDurableCoordinator.cs")
+    recovery = durable.split("Task<SpecializationNativeOutcome> ResolveCoreAsync(", 1)[1].split(
+        "internal Task<SpecializationNativeOutcome> ExcludeUnadmittedAsync(", 1)[0]
+    assert "service.Lookup(" in recovery and "service.Commit(" not in recovery
+    assert "c.Request.OperationId, entry.CommandDigest" in recovery
+    assert "if (!IsTerminal(entry, result))" in recovery
+    assert "if (!resolved.CanAcknowledge" in durable
+    assert "return journal.TryAcknowledge(resolved.Journal" in durable
 
 
 def test_physical_proof_is_a_fail_closed_contract_not_a_claim() -> None:
@@ -80,12 +90,16 @@ def test_physical_proof_is_a_fail_closed_contract_not_a_claim() -> None:
     assert "BeforeWorkspaceSha256" in model
     assert "AfterWorkspaceSha256" in model
     assert "EvidenceArtifactSha256" in model
-    assert "not a persisted Core receipt" in page
+    assert "IsDigest(BuildSha256)" in model and "!string.Equals(BeforeWorkspaceSha256, AfterWorkspaceSha256" in model
+    assert "Sr5CareerSpecializationDurableCoordinator.IsTerminal(journal, authority)" in page
+    assert "if (HasVerifiedResult(outcome))" in page
+    assert "The result could not be verified. Do not buy this specialization again." in page
 
 
 def test_compact_specialization_keeps_group_break_and_restart_warning_visible() -> None:
     page = read("Sr5CareerSpecializationWizardPage.cs")
-    warning = page.split("if (draft.Quote.WillBreakSkillGroup)", 1)[1].split("technical.Add", 1)[0]
-    assert "body.Add(NativeTheme.Card" in warning
-    assert "This specialization will break the current skill group" in warning
-    assert 'body.Add(NativeTheme.Body(Text("Select Continue to finish this purchase before closing the app.")' in page
+    assert "body.Add(_review)" in page
+    assert 'q.WillBreakSkillGroup ? "\\n" + Text("This purchase breaks the skill group.")' in page
+    assert '_status.Text = Text("Confirm and save before closing the app. Otherwise, review the cost again next time.")' in page
+    assert 'Button(Text("Confirm and save")' in page
+    assert 'Button(Text("Check result")' in page

@@ -2739,7 +2739,7 @@ Status: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Review a whole stack and its supported contents, then confirm removal.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Review cost</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>Review remains pending</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Review this cost, then confirm once to save the purchase.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Confirm and save before closing the app. Otherwise, review the cost again next time.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>Save could not be verified here. Return to the runner to review or recover the save before trying again.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Save runner and reload</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Saving runner…</value></data>
