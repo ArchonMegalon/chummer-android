@@ -22,6 +22,7 @@ public sealed class Sr5CareerReputationPhoneModel
     private readonly ISr5AfterRunRewardSavedRunnerRefresh _refresh;
     private readonly Sr5AfterRunRewardRunnerBinding _selection;
     private CharacterCareerReputationCommand? _intent;
+    private Sr5CareerReputationReview? _unconfirmedPreparation;
     private Sr5AfterRunRewardRunnerBinding? _freshBinding;
     private bool _initialized, _busy;
 
@@ -44,6 +45,8 @@ public sealed class Sr5CareerReputationPhoneModel
     public IReadOnlyList<Sr5CareerReputationCheckpoint> SupersededHistory { get; private set; } = [];
     public bool IsBusy => _busy;
     public bool HasRetainedIntent => _intent is not null;
+    internal CharacterCareerReputationOperation? PendingOperation
+        => HasCurrentSelection && Checkpoint?.IsTerminal != true ? _intent?.Request.Operation : null;
     public bool HasCurrentSelection => OwnsReloadableSelection();
     public bool CanEdit => _initialized && !_busy && _intent is null && OwnsSelection()
         && Status != Sr5CareerReputationPhoneStatus.Unavailable;
@@ -168,6 +171,7 @@ public sealed class Sr5CareerReputationPhoneModel
             }
             var result = mode switch
             {
+                1 when _unconfirmedPreparation is { } preparation => await RetryPreparationAsync(preparation, token),
                 1 => await _coordinator.RetryAsync(OperationId, token),
                 2 => await _coordinator.CloseSupersededAsync(OperationId, token),
                 _ => await _coordinator.RecoverAsync(OperationId, token)
@@ -178,12 +182,27 @@ public sealed class Sr5CareerReputationPhoneModel
         finally { _busy = false; }
     }
 
+    private async Task<Sr5CareerReputationResolution> RetryPreparationAsync(
+        Sr5CareerReputationReview preparation, CancellationToken token)
+    {
+        // Explicit Retry only. Recheck the same reviewed command, owner and source through
+        // ConfirmAsync. An existing journal always takes its normal lookup-first path.
+        _unconfirmedPreparation = null;
+        var result = await _coordinator.ConfirmAsync(preparation, token);
+        if (result.Status == Sr5CareerReputationResolutionStatus.Blocked && result.Checkpoint is null)
+            _unconfirmedPreparation = preparation;
+        return result;
+    }
+
     private async Task AcceptAsync(Sr5CareerReputationResolution result, CancellationToken token)
     {
         if (result.Checkpoint is { } checkpoint)
         {
             if (_intent is null || checkpoint.Command != _intent || checkpoint.OwnerId != _selection.OwnerId || !checkpoint.IsExact())
             { Status = Sr5CareerReputationPhoneStatus.OutcomeUnknown; return; }
+            _unconfirmedPreparation = result.PreparationUnconfirmed && Review is { } original
+                && (original.Preview.Command with { ExplicitlyConfirmed = true }) == checkpoint.Command
+                ? original : null;
             Retain(checkpoint);
         }
         if (!OwnsSelection()) { ChangedRunner(); return; }
