@@ -126,6 +126,33 @@ Check("Owner, runner, campaign, edition and A to B to A lifecycle fences", () =>
     Require(!c.CanRollSr5QuickDice, "transitioning active workspace");
 });
 
+Check("SR5 roll results count dice and hits independently in each language", () =>
+{
+    var previous = CultureInfo.CurrentUICulture;
+    var provider = new SR5DiceProvider();
+    try
+    {
+        foreach (var (language, one, miss, perception, several, face) in new[]
+        {
+            ("en", "1 die · 1 hit", "1 die · 0 hits", "7 dice · 1 hit", "2 dice · 2 hits", "Die 26: 4"),
+            ("de", "1 Würfel · 1 Erfolg", "1 Würfel · 0 Erfolge", "7 Würfel · 1 Erfolg", "2 Würfel · 2 Erfolge", "Würfel 26: 4"),
+            ("es", "1 dado · 1 éxito", "1 dado · 0 éxitos", "7 dados · 1 éxito", "2 dados · 2 éxitos", "Dado 26: 4")
+        })
+        {
+            CultureInfo.CurrentUICulture = new CultureInfo(language);
+            View Show(int[] faces) => Sr5QuickDiceRollView.CreateInlineResult(
+                new(faces, provider.Evaluate(faces)), "Test", "roll");
+            string Heading(params int[] faces) => DiceTestNavigation.Find<Label>(Show(faces), "roll-summary").Text;
+            Require(Heading(6) == one && Heading(4) == miss, language + " single die");
+            Require(Heading(3, 2, 1, 4, 1, 3, 6) == perception, language + " Perception");
+            Require(Heading(5, 6) == several, language + " multiple hits");
+            var grouped = Show(Enumerable.Repeat(4, 26).ToArray());
+            Require(DiceTestNavigation.Find<Label>(grouped, "roll-faces-26").Text == face, language + " final die");
+        }
+    }
+    finally { CultureInfo.CurrentUICulture = previous; }
+});
+
 Check("DE EN ES result, glitch and controls", () =>
 {
     foreach (string key in new[] { "Dice", "Roll", "Pool", "Free dice", "Dice result", "{0} dice · {1} hits", "No glitch", "Glitch", "Critical glitch", "Individual faces", "Dice {0}–{1}: {2}", "Animate dice", "System motion is off. Results appear immediately.", "Close", "The dice roller needs an updated SR5 rules component." })

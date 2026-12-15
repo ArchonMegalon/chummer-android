@@ -133,7 +133,9 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         {
             int count = Math.Min(25, result.Faces.Count - first);
             string faces = string.Join(", ", result.Faces.Skip(first).Take(count));
-            Label row = NativeTheme.Body(string.Format(CultureInfo.CurrentUICulture, Text("Dice {0}–{1}: {2}"), first + 1, first + count, faces));
+            Label row = NativeTheme.Body(count == 1
+                ? string.Format(CultureInfo.CurrentUICulture, Text("Die {0}: {1}"), first + 1, faces)
+                : string.Format(CultureInfo.CurrentUICulture, Text("Dice {0}–{1}: {2}"), first + 1, first + count, faces));
             row.LineBreakMode = LineBreakMode.WordWrap;
             row.AutomationId = $"{id}-faces-{first + 1}";
             body.Add(row);
