@@ -220,6 +220,8 @@
   <data name="ReputationWizardAwareness" xml:space="preserve"><value>Cambio de conocimiento público</value></data>
   <data name="ReputationWizardReason" xml:space="preserve"><value>Motivo / nombre de misión (opcional)</value></data>
   <data name="ReputationWizardPreview" xml:space="preserve"><value>Revisar cambios manuales</value></data>
+  <data name="ReputationWizardPendingBurn" xml:space="preserve"><value>Quemar reputación callejera</value></data>
+  <data name="ReputationWizardPendingAdjustment" xml:space="preserve"><value>Ajustar reputación</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Revisar quema de reputación callejera</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Confirmar y guardar este cambio</value></data>
   <data name="ReputationWizardRecover" xml:space="preserve"><value>Comprobar la reputación guardada</value></data>
