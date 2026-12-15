@@ -9,6 +9,36 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    // Only the two eligibility reads and their awaited saved-condition display
+    // share this evaluation. Each read still checks live authority and journals;
+    // no observation reaches Edge, full Play admission or a later action.
+    internal async Task<bool> ObserveOpeningSavedDamageAsync(Sr5LocalPlayContext context,
+        Func<CancellationToken, Task<bool>> read, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // The inner condition read can finish before the outer observation.
+        // A new appearance must drain both, even if its predecessor canceled.
+        // The unsupported-client path also has eligibility reads on either
+        // side of that condition read; join its entire callback as well.
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_conditionMonitorReadsGate) _conditionMonitorReads.Add(drained.Task);
+        try
+        {
+            bool observed = _client is IOwnerBoundWorkspaceDisplayObservationClient
+                { SupportsNestedDisplayObservations: true } display
+                ? await display.ObserveWorkspaceDisplayAsync(context.Owner,
+                    new CharacterWorkspaceId(context.CharacterId), read, token)
+                : await read(token);
+            token.ThrowIfCancellationRequested();
+            return observed && CaptureLocalPlayContext(context.Appearance) == context;
+        }
+        finally
+        {
+            lock (_conditionMonitorReadsGate) _conditionMonitorReads.Remove(drained.Task);
+            drained.TrySetResult();
+        }
+    }
+
     // Display eligibility only. An unused origin is allowed; initial Edge has
     // deliberately stricter authority and must not be used to admit this read.
     internal async Task<NativeWorkspaceAuthoritySnapshot?> ReadOpeningSavedDamageEligibilityAsync(
