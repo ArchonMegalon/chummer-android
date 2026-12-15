@@ -1129,13 +1129,19 @@ internal static partial class AfterRunAuthorityHarness
         }
         async Task CheckRefreshAndReopen(Sr5RecoveryActivity activity, Action check)
         {
+            int reads = reader.Reads;
             await Open(activity);
+            Require(reader.Reads > reads, "The initial appearance must read the current recovery screen.");
             check();
+            reads = reader.Reads;
             var reload = IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr5-healing-reload");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked()));
             await ui.DrainDispatchedAsyncVoidAsync();
+            Require(reader.Reads > reads, "The reload must read the current recovery screen.");
             check();
+            reads = reader.Reads;
             await Open(activity);
+            Require(reader.Reads > reads, "The reopen must read the current recovery screen.");
             check();
         }
         try
