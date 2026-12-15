@@ -418,18 +418,17 @@ internal static partial class AfterRunAuthorityHarness
                         bool canComplete = retained.Completion?.CanComplete == true;
                         Check(Buttons(page).Any(b => b.AutomationId == "sr5-healing-complete") == canComplete,
                             "The page's Complete action disagrees with Core's saved completion authority.");
-                        if (retained.Roll!.Glitch)
+                        string hitWord = retained.Roll!.Hits == 1 ? "hit" : "hits";
+                        Check(Copy(page).Contains($"Saved roll: {retained.Roll.Hits} {hitWord}.", StringComparison.Ordinal),
+                            "The reopened page hid the actual saved hit count.");
+                        if (retained.Roll.Glitch)
                         {
                             Check(!canComplete && Copy(page).Contains("Review the saved glitch with your GM.", StringComparison.Ordinal),
                                 "A glitch authorized healing or lost its GM resolution guidance.");
                         }
-                        else
+                        else if (retained.Roll.Hits == 0)
                         {
-                            string hitWord = retained.Roll.Hits == 1 ? "hit" : "hits";
-                            Check(Copy(page).Contains($"Saved roll: {retained.Roll.Hits} {hitWord}.", StringComparison.Ordinal),
-                                "The reopened page hid the actual saved hit count.");
-                            if (retained.Roll.Hits == 0)
-                                Check(retained.Completion is { BoxesHealed: 0, DamageBoxesAfter: 2 }, "Zero hits authorized healing.");
+                            Check(retained.Completion is { BoxesHealed: 0, DamageBoxesAfter: 2 }, "Zero hits authorized healing.");
                         }
                         if (canComplete)
                         {
@@ -943,14 +942,19 @@ internal static partial class AfterRunAuthorityHarness
                     "An unconfirmed roll must keep its original interval and damage visible with a no-repeat instruction.");
                 RequireNoRollOrHealing();
 
-                var glitch = new CharacterSr5HealingRollReceipt(Guid.NewGuid(), activity, 7, [1, 1, 1, 1, 1, 2, 2],
-                    0, 5, true, true, start.AddHours(1), "start", "roll");
-                ShowRecovery(state with { Activities = [saved with { Phase = Sr5RecoveryPhase.Rolled, Roll = glitch }] });
-                Require(Copy().Contains("Review the saved glitch with your GM.", StringComparison.Ordinal)
-                    && Copy().Contains("Healing from this roll is unavailable here.", StringComparison.Ordinal)
-                    && !Copy().Contains("resolution authority", StringComparison.Ordinal),
-                    "A saved glitch must explain the limitation without offering another roll or healing.");
-                RequireNoRollOrHealing();
+                foreach (var (hits, summary) in new[] { (0, "Saved roll: 0 hits."), (1, "Saved roll: 1 hit."), (2, "Saved roll: 2 hits.") })
+                {
+                    var glitch = new CharacterSr5HealingRollReceipt(Guid.NewGuid(), activity, 7,
+                        [1, 1, 1, 1, 1, hits > 0 ? 5 : 2, hits > 1 ? 6 : 2],
+                        hits, 5, true, hits == 0, start.AddHours(1), "start", "roll");
+                    ShowRecovery(state with { Activities = [saved with { Phase = Sr5RecoveryPhase.Rolled, Roll = glitch }] });
+                    Require(Copy().Contains(summary, StringComparison.Ordinal)
+                        && Copy().Contains("Review the saved glitch with your GM.", StringComparison.Ordinal)
+                        && Copy().Contains("Healing from this roll is unavailable here.", StringComparison.Ordinal)
+                        && !Copy().Contains("resolution authority", StringComparison.Ordinal),
+                        "A saved glitch must show the exact hits and explain the limitation without another roll or healing.");
+                    RequireNoRollOrHealing();
+                }
 
                 var condition = JsonSerializer.Deserialize<SessionPlayConditionState5412>(
                     "{\"Physical\":3,\"PhysicalMaximum\":10,\"Stun\":2,\"StunMaximum\":10,\"Health\":2147483647}")
@@ -1689,8 +1693,10 @@ internal static partial class AfterRunAuthorityHarness
                 || !CharacterSr5DowntimeHealingRules.TryCreateCompletionQuote(quote, started, roll, out var completion))
                 throw new Exception("Readback fixture needs a coherent settled roll and completion quote.");
             var rolled = startedActivity with { Phase = Sr5RecoveryPhase.Rolled, Roll = roll, Completion = completion };
-            async Task TapWithBlockedPlanningAsync(string id, Sr5RecoveryAction action, Action? whileBlocked = null)
+            async Task TapWithBlockedPlanningAsync(string id, Sr5RecoveryAction action, Action? whileBlocked = null,
+                CharacterSr5HealingRollReceipt? savedRoll = null)
             {
+                var expectedRoll = savedRoll ?? roll;
                 var button = Buttons().Single(x => x.AutomationId == id);
                 var reload = Buttons().Single(x => x.AutomationId == "sr5-healing-reload");
                 var original = probe.Pending ?? throw new Exception("Readback fixture needs the original request.");
@@ -1727,7 +1733,7 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             Sr5RecoveryAction.Reserve => "Time reserved.",
                             Sr5RecoveryAction.Start => "Recovery started.",
-                            _ => $"Saved roll: {roll.Hits} hits."
+                            _ => $"Saved roll: {expectedRoll.Hits} {(expectedRoll.Hits == 1 ? "hit" : "hits")}."
                         }, StringComparison.Ordinal) == true
                         && !Copy().Contains("unconfirmed", StringComparison.Ordinal)
                         && !Copy().Contains("Checking original recovery result", StringComparison.Ordinal)
@@ -1981,6 +1987,61 @@ internal static partial class AfterRunAuthorityHarness
                     Require(probe.SessionReads == sessions + 2 && reader.Reads == plans + 2 && probe.Submits == submits
                         && Issued().State.Activities.Single() == completed,
                         "Reopening after interrupted planning must read current live state and plan afresh without replay.");
+                }
+
+                // Keep the existing Stun request; Core must issue both the glitch and its blocked completion.
+                foreach (int hits in new[] { 1, 2 })
+                {
+                    var dice = Enumerable.Repeat(1, quote.DicePool - hits).Concat(Enumerable.Repeat(5, hits)).ToArray();
+                    if (!CharacterSr5DowntimeHealingRules.TryCreateRollReceipt(started, started.StartDigest, Guid.NewGuid(),
+                        started.EligibleCompletionUtc, dice, out var glitchRoll)
+                        || !CharacterSr5DowntimeHealingRules.TryCreateCompletionQuote(quote, started, glitchRoll, out var glitchCompletion))
+                        throw new Exception("Readback fixture needs a Core-generated glitch and completion quote.");
+                    var glitchActivity = startedActivity with { Phase = Sr5RecoveryPhase.Rolled, Roll = glitchRoll, Completion = glitchCompletion };
+                    Require(glitchRoll.Glitch && glitchRoll.Hits == hits && glitchCompletion is { CanComplete: false }
+                        && CharacterSr5NaturalRecoveryTransaction.ValidActivity(glitchActivity),
+                        "Positive-hit glitch readbacks must pass production activity validation and prohibit completion.");
+                    var pending = Pending(Sr5RecoveryAction.Roll, reviewedActivity: startedActivity,
+                        operationId: glitchRoll.RollId, gameTimeUtc: glitchRoll.CompletedAtUtc);
+                    var sessionReview = pending.SessionReview ?? throw new Exception("Glitch readback needs a live review.");
+                    var receipt = new SessionNaturalRecoveryReceipt(new(sessionReview, pending.Command, starts),
+                        new(pending.Command, pending.CommandDigest, glitchActivity, entry.Runner.SavedRevision, hash, hash, hash),
+                        null!, condition, hash);
+                    probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
+                    probe.ReviewResult = SessionApiResult<SessionNaturalRecoveryReview>.Implemented(sessionReview);
+                    reader.Screen = before with { LedgerDigest = hash, Activities = [glitchActivity] };
+                    await Open(pending);
+                    string savedCopy = $"Saved roll: {hits} {(hits == 1 ? "hit" : "hits")}.";
+                    void RequireSavedGlitch()
+                    {
+                        var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
+                        Require(saved.IsVisible && saved.Text?.Contains(savedCopy, StringComparison.Ordinal) == true
+                            && saved.Text.Contains("Review the saved glitch with your GM.", StringComparison.Ordinal)
+                            && !Buttons().Any(x => x.AutomationId is "sr5-healing-roll" or "sr5-healing-complete" or "sr5-healing-confirm"),
+                            "A verified positive-hit glitch must retain its actual hits and GM guidance without another roll or completion.");
+                    }
+                    int sessions = probe.SessionReads, plans = reader.Reads, history = probe.Reads;
+                    int submits = probe.Submits, recoveries = probe.Recoveries, localRecoveries = reader.Recoveries;
+                    reader.ThrowOnRead = true;
+                    await TapWithBlockedPlanningAsync("sr5-healing-recover", Sr5RecoveryAction.Roll, RequireSavedGlitch, glitchRoll);
+                    RequireSavedGlitch();
+                    Require(journal.Read(entry.Owner, runtime.Id) is null && screenField.GetValue(page) is null
+                        && reviewField.GetValue(page) is null && Copy().Contains("Recovery options could not be loaded.", StringComparison.Ordinal)
+                        && probe.SessionReads == sessions + 1 && reader.Reads == plans + 1 && probe.Reads == history
+                        && probe.Submits == submits && probe.Recoveries == recoveries + 1 && reader.Recoveries == localRecoveries
+                        && Buttons().Any(x => x.AutomationId == "sr5-healing-reload")
+                        && Buttons().All(x => x.AutomationId is "sr5-healing-reload" or "sr5-healing-back"),
+                        "Failed planning must preserve the verified glitch after one original-result lookup without resubmitting or retrying.");
+                    reader.ThrowOnRead = false;
+                    await Tap("sr5-healing-reload");
+                    Require(probe.SessionReads == sessions + 2 && reader.Reads == plans + 2 && probe.Reads == history
+                        && probe.Submits == submits && probe.Recoveries == recoveries + 1 && reader.Recoveries == localRecoveries
+                        && journal.Read(entry.Owner, runtime.Id) is null && Issued().State.Activities.Single() == glitchActivity
+                        && Copy().Contains(savedCopy, StringComparison.Ordinal)
+                        && Copy().Contains("Review the saved glitch with your GM.", StringComparison.Ordinal)
+                        && !Buttons().Any(x => x.AutomationId is "sr5-healing-start" or "sr5-healing-roll"
+                            or "sr5-healing-complete" or "sr5-healing-confirm"),
+                        "Reload must retain the exact saved glitch and hits with GM guidance without a new roll, completion or submission.");
                 }
             }
             finally
