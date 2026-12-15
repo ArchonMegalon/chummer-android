@@ -645,6 +645,7 @@ Preview: {3}…</value></data>
   <data name="Condition tracks" xml:space="preserve"><value>Condition tracks</value></data>
   <data name="Confirm and save exact damage" xml:space="preserve"><value>Confirm and save exact damage</value></data>
   <data name="Confirmation unavailable" xml:space="preserve"><value>Confirmation unavailable</value></data>
+  <data name="This damage change was not saved. Review it before confirming." xml:space="preserve"><value>This damage change was not saved. Review it before confirming.</value></data>
   <data name="Core proved no mutation after restart. Confirm the exact review again." xml:space="preserve"><value>Core proved no mutation after restart. Confirm the exact review again.</value></data>
   <data name="Damage outcome unknown" xml:space="preserve"><value>Damage outcome unknown</value></data>
   <data name="Damage saved" xml:space="preserve"><value>Damage saved</value></data>
