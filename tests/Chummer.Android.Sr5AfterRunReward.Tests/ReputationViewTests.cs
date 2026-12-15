@@ -363,7 +363,9 @@ internal static partial class ReputationTests
             var keys = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!
                 .Cast<System.Collections.DictionaryEntry>().Select(pair => (string)pair.Key)
                 .Where(key => key.StartsWith("ReputationWizard", StringComparison.Ordinal)).ToArray();
-            Equal(39, keys.Length);
+            Equal(41, keys.Length);
+            Check(keys.Contains("ReputationWizardPendingBurn"));
+            Check(keys.Contains("ReputationWizardPendingAdjustment"));
             foreach (string language in new[] { "en-GB", "de-AT", "es-MX" })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
