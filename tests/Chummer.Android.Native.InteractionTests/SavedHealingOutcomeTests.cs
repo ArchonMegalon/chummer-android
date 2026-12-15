@@ -1925,10 +1925,49 @@ internal static partial class AfterRunAuthorityHarness
                             && probe.Submits == submits + 1 && probe.Recoveries == recoveries + 1,
                             "Unconfirmed Reserve needs an immediate original lookup without any optional load or repeat.");
                         submits = probe.Submits;
+                        using (var allowOptional = new ManualResetEventSlim())
+                        {
+                            var savedHistoryHook = probe.AfterRead;
+                            var savedSessionHook = probe.DuringSessionRead;
+                            var savedPlanningHook = reader.DuringRead;
+                            void BlockOptional()
+                            {
+                                if (!allowOptional.Wait(TimeSpan.FromSeconds(30)))
+                                    throw new TimeoutException("Optional reservation display was not released.");
+                            }
+                            probe.AfterRead = BlockOptional;
+                            probe.DuringSessionRead = BlockOptional;
+                            reader.DuringRead = BlockOptional;
+                            Task? checking = null;
+                            try
+                            {
+                                checking = Tap("sr5-healing-recover");
+                                await checking.WaitAsync(TimeSpan.FromSeconds(15));
+                                RequireRetained(pending);
+                                Require(Issued().Session is null && pending.SameOriginal(Issued().Pending)
+                                    && Buttons().Any(b => b.AutomationId == "sr5-healing-recover")
+                                    && Copy().Contains(checkedCopy, StringComparison.Ordinal)
+                                    && probe.Reads == history && reader.Reads == plans && probe.SessionReads == sessions
+                                    && probe.Submits == submits && probe.Recoveries == recoveries + 2
+                                    && owners.ActiveLeases == 0,
+                                    "Another unresolved check must retain the original without waiting on optional reads.");
+                            }
+                            finally
+                            {
+                                allowOptional.Set();
+                                try { if (checking is not null) await checking; }
+                                finally
+                                {
+                                    probe.AfterRead = savedHistoryHook;
+                                    probe.DuringSessionRead = savedSessionHook;
+                                    reader.DuringRead = savedPlanningHook;
+                                }
+                            }
+                        }
                         probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
                         await Tap("sr5-healing-recover");
                         Require(journal.Read(entry.Owner, runtime.Id) is null && probe.Submits == submits
-                            && probe.Recoveries == recoveries + 2 && probe.SessionReads == sessions + 1
+                            && probe.Recoveries == recoveries + 3 && probe.SessionReads == sessions + 1
                             && reader.Reads == plans + 1 && Buttons().Any(b => b.AutomationId == "sr5-healing-start"),
                             "Only fresh readback of the checked original may offer Start.");
                     }

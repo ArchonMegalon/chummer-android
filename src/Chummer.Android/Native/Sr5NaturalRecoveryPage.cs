@@ -674,8 +674,16 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var pending = _screen.Pending;
         _checkedReservation = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
-        var attemptedReservation = !recover && action == Sr5RecoveryAction.Reserve && _review?.SessionReview is not null
-            ? _review.Review.Command with { ExplicitlyConfirmed = true } : null;
+        Sr5RecoveryCommand? attemptedReservation = null;
+        if (action == Sr5RecoveryAction.Reserve)
+        {
+            if (!recover && _review?.SessionReview is not null)
+                attemptedReservation = _review.Review.Command with { ExplicitlyConfirmed = true };
+            else if (recover && _screen.Session is null && pending?.SessionReview is not null)
+                // Keep the original check available on a journal-only screen.
+                // A full screen still refreshes current wounds and ammunition.
+                attemptedReservation = pending.Command;
+        }
         var attempt = new RecoveryAttempt(_screen.Entry, action);
         _recoveryAttempt = attempt;
         long generation = _generation; var token = _lifetime.Token; _busy = true;
