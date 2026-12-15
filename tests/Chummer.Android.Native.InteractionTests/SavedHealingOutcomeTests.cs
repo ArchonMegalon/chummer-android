@@ -1067,6 +1067,259 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
+        await ui.RunAsync(() => CheckCommittedHealingResponseLossAsync(contentRoot, ui));
+    }
+
+    private static async Task CheckCommittedHealingResponseLossAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        var culture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+        string directory = Directory.CreateTempSubdirectory("chummer-complete-response-loss-").FullName;
+        void Check(bool success, string message) => Require(success, "COMPLETE_RESPONSE_LOSS: " + message);
+        using var account = new ActualAccountFixture();
+        account.BeforeStatus = _ => throw new HttpRequestException("Offline recovery fixture");
+        account.BeforePoll = _ => throw new HttpRequestException("Offline recovery fixture");
+        NativeRewardRuntime CreateRuntime() => new(contentRoot, retainedRuleSources: true, durablePlay: true,
+            creationFinalization: true, accountService: account.Account, linkedOwners: account.Owner,
+            realNaturalRecovery: true, retainedStateDirectory: directory,
+            preferenceStore: new RestartPlayPreferences(Path.Combine(directory, "preferences.json")));
+        var bridgeField = typeof(RunnerSessionCoordinator).GetField("_sessionRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var reviewField = typeof(Sr5NaturalRecoveryPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var screenField = typeof(Sr5NaturalRecoveryPage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var journal = new Sr5NaturalRecoveryJournal(Path.Combine(directory, "natural-recovery"));
+        SessionNaturalRecoveryReceipt[] Receipts(NativeRewardRuntime runtime) => new FileSessionLedgerStore(directory)
+            .Inspect(account.Owner.Capture().Owner, runtime.Id.Value, reader => reader!.ReadNaturalRecoveries()
+                .Select(row => row.Receipt ?? throw new Exception("Expected a real committed recovery receipt.")).ToArray());
+        async Task<SavedRestPageSnapshot> SnapshotAsync(NativeRewardRuntime runtime)
+        {
+            var owner = account.Owner.Capture();
+            var store = FileWorkspaceStore.CreateWithRetainedRuleSources(directory,
+                runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                new FileWorkspaceStore.OriginTrustDomain(Path.Combine(directory, "app-no-backup", "workspace-origin-custody")));
+            return await account.Owner.RunReadAsync(owner, () => store.WithCurrentRuleEnvironment(account.Owner, owner,
+                runtime.Id, (saved, _) =>
+                {
+                    var monitor = CharacterCurrentConditionMonitorQuery.Project(saved, runtime.SourceResolver)
+                        ?? throw new Exception("Expected actual saved condition authority.");
+                    var rows = new FileSessionLedgerStore(directory).Inspect(owner.Owner, runtime.Id.Value,
+                        reader => reader!.ReadNaturalRecoveries());
+                    var latest = rows.Last().Receipt ?? throw new Exception("Expected a real committed recovery receipt.");
+                    Check(saved.ContentRevision == saved.SavedRevision, "The saved runner became dirty.");
+                    // Include the workspace write timestamp so even an identical replacement is observable.
+                    return new SavedRestPageSnapshot(JsonSerializer.Serialize(new { saved.Document.State, saved.LastUpdatedUtc }),
+                        saved.SavedRevision, monitor.PhysicalFilled, monitor.StunFilled, JsonSerializer.Serialize(rows),
+                        rows.Count, SessionPlayEncoding.Digest(latest.Operation.Activity));
+                }), default);
+        }
+        static bool Visible(Element element) => element is not VisualElement { IsVisible: false }
+            && (element.Parent is null || Visible(element.Parent));
+        Button[] Buttons(Sr5NaturalRecoveryPage page) => IssuedElements(page).OfType<Button>()
+            .Where(button => button.IsEnabled && Visible(button)).ToArray();
+        async Task TapAsync(Sr5NaturalRecoveryPage page, string id)
+        {
+            var button = Buttons(page).Single(button => button.AutomationId == id);
+            var callback = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            // Match the existing first-rest test's 30-second progress check plus 60-second wait.
+            if (id == "sr5-healing-confirm") await callback.WaitAsync(TimeSpan.FromSeconds(90));
+            else await JoinIssuedPageAsync(callback);
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task OpenAsync(Sr5NaturalRecoveryPage page)
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        void RequireNoResubmit(Sr5NaturalRecoveryPage page, bool pending = true) => Check(!Buttons(page).Any(button => button.AutomationId is
+            "sr5-healing-start" or "sr5-healing-roll" or "sr5-healing-complete" or "sr5-healing-confirm" or "sr5-healing-cancel"
+            || pending && button.AutomationId?.StartsWith("sr5-healing-plan-", StringComparison.Ordinal) == true),
+            "A pending or completed result offered another recovery action.");
+        try
+        {
+            CharacterWorkspaceId id;
+            SavedRestPageSnapshot rolledSave, committedSave;
+            Sr5RecoveryActivity rolled;
+            Sr5NaturalRecoveryPending pending;
+            SessionNaturalRecoveryReceipt committed, earlierRoll;
+            int diceDraws = 0;
+            await using (var first = CreateRuntime())
+            {
+                await PrepareFirstSavedRestAsync(first, account, Check, _ => { });
+                id = first.Id;
+                var store = first.Services.GetRequiredService<IWorkspaceStore>();
+                // Use Core's existing test-only entropy seam on the actual retained store.
+                // Only the first die hits; Core still creates and persists every receipt.
+                var dieField = typeof(FileWorkspaceStore).GetField("_naturalRecoveryTestDie", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new Exception("Core's deterministic natural recovery seam is unavailable.");
+                var priorDie = dieField.GetValue(store);
+                var realBridge = first.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
+                var probe = (CommittedHealingResponseLossProbe)(object)bridge;
+                probe.Inner = realBridge;
+                var page = new Sr5NaturalRecoveryPage(first.Coordinator);
+                var navigation = new NavigationPage(page);
+                try
+                {
+                    dieField.SetValue(store, (Func<int>)(() => ++diceDraws == 1 ? 5 : 2));
+                    await OpenAsync(page);
+                    var starts = ((NativeRecoveryScreen)screenField.GetValue(page)!).State.Calendar.Single().Start;
+                    IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = starts.UtcDateTime.Date;
+                    IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = starts.UtcDateTime.TimeOfDay;
+                    await TapAsync(page, "sr5-healing-plan-Stun");
+                    await TapAsync(page, "sr5-healing-confirm");
+                    await TapAsync(page, "sr5-healing-start");
+                    await TapAsync(page, "sr5-healing-confirm");
+                    var started = Receipts(first).Last().Operation.Activity;
+                    var finish = started.Reservation.Plan.CompletesAtUtc;
+                    IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = finish.UtcDateTime.Date;
+                    IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = finish.UtcDateTime.TimeOfDay;
+                    await TapAsync(page, "sr5-healing-roll");
+                    await TapAsync(page, "sr5-healing-confirm");
+                    earlierRoll = Receipts(first).Last();
+                    rolled = earlierRoll.Operation.Activity;
+                    rolledSave = await SnapshotAsync(first);
+                    Check(rolled.Phase == Sr5RecoveryPhase.Rolled && CharacterSr5NaturalRecoveryTransaction.ValidActivity(rolled)
+                        && rolled.Roll is { Hits: 1, Glitch: false } roll && diceDraws == rolled.Quote.DicePool && diceDraws == 7
+                        && roll.RollId == earlierRoll.Intent.Command.Request.OperationId
+                        && roll.CompletedAtUtc == finish && rolled.Completion is { CanComplete: true, BoxesHealed: 1, DamageBoxesAfter: 1 }
+                        && rolledSave is { Physical: 3, Stun: 2, OperationCount: 3 },
+                        "Expected one genuinely saved positive Stun roll, without healing or a favorable reroll.");
+
+                    await TapAsync(page, "sr5-healing-complete");
+                    var review = (NativeRecoveryReview)reviewField.GetValue(page)!;
+                    Check(await SnapshotAsync(first) == rolledSave && review.SessionReview is not null,
+                        "Complete review wrote damage or bypassed live review.");
+                    bridgeField.SetValue(first.Coordinator, bridge);
+                    await TapAsync(page, "sr5-healing-confirm");
+                    committed = probe.Committed ?? throw new Exception("Complete never committed through the production bridge.");
+                    pending = journal.Read(account.Owner.Capture(), id) ?? throw new Exception("Lost Complete must remain pending.");
+                    committedSave = await SnapshotAsync(first);
+                    Check(probe.Submits == 1 && probe.Recoveries == 1 && pending.Command == committed.Intent.Command
+                        && pending.CommandDigest == committed.Operation.CommandDigest && pending.Command.Request.Action == Sr5RecoveryAction.Complete
+                        && pending.Command.WorkspaceRevision == rolledSave.Revision
+                        && committed.Operation.RecordedRevision == rolledSave.Revision + 1
+                        && committedSave.Revision == rolledSave.Revision + 1 && committedSave is { Physical: 3, Stun: 1, OperationCount: 4 }
+                        && Receipts(first).Count(receipt => receipt.Intent.Command.Request.Action == Sr5RecoveryAction.Complete) == 1,
+                        "Response loss must retain the exact Complete request after exactly one wound reduction and completion record.");
+                    RequireNoResubmit(page);
+                    Check(await first.Coordinator.ConfirmNaturalRecoveryAsync(review, () => true, default) is null
+                        && await first.Coordinator.PreviewNaturalRecoveryAsync(review.Screen,
+                            pending.Command.Request with { OperationId = Guid.NewGuid() }, () => true, default) is null
+                        && probe.Submits == 1 && pending.SameOriginal(journal.Read(account.Owner.Capture(), id))
+                        && await SnapshotAsync(first) == committedSave,
+                        "A lost response allowed a consumed confirmation or new Complete review to submit again.");
+                }
+                finally
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    bridgeField.SetValue(first.Coordinator, realBridge);
+                    dieField.SetValue(store, priorDie);
+                    GC.KeepAlive(navigation);
+                }
+            }
+
+            // Recreate the entire graph, restoring the newer saved revision while the old request survives.
+            await using (var reopened = CreateRuntime())
+            {
+                await reopened.Coordinator.InitializeAsync();
+                await AccountStartupTask(reopened.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+                Check(reopened.Coordinator.State.WorkspaceId == id && reopened.Coordinator.State.SavedRevision == committedSave.Revision,
+                    "Offline startup did not restore the committed revision.");
+                reopened.Id = id;
+                var realBridge = reopened.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
+                var probe = (CommittedHealingResponseLossProbe)(object)bridge;
+                probe.Inner = realBridge;
+                bridgeField.SetValue(reopened.Coordinator, bridge);
+                var page = new Sr5NaturalRecoveryPage(reopened.Coordinator);
+                var navigation = new NavigationPage(page);
+                try
+                {
+                    await OpenAsync(page);
+                    RequireNoResubmit(page);
+                    await TapAsync(page, "sr5-healing-recover"); // Original lookup is still temporarily unavailable.
+                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0
+                        && await SnapshotAsync(reopened) == committedSave, "An unavailable Original lookup cleared or rewrote Complete.");
+                    RequireNoResubmit(page);
+
+                    // Use an actual earlier receipt as the mismatch control; never synthesize success evidence.
+                    probe.OriginalUnavailable = false;
+                    probe.OriginalOverride = earlierRoll;
+                    await TapAsync(page, "sr5-healing-recover");
+                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0
+                        && await SnapshotAsync(reopened) == committedSave, "An earlier Roll receipt incorrectly acknowledged Complete.");
+                    RequireNoResubmit(page);
+
+                    probe.OriginalOverride = null;
+                    await TapAsync(page, "sr5-healing-recover");
+                    var screen = (NativeRecoveryScreen)screenField.GetValue(page)!;
+                    var completed = screen.State.Activities.Single();
+                    Check(probe.Recoveries == 3 && probe.Submits == 0 && probe.Recovered is { } original
+                        && SessionPlayEncoding.Digest(original) == SessionPlayEncoding.Digest(committed)
+                        && journal.Read(account.Owner.Capture(), id) is null && screen.Pending is null
+                        && screen.Entry.Runner.SavedRevision == rolledSave.Revision + 1
+                        && screen.Session is { Live: { Physical: 3, Stun: 1 } } && screen.Session.Live == screen.Session.Canonical
+                        && screen.Session.CanonicalRevision == committedSave.Revision
+                        && completed.Phase == Sr5RecoveryPhase.Completed && CharacterSr5NaturalRecoveryTransaction.ValidActivity(completed)
+                        && completed.Quote.ActivityId == rolled.Quote.ActivityId && completed.Roll!.RollId == rolled.Roll!.RollId
+                        && SessionPlayEncoding.Digest(completed.Roll) == SessionPlayEncoding.Digest(rolled.Roll)
+                        && completed.Completed is { DamageBoxesBefore: 2, DamageBoxesAfter: 1 }
+                        && await SnapshotAsync(reopened) == committedSave && diceDraws == 7,
+                        "Original lookup must recover exactly the committed Complete, retain its roll and reload the new revision without another write.");
+                    await TapAsync(page, "sr5-healing-reload");
+                    Check(await SnapshotAsync(reopened) == committedSave && probe.Submits == 0 && probe.Recoveries == 3
+                        && IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-completed-outcome")
+                            .Text?.Contains("Recovery saved: 2 → 1 damage.", StringComparison.Ordinal) == true,
+                        "Reload must display the original completed outcome without another lookup, submit or write.");
+                    RequireNoResubmit(page, pending: false);
+                }
+                finally
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    bridgeField.SetValue(reopened.Coordinator, realBridge);
+                    GC.KeepAlive(navigation);
+                }
+            }
+            Check(!account.Account.Snapshot.IsLinked && account.Requests == 0, "Recovery accessed account transport.");
+            ui.AssertHealthy();
+            Console.WriteLine("PASS original Complete receipt after response loss, offline reopen and stale Roll receipt.");
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = culture;
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    public class CommittedHealingResponseLossProbe : DispatchProxy
+    {
+        internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
+        internal bool OriginalUnavailable { get; set; } = true;
+        internal SessionNaturalRecoveryReceipt? OriginalOverride { get; set; }
+        internal SessionNaturalRecoveryReceipt? Committed { get; private set; }
+        internal SessionNaturalRecoveryReceipt? Recovered { get; private set; }
+        internal int Submits { get; private set; }
+        internal int Recoveries { get; private set; }
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover))
+            {
+                Recoveries++;
+                if (OriginalUnavailable) return SessionApiResult<SessionNaturalRecoveryReceipt>.Failed(
+                    SessionPlayFailures.Unavailable("session_recovery_result_unknown"));
+                if (OriginalOverride is { } earlier) return SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(earlier);
+                var original = (SessionApiResult<SessionNaturalRecoveryReceipt>)method.Invoke(Inner, args)!;
+                Recovered = original.Payload;
+                return original;
+            }
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.Execute))
+            {
+                Submits++;
+                var result = (SessionApiResult<SessionNaturalRecoveryReceipt>)method.Invoke(Inner, args)!;
+                Committed = result.Failure is null ? result.Payload : null;
+                throw new IOException("Complete committed, but its response was lost.");
+            }
+            return method!.Invoke(Inner, args);
+        }
     }
 
     // Read-only display receipts; these projections never authorize a mutation.
