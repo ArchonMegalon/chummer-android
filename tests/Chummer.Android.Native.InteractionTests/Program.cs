@@ -21,6 +21,12 @@ internal static class Program
         var diagnostics = NativeTheme.TechnicalDetails(NativeTheme.Body("private id"), "player-details");
         if (diagnostics.IsVisible || diagnostics.Children.Count != 0)
             throw new InvalidOperationException("Player mode must omit the technical details button and content.");
+        if (args is ["--first-saved-rest-page", var restContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunFirstSavedRestPageRouteAsync(restContentRoot);
+            return;
+        }
+
         NativeTheme.TechnicalDetailsEnabled = true;
 
         if (args is ["--sr5-career-adapsin", var adapsinRoot])
