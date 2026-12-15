@@ -678,8 +678,20 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             || local.SavedRevision < known.Local.SavedRevision) return false;
         string? incarnation = known.LocalIncarnationId ?? known.AdoptionReceipt?.IncarnationId;
         string? slot = known.LocalSlotGeneration ?? known.AdoptionSlotGeneration;
-        if (string.IsNullOrEmpty(incarnation) || string.IsNullOrEmpty(slot)
-            || target.IncarnationId != incarnation || target.SlotGeneration != slot) return false;
+        if (string.IsNullOrEmpty(incarnation) || string.IsNullOrEmpty(slot) || target.SlotGeneration != slot) return false;
+        if (target.IncarnationId != incarnation)
+        {
+            // First local capture retains rules without changing the saved runner.
+            // Core still rotates the incarnation to protect earlier receipts.
+            // Only a proven transition from the exact acknowledged plain base
+            // can advance. Never rebind an adoption or an uncertain write here.
+            if (known.AdoptionReceipt is not null || known.Remote != known.Local
+                || known.Local.Environment is not null || local.Environment is null) return false;
+            var predecessor = new WorkspaceContinuationRestoreTarget(owner.Owner.NormalizedValue, id, true,
+                incarnation, known.Local.ContentRevision, known.Local.SavedRevision, known.Local.Digest, slot);
+            return await Task.Run(() => exporter.IsLocalCaptureSuccessor(owner, predecessor, target), ct)
+                .ConfigureAwait(false) && IsCurrent(owner);
+        }
         if (known.AdoptionReceipt is not { } receipt) return IsCurrent(owner);
         if (ruleEnvironments is null || local.Environment is null) return false;
         var result = await ruleEnvironments.RecoverAsync(owner, id, receipt.OperationId, receipt.AdmissionDigest, ct).ConfigureAwait(false);
