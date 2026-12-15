@@ -73,10 +73,29 @@ public sealed partial class RunnerSessionCoordinator
         return current() && IsNaturalRecoveryEntryCurrent(entry) && !token.IsCancellationRequested ? result : null;
     }, token);
 
-    // Admit only an exact retained Start before optional history, planning or live
-    // projections. This screen grants original-result lookup, never success or a
-    // new action. Resolution still requires its receipt and current condition.
-    internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryStartAsync(CareerSocialEntry entry,
+    // A completion can advance the saved revision before the app receives its reply.
+    // Offer only the original lookup on reopening. Its receipt and fresh condition
+    // must still match before we clear the journal or show a successful result.
+    private static bool CanCheckRetainedRecovery(Sr5NaturalRecoveryPending pending, long savedRevision)
+    {
+        var command = pending.Command;
+        if (command.Request.Action == Sr5RecoveryAction.Start)
+            return command.WorkspaceRevision == savedRevision;
+
+        return command.Request.Action == Sr5RecoveryAction.Complete
+            && (command.WorkspaceRevision == savedRevision
+                || savedRevision > 0 && command.WorkspaceRevision == savedRevision - 1)
+            && pending.OriginalReview is { Activity: { Phase: Sr5RecoveryPhase.Rolled } activity,
+                Completion: { CanComplete: true } completion }
+            && completion == activity.Completion
+            && completion.WorkspaceId == command.Request.WorkspaceId
+            && completion.ActivityId == command.Request.ActivityId
+            && completion.Track == command.Request.Track
+            && completion.CompletedAtUtc == command.Request.GameTimeUtc
+            && Tx.ValidActivity(activity);
+    }
+
+    internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryCheckAsync(CareerSocialEntry entry,
         Func<bool> current, CancellationToken token)
         => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(async () =>
     {
@@ -88,9 +107,8 @@ public sealed partial class RunnerSessionCoordinator
             if (!current() || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return null;
             var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
             if (pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
-                || pending.Command.Request.Action != Sr5RecoveryAction.Start
-                || pending.Command.WorkspaceRevision != entry.Runner.SavedRevision
-                || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+                || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+                || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision)) return null;
             var state = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
                 "Check the original recovery result before planning another action.");
             // No session projection was read: do not infer current wounds or AI

@@ -105,13 +105,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         try
         {
             var entry = next;
-            // A retained Start needs only its original-result check. Do not start
+            // An interrupted start or completion can be checked directly. Do not start
             // optional reads that could hide that choice or hold the gate behind it.
             // Keep the just-verified readback handoff on its existing route.
-            var retainedStart = entry is not null && preparedScreen is null
-                ? await Coordinator.LoadRetainedNaturalRecoveryStartAsync(entry, () => Current(generation), token) : null;
+            var retainedCheck = entry is not null && preparedScreen is null
+                ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token) : null;
             if (!Current(generation) || token.IsCancellationRequested) return;
-            if (entry is not null && retainedStart is null)
+            if (entry is not null && retainedCheck is null)
             {
                 // Display the validated original receipt while current rules and
                 // planning availability load. This result grants no action authority.
@@ -137,14 +137,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             bool preparedCurrent = preparedScreen is { Pending: null, TransferPending: null }
                 && preparedScreen.Entry == entry && Current(generation) && !token.IsCancellationRequested
                 && ReferenceEquals(CurrentRecoveryResolution()?.PreparedScreen, preparedScreen);
-            var screen = retainedStart ?? (preparedCurrent ? preparedScreen : entry is null ? null
+            var screen = retainedCheck ?? (preparedCurrent ? preparedScreen : entry is null ? null
                 : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token));
             if (Current(generation))
             {
                 _screen = screen; _context = screen?.Entry ?? entry;
                 BindCampaignTime(_context);
                 _campaignTime.Seed(screen?.State.Calendar.FirstOrDefault()?.Start);
-                if (retainedStart is not null)
+                if (retainedCheck is not null)
                 {
                     // A previous page result cannot confirm this retained original.
                     _savedOutcome = null; _notice = null; _recoveryAttempt = null;

@@ -1236,11 +1236,27 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     await OpenAsync(page);
                     RequireNoResubmit(page);
+                    void CheckOriginalOnly()
+                    {
+                        var screen = (NativeRecoveryScreen)screenField.GetValue(page)!;
+                        Check(screen.Session is null && screen.TransferPending is null
+                            && screen.State.Activities.Count == 0 && pending.SameOriginal(screen.Pending)
+                            && screen.Entry.Runner.SavedRevision == committedSave.Revision
+                            && probe.OptionalReads == 0 && probe.Submits == 0
+                            && Buttons(page).Any(button => button.AutomationId == "sr5-healing-recover"
+                                && button.Text == "Check recovery completion")
+                            && !IssuedElements(page).Any(element => element.AutomationId is
+                                "sr5-healing-saved-outcome" or "sr5-healing-completed-outcome"),
+                            "A pending completion must offer its exact check before reading optional projections or claiming success.");
+                    }
+                    CheckOriginalOnly();
+                    Check(probe.Recoveries == 0, "Opening a pending completion must wait for the user to request a lookup.");
                     await TapAsync(page, "sr5-healing-recover"); // Original lookup is still temporarily unavailable.
                     Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0
                         && await SnapshotAsync(reopened) == committedSave, "An unavailable Original lookup cleared or rewrote Complete.");
                     RequireNoResubmit(page);
 
+                    CheckOriginalOnly();
                     // Use an actual earlier receipt as the mismatch control; never synthesize success evidence.
                     probe.OriginalUnavailable = false;
                     probe.OriginalOverride = earlierRoll;
@@ -1249,11 +1265,13 @@ internal static partial class AfterRunAuthorityHarness
                         && await SnapshotAsync(reopened) == committedSave, "An earlier Roll receipt incorrectly acknowledged Complete.");
                     RequireNoResubmit(page);
 
+                    CheckOriginalOnly();
                     probe.OriginalOverride = null;
                     await TapAsync(page, "sr5-healing-recover");
                     var screen = (NativeRecoveryScreen)screenField.GetValue(page)!;
                     var completed = screen.State.Activities.Single();
-                    Check(probe.Recoveries == 3 && probe.Submits == 0 && probe.Recovered is { } original
+                    Check(probe.Recoveries == 3 && probe.Submits == 0 && probe.OptionalReads > 0
+                        && probe.Recovered is { } original
                         && SessionPlayEncoding.Digest(original) == SessionPlayEncoding.Digest(committed)
                         && journal.Read(account.Owner.Capture(), id) is null && screen.Pending is null
                         && screen.Entry.Runner.SavedRevision == rolledSave.Revision + 1
@@ -1294,6 +1312,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool OriginalUnavailable { get; set; } = true;
+        internal int OptionalReads { get; private set; }
         internal SessionNaturalRecoveryReceipt? OriginalOverride { get; set; }
         internal SessionNaturalRecoveryReceipt? Committed { get; private set; }
         internal SessionNaturalRecoveryReceipt? Recovered { get; private set; }
@@ -1301,6 +1320,8 @@ internal static partial class AfterRunAuthorityHarness
         internal int Recoveries { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
+            if (method?.Name is nameof(ISr5SessionRecoveryBridge.Read) or nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome))
+                OptionalReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover))
             {
                 Recoveries++;
@@ -2005,7 +2026,7 @@ internal static partial class AfterRunAuthorityHarness
                     entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } },
                     entry with { Runner = entry.Runner with { ActivationGeneration = entry.Runner.ActivationGeneration + 1 } }
                 })
-                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryStartAsync(stale, () => true, CancellationToken.None) is null,
+                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(stale, () => true, CancellationToken.None) is null,
                         "Retained Start admission must reject another owner, owner session, runner, revision or activation.");
 
                 var activation = (SemaphoreSlim)coordinatorType.GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
@@ -2014,7 +2035,7 @@ internal static partial class AfterRunAuthorityHarness
                 Task<NativeRecoveryScreen?>? queued = null;
                 try
                 {
-                    queued = runtime.Coordinator.LoadRetainedNaturalRecoveryStartAsync(entry, () => current, CancellationToken.None);
+                    queued = runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => current, CancellationToken.None);
                     Require(!queued.IsCompleted, "Retained Start admission must wait for the real activation gate.");
                     current = false;
                 }
@@ -2030,13 +2051,14 @@ internal static partial class AfterRunAuthorityHarness
                     Pending(Sr5RecoveryAction.Start, revision: entry.Runner.SavedRevision + 1),
                     Pending(Sr5RecoveryAction.Start, session: false),
                     Pending(Sr5RecoveryAction.Reserve),
+                    Pending(Sr5RecoveryAction.Complete), // No reviewed roll or completion quote.
                     pending with { OriginalReview = noActivityReview, SessionReview = noActivitySession }
                 })
                 {
                     journal.ClearResolved(journal.Read(entry.Owner, runtime.Id)!); journal.Create(rejected);
-                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryStartAsync(entry, () => true, CancellationToken.None) is null
+                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true, CancellationToken.None) is null
                         && rejected.SameOriginal(journal.Read(entry.Owner, runtime.Id)),
-                        "Older/newer originals, missing reviews/activities and non-Start actions must retain their existing route.");
+                        "Unrelated revisions and incomplete or ineligible requests must retain their existing route.");
                 }
                 Require(probe.Reads == reads && probe.SessionReads == liveReads && reader.Reads == planning && probe.Recoveries == lookups,
                     "Rejected early admission must not read optional projections or look up an operation.");
@@ -2062,7 +2084,7 @@ internal static partial class AfterRunAuthorityHarness
                 journal.ClearResolved(pending); journal.CreateTransfer(transferPending);
                 try
                 {
-                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryStartAsync(entry, () => true, CancellationToken.None) is null,
+                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true, CancellationToken.None) is null,
                         "A retained Play transfer must take precedence over early Start admission.");
                     IssuedPageLifecycle(page, "OnDisappearing");
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
