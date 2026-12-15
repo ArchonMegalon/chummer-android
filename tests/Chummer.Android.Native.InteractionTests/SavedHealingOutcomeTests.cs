@@ -432,26 +432,28 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    // Read-only display receipts; these projections never authorize a mutation.
+    private static Sr5RecoveryActivity CompletedRestForDisplay(Sr5RecoveryActivity template, int? hits, int after = 0)
+    {
+        var id = Guid.NewGuid();
+        var start = template.Reservation.Plan.StartsAtUtc;
+        var node = JsonSerializer.SerializeToNode(template with
+        {
+            Quote = template.Quote with { ActivityId = id },
+            Reservation = template.Reservation with { Plan = template.Reservation.Plan with { ActivityId = id } },
+            Phase = Sr5RecoveryPhase.Completed,
+            Roll = hits is { } count ? new CharacterSr5HealingRollReceipt(Guid.NewGuid(), id, 7,
+                Enumerable.Repeat(5, count).Concat(Enumerable.Repeat(2, 7 - count)).ToArray(),
+                count, 0, false, false, start.AddHours(1), "start", "roll") : null
+        })!;
+        node["Completed"] = JsonSerializer.SerializeToNode(new { DamageBoxesBefore = 3, DamageBoxesAfter = after });
+        return node.Deserialize<Sr5RecoveryActivity>() ?? throw new Exception("Completed recovery display fixture was not read.");
+    }
+
     private static async Task CheckLoadedRecoveryHistoryAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
         SavedHealingOutcomeProbe probe, CareerSocialEntry entry, Sr5RecoveryActivity template)
     {
-        // Read-only display receipts; these projections never authorize a mutation.
-        Sr5RecoveryActivity Completed(int? hits, int after = 0)
-        {
-            var id = Guid.NewGuid();
-            var start = template.Reservation.Plan.StartsAtUtc;
-            var node = JsonSerializer.SerializeToNode(template with
-            {
-                Quote = template.Quote with { ActivityId = id },
-                Reservation = template.Reservation with { Plan = template.Reservation.Plan with { ActivityId = id } },
-                Phase = Sr5RecoveryPhase.Completed,
-                Roll = hits is { } count ? new CharacterSr5HealingRollReceipt(Guid.NewGuid(), id, 7,
-                    Enumerable.Repeat(5, count).Concat(Enumerable.Repeat(2, 7 - count)).ToArray(),
-                    count, 0, false, false, start.AddHours(1), "start", "roll") : null
-            })!;
-            node["Completed"] = JsonSerializer.SerializeToNode(new { DamageBoxesBefore = 3, DamageBoxesAfter = after });
-            return node.Deserialize<Sr5RecoveryActivity>() ?? throw new Exception("Completed recovery display fixture was not read.");
-        }
+        Sr5RecoveryActivity Completed(int? hits, int after = 0) => CompletedRestForDisplay(template, hits, after);
 
         var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
         var reader = (PendingHealingReadProbe)(object)service;
@@ -503,6 +505,21 @@ internal static partial class AfterRunAuthorityHarness
                 && !text.Contains("Review", StringComparison.Ordinal) && !text.Contains("applying", StringComparison.Ordinal),
                 "A terminal result must appear once without actionable roll-review wording or a duplicate loading receipt.");
             RequireReadOnly();
+
+            var saved = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
+                Physical: 0, Stun: 0, Overflow: 0, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
+            probe.Session = new(true, saved with { Stun = 2 }, saved, CanonicalRevision: entry.Runner.SavedRevision);
+            await Open(latest);
+            Require(Outcome().Text == text && text.StartsWith("Last completed rest", StringComparison.Ordinal)
+                && IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "sr5-healing-condition-review"),
+                "A new Play injury must preserve the separate previous rest and the live transfer review.");
+            RequireReadOnly();
+            probe.Session = new(true, Blocker: "Saved condition authority is unavailable.");
+            await Open(latest);
+            Require(Outcome().Text == text && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-condition-review"),
+                "A session blocker must retain saved history without offering live transfer.");
+            RequireReadOnly();
+            probe.Session = new(false);
 
             // Zero is a saved fact; absent rolls must not be reconstructed from healed boxes.
             var cancellations = Enumerable.Range(0, 4).Select(_ => Completed(null) with
@@ -842,7 +859,24 @@ internal static partial class AfterRunAuthorityHarness
             {
                 var other = Pending(action);
                 int priorPlans = reader.Reads, priorSessions = probe.SessionReads;
+                if (action == Sr5RecoveryAction.Roll)
+                    reader.Screen = reader.Screen! with { Activities = [CompletedRestForDisplay(activity, 2)] };
                 await Open(other);
+                if (action == Sr5RecoveryAction.Roll)
+                {
+                    Require(Copy().Contains("Last completed rest", StringComparison.Ordinal)
+                        && Copy().Contains("Saved roll: 2 hits.", StringComparison.Ordinal)
+                        && Buttons().Any(x => x.AutomationId == "sr5-healing-recover"),
+                        "Checking a new roll must keep the original action separate from previous rest history.");
+                    RequireRetained(other);
+                    reader.Screen = reader.Screen! with { WorkspaceRevision = entry.Runner.SavedRevision + 1 };
+                    await Open(other);
+                    Require(!Copy().Contains("Last completed rest", StringComparison.Ordinal),
+                        "A pending operation cannot disclose history from another revision.");
+                    RequireRetained(other);
+                    reader.Screen = reader.Screen! with { WorkspaceRevision = entry.Runner.SavedRevision, Activities = [] };
+                    priorPlans++; priorSessions++;
+                }
                 Require(probe.SessionReads == priorSessions + 1
                     && reader.Reads == priorPlans + (action == Sr5RecoveryAction.Start ? 0 : 1),
                     "A pending live Start needs the live wounds and original interval, without a new recovery plan.");

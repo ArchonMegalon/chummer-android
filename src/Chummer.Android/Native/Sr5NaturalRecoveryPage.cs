@@ -252,6 +252,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (session.Live is { Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead })
                     _body.Add(NativeTheme.Body(Text("Natural recovery for overflow or death is unavailable. This page does not perform medical treatment.")));
             }
+            // A pending operation may still be inspected when the current character snapshot is unavailable.
+            // Show history only from the loaded runner and revision, independently of action availability.
+            var completed = screen.State.WorkspaceId == screen.Entry.Runner.WorkspaceId
+                && screen.State.WorkspaceRevision == screen.Entry.Runner.SavedRevision
+                ? screen.State.Activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed) : null;
+            if (completed is not null) AddCompletedRest(completed);
             if (screen.TransferPending is not null)
             {
                 _body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)));
@@ -286,17 +292,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (screen.State.Calendar.Count > 0)
                     _body.Add(NativeTheme.Body(Format("Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time.", screen.State.Calendar.Count)));
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
-                var completed = screen.State.Activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed);
-                if (completed is not null)
-                {
-                    var outcome = NativeTheme.Body(Format("{0} · {1} to {2} campaign time (UTC). ",
-                        RecoveryTrackLabel(completed.Quote.Track), CampaignTimeLabel(completed.Reservation.Plan.StartsAtUtc),
-                        CampaignTimeLabel(completed.Reservation.Plan.CompletesAtUtc)) + RecoveryPhase(completed)
-                        + (completed.Roll is { } roll ? "\n" + Format("Saved roll: {0} hits.", roll.Hits) : ""));
-                    outcome.AutomationId = "sr5-healing-completed-outcome";
-                    _body.Add(outcome);
-                }
-                foreach (var a in screen.State.Activities.TakeLast(4).Where(a => a != completed))
+                foreach (var a in screen.State.Activities.Where(a => a != completed).TakeLast(completed is null ? 4 : 3))
                     _body.Add(NativeTheme.Body(RecoveryPhase(a)));
                 if (screen.State.UnavailableReason is null && screen.Session?.Live is not ({ Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead }))
                 {
@@ -336,6 +332,16 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };
         back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
     }
+    private void AddCompletedRest(Sr5RecoveryActivity completed)
+    {
+        var outcome = NativeTheme.Body(Text("Last completed rest") + "\n" + Format("{0} · {1} to {2} campaign time (UTC). ",
+            RecoveryTrackLabel(completed.Quote.Track), CampaignTimeLabel(completed.Reservation.Plan.StartsAtUtc),
+            CampaignTimeLabel(completed.Reservation.Plan.CompletesAtUtc)) + RecoveryPhase(completed)
+            + (completed.Roll is { } roll ? "\n" + Format("Saved roll: {0} hits.", roll.Hits) : ""));
+        outcome.AutomationId = "sr5-healing-completed-outcome";
+        _body.Add(outcome);
+    }
+
     private static bool ShowAmmunitionStatus(NativeRecoveryScreen screen)
         => screen.TransferPending is not null
             || screen.Session is not { AmmunitionCheckpointPending: false, LiveAmmunition: null, CanonicalAmmunition: null };
