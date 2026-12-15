@@ -1292,11 +1292,26 @@ internal static partial class AfterRunAuthorityHarness
                 accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } }
             })
             {
-                await ReloadDuringPlanAsync(() => SetResolution(invalidated));
-                Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
-                    && !Copy().Contains("Time reserved.", StringComparison.Ordinal) && Copy().Contains(retry, StringComparison.Ordinal),
-                    "A pending or stale-revision result must replace accepted feedback even when the in-flight plan reload throws.");
-                RequireReadOnly();
+                foreach (bool throws in new[] { false, true })
+                {
+                    reader.ThrowOnRead = throws;
+                    await ReloadDuringPlanAsync(() => SetResolution(invalidated));
+                    Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                        && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                        && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal),
+                        "An in-flight reload must replace stale success with the unconfirmed reservation.");
+                    if (throws)
+                    {
+                        Require(Copy().Contains(retry, StringComparison.Ordinal),
+                            "A failed plan read must preserve the option to check the original result.");
+                        RequireReadOnly();
+                    }
+                    else
+                    {
+                        Require(screenField.GetValue(page) is NativeRecoveryScreen && attemptField.GetValue(page) is null,
+                            "A successful plan read must retire the stale attempt and display the current plan.");
+                    }
+                }
             }
             await ReloadDuringPlanAsync(() =>
             {
