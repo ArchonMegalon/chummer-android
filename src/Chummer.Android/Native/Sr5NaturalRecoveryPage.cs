@@ -379,7 +379,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var outcome = NativeTheme.Body(Text("Last completed rest") + "\n" + Format("{0} · {1} to {2} campaign time (UTC). ",
             RecoveryTrackLabel(completed.Quote.Track), CampaignTimeLabel(completed.Reservation.Plan.StartsAtUtc),
             CampaignTimeLabel(completed.Reservation.Plan.CompletesAtUtc)) + RecoveryPhase(completed)
-            + (completed.Roll is { } roll ? "\n" + Format("Saved roll: {0} hits.", roll.Hits) : ""));
+            + (completed.Roll is { } roll ? "\n" + SavedRollSummary(roll.Hits) : ""));
         outcome.AutomationId = "sr5-healing-completed-outcome";
         _body.Add(outcome);
     }
@@ -777,13 +777,18 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         RecoveryTrackLabel(track.Track), track.SavedDamage, track.Capacity, track.Quote.DicePool,
         track.Quote.Body, track.Quote.Willpower, track.Quote.Interval.TotalHours, track.Quote.NuyenCost);
 
+    private static string SavedRollSummary(int hits)
+        => Format(hits == 1 ? "Saved roll: {0} hit." : "Saved roll: {0} hits.", hits);
+
     private static string RecoveryPhase(Sr5RecoveryActivity activity) => activity.Phase switch
     {
         Sr5RecoveryPhase.Reserved => Text("Time reserved. Start recovery after confirming the prerequisites."),
         Sr5RecoveryPhase.Started => Text("Recovery started. Finish the in-game interval, then record one roll. Time alone does not heal."),
         Sr5RecoveryPhase.RollUnresolved => Text("Check the original roll result. Do not roll again or apply healing while it is unconfirmed."),
         Sr5RecoveryPhase.Rolled when activity.Roll?.Glitch == true => RecoveryBlocker(CharacterSr5HealingBlocker.GlitchRequiresResolution),
-        Sr5RecoveryPhase.Rolled => Format("Saved roll: {0} hits. Review {1} boxes of healing before applying.", activity.Roll!.Hits, activity.Completion!.BoxesHealed),
+        Sr5RecoveryPhase.Rolled => SavedRollSummary(activity.Roll!.Hits) + " "
+            + Format(activity.Completion!.BoxesHealed == 1
+                ? "Review {0} box of healing before applying." : "Review {0} boxes of healing before applying.", activity.Completion.BoxesHealed),
         Sr5RecoveryPhase.Completed => Format("Recovery saved: {0} → {1} damage. Currency unchanged.", activity.Completed!.DamageBoxesBefore, activity.Completed.DamageBoxesAfter),
         Sr5RecoveryPhase.Cancelled => Text("Recovery cancelled or interrupted. No damage healed and no currency refunded."),
         _ => Text("Reload saved recovery to check which actions are available.")

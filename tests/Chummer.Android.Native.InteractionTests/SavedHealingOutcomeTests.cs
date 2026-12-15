@@ -425,7 +425,8 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         else
                         {
-                            Check(Copy(page).Contains($"Saved roll: {retained.Roll.Hits} hits.", StringComparison.Ordinal),
+                            string hitWord = retained.Roll.Hits == 1 ? "hit" : "hits";
+                            Check(Copy(page).Contains($"Saved roll: {retained.Roll.Hits} {hitWord}.", StringComparison.Ordinal),
                                 "The reopened page hid the actual saved hit count.");
                             if (retained.Roll.Hits == 0)
                                 Check(retained.Completion is { BoxesHealed: 0, DamageBoxesAfter: 2 }, "Zero hits authorized healing.");
@@ -1090,6 +1091,13 @@ internal static partial class AfterRunAuthorityHarness
         SavedHealingOutcomeProbe probe, CareerSocialEntry entry, Sr5RecoveryActivity template)
     {
         Sr5RecoveryActivity Completed(int? hits, int after = 0) => CompletedRestForDisplay(template, hits, after);
+        Sr5RecoveryActivity Rolled(int hits, int boxes)
+        {
+            var node = JsonSerializer.SerializeToNode(Completed(hits, after: 3 - boxes) with
+                { Phase = Sr5RecoveryPhase.Rolled, Completed = null })!;
+            node["Completion"] = JsonSerializer.SerializeToNode(new { BoxesHealed = boxes });
+            return node.Deserialize<Sr5RecoveryActivity>() ?? throw new Exception("Rolled recovery display fixture was not read.");
+        }
 
         var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
         var reader = (PendingHealingReadProbe)(object)service;
@@ -1118,6 +1126,17 @@ internal static partial class AfterRunAuthorityHarness
             reader.Screen = state with { Activities = activities };
             probe.Saved = activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed);
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        }
+        async Task CheckRefreshAndReopen(Sr5RecoveryActivity activity, Action check)
+        {
+            await Open(activity);
+            check();
+            var reload = IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr5-healing-reload");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            check();
+            await Open(activity);
+            check();
         }
         try
         {
@@ -1179,6 +1198,35 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
                 await Open(Completed(0, after: 3));
                 Require(Outcome().Text.Contains(expected, StringComparison.Ordinal), "Saved terminal hits must be localized.");
+            }
+            foreach (var (language, hits, boxes, expected) in new[]
+            {
+                ("en-US", 0, 0, "Saved roll: 0 hits. Review 0 boxes of healing before applying."),
+                ("en-US", 1, 1, "Saved roll: 1 hit. Review 1 box of healing before applying."),
+                ("en-US", 2, 1, "Saved roll: 2 hits. Review 1 box of healing before applying."),
+                ("en-US", 2, 2, "Saved roll: 2 hits. Review 2 boxes of healing before applying."),
+                ("de", 0, 0, "Gespeicherter Wurf: 0 Erfolge. Prüfe 0 Kästchen Heilung vor dem Anwenden."),
+                ("de", 1, 1, "Gespeicherter Wurf: 1 Erfolg. Prüfe 1 Kästchen Heilung vor dem Anwenden."),
+                ("de", 2, 1, "Gespeicherter Wurf: 2 Erfolge. Prüfe 1 Kästchen Heilung vor dem Anwenden."),
+                ("de", 2, 2, "Gespeicherter Wurf: 2 Erfolge. Prüfe 2 Kästchen Heilung vor dem Anwenden."),
+                ("es", 0, 0, "Tirada guardada: 0 éxitos. Revisa 0 casillas de curación antes de aplicarlas."),
+                ("es", 1, 1, "Tirada guardada: 1 éxito. Revisa 1 casilla de curación antes de aplicarla."),
+                ("es", 2, 1, "Tirada guardada: 2 éxitos. Revisa 1 casilla de curación antes de aplicarla."),
+                ("es", 2, 2, "Tirada guardada: 2 éxitos. Revisa 2 casillas de curación antes de aplicarlas.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                await CheckRefreshAndReopen(Rolled(hits, boxes), () =>
+                    Require(Labels().Any(x => x.Text == expected),
+                        $"Saved hits and healing boxes must agree independently in {language}, including after reload and reopen: {expected}"));
+                string expectedRoll = expected[..(expected.IndexOf('.') + 1)];
+                await CheckRefreshAndReopen(Completed(hits, after: 3 - boxes), () =>
+                {
+                    Require(Outcome().Text.Contains(expectedRoll, StringComparison.Ordinal)
+                        && !Outcome().Text.Contains(expected, StringComparison.Ordinal),
+                        $"Completed history must retain the actual localized hit count without healing-review wording in {language}: {expectedRoll}");
+                    RequireReadOnly();
+                });
             }
             Require(reader.UnexpectedCalls == 0 && reader.Recoveries == 0
                 && probe.UnexpectedCalls == 0 && probe.Recoveries == recoveries,

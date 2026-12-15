@@ -1982,6 +1982,15 @@ Quelle: {4}</value>
   <data name="Last completed rest" xml:space="preserve">
     <value>Letzte abgeschlossene Ruhephase</value>
   </data>
+  <data name="Saved roll: {0} hit." xml:space="preserve">
+    <value>Gespeicherter Wurf: {0} Erfolg.</value>
+  </data>
+  <data name="Review {0} box of healing before applying." xml:space="preserve">
+    <value>Prüfe {0} Kästchen Heilung vor dem Anwenden.</value>
+  </data>
+  <data name="Review {0} boxes of healing before applying." xml:space="preserve">
+    <value>Prüfe {0} Kästchen Heilung vor dem Anwenden.</value>
+  </data>
   <data name="Saved roll: {0} hits." xml:space="preserve">
     <value>Gespeicherter Wurf: {0} Erfolge.</value>
   </data>
