@@ -274,7 +274,20 @@ internal static partial class AfterRunAuthorityHarness
                     Check(Buttons(page).Any(b => b.AutomationId == "sr5-healing-confirm")
                         && Copy(page).Contains(reviewCopy, StringComparison.Ordinal), "The page did not issue the explicit action review.");
                     Check(await SavedAsync(runtime) == before, "Review changed saved damage, recovery history or the operation count.");
-                    await TapAsync(page, "sr5-healing-confirm"); // Exactly one submission; never retry an uncertain result.
+                    // A ledger-only action must leave the saved character selected. A full
+                    // overview refresh after the calendar edit used to lose this runner.
+                    int overviewBusy = 0;
+                    EventHandler observeOverview = (_, _) =>
+                    {
+                        if (runtime.Presenter.State.IsBusy) Interlocked.Exchange(ref overviewBusy, 1);
+                    };
+                    runtime.Presenter.StateChanged += observeOverview;
+                    try { await TapAsync(page, "sr5-healing-confirm"); }
+                    finally { runtime.Presenter.StateChanged -= observeOverview; }
+                    if (phase is Sr5RecoveryPhase.Reserved or Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
+                        Check(Volatile.Read(ref overviewBusy) == 0 && runtime.Coordinator.State.WorkspaceId == runtime.Id
+                            && runtime.Coordinator.State.SavedRevision == before.Revision,
+                            "A recovery history update reloaded the overview or changed the selected runner.");
                     var saved = await SavedAsync(runtime);
                     Check(saved.OperationCount == before.OperationCount + 1 && saved.Physical == 3
                         && saved.Stun == stun && saved.Revision == revision,
