@@ -1,3 +1,7 @@
+using System.Reflection;
+using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
+using Chummer.Presentation.Overview;
 using System.Xml.Linq;
 using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
@@ -59,6 +63,40 @@ internal static partial class AfterRunAuthorityHarness
             Button Button(Page page, string id) => IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "cyberware-modular-mount-" + id);
             void Click(Button b) => ((IButtonController)b).SendClicked();
 
+            async Task CheckFailedConfirmation(WorkspaceOperationOutcome? refusal)
+            {
+                var probe = DispatchProxy.Create<IMountPresenterProbe, MountPresenterProbe>();
+                var writes = (MountPresenterProbe)probe;
+                writes.Inner = runtime.Presenter;
+                writes.Refusal = refusal;
+                var field = typeof(RunnerSessionCoordinator).GetField("_presenter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var attempt = await Open();
+                Click(Button(attempt, "review"));
+                var submit = Button(attempt, "confirm");
+                field.SetValue(coordinator, probe);
+                try
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Click(submit)));
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Click(submit)));
+                    string expected = refusal == WorkspaceOperationOutcome.Conflict
+                        ? "The mount change was rejected." : "We couldn't confirm the change.";
+                    Require(writes.Applies == 1 && writes.Saves == (refusal is null ? 1 : 0)
+                        && ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), attempt)
+                        && IssuedElements(attempt).OfType<Label>().Any(l => l.Text?.Contains(expected) == true)
+                        && !IssuedElements(attempt).OfType<Button>().Any(b => b.AutomationId is
+                            "cyberware-modular-mount-confirm" or "cyberware-modular-mount-review"),
+                        "A failed mount confirmation reported the wrong outcome or offered resubmission.");
+                }
+                finally { field.SetValue(coordinator, runtime.Presenter); }
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Click(Button(attempt, "back"))));
+                Require(!navigation.Navigation.NavigationStack.Contains(attempt), "Could not return to cyberware.");
+            }
+
+            await CheckFailedConfirmation(WorkspaceOperationOutcome.Conflict);
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            await CheckFailedConfirmation(WorkspaceOperationOutcome.Unavailable);
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+
             var page = await Open();
             Click(Button(page, "review"));
             Require(IssuedElements(page).OfType<Label>().Any(l => l.Text?.Contains("Modular Connector, Wrist") == true),
@@ -105,6 +143,14 @@ internal static partial class AfterRunAuthorityHarness
                 && XDocument.Parse(detached.Document.Content).Root?.Element("nuyen")?.Value == "1000",
                 "Detaching failed to return the same hand to inventory without charging the runner.");
 
+            // A real save can finish even if its authoritative outcome is lost.
+            await CheckFailedConfirmation(null);
+            var unconfirmed = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+            Require(unconfirmed.ContentRevision == detached.ContentRevision + 1
+                && unconfirmed.SavedRevision == unconfirmed.ContentRevision
+                && !Owned(Inventory(unconfirmed.Document.Content), handId),
+                "A lost response must leave the single saved mount intact.");
+
             page = await Open();
             Click(Button(page, "review"));
             var staleConfirm = Button(page, "confirm");
@@ -116,9 +162,42 @@ internal static partial class AfterRunAuthorityHarness
                 && !IssuedElements(page).OfType<Label>().Any(l => l.Text?.Contains("Obvious Hand, Modular") == true),
                 "The old runner remained visible after changing the active owner.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Click(staleConfirm)));
-            RequireSameRewardDocument(detached, store.Get(runtime.Id).Value!);
+            RequireSameRewardDocument(unconfirmed, store.Get(runtime.Id).Value!);
             window.Page = null;
         });
         Console.WriteLine("PASS modular mount: review, cancel, mount/replace/detach, save/reopen, repeated confirmation and account change");
+    }
+}
+
+public interface IMountPresenterProbe : ICharacterOverviewPresenter,
+    ICyberwareModularMountPresenter, IOwnerBoundWorkspacePersistencePresenter { }
+
+public class MountPresenterProbe : DispatchProxy
+{
+    internal object Inner = null!;
+    internal WorkspaceOperationOutcome? Refusal;
+    internal int Applies, Saves;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == nameof(ICyberwareModularMountPresenter.ApplyCyberwareModularMountAsync))
+        {
+            Applies++;
+            if (Refusal is { } refusal)
+                return Task.FromResult(new CommandResult<WorkspaceRevisionReceipt>(false, null, "Test refusal", refusal));
+        }
+        if (method.Name == "SaveAsync")
+        {
+            Saves++;
+            return LoseOutcome((Task<CommandResult<WorkspaceSaveReceipt>>)method.Invoke(Inner, args)!);
+        }
+        return method.Invoke(Inner, args);
+    }
+
+    private static async Task<CommandResult<WorkspaceSaveReceipt>> LoseOutcome(Task<CommandResult<WorkspaceSaveReceipt>> save)
+    {
+        var result = await save;
+        if (!result.Success || result.Value is null) throw new InvalidOperationException("The fixture save failed.");
+        return result with { OperationOutcome = WorkspaceOperationOutcome.Unavailable };
     }
 }

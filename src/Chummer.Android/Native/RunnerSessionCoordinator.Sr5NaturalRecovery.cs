@@ -291,17 +291,18 @@ public sealed partial class RunnerSessionCoordinator
             // Report on the awaiting UI continuation, after the owner lease has been released.
             // A matched original operation permits refresh, not success; full readback below still decides that.
             if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
-            // A live reservation appends to recovery history without editing the
-            // character. Reloading the whole overview can drop the active runner
-            // after a Calendar edit. Keep the exact selection only for that case.
-            // Both paths must still read back the live and saved condition below.
+            // Reserve, Start and a settled Roll update the recovery history at the
+            // same saved revision. Keep the runner selected while the page reloads
+            // that history. Complete and Cancel still require the new revision.
             var fresh = entry;
-            bool reservedHere = saved && liveReceipt is not null
-                && pending.Command.Request.Action == Sr5RecoveryAction.Reserve
+            bool historyOnly = saved && liveReceipt is not null
                 && pending.Command.WorkspaceRevision == entry.Runner.SavedRevision
                 && liveReceipt.Operation.RecordedRevision == entry.Runner.SavedRevision
-                && liveReceipt.Operation.Activity.Phase == Sr5RecoveryPhase.Reserved;
-            if (!reservedHere)
+                && (pending.Command.Request.Action, liveReceipt.Operation.Activity.Phase) is
+                    (Sr5RecoveryAction.Reserve, Sr5RecoveryPhase.Reserved)
+                    or (Sr5RecoveryAction.Start, Sr5RecoveryPhase.Started)
+                    or (Sr5RecoveryAction.Roll, Sr5RecoveryPhase.Rolled);
+            if (!historyOnly)
             {
                 await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
                 if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry)
