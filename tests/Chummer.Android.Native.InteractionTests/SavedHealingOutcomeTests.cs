@@ -647,6 +647,19 @@ internal static partial class AfterRunAuthorityHarness
                 });
                 var prerequisiteState = prerequisiteNode.Deserialize<Sr5RecoveryScreen>()
                     ?? throw new Exception("Recovery prerequisite fixture was not read.");
+                var reservedWithoutLiveWounds = prerequisiteState with
+                {
+                    Activities = [saved],
+                    Tracks = [new(physical.Track, 3, 10, physical), new(quote.Track, 3, 11, quote)]
+                };
+                foreach (var noJournal in new Sr5SessionRecoveryView?[] { null, new(false) })
+                {
+                    ShowRecovery(reservedWithoutLiveWounds, noJournal);
+                    Require(Copy().Contains("Physical: 3/10 saved damage", StringComparison.Ordinal)
+                        && Copy().Contains("Stun: 3/11 saved damage", StringComparison.Ordinal)
+                        && EnabledButtons().Any(b => b.AutomationId == "sr5-healing-start"),
+                        "Without a Play summary, a reserved rest must still show both saved damage tracks.");
+                }
                 ShowRecovery(prerequisiteState with { Activities = [saved] }, matching);
                 Require(EnabledButtons().Any(b => b.AutomationId == "sr5-healing-start")
                     && !IssuedElements(page).Any(e => e.AutomationId is "sr5-healing-calendar" or "sr5-healing-open-live-play"),

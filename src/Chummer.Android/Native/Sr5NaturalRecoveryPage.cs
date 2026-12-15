@@ -312,13 +312,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
                 bool available = screen.State.UnavailableReason is null
                     && screen.Session?.Live is not ({ Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead });
-                if (active is null || !available)
+                // Without a Play journal the saved tracks are the only wound totals on this page.
+                if (active is null || !available || screen.Session is not { HasJournal: true })
                 {
                     foreach (var track in screen.State.Tracks)
                         _body.Add(NativeTheme.Body(RecoveryTrack(track)));
-                    if (screen.State.Calendar.Count > 0)
-                        _body.Add(NativeTheme.Body(Format("Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest.", screen.State.Calendar.Count)));
                 }
+                if ((active is null || !available) && screen.State.Calendar.Count > 0)
+                    _body.Add(NativeTheme.Body(Format("Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest.", screen.State.Calendar.Count)));
                 foreach (var a in screen.State.Activities.Where(a => a != completed).TakeLast(completed is null ? 4 : 3))
                     _body.Add(NativeTheme.Body(RecoveryPhase(a)));
                 bool needsWeek = active is null && screen.State.Calendar.Count == 0;
