@@ -4289,7 +4289,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private async Task<bool> CompleteOriginalMutationSaveAsync(CharacterOverviewState original,
         CommandResult<WorkspaceRevisionReceipt> mutation, string notice, CancellationToken ct)
     {
-        if (!mutation.Success || mutation.Value is not { } committed
+        if (!mutation.Success || mutation.Outcome != WorkspaceOperationOutcome.Success || mutation.Value is not { } committed
             || original.WorkspaceId != committed.Id
             || !IsNativePersistenceViewCurrent(original, committed.ContentRevision)) return false;
         if (original.DisplayOwnerContext is not { } owner
@@ -4297,7 +4297,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             throw new InvalidOperationException("The edit committed, but original-account Save is unavailable. Reload to review it.");
         CommandResult<WorkspaceSaveReceipt> saved = await persistence.SaveAsync(
             owner, committed.Id, committed.ContentRevision, ct);
-        if (!saved.Success || saved.Value is not { } receipt || receipt.Id != committed.Id
+        if (!saved.Success || saved.Outcome != WorkspaceOperationOutcome.Success
+            || saved.Value is not { } receipt || receipt.Id != committed.Id
             || receipt.ContentRevision != committed.ContentRevision
             || receipt.SavedRevision != committed.ContentRevision
             || !IsNativePersistenceViewCurrent(original, receipt.ContentRevision)) return false;

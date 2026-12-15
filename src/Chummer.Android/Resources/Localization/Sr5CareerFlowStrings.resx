@@ -645,6 +645,7 @@ Preview: {3}…</value></data>
   <data name="Condition tracks" xml:space="preserve"><value>Condition tracks</value></data>
   <data name="Confirm and save exact damage" xml:space="preserve"><value>Confirm and save exact damage</value></data>
   <data name="Confirmation unavailable" xml:space="preserve"><value>Confirmation unavailable</value></data>
+  <data name="This damage change was not saved. Review it before confirming." xml:space="preserve"><value>This damage change was not saved. Review it before confirming.</value></data>
   <data name="Core proved no mutation after restart. Confirm the exact review again." xml:space="preserve"><value>Core proved no mutation after restart. Confirm the exact review again.</value></data>
   <data name="Damage outcome unknown" xml:space="preserve"><value>Damage outcome unknown</value></data>
   <data name="Damage saved" xml:space="preserve"><value>Damage saved</value></data>
@@ -5433,7 +5434,9 @@ Setup {3}</value>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Checking the earlier saved autosoft result…</value></data>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Reviewing saved RCC autosoft applicability…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Saving the mount change…</value></data>
-  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Check the saved mount in equipment before making another change.</value></data>
+  <data name="The mount change was rejected. Reopen the runner and review the mount again." xml:space="preserve"><value>The mount change was rejected. Reopen the runner and review the mount again.</value></data>
+  <data name="We couldn't confirm the change. Check the mount in your equipment before making another change." xml:space="preserve"><value>We couldn't confirm the change. Check the mount in your equipment before making another change.</value></data>
+  <data name="Back to cyberware" xml:space="preserve"><value>Back to cyberware</value></data>
   <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
     <value>Review the runner's saved wounds. Changing damage requires a separate review and confirmation.</value>
   </data>

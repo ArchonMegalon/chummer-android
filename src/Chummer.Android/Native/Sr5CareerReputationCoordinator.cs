@@ -20,7 +20,12 @@ public sealed record Sr5CareerReputationReview(Sr5AfterRunRewardRunnerBinding Ru
 
 public enum Sr5CareerReputationResolutionStatus { Recorded, Blocked, OutcomeUnknown, Superseded }
 public sealed record Sr5CareerReputationResolution(Sr5CareerReputationResolutionStatus Status,
-    Sr5CareerReputationCheckpoint? Checkpoint, string Message, long? CurrentWorkspaceRevision = null);
+    Sr5CareerReputationCheckpoint? Checkpoint, string Message, long? CurrentWorkspaceRevision = null)
+{
+    // Only the first journal write can fail here. No Core dispatch was entered.
+    // Never reconstruct this permission from a missing file or a later checkpoint.
+    internal bool PreparationUnconfirmed { get; init; }
+}
 public sealed record Sr5CareerReputationPreparation(Sr5CareerReputationReview? Review, string? Error = null);
 
 /// <summary>
@@ -111,7 +116,10 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
             var confirmed = new Sr5CareerReputationCheckpoint(1, 1, before.OwnerId, Sr5CareerReputationPhase.Confirmed,
                 command, CharacterCareerReputationTransaction.CommandDigest(command));
             if (!_journal.TryPrepare(confirmed, () => OwnsExact(review.Runner), out error, out bool unknown))
-                return unknown ? Unknown(confirmed, "No Core commit started, but journal durability is uncertain. " + error) : Blocked(error);
+                return unknown
+                    ? Unknown(confirmed, "No Core commit started, but journal durability is uncertain. " + error)
+                        with { PreparationUnconfirmed = true }
+                    : Blocked(error);
             return await ExecuteAsync(confirmed, before, true, token).ConfigureAwait(false);
         }, CancellationToken.None);
     }
