@@ -1246,10 +1246,11 @@ internal static partial class AfterRunAuthorityHarness
         }
         Sr5NaturalRecoveryPending Pending(Sr5RecoveryAction action, bool session = true,
             Guid? operationId = null, long? revision = null, string? auxiliaryDigest = null,
-            Sr5RecoveryActivity? reviewedActivity = null)
+            Sr5RecoveryActivity? reviewedActivity = null, DateTimeOffset? gameTimeUtc = null)
         {
             string hash = new('a', 64);
-            var command = new Sr5RecoveryCommand(template.Request with { OperationId = operationId ?? Guid.NewGuid(), Action = action },
+            var command = new Sr5RecoveryCommand(template.Request with
+                { OperationId = operationId ?? Guid.NewGuid(), Action = action, GameTimeUtc = gameTimeUtc ?? template.Request.GameTimeUtc },
                 entry.Owner.Owner.NormalizedValue, revision ?? entry.Runner.SavedRevision, auxiliaryDigest ?? hash, hash, hash, hash, true);
             command = command with { ReviewDigest = CharacterSr5NaturalRecoveryTransaction.ReviewDigest(command) };
             var review = new Sr5RecoveryReview(command with { ExplicitlyConfirmed = false }, reviewedActivity ?? activity, null, null);
@@ -1307,6 +1308,12 @@ internal static partial class AfterRunAuthorityHarness
                 entry.Runner.SavedRevision, 1, starts, true, out var started) || started is null)
                 throw new Exception("Readback fixture needs a started interval.");
             var reserved = new Sr5RecoveryActivity(quote, reservation, Sr5RecoveryPhase.Reserved, hash);
+            var startedActivity = reserved with { Phase = Sr5RecoveryPhase.Started, Started = started };
+            if (!CharacterSr5DowntimeHealingRules.TryCreateRollReceipt(started, started.StartDigest, Guid.NewGuid(),
+                started.EligibleCompletionUtc, Enumerable.Repeat(5, quote.DicePool).ToArray(), out var roll)
+                || !CharacterSr5DowntimeHealingRules.TryCreateCompletionQuote(quote, started, roll, out var completion))
+                throw new Exception("Readback fixture needs a coherent settled roll and completion quote.");
+            var rolled = startedActivity with { Phase = Sr5RecoveryPhase.Rolled, Roll = roll, Completion = completion };
             async Task TapWithBlockedPlanningAsync(string id, Sr5RecoveryAction action, Action? whileBlocked = null)
             {
                 var button = Buttons().Single(x => x.AutomationId == id);
@@ -1341,8 +1348,12 @@ internal static partial class AfterRunAuthorityHarness
                     await planningEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
                     var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
                     Require(!tapping.IsCompleted && journal.Read(entry.Owner, runtime.Id) is null
-                        && saved.IsVisible && saved.Text?.Contains(action == Sr5RecoveryAction.Reserve
-                            ? "Time reserved." : "Recovery started.", StringComparison.Ordinal) == true
+                        && saved.IsVisible && saved.Text?.Contains(action switch
+                        {
+                            Sr5RecoveryAction.Reserve => "Time reserved.",
+                            Sr5RecoveryAction.Start => "Recovery started.",
+                            _ => $"Saved roll: {roll.Hits} hits."
+                        }, StringComparison.Ordinal) == true
                         && !Copy().Contains("unconfirmed", StringComparison.Ordinal)
                         && !Copy().Contains("Checking original recovery result", StringComparison.Ordinal)
                         && !Copy().Contains("Refreshing runner", StringComparison.Ordinal)
@@ -1350,7 +1361,7 @@ internal static partial class AfterRunAuthorityHarness
                         && IssuedElements(page).OfType<ActivityIndicator>().Any(x => x.AutomationId == "sr5-healing-working" && x.IsRunning)
                         && Buttons().Any(x => x.AutomationId == "sr5-healing-back")
                         && Buttons().All(x => x.AutomationId == "sr5-healing-back"),
-                        "Verified Reserve/Start acknowledgement must be visible while fresh planning blocks; only Back may remain enabled.");
+                        "Verified Reserve/Start/Roll acknowledgement must be visible while fresh planning blocks; only Back may remain enabled.");
                     // Retained controls must not reenter the coordinator while the gate is held.
                     ((IButtonController)button).SendClicked();
                     ((IButtonController)reload).SendClicked();
@@ -1365,20 +1376,27 @@ internal static partial class AfterRunAuthorityHarness
             }
             try
             {
-                foreach (var action in new[] { Sr5RecoveryAction.Reserve, Sr5RecoveryAction.Start })
+                foreach (var action in new[] { Sr5RecoveryAction.Reserve, Sr5RecoveryAction.Start, Sr5RecoveryAction.Roll })
                 {
-                    var completed = action == Sr5RecoveryAction.Reserve ? reserved
-                        : reserved with { Phase = Sr5RecoveryPhase.Started, Started = started };
+                    var completed = action switch
+                    {
+                        Sr5RecoveryAction.Reserve => reserved,
+                        Sr5RecoveryAction.Start => startedActivity,
+                        _ => rolled
+                    };
+                    var reviewed = action == Sr5RecoveryAction.Roll ? startedActivity : reserved;
                     Require(CharacterSr5NaturalRecoveryTransaction.ValidActivity(completed),
                         "Readback tests must use an activity that passes real acknowledgement validation.");
-                    var pending = Pending(action, reviewedActivity: reserved);
+                    var pending = Pending(action, reviewedActivity: reviewed,
+                        operationId: action == Sr5RecoveryAction.Roll ? roll.RollId : null,
+                        gameTimeUtc: action == Sr5RecoveryAction.Roll ? roll.CompletedAtUtc : null);
                     var sessionReview = pending.SessionReview ?? throw new Exception("Readback fixture needs a live review.");
                     var receipt = new SessionNaturalRecoveryReceipt(new(sessionReview, pending.Command, starts),
                         new(pending.Command, pending.CommandDigest, completed, entry.Runner.SavedRevision, hash, hash, hash),
                         null!, condition, hash);
                     probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
                     probe.ReviewResult = SessionApiResult<SessionNaturalRecoveryReview>.Implemented(sessionReview);
-                    reader.Screen = before with { LedgerDigest = hash, Activities = [reserved] };
+                    reader.Screen = before with { LedgerDigest = hash, Activities = [reviewed] };
                     await Open(pending);
                     journal.ClearResolved(pending);
                     await Tap("sr5-healing-reload");
@@ -1403,9 +1421,15 @@ internal static partial class AfterRunAuthorityHarness
                     Require(probe.SessionReads == sessions + 1 && reader.Reads == plans + 1 && probe.Reads == history
                         && probe.Submits == submits + 1 && probe.Recoveries == recoveries + 1
                         && leasedRead && separatePlanningLease && journal.Read(entry.Owner, runtime.Id) is null
+                        && Issued().Entry.Runner.SavedRevision == entry.Runner.SavedRevision
                         && Issued().State.Activities.Single() == completed
-                        && Buttons().Any(x => x.AutomationId == (action == Sr5RecoveryAction.Reserve ? "sr5-healing-start" : "sr5-healing-roll")),
-                        "Live Reserve/Start must submit once, verify one leased read and plan once outside that lease, then hand the screen to the page.");
+                        && Buttons().Any(x => x.AutomationId == (action switch
+                        {
+                            Sr5RecoveryAction.Reserve => "sr5-healing-start",
+                            Sr5RecoveryAction.Start => "sr5-healing-roll",
+                            _ => "sr5-healing-complete"
+                        })),
+                        "Live Reserve/Start/Roll must submit once, verify one leased read and plan once outside that lease at the same revision.");
                     int acknowledgements = 0;
                     Require(await runtime.Coordinator.ConfirmNaturalRecoveryAsync(review, () => true, CancellationToken.None,
                         readbackAccepted: _ => acknowledgements++) is null
@@ -1424,18 +1448,21 @@ internal static partial class AfterRunAuthorityHarness
                     probe.Session = matched;
 
                     await Open(pending);
-                    sessions = probe.SessionReads; plans = reader.Reads; history = probe.Reads; submits = probe.Submits;
+                    sessions = probe.SessionReads; plans = reader.Reads; history = probe.Reads; submits = probe.Submits; recoveries = probe.Recoveries;
                     await TapWithBlockedPlanningAsync("sr5-healing-recover", action);
                     Require(probe.SessionReads == sessions + 1 && reader.Reads == plans + 1 && probe.Reads == history
-                        && probe.Submits == submits && journal.Read(entry.Owner, runtime.Id) is null,
+                        && probe.Submits == submits && probe.Recoveries == recoveries + 1 && journal.Read(entry.Owner, runtime.Id) is null,
                         "Original-result lookup must use the same one-read handoff without another submit.");
 
-                    foreach (string failure in new[] { "live", "canonical", "revision", "blocked", "throw", "cancel", "stale", "replacement", "receipt" })
+                    var failures = new[] { "live", "canonical", "revision", "blocked", "throw", "cancel", "stale", "replacement", "receipt" }
+                        .Concat(action == Sr5RecoveryAction.Roll
+                            ? new[] { "review", "operation", "digest", "invalid-roll", "unresolved", "lost", "ambiguous" } : []);
+                    foreach (string failure in failures)
                     {
                         await Open(pending);
                         bool current = true;
                         using var cancellation = new CancellationTokenSource();
-                        var replacement = Pending(action, reviewedActivity: reserved);
+                        var replacement = Pending(action, reviewedActivity: reviewed);
                         probe.Session = failure switch
                         {
                             "live" => matched with { Live = condition with { Stun = condition.Stun + 1 } },
@@ -1453,12 +1480,34 @@ internal static partial class AfterRunAuthorityHarness
                         };
                         if (failure == "receipt") probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(
                             receipt with { Intent = receipt.Intent with { Command = replacement.Command } });
+                        if (failure is "review" or "operation" or "digest" or "invalid-roll" or "unresolved")
+                        {
+                            var rejected = failure switch
+                            {
+                                "review" => receipt with { Intent = receipt.Intent with { Review = replacement.SessionReview! } },
+                                "operation" => receipt with { Operation = receipt.Operation with { Command = replacement.Command } },
+                                "digest" => receipt with { Operation = receipt.Operation with { CommandDigest = new string('b', 64) } },
+                                "invalid-roll" => receipt with { Operation = receipt.Operation with
+                                    { Activity = rolled with { Roll = roll with { Hits = roll.Hits + 1 } } } },
+                                _ => receipt with { Operation = receipt.Operation with
+                                    { Activity = startedActivity with { Phase = Sr5RecoveryPhase.RollUnresolved } } }
+                            };
+                            if (failure == "unresolved")
+                                Require(CharacterSr5NaturalRecoveryTransaction.ValidActivity(rejected.Operation.Activity),
+                                    "The unresolved control must be coherent so its phase alone blocks acknowledgement.");
+                            probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(rejected);
+                        }
+                        if (failure == "lost") probe.RecoveryResult = null;
+                        if (failure == "ambiguous") probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Failed(
+                            SessionPlayFailures.Unavailable("session_recovery_result_unknown"));
+                        bool rejectedBeforeReadback = failure is "receipt" or "review" or "operation" or "digest"
+                            or "invalid-roll" or "unresolved" or "lost" or "ambiguous";
                         sessions = probe.SessionReads; plans = reader.Reads;
                         acknowledgements = 0;
                         var result = await runtime.Coordinator.RecoverNaturalRecoveryAsync(Issued(), () => current, cancellation.Token,
                             readbackAccepted: _ => acknowledgements++);
                         Require(result is { Pending: true, PreparedScreen: null } && acknowledgements == 0 && probe.Submits == submits
-                            && probe.SessionReads == sessions + (failure == "receipt" ? 0 : 1) && reader.Reads == plans
+                            && probe.SessionReads == sessions + (rejectedBeforeReadback ? 0 : 1) && reader.Reads == plans
                             && (failure == "replacement" ? replacement : pending).SameOriginal(journal.Read(entry.Owner, runtime.Id)),
                             "Stale, failed or mismatched readback must retain the exact journal without acknowledgement, preparation or submit.");
                         probe.DuringSessionRead = null; probe.Session = matched;

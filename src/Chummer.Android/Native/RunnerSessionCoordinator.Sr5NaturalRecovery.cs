@@ -350,7 +350,7 @@ public sealed partial class RunnerSessionCoordinator
             }));
             if (!cleared || !current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             NativeRecoveryScreen? prepared = null;
-            if (historyOnly && (pending.Command.Request.Action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start)
+            if (historyOnly && (pending.Command.Request.Action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start or Sr5RecoveryAction.Roll)
                 && verifiedReadback is not null)
             {
                 // The guarded journal is cleared. Report on the awaiting UI continuation
