@@ -43,6 +43,10 @@ internal static partial class AfterRunAuthorityHarness
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             var original = store.Get(runtime.Id).Value!;
             var coordinator = runtime.Coordinator;
+            var otherId = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(
+                xml.Replace("Modular mount runner", "Other modular mount runner"), "sr5"), default)).Id;
+            Require(otherId != runtime.Id && (await runtime.Client.SaveAsync(otherId, default)).Success,
+                "Could not create the second saved modular runner.");
             var projected = Chummer.Application.Characters.CharacterModularCyberware.ReviewIncludingReplacements(
                 original.Document.Content, Guid.Parse(handId), runtime.SourceResolver);
             Require(projected.Targets.Any(t => t.MountId == Guid.Parse(mountId)), "Core fixture has no compatible connector.");
@@ -62,6 +66,26 @@ internal static partial class AfterRunAuthorityHarness
             }
             Button Button(Page page, string id) => IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "cyberware-modular-mount-" + id);
             void Click(Button b) => ((IButtonController)b).SendClicked();
+
+            async Task CheckSavedFeedbackAcrossRunnerChange(string? newerNotice = null)
+            {
+                string success = Sr5CareerFlowStrings.Text("Modular cyberlimb saved.");
+                Require(coordinator.State.WorkspaceId == runtime.Id && coordinator.HasDurableSaveNotice
+                    && coordinator.Notice == success, "The original runner lost its verified modular save feedback.");
+                if (newerNotice is not null)
+                    typeof(RunnerSessionCoordinator).GetField("_notice", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .SetValue(coordinator, newerNotice);
+                await runtime.Presenter.LoadAsync(otherId, default);
+                Require(coordinator.State.WorkspaceId == otherId && coordinator.State.Error is null
+                    && !coordinator.HasDurableSaveNotice, "The actual runner change retained the original save receipt.");
+                Require(newerNotice is null ? coordinator.Notice != success : coordinator.Notice == newerNotice,
+                    "Runner change leaked modular save feedback or erased an unrelated newer notice.");
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                Require(coordinator.State.WorkspaceId == runtime.Id && coordinator.State.Error is null
+                    && !coordinator.HasDurableSaveNotice
+                    && (newerNotice is null ? coordinator.Notice != success : coordinator.Notice == newerNotice),
+                    "Returning to the original runner revived retired feedback or erased a newer notice.");
+            }
 
             async Task CheckFailedConfirmation(WorkspaceOperationOutcome? refusal)
             {
@@ -114,6 +138,7 @@ internal static partial class AfterRunAuthorityHarness
                 && character.Element("nuyen")?.Value == "1000", "Confirmed mount failed durable single-revision reopen.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Click(confirm)));
             RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            await CheckSavedFeedbackAcrossRunnerChange();
 
             page = await Open(spareId);
             var picker = IssuedElements(page).OfType<Picker>().Single();
@@ -132,6 +157,7 @@ internal static partial class AfterRunAuthorityHarness
                     .Element("children")?.Elements("cyberware").Single().Element("guid")?.Value == spareId
                 && swapped.ContentRevision == saved.ContentRevision + 1 && swapped.SavedRevision == swapped.ContentRevision,
                 "Reopened workspace lost the installed or displaced hand.");
+            await CheckSavedFeedbackAcrossRunnerChange("Notes saved.");
 
             page = await Open(spareId);
             Click(Button(page, "review"));
@@ -142,6 +168,7 @@ internal static partial class AfterRunAuthorityHarness
                 && detached.ContentRevision == swapped.ContentRevision + 1 && detached.SavedRevision == detached.ContentRevision
                 && XDocument.Parse(detached.Document.Content).Root?.Element("nuyen")?.Value == "1000",
                 "Detaching failed to return the same hand to inventory without charging the runner.");
+            await CheckSavedFeedbackAcrossRunnerChange(new string(Sr5CareerFlowStrings.Text("Modular cyberlimb saved.").AsSpan()));
 
             // A real save can finish even if its authoritative outcome is lost.
             await CheckFailedConfirmation(null);
@@ -165,7 +192,7 @@ internal static partial class AfterRunAuthorityHarness
             RequireSameRewardDocument(unconfirmed, store.Get(runtime.Id).Value!);
             window.Page = null;
         });
-        Console.WriteLine("PASS modular mount: review, cancel, mount/replace/detach, save/reopen, repeated confirmation and account change");
+        Console.WriteLine("PASS modular mount: review, cancel, mount/replace/detach, save/reopen, runner-bound feedback, repeated confirmation and account change");
     }
 }
 

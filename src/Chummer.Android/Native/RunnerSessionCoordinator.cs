@@ -55,6 +55,8 @@ public sealed record NativeDurableSaveNotice(
     [System.Text.Json.Serialization.JsonIgnore]
     public OwnerContextStamp? OriginalOwner { get; init; }
 
+    internal string? FeedbackText { get; init; }
+
     public bool Matches(CharacterOverviewState state)
         => state.Error is null
            && state.DisplayOwnerContext == OriginalOwner
@@ -914,6 +916,15 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public string? Notice => ContinuationSyncProgress ?? ((_notice == AccountRecoveryPendingNotice && !_account.Snapshot.IsLoading)
         || HasStaleSavedRestoreCheckNotice || HasStaleSyncDisplayNotice
         ? null : _notice) ?? State.Notice ?? Surface.Notice;
+
+    private void ShowDurableSaveFeedback(NativeDurableSaveNotice saved, string text)
+    {
+        // Like sync feedback, give this occurrence its own identity so retiring a
+        // receipt cannot erase a newer notice with the same translated wording.
+        var feedback = new string(text.AsSpan());
+        _durableSaveNotice = saved with { FeedbackText = feedback };
+        _notice = feedback;
+    }
 
     public bool HasDurableSaveNotice
         => _durableSaveNotice is { } saved && saved.Matches(State)
@@ -3932,9 +3943,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         _characterNotes = request.CharacterNotes;
         _gameNotes = request.GameNotes;
         _groupNotes = request.GroupNotes;
-        _notice = "Notes saved.";
-        _durableSaveNotice = new NativeDurableSaveNotice(request.WorkspaceId, persistedRevision)
-            { OriginalOwner = original.DisplayOwnerContext };
+        ShowDurableSaveFeedback(new(request.WorkspaceId, persistedRevision)
+            { OriginalOwner = original.DisplayOwnerContext }, "Notes saved.");
         NotifyChanged();
         return true;
     }
@@ -4190,8 +4200,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             await RefreshShellAfterCareerNonstructuralSaveAsync(expected, postCommitBudget.Token);
             if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
-            _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
-            _notice = "Damage saved.";
+            ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner },
+                "Damage saved.");
             NotifyChanged();
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -4309,8 +4319,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // Both writes have joined. A failed shell observation must not retry them.
         }
         if (!IsNativePersistenceViewCurrent(original, receipt.ContentRevision)) return false;
-        _durableSaveNotice = new NativeDurableSaveNotice(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
-        _notice = notice;
+        ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner }, notice);
         NotifyChanged();
         return true;
     }
@@ -4430,8 +4439,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         if (!IsNativeMutationObservationCurrent(original, receipt.ContentRevision)
             || State.SavedRevision != receipt.SavedRevision) return false;
-        _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
-        _notice = "Primary arm saved.";
+        ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner },
+            "Primary arm saved.");
         NotifyChanged();
         return true;
     }
@@ -8681,7 +8690,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         if (_durableSaveNotice is { } saved && !saved.Matches(State))
         {
             _durableSaveNotice = null;
-            if (_notice is "Saved." or "Notes saved." or "Reputation saved." or "2 Street Cred burned.") _notice = null;
+            if (saved.FeedbackText is { } feedback && ReferenceEquals(_notice, feedback)) _notice = null;
         }
         RetireSpecializationAcknowledgementNotice();
         ObserveAfterRunRewardSelection();
