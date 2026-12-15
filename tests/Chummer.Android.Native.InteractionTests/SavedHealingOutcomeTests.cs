@@ -1855,6 +1855,84 @@ internal static partial class AfterRunAuthorityHarness
                         && reader.Reads == plans && probe.Submits == submits && probe.Recoveries == recoveries + 1,
                         $"An interrupted display must preserve the verified {action} result without retrying or offering another action.");
 
+                    foreach (string fault in new[] { "checking", "refreshing", "changed", "cancel-progress", "stale-progress" })
+                    {
+                        await Open(pending);
+                        using var stopped = new CancellationTokenSource();
+                        int views = 0, stages = 0;
+                        bool active = true;
+                        void Progress(NativeRecoveryStage stage)
+                        {
+                            stages++;
+                            if (fault == "cancel-progress") stopped.Cancel();
+                            if (fault == "stale-progress") active = false;
+                            if (fault == "checking" && stage == NativeRecoveryStage.CheckingOriginalResult
+                                || fault == "refreshing" && stage == NativeRecoveryStage.RefreshingRunner
+                                || !active || stopped.IsCancellationRequested)
+                                throw new InvalidOperationException("Progress view unavailable.");
+                        }
+                        void Changed(object? sender, EventArgs args)
+                        {
+                            views++;
+                            throw new InvalidOperationException("Result view unavailable.");
+                        }
+                        recoveries = probe.Recoveries; sessions = probe.SessionReads;
+                        if (fault == "changed") runtime.Coordinator.Changed += Changed;
+                        NativeRecoveryResolution? observed;
+                        try
+                        {
+                            observed = await runtime.Coordinator.RecoverNaturalRecoveryAsync(
+                                Issued(), () => active, stopped.Token, stageChanged: Progress);
+                        }
+                        finally { runtime.Coordinator.Changed -= Changed; }
+                        Require(probe.Submits == submits, "A failed display must never resubmit an action.");
+                        if (fault is "cancel-progress" or "stale-progress")
+                        {
+                            Require(observed is { Pending: true } && stages == 1 && probe.Recoveries == recoveries
+                                && probe.SessionReads == sessions && pending.SameOriginal(journal.Read(entry.Owner, runtime.Id)),
+                                "Cancellation or stale selection during progress must leave the exact original untouched.");
+                            continue;
+                        }
+                        Require(observed is { Pending: false } && stages == 2 && probe.Recoveries == recoveries + 1
+                            && probe.SessionReads == sessions + 1 && observed.Result.Operation == receipt.Operation
+                            && journal.Read(entry.Owner, runtime.Id) is null
+                            && (fault != "changed" || views == 1 && observed.PreparedScreen is null
+                                && observed.PlanFailure == NativeRecoveryPlanFailure.ReadFailed),
+                            $"A {fault} display failure must preserve the matched {action} receipt and readback.");
+                    }
+
+                    if (action == Sr5RecoveryAction.Reserve)
+                    {
+                        await Open(pending);
+                        Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
+                            CancellationToken.None, pending.Command with { ReviewDigest = hash }) is null,
+                            "A different reservation must not borrow this original check.");
+                        journal.ClearResolved(pending);
+                        await Tap("sr5-healing-reload");
+                        var retryReview = await runtime.Coordinator.PreviewNaturalRecoveryAsync(Issued(),
+                            pending.Command.Request, () => true, CancellationToken.None)
+                            ?? throw new Exception("Missing reservation preview.");
+                        reviewField.SetValue(page, retryReview);
+                        IssuedPageLifecycle(page, "Refresh");
+                        probe.RecoveryResult = null;
+                        sessions = probe.SessionReads; plans = reader.Reads; history = probe.Reads;
+                        submits = probe.Submits; recoveries = probe.Recoveries;
+                        await Tap("sr5-healing-confirm");
+                        RequireRetained(pending);
+                        Require(Issued().Session is null && pending.SameOriginal(Issued().Pending)
+                            && Buttons().Any(b => b.AutomationId == "sr5-healing-recover" && b.Text == "Check reservation")
+                            && probe.SessionReads == sessions && reader.Reads == plans && probe.Reads == history
+                            && probe.Submits == submits + 1 && probe.Recoveries == recoveries + 1,
+                            "Unconfirmed Reserve needs an immediate original lookup without any optional load or repeat.");
+                        submits = probe.Submits;
+                        probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
+                        await Tap("sr5-healing-recover");
+                        Require(journal.Read(entry.Owner, runtime.Id) is null && probe.Submits == submits
+                            && probe.Recoveries == recoveries + 2 && probe.SessionReads == sessions + 1
+                            && reader.Reads == plans + 1 && Buttons().Any(b => b.AutomationId == "sr5-healing-start"),
+                            "Only fresh readback of the checked original may offer Start.");
+                    }
+
                     var failures = new[] { "live", "canonical", "revision", "blocked", "throw", "cancel", "stale", "replacement", "receipt" }
                         .Concat(action == Sr5RecoveryAction.Roll
                             ? new[] { "review", "operation", "digest", "invalid-roll", "unresolved", "lost", "ambiguous" } : []);

@@ -76,9 +76,19 @@ public sealed partial class RunnerSessionCoordinator
     // A completion can advance the saved revision before the app receives its reply.
     // Offer only the original lookup on reopening. Its receipt and fresh condition
     // must still match before we clear the journal or show a successful result.
-    private static bool CanCheckRetainedRecovery(Sr5NaturalRecoveryPending pending, long savedRevision)
+    private static bool CanCheckRetainedRecovery(Sr5NaturalRecoveryPending pending, long savedRevision,
+        Sr5RecoveryCommand? attemptedReservation)
     {
         var command = pending.Command;
+        // A newly confirmed Reserve can lose its response before the next
+        // display read. Offer its original check without planning another rest.
+        // Ordinary opens still load current wounds and ammunition.
+        if (command.Request.Action == Sr5RecoveryAction.Reserve)
+            return command == attemptedReservation && command.WorkspaceRevision == savedRevision
+                && pending.OriginalReview?.Activity is { Phase: Sr5RecoveryPhase.Reserved } reservation
+                && reservation.Reservation.Plan.ActivityId == command.Request.ActivityId
+                && Tx.ValidActivity(reservation);
+
         if (command.Request.Action == Sr5RecoveryAction.Start)
             return command.WorkspaceRevision == savedRevision;
 
@@ -96,7 +106,7 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryCheckAsync(CareerSocialEntry entry,
-        Func<bool> current, CancellationToken token)
+        Func<bool> current, CancellationToken token, Sr5RecoveryCommand? attemptedReservation = null)
         => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(async () =>
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null
@@ -108,7 +118,7 @@ public sealed partial class RunnerSessionCoordinator
             var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
             if (pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
                 || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
-                || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision)) return null;
+                || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision, attemptedReservation)) return null;
             var state = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
                 "Check the original recovery result before planning another action.");
             // No session projection was read: do not infer current wounds or AI
@@ -322,7 +332,17 @@ public sealed partial class RunnerSessionCoordinator
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return unknown;
         try
         {
-            stageChanged?.Invoke(NativeRecoveryStage.CheckingOriginalResult);
+            // Feedback must not interrupt the original lookup or its readback.
+            // A callback can also cancel the page or change the selection.
+            bool Report(NativeRecoveryStage stage)
+            {
+                if (stageChanged is null) return true;
+                try { stageChanged(stage); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                return !token.IsCancellationRequested && current() && RecoveryIdentityCurrent(entry);
+            }
+
+            if (!Report(NativeRecoveryStage.CheckingOriginalResult)) return unknown;
             var result = await Task.Run(() =>
             {
                 bool Admit(IOwnerContextLease lease) => current() && !token.IsCancellationRequested
@@ -353,7 +373,7 @@ public sealed partial class RunnerSessionCoordinator
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown with { Result = result };
             // Report on the awaiting UI continuation, after the owner lease has been released.
             // A matched original operation permits refresh, not success; full readback below still decides that.
-            if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
+            if (saved && !Report(NativeRecoveryStage.RefreshingRunner)) return unknown;
             // Reserve, Start and a settled Roll update the recovery history at the
             // same saved revision. Keep the runner selected while the page reloads
             // that history. Complete and Cancel still require the new revision.
@@ -434,7 +454,17 @@ public sealed partial class RunnerSessionCoordinator
                 // explicit reload must start with fresh owner and session checks.
                 if (!current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             }
-            NotifyChanged(); return new(fresh, result, false, prepared, failure);
+            // The exact receipt and condition matched and the journal was
+            // cleared. A view subscriber cannot make that operation pending.
+            try { NotifyChanged(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                prepared = null;
+                failure = NativeRecoveryPlanFailure.ReadFailed;
+            }
+            if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
+                || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
+            return new(fresh, result, false, prepared, failure);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
     }

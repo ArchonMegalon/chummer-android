@@ -90,7 +90,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             && _campaignTime.Bind(null);
     }
     private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true,
-        NativeRecoveryScreen? preparedScreen = null)
+        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedReservation = null)
     {
         _checkedReservation = null;
         if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
@@ -109,7 +109,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             // optional reads that could hide that choice or hold the gate behind it.
             // Keep the just-verified readback handoff on its existing route.
             var retainedCheck = entry is not null && preparedScreen is null
-                ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token) : null;
+                ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token,
+                    attemptedReservation) : null;
             if (!Current(generation) || token.IsCancellationRequested) return;
             if (entry is not null && retainedCheck is null)
             {
@@ -673,6 +674,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var pending = _screen.Pending;
         _checkedReservation = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
+        var attemptedReservation = !recover && action == Sr5RecoveryAction.Reserve && _review?.SessionReview is not null
+            ? _review.Review.Command with { ExplicitlyConfirmed = true } : null;
         var attempt = new RecoveryAttempt(_screen.Entry, action);
         _recoveryAttempt = attempt;
         long generation = _generation; var token = _lifetime.Token; _busy = true;
@@ -709,7 +712,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 return;
             }
             _notice = RecoveryAttemptNotice(unavailable: false);
-            await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen);
+            await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen,
+                attemptedReservation: result is { Pending: false } ? null : attemptedReservation);
             // A completed lookup is feedback, never proof of absence. Bind it only
             // to the same retained request on the current, reloaded screen.
             if (Current(generation) && recover && result is { Pending: true }
