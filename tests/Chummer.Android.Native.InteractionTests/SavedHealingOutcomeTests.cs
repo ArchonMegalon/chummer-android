@@ -692,6 +692,28 @@ internal static partial class AfterRunAuthorityHarness
 
                 var wounds = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
                     Physical: 3, Stun: 2, Overflow: 0, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
+                var conscious = wounds with { Health = SessionPlayCrashHealth.Conscious };
+                var matching = new Sr5SessionRecoveryView(true, conscious, conscious, CanonicalRevision: entry.Runner.SavedRevision);
+                const string matched = "Play and saved wounds match.";
+                ShowRecovery(state, matching);
+                Require(Copy().Contains(matched + " Physical 3/10 · Stun 2/10 · Overflow 0/4", StringComparison.Ordinal)
+                    && !Copy().Contains("Current live wounds:", StringComparison.Ordinal),
+                    "A saved, matching condition should appear once.");
+                foreach (var separate in new[]
+                {
+                    matching with { Live = conscious with { Stun = 3 } },
+                    matching with { CanonicalRevision = null },
+                    matching with { Blocker = "Waiting for a saved condition." },
+                    matching with { AmmunitionCheckpointPending = true },
+                    new Sr5SessionRecoveryView(true, wounds, wounds, CanonicalRevision: entry.Runner.SavedRevision)
+                })
+                {
+                    ShowRecovery(state, separate);
+                    Require(!Copy().Contains(matched, StringComparison.Ordinal)
+                        && Copy().Contains("Current live wounds:", StringComparison.Ordinal)
+                        && Copy().Contains("Saved wounds:", StringComparison.Ordinal),
+                        "Different, uncertain or incomplete observations require a separate comparison.");
+                }
                 var woundOnlySession = new Sr5SessionRecoveryView(true, wounds, wounds);
                 var ammunition = new SessionPlayAmmunition("empty", [], []);
                 const string ammunitionUnavailable = "Recorded Play ammunition is unavailable. Reload the saved runner before reviewing expenditure.";
@@ -702,6 +724,12 @@ internal static partial class AfterRunAuthorityHarness
                         && EnabledButtons().Any(x => x.AutomationId == "sr5-healing-plan-Stun"),
                         "No Play journal or a saved wound-only session must omit unrelated ammunition guidance and preserve recovery planning.");
                 }
+                Require(Copy().Contains("1 in-game hour ·", StringComparison.Ordinal),
+                    "A one-hour Stun interval must use the singular.");
+                var physical = quote with { Track = CharacterSr5HealingTrack.Physical, Interval = TimeSpan.FromHours(24) };
+                ShowRecovery(state with { Tracks = [new(physical.Track, 3, 10, physical)] }, matching);
+                Require(Copy().Contains("24 in-game hours ·", StringComparison.Ordinal),
+                    "Longer rest intervals must retain the full duration.");
                 foreach (var incompleteSession in new Sr5SessionRecoveryView?[]
                 {
                     null,
@@ -965,6 +993,29 @@ internal static partial class AfterRunAuthorityHarness
                 });
                 var prerequisiteState = prerequisiteNode.Deserialize<Sr5RecoveryScreen>()
                     ?? throw new Exception("Recovery prerequisite fixture was not read.");
+                var reservedWithoutLiveWounds = prerequisiteState with
+                {
+                    Activities = [saved],
+                    Tracks = [new(physical.Track, 3, 10, physical), new(quote.Track, 3, 11, quote)]
+                };
+                foreach (var noJournal in new Sr5SessionRecoveryView?[] { null, new(false) })
+                {
+                    ShowRecovery(reservedWithoutLiveWounds, noJournal);
+                    Require(Copy().Contains("Physical: 3/10 saved damage", StringComparison.Ordinal)
+                        && Copy().Contains("Stun: 3/11 saved damage", StringComparison.Ordinal)
+                        && EnabledButtons().Any(b => b.AutomationId == "sr5-healing-start"),
+                        "Without a Play summary, a reserved rest must still show both saved damage tracks.");
+                }
+                ShowRecovery(prerequisiteState with { Activities = [saved] }, matching);
+                Require(EnabledButtons().Any(b => b.AutomationId == "sr5-healing-start")
+                    && !IssuedElements(page).Any(e => e.AutomationId is "sr5-healing-calendar" or "sr5-healing-open-live-play"),
+                    "A reserved rest should lead to Start without locked setup controls.");
+                ShowRecovery(prerequisiteState with { Activities = [saved with { Phase = Sr5RecoveryPhase.Started }] }, matching);
+                var restControls = IssuedElements(page).Select(e => e.AutomationId).ToList();
+                Require(restControls.IndexOf("sr5-healing-roll") >= 0
+                    && restControls.IndexOf("sr5-healing-roll") < restControls.IndexOf("sr5-healing-time")
+                    && restControls.IndexOf("sr5-healing-time") < restControls.IndexOf("sr5-healing-cancel"),
+                    "Only interruption needs the time picker. Record the saved interval first.");
                 int journalReads = preferences.MutationReads;
                 ShowRecovery(prerequisiteState);
                 Require(preferences.MutationReads == journalReads + 2,
@@ -977,6 +1028,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(preferences.MutationReads == journalReads + 2,
                     "A later render must inspect the journals again.");
                 var calendar = EnabledButtons().Single(x => x.AutomationId == "sr5-healing-calendar");
+                Require(Array.IndexOf(EnabledButtons(), calendar) < Array.FindIndex(EnabledButtons(),
+                    x => x.AutomationId == "sr5-healing-open-live-play"), "A missing week should come before optional damage edits.");
                 string pendingMutation = JsonSerializer.Serialize(new Sr5CareerMutationOwner(1,
                     Sr5CareerMutationDomains.DowntimeCalendar, entry.Runner.WorkspaceId.Value, entry.Runner.OwnerId,
                     Guid.NewGuid(), 2, entry.Runner.ContentRevision, new string('a', 64)));

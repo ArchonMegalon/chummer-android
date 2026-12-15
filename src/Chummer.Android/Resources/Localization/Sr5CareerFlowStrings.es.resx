@@ -1882,8 +1882,8 @@ Fuente: {4}</value>
   <data name="Saved and live condition verified. Review natural recovery below." xml:space="preserve">
     <value>Se han verificado el estado guardado y actual. Revisa la recuperación natural a continuación.</value>
   </data>
-  <data name="Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time." xml:space="preserve">
-    <value>Calendario guardado: {0} semana(s). La recuperación debe caber en las semanas guardadas y no solaparse con tiempo de recuperación conservado.</value>
+  <data name="Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest." xml:space="preserve">
+    <value>Semanas guardadas: {0}. Elige un periodo dentro de esas semanas que no se solape con otro descanso.</value>
   </data>
   <data name="Saved condition" xml:space="preserve">
     <value>Estado guardado</value>
@@ -2319,9 +2319,6 @@ Estado: {6}
   </data>
   <data name="The saved campaign calendar is invalid. Review the original calendar in Windows, then sync or import the runner and reload recovery." xml:space="preserve">
     <value>El calendario de campaña guardado no es válido. Revisa el calendario original en Windows, sincroniza o importa el runner y recarga la recuperación.</value>
-  </data>
-  <data name="Choose the campaign year and week in Calendar, review the change, then Save change. Opening Calendar does not save a week or advance campaign time." xml:space="preserve">
-    <value>Elige el año y la semana de campaña en Calendario, revisa el cambio y pulsa Guardar cambio. Abrir Calendario no guarda una semana ni avanza el tiempo de campaña.</value>
   </data>
   <data name="Add and save a campaign week" xml:space="preserve">
     <value>Añadir y guardar una semana de campaña</value>
@@ -3889,9 +3886,6 @@ Hasta: equipo local de este dron</value>
   </data>
   <data name="Record an actual table result. This form does not roll medical tests or change the canonical character. Imported overflow does not establish stabilization. Record that fact first, with its adjudicator and evidence." xml:space="preserve">
     <value>Registra un resultado real de mesa. Este formulario no realiza pruebas médicas ni cambia el personaje canónico. El desbordamiento importado no acredita estabilización. Registra primero ese hecho con su árbitro y prueba.</value>
-  </data>
-  <data name="Record and confirm actual table damage in live Play. Changes stay in that session until you choose Review or recover saved Play changes, compare live and saved wounds, and confirm the save. Then return here to recover against your saved campaign weeks." xml:space="preserve">
-    <value>Registra y confirma el daño real de la mesa en el juego en curso. Los cambios permanecen en esa sesión hasta elegir Revisar o recuperar cambios guardados, comparar heridas actuales y guardadas y confirmar el guardado. Después vuelve aquí para recuperarte según las semanas de campaña guardadas.</value>
   </data>
   <data name="Record damage in live Play" xml:space="preserve">
     <value>Registrar daño en el juego en curso</value>
@@ -5605,4 +5599,9 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action." xml:space="preserve"><value>Si se interrumpe, vuelve a abrir Cambios de juego y recuperación de este runner con la misma cuenta y comprueba el resultado original. No repitas la acción.</value></data>
   <data name="Reservation checked. The result is still unconfirmed." xml:space="preserve"><value>Reserva comprobada. El resultado sigue sin confirmarse.</value></data>
   <data name="Chummer will dismiss this request only if it can confirm that no time was reserved." xml:space="preserve"><value>Chummer solo descartará la solicitud si puede confirmar que no se reservó tiempo.</value></data>
+  <data name="Play and saved wounds match. Physical {0}/{1} · Stun {2}/{3} · Overflow 0/{4}" xml:space="preserve"><value>El daño en juego coincide con el guardado. Físico {0}/{1} · Aturdimiento {2}/{3} · Daño excedente 0/{4}</value></data>
+  <data name="Save a campaign week before planning your rest." xml:space="preserve"><value>Guarda una semana de campaña antes de planificar el descanso.</value></data>
+  <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Revisa y guarda los daños nuevos de la partida antes de planificar el descanso.</value></data>
+  <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} de daño guardado · {3} dados (Constitución {4}, Voluntad {5}) · {6:g} hora de juego · ¥{7}</value></data>
+  <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>Reservar {0:g} hora. {1} de daño guardado, {2} dados. Sin coste monetario.</value></data>
 </root>
