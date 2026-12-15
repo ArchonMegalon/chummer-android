@@ -5434,7 +5434,9 @@ Configuración {3}</value>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Comprobando el resultado de autosoft guardado anteriormente…</value></data>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Revisando la compatibilidad del autosoft guardado en la RCC…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Guardando el cambio de anclaje…</value></data>
-  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Comprueba el anclaje guardado en el equipo antes de hacer otro cambio.</value></data>
+  <data name="The mount change was rejected. Reopen the runner and review the mount again." xml:space="preserve"><value>Se rechazó el cambio. Vuelve a abrir el personaje y revisa el anclaje.</value></data>
+  <data name="We couldn't confirm the change. Check the mount in your equipment before making another change." xml:space="preserve"><value>No se pudo confirmar el cambio. Revisa el anclaje en tu equipo antes de hacer otro cambio.</value></data>
+  <data name="Back to cyberware" xml:space="preserve"><value>Volver al ciberware</value></data>
   <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
     <value>Aquí puedes consultar las heridas guardadas del runner. Los cambios de daño se revisan y confirman en un paso aparte.</value>
   </data>
