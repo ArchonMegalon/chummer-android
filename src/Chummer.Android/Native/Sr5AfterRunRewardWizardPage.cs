@@ -1,3 +1,5 @@
+using Chummer.Application.Owners;
+
 namespace Chummer.Android.Native;
 
 /// <summary>Local reward entry; separate from governed run consequences.</summary>
@@ -11,6 +13,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
     private readonly Sr5AfterRunInjuriesView _injuries;
     private readonly Sr5AfterRunSavedReceiptAction _savedReceipt;
     private readonly bool _recoverAppliedOnAppearance;
+    private readonly OwnerContextStamp? _ownerContext;
 
     public Sr5AfterRunRewardWizardPage(RunnerSessionCoordinator coordinator)
         : this(coordinator, coordinator.CreateAfterRunRewardModel(DateTime.Now))
@@ -27,14 +30,12 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         _prepareConsequences = prepareConsequences ?? coordinator.PrepareAfterRunSettlementAsync;
         Title = PhoneStrings.Get("AfterRunRewardTitle", "After Run · Rewards");
         AutomationId = "sr5-after-run-local-reward-page";
-        var savedOwner = coordinator.State.DisplayOwnerContext;
-        _view = new(_model, RunAsync, async () =>
-        {
-            if (_model.CanContinue) await Navigation.PopAsync();
-        }, OpenConsequencesAsync, OpenDowntimeAsync,
+        _ownerContext = coordinator.State.DisplayOwnerContext;
+        _view = new(_model, RunAsync, FinishAsync, OpenConsequencesAsync, OpenDowntimeAsync,
             coordinator.SupportsCareerReputationEntry ? OpenReputationAsync : null,
             () => _model.CanContinue && _model.Handoff is { } saved
-                ? coordinator.AfterRunSavedSyncHint(saved.Runner.WorkspaceId, savedOwner) : null);
+                ? coordinator.AfterRunSavedSyncHint(saved.Runner.WorkspaceId, _ownerContext) : null);
+        _view.SetLifetime(new CancellationToken(canceled: true));
         _naturalRecovery = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Review recorded Play ammunition and wounds"));
         _naturalRecovery.AutomationId = "sr5-after-run-reward-natural-recovery";
         _naturalRecovery.Clicked += async (_, _) => await RunAsync(OpenNaturalRecoveryAsync);
@@ -55,6 +56,31 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
     internal bool IsSavedContinuationFor(RunnerSessionCoordinator coordinator)
         => UsesCoordinator(coordinator)
            && _model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied;
+
+    private async Task FinishAsync()
+    {
+        var lifetime = _lifetime;
+        var saved = _model.Handoff;
+        var navigation = Navigation;
+        Page[] stack = navigation.NavigationStack.ToArray();
+        bool Current() => lifetime is not null && ReferenceEquals(lifetime, _lifetime)
+            && !lifetime.IsCancellationRequested && saved is not null
+            && _model.HasCurrentSelection && _model.CanContinue && ReferenceEquals(saved, _model.Handoff)
+            && Coordinator.State.DisplayOwnerContext == _ownerContext && Coordinator.State.Session.OwnerContext == _ownerContext
+            && ReferenceEquals(stack.LastOrDefault(), this)
+            && navigation.NavigationStack.SequenceEqual(stack) && navigation.ModalStack.Count == 0;
+        if (!Current()) return;
+
+        Page? origin = stack.Length > 1 ? stack[^2] : null;
+        if (origin is NativePageBase native && !native.UsesCoordinator(Coordinator)) return;
+        // BuildPage is the phone's Runner/Career destination. Table and guided
+        // entry need an explicit destination; leave earlier pages intact for Back.
+        // Reuse an adjacent Career page without unwinding unrelated editors.
+        Page? career = origin is BuildPage or Sr5CareerWizardPage ? null : new BuildPage(Coordinator);
+        if (!Current()) return;
+        if (career is not null) navigation.InsertPageBefore(career, this);
+        await navigation.PopAsync(); // Retire this completed wizard, including a standalone root.
+    }
 
     internal async Task OpenDowntimeAsync(CancellationToken cancellationToken)
     {
