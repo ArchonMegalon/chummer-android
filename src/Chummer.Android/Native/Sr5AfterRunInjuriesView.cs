@@ -399,7 +399,8 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         string label = Sr5PlaytimeDamageWizardPage.TrackLabel(track);
         Label value = NativeTheme.Body(saved is null
             ? Format("{0}: saved injury track unavailable. No healthy state is assumed.", label)
-            : Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
+            : Sr5PlaytimeDamageWizardPage.PhysicalOverflowSummary(saved)
+                ?? Format("{0}: {1} filled boxes / {2} maximum", label, saved.Filled, saved.EditableMaximum));
         value.AutomationId = "sr5-after-run-injuries-" + Sr5PlaytimeDamageWizardPage.Token(track);
         Add(value);
     }

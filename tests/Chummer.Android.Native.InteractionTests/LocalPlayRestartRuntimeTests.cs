@@ -21,6 +21,11 @@ using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static string ExpectedSavedInjuryLabel(ConditionMonitorTrackState track)
+        => track.Track == WorkspaceConditionMonitorTrack.Physical && track.Overflow > 0
+            ? $"Physical: {Math.Min(track.Filled, track.TrackMaximum)}/{track.TrackMaximum} · Overflow {Math.Max(0, track.Filled - track.TrackMaximum)}/{track.Overflow}"
+            : $"{Sr5PlaytimeDamageWizardPage.TrackLabel(track.Track)}: {track.Filled} filled boxes / {track.EditableMaximum} maximum";
+
     // Managed MAUI only. Each phase is a separate OS process, with production
     // workspace, outbox and ledger files. No presenter screen/result is supplied.
     public static async Task RunLocalPlayRestartAsync(string contentRoot, string output)
@@ -388,7 +393,7 @@ internal static partial class AfterRunAuthorityHarness
                             var label = IssuedElements(play).OfType<Label>().Single(l =>
                                 l.AutomationId == "sr5-after-run-injuries-" + token);
                             Require(track.Filled == receipt.FilledAfter && track.EditableMaximum == receipt.EditableMaximum
-                                && label.Text == $"{Sr5PlaytimeDamageWizardPage.TrackLabel(receipt.Track)}: {receipt.FilledAfter} filled boxes / {receipt.EditableMaximum} maximum",
+                                && label.Text == ExpectedSavedInjuryLabel(track),
                                 "Cold Play did not display the accepted nonzero " + token + " values: " + label.Text);
                         }
                         SaveEvidence("injuries", new { section, expected.Receipts,
@@ -762,7 +767,7 @@ internal static partial class AfterRunAuthorityHarness
                         string token = Sr5PlaytimeDamageWizardPage.Token(track.Track);
                         var label = IssuedElements(play).OfType<Label>().Single(l =>
                             l.AutomationId == "sr5-after-run-injuries-" + token);
-                        Require(label.Text.Contains($": {track.Filled} filled boxes / {track.EditableMaximum} maximum"),
+                        Require(label.Text == ExpectedSavedInjuryLabel(track),
                             "Play did not display Core's authoritative saved " + token + " injuries: " + label.Text);
                         Require(!Find(play, "sr5-table-playtime-damage-" + token).IsEnabled,
                             "Existing Play history allowed a conflicting saved damage correction.");

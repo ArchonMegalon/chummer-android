@@ -100,7 +100,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
         // A failed load has no admitted snapshot to render. Do not retry its
         // owner lease just to display the refusal.
-        var current = _snapshot is null ? null : ProjectCurrent();
+        ConditionMonitorTrackState? savedTrack = null;
+        var current = _snapshot is null ? null : ProjectCurrent(out savedTrack);
         bool changedDraft = _draftSnapshot is not null
             && (_draftSnapshot != _snapshot || current != _draftSnapshot
                 || _journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying
@@ -126,7 +127,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
 
         _body.Add(NativeTheme.Card(NativeTheme.Body(
-            Format(
+            PhysicalOverflowSummary(savedTrack) ?? Format(
                 "Saved damage: {0} / {1} boxes",
                 _snapshot.Filled,
                 _snapshot.EditableMaximum),
@@ -465,6 +466,20 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     private Sr5PlaytimeDamageSnapshot? ProjectCurrent()
         => ProjectForOriginalOwner(Coordinator, _originalOwner, _workspaceId, _track);
 
+    private Sr5PlaytimeDamageSnapshot? ProjectCurrent(out ConditionMonitorTrackState? savedTrack)
+    {
+        savedTrack = null;
+        if (!Coordinator.TryAcquireDamageJournalOwner(_originalOwner, _workspaceId, out var lease)) return null;
+        using (lease)
+        {
+            var state = Coordinator.State;
+            var snapshot = ProjectWithHeldOwner(Coordinator, lease!, _workspaceId, _track);
+            if (snapshot is not null && ReferenceEquals(Coordinator.State, state))
+                savedTrack = state.ActiveConditionMonitor!.Tracks.Single(candidate => candidate is not null && candidate.Track == _track);
+            return snapshot;
+        }
+    }
+
     internal static Sr5PlaytimeDamageSnapshot? ProjectForOriginalOwner(
         RunnerSessionCoordinator coordinator, OwnerContextStamp? originalOwner,
         CharacterWorkspaceId workspaceId, WorkspaceConditionMonitorTrack track)
@@ -585,9 +600,24 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             _ => throw new ArgumentOutOfRangeException(nameof(track))
         };
 
+    internal static string? PhysicalOverflowSummary(ConditionMonitorTrackState? track)
+    {
+        // Split only an admitted ordinary Physical track with explicit capacities.
+        // This is display arithmetic on saved data, not a rules calculation.
+        if (track is not { Track: WorkspaceConditionMonitorTrack.Physical, ActsAsAlternateTrack: false,
+                TrackMaximum: > 0, Overflow: > 0, Filled: >= 0 }
+            || track.EditableMaximum != (long)track.TrackMaximum + track.Overflow
+            || track.Filled > track.EditableMaximum) return null;
+        return Format("{0}: {1}/{2} · Overflow {3}/{4}", TrackLabel(track.Track),
+            Math.Min(track.Filled, track.TrackMaximum), track.TrackMaximum,
+            Math.Max(0, track.Filled - track.TrackMaximum), track.Overflow);
+    }
+
     internal static string Detail(Sr5PlaytimeDamageQuote quote)
         => Format(
-            "{0} boxes {1} → {2} · maximum {3}",
+            quote.Original.Track == WorkspaceConditionMonitorTrack.Physical
+                ? "{0} boxes {1} → {2} · total maximum {3}"
+                : "{0} boxes {1} → {2} · maximum {3}",
             quote.Original.Label,
             quote.Original.Filled,
             quote.FilledAfter,
