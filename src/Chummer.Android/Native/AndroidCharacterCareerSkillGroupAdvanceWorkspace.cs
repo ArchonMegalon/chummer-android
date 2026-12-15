@@ -102,6 +102,29 @@ public sealed class AndroidCharacterCareerSkillGroupAdvanceWorkspace :
         return ids;
     }
 
+    public IReadOnlyList<CharacterCareerSkillGroupWorkspaceReadResult>? ReadGroups(
+        CharacterWorkspaceId workspaceId,
+        IReadOnlyList<CharacterCareerSkillGroupIdentity> identities,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(identities);
+        token.ThrowIfCancellationRequested();
+        using var operation = _operation.Value is null ? BeginSkillGroupOperation(token) : null;
+        if (_operation.Value is not { } context) return null;
+        context.Token.ThrowIfCancellationRequested();
+        if (_store is not ICharacterCareerSkillGroupCurrentCapability current) return null;
+
+        using var linkedCancellation = token.CanBeCanceled && token != context.Token
+            ? CancellationTokenSource.CreateLinkedTokenSource(context.Token, token)
+            : null;
+        CancellationToken operationToken = linkedCancellation?.Token ?? context.Token;
+        operationToken.ThrowIfCancellationRequested();
+        var result = current.ReadCurrentSkillGroups(
+            _owners!, context.Stamp, context.Lease, workspaceId, identities, operationToken);
+        operationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
     public CharacterCareerSkillGroupWorkspaceReadResult Read(
         CharacterWorkspaceId workspaceId,
         CharacterCareerSkillGroupIdentity identity)

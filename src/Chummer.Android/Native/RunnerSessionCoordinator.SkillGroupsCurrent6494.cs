@@ -45,10 +45,17 @@ public sealed partial class RunnerSessionCoordinator
         var editor = await Task.Run(() => WithCurrentSkillGroupOwner(owner, id, () =>
         {
             var identities = AndroidCharacterCareerSkillGroupAdvanceWorkspace.ReadSavedGroupIdentities(snapshot.Document.Content);
+            token.ThrowIfCancellationRequested();
+            var results = _careerSkillGroupService.QuoteGroups(id, identities, token);
+            token.ThrowIfCancellationRequested();
+            if (results is null || results.Count != identities.Length)
+                throw new InvalidOperationException("The skill-group preview is no longer current.");
             var available = new List<CharacterCareerSkillGroupAdvanceQuote>(identities.Length);
-            foreach (var identity in identities)
+            for (int index = 0; index < identities.Length; index++)
             {
-                var result = _careerSkillGroupService.Quote(new(id, identity), token);
+                token.ThrowIfCancellationRequested();
+                var identity = identities[index];
+                var result = results[index];
                 if (result.Binding is { } binding)
                 {
                     if (binding.WorkspaceId != id || binding.WorkspaceRevision != revision || binding.Quote.Identity != identity)

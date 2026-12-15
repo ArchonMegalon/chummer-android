@@ -74,6 +74,7 @@ internal static class Program
             .Element("newskills")!.Element("groups")!.Elements("group")
             .Single(group => group.Element("name")!.Value == "Athletics").Element("id")!.Value));
         var presenter = new CorePresenter(runner, identity);
+        presenter.CheckGroupPreview(before);
         var editor = (await presenter.LoadSkillGroupsAsync(default))!;
         var quote = editor.SkillGroups.Single();
         Verify.True(quote.CanAdvance, "Real retained-source quote is blocked: " + quote.Blocker);
@@ -313,6 +314,28 @@ internal static class Program
                     saved.Id, saved.ContentRevision, saved.SavedRevision, saved.ContentRevision != saved.SavedRevision, null);
             }
         }
+        public void CheckGroupPreview(WorkspaceStoredDocument saved)
+        {
+            var bytes = WorkspaceBytes(_runner.State);
+            var stealth = new CharacterCareerSkillGroupIdentity(Guid.Parse(XElement.Parse(saved.Document.Content)
+                .Element("newskills")!.Element("groups")!.Elements("group")
+                .Single(group => group.Element("name")!.Value == "Stealth").Element("id")!.Value));
+            var missing = new CharacterCareerSkillGroupIdentity(Guid.NewGuid());
+            var results = _service.QuoteGroups(_runner.Id, [stealth, missing, _identity]);
+            Verify.Equal(3, results.Count);
+            Verify.Equal(CharacterCareerSkillGroupAdvanceServiceOutcome.Unavailable, results[1].Outcome);
+            Verify.True(results[1].Binding is null);
+            foreach (var (index, id) in new[] { (0, stealth), (2, _identity) })
+            {
+                var single = _service.Quote(new(_runner.Id, id));
+                Verify.Equal(CharacterCareerSkillGroupAdvanceServiceOutcome.Available, single.Outcome);
+                Verify.Equal(saved.ContentRevision, results[index].Binding!.WorkspaceRevision);
+                Verify.Equal(JsonSerializer.Serialize(single), JsonSerializer.Serialize(results[index]),
+                    "The group list and individual quote must preserve the same cost and binding.");
+            }
+            AssertWorkspaceBytes(bytes, _runner.State);
+        }
+
         public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
         {
             var result = _service.Quote(new(_runner.Id, _identity), token);
