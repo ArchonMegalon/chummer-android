@@ -291,12 +291,24 @@ public sealed partial class RunnerSessionCoordinator
             // Report on the awaiting UI continuation, after the owner lease has been released.
             // A matched original operation permits refresh, not success; full readback below still decides that.
             if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
-            if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry) || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            // The owner-bound reload has already refreshed this runner. Rebuilding
-            // the presenter context here can hide that fresh display before the
-            // saved condition and the original operation have been checked.
-            await RefreshShellAfterPresenterSyncAsync(token);
+            // A live reservation appends to recovery history without editing the
+            // character. Reloading the whole overview can drop the active runner
+            // after a Calendar edit. Keep the exact selection only for that case.
+            // Both paths must still read back the live and saved condition below.
+            var fresh = entry;
+            bool reservedHere = saved && liveReceipt is not null
+                && pending.Command.Request.Action == Sr5RecoveryAction.Reserve
+                && pending.Command.WorkspaceRevision == entry.Runner.SavedRevision
+                && liveReceipt.Operation.RecordedRevision == entry.Runner.SavedRevision
+                && liveReceipt.Operation.Activity.Phase == Sr5RecoveryPhase.Reserved;
+            if (!reservedHere)
+            {
+                await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+                if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry)
+                    || CaptureNaturalRecoveryEntry() is not { } reloaded) return unknown;
+                fresh = reloaded;
+                await RefreshShellAfterPresenterSyncAsync(token);
+            }
             if (!current() || token.IsCancellationRequested || !IsNaturalRecoveryEntryCurrent(fresh) || !RecoveryIdentityCurrent(entry)) return unknown;
             var cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
@@ -317,6 +329,7 @@ public sealed partial class RunnerSessionCoordinator
                     if (continued.HasJournal && (continued.Blocker is not null || continued.Live is null
                         || continued.Live != continued.Canonical || continued.CanonicalRevision != fresh.Runner.SavedRevision)) return false;
                 }
+                if (!current() || token.IsCancellationRequested || !RecoverySelectionCurrent(fresh, true)) return false;
                 _naturalRecoveryJournal!.ClearResolved(pending); return true;
             }));
             if (!cleared || !current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;

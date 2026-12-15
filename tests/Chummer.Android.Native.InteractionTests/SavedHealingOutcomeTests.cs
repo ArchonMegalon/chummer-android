@@ -5,14 +5,251 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Session;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // Synthetic, private state only. The controller supplies contentRoot and invokes this explicitly.
+    public static async Task RunFirstSavedRestAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var culture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            string stage = "setup";
+            void Progress(string next)
+            {
+                stage = next;
+                Console.WriteLine($"FIRST_SAVED_REST stage={stage}");
+            }
+            void Check(bool success, string message) => Require(success, $"FIRST_SAVED_REST stage={stage}: {message}");
+            try
+            {
+                Progress("create-private-runtime");
+                using var account = new ActualAccountFixture(); // Synthetic account transport; no provider calls.
+                await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                    durablePlay: true, creationFinalization: true, accountService: account.Account,
+                    linkedOwners: account.Owner, realNaturalRecovery: true);
+                var coordinator = runtime.Coordinator;
+                await coordinator.InitializeAsync();
+                await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+
+                Progress("prepare-priority-body4-will3");
+                // Continue the existing real finalization fixture after its prerequisites, with the
+                // incident's attributes. Every draft/receipt below is issued by Core.
+                PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
+                var attributes = runtime.Services.GetRequiredService<ICharacterCreationAttributesService>();
+                var attributeState = attributes.Load(new(runtime.Id)).Value!;
+                var allocations = attributeState.Attributes.Select(a => new CharacterCreationAttributeAllocation(
+                    a.AttributeId, a.AttributeId switch { "BOD" => 3, "WIL" => 2, _ => 0 }, 0)).ToArray();
+                var attributePreview = attributes.Preview(new(attributeState.Binding, allocations)).Value!;
+                Check(attributePreview.Attributes.Single(a => a.AttributeId == "BOD").Current == 4
+                    && attributePreview.Attributes.Single(a => a.AttributeId == "WIL").Current == 3,
+                    "Core did not project Body 4 and Willpower 3.");
+                Check(attributes.Confirm(new(attributePreview.Binding, allocations, attributePreview.PreviewDigest, true))
+                    .Outcome == CharacterCreationFoundationOutcomes.Success, "Attribute confirmation failed.");
+
+                Progress("prepare-remaining-creation");
+                var skills = runtime.Services.GetRequiredService<ICharacterCreationSkillsService>();
+                var skillState = skills.Load(new(runtime.Id)).Value!;
+                var native = skillState.Authority.KnowledgeSkills.First(s => s.CanBeNativeLanguage);
+                CharacterCreationSkillAllocation[] skillAllocations =
+                    [new(native.SourceSkillId, CharacterCreationSkillKinds.Knowledge, null, null, true)];
+                var skillPreview = skills.Preview(new(skillState.Binding, skillAllocations, [])).Value!;
+                Check(skills.Confirm(new(skillPreview.Binding, skillAllocations, [], skillPreview.PreviewDigest,
+                    "first-rest-skills", true)).Outcome == CharacterCreationFoundationOutcomes.Success,
+                    "Skill confirmation failed.");
+                var qualities = runtime.Services.GetRequiredService<ICharacterCreationQualitiesService>();
+                var qualityPreview = qualities.Preview(new(qualities.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+                Check(qualities.Confirm(new(qualityPreview.Binding, [], qualityPreview.PreviewDigest,
+                    "first-rest-qualities", Guid.NewGuid(), true)).Outcome == CharacterCreationFoundationOutcomes.Success,
+                    "Quality confirmation failed.");
+                ConfirmActualFinalizationResources(runtime);
+                var gear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
+                var gearPreview = gear.Preview(new(gear.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+                Check(gear.Confirm(new(gearPreview.Binding, [], gearPreview.PreviewDigest, "first-rest-gear", true))
+                    .Outcome == CharacterCreationGearOutcomes.Applied, "Gear confirmation failed.");
+
+                Progress("finalize-career");
+                await runtime.Shell.InitializeAsync(default);
+                await runtime.Presenter.InitializeAsync(default);
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                var ready = coordinator.LoadCreationFinalization().Value!;
+                var finalReview = await coordinator.ReviewCreationFinalizationAsync(ready.Binding, FinalizationFixtureCash(ready));
+                Check(finalReview.Value is { CanConfirm: true }, "Finalization review failed.");
+                var finalized = await coordinator.ConfirmCreationFinalizationAsync(finalReview.Value!, "first-rest-finalization");
+                Check(finalized.Outcome == CharacterCreationFinalizationOutcomes.Applied, "Finalization failed.");
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(w => w.Id == runtime.Id));
+                Check(coordinator.State.Profile?.Created == true && !coordinator.State.IsDirty
+                    && coordinator.State.ContentRevision == coordinator.State.SavedRevision, "Career is not clean and saved.");
+
+                foreach (var (track, filled) in new[]
+                    { (WorkspaceConditionMonitorTrack.Physical, 3), (WorkspaceConditionMonitorTrack.Stun, 2) })
+                {
+                    Progress("save-injury-" + track);
+                    await OpenJournalAccountMonitorAsync(runtime);
+                    var original = coordinator.State;
+                    Check(original.ActiveConditionMonitor is { CareerEditable: true }
+                        && original.ActiveConditionMonitor.Tracks.Single(t => t.Track == track).Filled == 0,
+                        "Expected an editable, initially uninjured track.");
+                    var saved = await coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
+                        new(track, filled), original, () => true);
+                    Check(saved is not null && saved.ContentRevision == original.ContentRevision + 1
+                        && saved.SavedRevision == saved.ContentRevision, "Core did not acknowledge the saved injury.");
+                }
+
+                Progress("open-durable-play");
+                var play = coordinator.CreateLocalPlayPresenter(() => coordinator.CaptureLocalPlayContext(1))
+                    ?? throw new InvalidOperationException("FIRST_SAVED_REST: durable Play presenter unavailable.");
+                await play.LoadAsync(CancellationToken.None);
+                Check(play.Screen.Frame is { } frame && play.IsCurrent(frame) && frame.Snapshot.Play is not null
+                    && play.Screen.LoadFailure is null && play.Screen.Pending is null, "Real Play did not open.");
+                var owner = account.Owner.Capture();
+                var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
+                Check(ReferenceEquals(ledger, runtime.Services.GetRequiredService<ISessionPlayStore>()),
+                    "Play and recovery must share the durable Core store.");
+                Check(ledger.Inspect(owner.Owner, runtime.Id.Value, r => r?.ReadOrigin()) is not null,
+                    "Opening Play did not persist its origin.");
+
+                Progress("save-first-calendar-week");
+                var calendarAuthority = new RunnerSessionSr5DowntimeCalendarAuthority(coordinator);
+                var calendar = await calendarAuthority.LoadAsync();
+                Check(calendar.IsReady && calendar.Editor!.Weeks.Count == 0, "First Calendar authority unavailable.");
+                var calendarSession = new Sr5DowntimeCalendarDesktopSession();
+                calendarSession.Bind(calendar.Binding!, calendar.Editor!);
+                Check(calendarSession.TryPreviewAdd(Guid.NewGuid(), 2078, 12, out _), "First week review rejected.");
+                Check(calendarSession.State.Preview is not null
+                    && calendarSession.TryConfirm(calendarSession.State.Preview.PreviewDigest), "First week confirmation rejected.");
+                var add = calendarSession.CreateAddRequest();
+                Check(add is not null && await coordinator.ApplySr5DowntimeCalendarAsync(add), "First week was not saved.");
+                var savedCalendar = await calendarAuthority.LoadAsync();
+                Check(savedCalendar.IsReady && savedCalendar.Editor!.Weeks.Count == 1
+                    && !coordinator.State.IsDirty && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
+                    "First week failed saved readback.");
+
+                Progress("load-first-rest");
+                var entry = coordinator.CaptureNaturalRecoveryEntry()
+                    ?? throw new InvalidOperationException("FIRST_SAVED_REST: saved recovery entry unavailable.");
+                var screen = await coordinator.LoadNaturalRecoveryAsync(entry, () => true, CancellationToken.None);
+                Check(screen is { Pending: null, TransferPending: null, Session: { HasJournal: true, Blocker: null, NeedsTransfer: false } }
+                    && screen.State.UnavailableReason is null && screen.State.Calendar.Count == 1
+                    && screen.State.Activities.Count == 0, "First recovery screen was rejected or already has recovery work.");
+                var damage = screen!.Session!.Canonical;
+                Check(damage is { Physical: 3, Stun: 2 } && screen.Session.Live == damage,
+                    "Saved and live injuries must agree before reservation.");
+                var stun = screen.State.Tracks.Single(t => t.Track == CharacterSr5HealingTrack.Stun);
+                Check(stun.Quote.CanPlan && stun.Quote.DamageBoxesBefore == 2 && stun.Quote.DicePool == 7,
+                    "Core did not admit the injured Body 4 / Willpower 3 Stun quote.");
+                Check(ledger.Inspect(owner.Owner, runtime.Id.Value, r => r!.ReadNaturalRecoveries().Count) == 0,
+                    "This must be the first recovery operation.");
+                var coldWorkspace = FileWorkspaceStore.CreateWithRetainedRuleSources(
+                    runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                    new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+                Task<string> SavedDocumentAsync() => account.Owner.RunReadAsync(owner, () =>
+                    coldWorkspace.WithCurrentRuleEnvironment(account.Owner, owner, runtime.Id, (saved, _) =>
+                    {
+                        Check(saved.ContentRevision == saved.SavedRevision
+                            && saved.SavedRevision == entry.Runner.SavedRevision,
+                            "The reservation must preserve the revision of the saved sheet.");
+                        return JsonSerializer.Serialize(saved.Document.State);
+                    }), default);
+                string RecoveryRows() => JsonSerializer.Serialize(new FileSessionLedgerStore(runtime.StateDirectory)
+                    .Inspect(owner.Owner, runtime.Id.Value, r => r!.ReadNaturalRecoveries()));
+                var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "natural-recovery"));
+                string beforeReview = await SavedDocumentAsync();
+                string rowsBeforeReview = RecoveryRows();
+                var starts = screen.State.Calendar.Single().Start;
+                var request = new Sr5RecoveryRequest(runtime.Id, Guid.NewGuid(), Guid.NewGuid(),
+                    Sr5RecoveryAction.Reserve, CharacterSr5HealingTrack.Stun, starts, starts);
+
+                Progress("review-reserve-stun");
+                var review = await coordinator.PreviewNaturalRecoveryAsync(screen, request, () => true, CancellationToken.None);
+                Check(review is { SessionReview: not null } && !review.Review.Command.ExplicitlyConfirmed
+                    && review.Review.Command.Request == request, "Real session reservation review was rejected.");
+                Check(await SavedDocumentAsync() == beforeReview && RecoveryRows() == rowsBeforeReview
+                    && journal.Read(owner, runtime.Id) is null && journal.ReadTransfer(owner, runtime.Id) is null,
+                    "Review wrote a reservation or pending request before explicit confirmation.");
+
+                Progress("confirm-reserve-stun-once");
+                // Deliberately no cancellation, retry, interruption, proxy or manual journal repair.
+                var resolution = await coordinator.ConfirmNaturalRecoveryAsync(review!, () => true, CancellationToken.None,
+                    step => Progress("confirm-" + step));
+                Check(resolution is { Pending: false }
+                    && resolution.Result.Outcome is Sr5RecoveryOutcome.Applied or Sr5RecoveryOutcome.Recovered
+                    && resolution.Result.Operation is not null,
+                    $"Confirmation did not resolve: outcome={resolution?.Result.Outcome}, pending={resolution?.Pending}.");
+                var operation = resolution!.Result.Operation!;
+                var command = review!.Review.Command with { ExplicitlyConfirmed = true };
+                Check(operation.Command == command
+                    && operation.CommandDigest == CharacterSr5NaturalRecoveryTransaction.Digest(command)
+                    && CharacterSr5NaturalRecoveryTransaction.ValidActivity(operation.Activity)
+                    && operation.Activity.Phase == Sr5RecoveryPhase.Reserved
+                    && operation.Activity.Quote.ActivityId == request.ActivityId
+                    && operation.Activity.Quote.Track == CharacterSr5HealingTrack.Stun
+                    && operation.Activity.Quote.DamageBoxesBefore == 2 && operation.Activity.Roll is null,
+                    "Saved operation does not prove this exact reservation.");
+
+                Progress("verify-saved-reservation");
+                Check(journal.Read(owner, runtime.Id) is null && journal.ReadTransfer(owner, runtime.Id) is null,
+                    "Native pending recovery survived successful confirmation.");
+                var fresh = coordinator.CaptureNaturalRecoveryEntry();
+                // Reserving time appends to auxiliary history. Only completing
+                // or canceling a rest advances the character content revision.
+                Check(fresh is not null && fresh.Runner.SavedRevision == entry.Runner.SavedRevision
+                    && operation.RecordedRevision == entry.Runner.SavedRevision,
+                    "Reservation unexpectedly changed the saved runner revision.");
+                var reloaded = await coordinator.LoadNaturalRecoveryAsync(fresh!, () => true, CancellationToken.None);
+                Check(reloaded is { Pending: null, TransferPending: null, Session: { HasJournal: true, Blocker: null, NeedsTransfer: false } }
+                    && reloaded.Session.Live == damage && reloaded.Session.Canonical == damage
+                    && reloaded.Session.CanonicalRevision == fresh!.Runner.SavedRevision
+                    && reloaded.State.Activities.Count == 1
+                    && SessionPlayEncoding.Digest(reloaded.State.Activities.Single()) == SessionPlayEncoding.Digest(operation.Activity),
+                    "Saved reservation did not reload with unchanged damage and no pending request.");
+                Check(new FileSessionLedgerStore(runtime.StateDirectory).Inspect(owner.Owner, runtime.Id.Value,
+                    r => r!.ReadNaturalRecoveries().Count) == 1, "Expected exactly one durable recovery operation.");
+
+                Progress("lookup-saved-receipt");
+                string savedBeforeLookup = await SavedDocumentAsync();
+                Check(savedBeforeLookup != beforeReview, "Reservation was absent from the saved auxiliary history.");
+                string rowsBeforeLookup = RecoveryRows();
+                var bridge = runtime.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                Check(bridge is Sr5SessionRecoveryBridge, "Recovery must use the production bridge.");
+                var recovered = await Task.Run(() =>
+                {
+                    var owners = (IOwnerContextLeaseAccessor)account.Owner;
+                    if (!owners.TryAcquire(owner, out var lease))
+                        throw new InvalidOperationException("FIRST_SAVED_REST: original owner lease unavailable.");
+                    using (lease) return bridge.Recover(owner, lease!, runtime.Id.Value, request.OperationId);
+                });
+                Check(recovered.Failure is null && recovered.Payload is { } receipt
+                    && receipt.Intent.Command == command && receipt.Condition == damage
+                    && SessionPlayEncoding.Digest(receipt.Intent.Review) == SessionPlayEncoding.Digest(review.SessionReview)
+                    && SessionPlayEncoding.Digest(receipt.Operation) == SessionPlayEncoding.Digest(operation),
+                    "Original-operation lookup did not recover the exact saved receipt.");
+                Check(await SavedDocumentAsync() == savedBeforeLookup && RecoveryRows() == rowsBeforeLookup
+                    && journal.Read(owner, runtime.Id) is null, "Receipt lookup changed the saved reservation or requeued it.");
+                ui.AssertHealthy();
+                Progress("passed");
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine($"FIRST_SAVED_REST stage={stage} failed={error.GetType().Name}");
+                throw;
+            }
+            finally { CultureInfo.CurrentUICulture = culture; }
+        });
+    }
+
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();

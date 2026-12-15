@@ -301,6 +301,12 @@ internal static class Program
             await AfterRunAuthorityHarness.RunBeforeRunPurchaseEntryAsync(args[1]);
             return;
         }
+if (args is ["--first-saved-rest", var firstRestRoot])
+{
+    await AfterRunAuthorityHarness.RunFirstSavedRestAsync(firstRestRoot);
+    return;
+}
+
 if (args is ["--saved-healing-outcome", var healingRoot])
 {
     await AfterRunAuthorityHarness.RunSavedHealingOutcomeAsync(healingRoot);

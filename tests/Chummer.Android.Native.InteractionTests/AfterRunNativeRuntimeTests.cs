@@ -1276,8 +1276,11 @@ internal static partial class AfterRunAuthorityHarness
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
             bool careerAugmentationPurchases = false,
             ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null,
-            Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null)
+            Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null,
+            bool realNaturalRecovery = false)
         {
+            Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
+                "Real recovery requires durable Play, retained rules and the production bridge.");
             _priorPreferences = Preferences.Default;
             _setPreferences = typeof(Preferences).GetMethod("SetDefault",
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
@@ -1340,6 +1343,22 @@ internal static partial class AfterRunAuthorityHarness
                     services.RemoveAll<FileSessionLedgerStore>();
                     services.AddSingleton(_ => new FileSessionLedgerStore(StateDirectory));
                 }
+                if (realNaturalRecovery)
+                {
+                    // Same recovery composition as MauiProgram, scoped to this fixture's private state.
+                    services.AddSingleton<ICharacterSr5NaturalRecoveryService>(provider => new CharacterSr5NaturalRecoveryService(
+                        provider.GetRequiredService<IWorkspaceStore>(), provider.GetRequiredService<ICharacterSourceDataResolver>(),
+                        new Sr5NaturalRecoveryOwnerAdmission((IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>())));
+                    services.AddSingleton<ISr5SessionRecoveryBridge>(provider => new Sr5SessionRecoveryBridge(
+                        (FileWorkspaceStore)provider.GetRequiredService<IWorkspaceStore>(),
+                        (Chummer.Application.Session.WorkspaceSessionPlayAuthorityResolver)provider.GetRequiredService<Chummer.Application.Session.ISessionPlayAuthorityResolver>(),
+                        provider.GetRequiredService<ICharacterSourceDataResolver>(),
+                        (IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>(),
+                        provider.GetRequiredService<Chummer.Application.Session.ISessionPlayStore>(),
+                        provider.GetRequiredService<Chummer.Application.Session.DurableSessionPlayService>()));
+                    services.AddSingleton(new Sr5NaturalRecoveryJournal(Path.Combine(StateDirectory, "natural-recovery")));
+                }
+
                 if (careerAugmentationPurchases)
                 {
                     services.AddSingleton(provider => new CareerCommerceOwnerAdmission(
@@ -1484,7 +1503,9 @@ internal static partial class AfterRunAuthorityHarness
                     ownerBoundCreationFinalizationService: productionCreationOverview ? productionFinalization : creationFinalization
                         ? finalizationDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>())
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>() : null,
-                    sessionRecovery: sessionRecovery,
+                    naturalRecovery: realNaturalRecovery ? _provider.GetRequiredService<ICharacterSr5NaturalRecoveryService>() : null,
+                    naturalRecoveryJournal: realNaturalRecovery ? _provider.GetRequiredService<Sr5NaturalRecoveryJournal>() : null,
+                    sessionRecovery: realNaturalRecovery ? _provider.GetRequiredService<ISr5SessionRecoveryBridge>() : sessionRecovery,
                     damageJournalOwnerAccessor: damageJournalAccessorDecorator is null
                         ? _provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()
                         : damageJournalAccessorDecorator(_provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()),
