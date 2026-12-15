@@ -679,6 +679,7 @@ Vorschau: {3}…</value></data>
   <data name="Workspace {0} · revision {1} · {2} / {3} boxes" xml:space="preserve"><value>Workspace {0} · Revision {1} · {2} / {3} Kästchen</value></data>
   <data name="{0} The durable Applying journal remains locked for recovery." xml:space="preserve"><value>{0} Das dauerhafte Anwendungsjournal bleibt zur Wiederherstellung gesperrt.</value></data>
   <data name="{0} boxes {1} → {2} · maximum {3}" xml:space="preserve"><value>{0}-Kästchen {1} → {2} · Maximum {3}</value></data>
+  <data name="{0} boxes {1} → {2} · total maximum {3}" xml:space="preserve"><value>{0}-Kästchen {1} → {2} · Gesamtmaximum {3}</value></data>
   <data name="{0} condition track" xml:space="preserve"><value>{0}-Schadensleiste</value></data>
   <data name="{0}: {1} → {2} boxes · revision {3} → {4}" xml:space="preserve"><value>{0}: {1} → {2} Kästchen · Revision {3} → {4}</value></data>
 
@@ -2323,6 +2324,7 @@ Status: {6}
   <data name="After saving a correction, reopen After Run to review the updated runner. Cancel or Back leaves wounds and run entries unchanged." xml:space="preserve"><value>Öffne nach dem Speichern einer Korrektur Nach dem Run erneut, um den aktualisierten Runner zu prüfen. Abbrechen oder Zurück lässt Wunden und Run-Eingaben unverändert.</value></data>
   <data name="{0}: saved injury track unavailable. No healthy state is assumed." xml:space="preserve"><value>{0}: gespeicherter Verletzungsmonitor nicht verfügbar. Ein gesunder Zustand wird nicht angenommen.</value></data>
   <data name="{0}: {1} filled boxes / {2} maximum" xml:space="preserve"><value>{0}: {1} ausgefüllte Kästchen / maximal {2}</value></data>
+  <data name="{0}: {1}/{2} · Overflow {3}/{4}" xml:space="preserve"><value>{0}: {1}/{2} · Überzähliger Schaden {3}/{4}</value></data>
   <data name="Review {0} correction in Playtime" xml:space="preserve"><value>Korrektur für {0} unter Spielzeit prüfen</value></data>
   <data name="Review saved injuries; corrections use a separate Playtime confirmation" xml:space="preserve"><value>Gespeicherte Verletzungen prüfen; Korrekturen separat unter Spielzeit bestätigen</value></data>
   <data name="Loading current saved injuries…" xml:space="preserve"><value>Aktuell gespeicherte Verletzungen werden geladen…</value></data>

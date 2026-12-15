@@ -679,6 +679,7 @@ Vista previa: {3}…</value></data>
   <data name="Workspace {0} · revision {1} · {2} / {3} boxes" xml:space="preserve"><value>Workspace {0} · revisión {1} · {2} / {3} casillas</value></data>
   <data name="{0} The durable Applying journal remains locked for recovery." xml:space="preserve"><value>{0} El diario de aplicación duradero permanece bloqueado para su recuperación.</value></data>
   <data name="{0} boxes {1} → {2} · maximum {3}" xml:space="preserve"><value>{0} casillas {1} → {2} · máximo {3}</value></data>
+  <data name="{0} boxes {1} → {2} · total maximum {3}" xml:space="preserve"><value>{0} casillas {1} → {2} · máximo total {3}</value></data>
   <data name="{0} condition track" xml:space="preserve"><value>Pista de condición {0}</value></data>
   <data name="{0}: {1} → {2} boxes · revision {3} → {4}" xml:space="preserve"><value>{0}: {1} → {2} casillas · revisión {3} → {4}</value></data>
 
@@ -2235,6 +2236,7 @@ Estado: {6}
   <data name="After saving a correction, reopen After Run to review the updated runner. Cancel or Back leaves wounds and run entries unchanged." xml:space="preserve"><value>Tras guardar una corrección, abre de nuevo Después del run para revisar el runner actualizado. Cancelar o Atrás no modifica las heridas ni los datos de la misión.</value></data>
   <data name="{0}: saved injury track unavailable. No healthy state is assumed." xml:space="preserve"><value>{0}: el monitor de lesiones guardado no está disponible. No se presupone que esté sano.</value></data>
   <data name="{0}: {1} filled boxes / {2} maximum" xml:space="preserve"><value>{0}: {1} casillas marcadas / máximo {2}</value></data>
+  <data name="{0}: {1}/{2} · Overflow {3}/{4}" xml:space="preserve"><value>{0}: {1}/{2} · Desbordamiento {3}/{4}</value></data>
   <data name="Review {0} correction in Playtime" xml:space="preserve"><value>Revisar corrección de {0} en Partida</value></data>
   <data name="Review saved injuries; corrections use a separate Playtime confirmation" xml:space="preserve"><value>Revisar lesiones guardadas; las correcciones se confirman por separado en Partida</value></data>
   <data name="Loading current saved injuries…" xml:space="preserve"><value>Cargando lesiones guardadas actuales…</value></data>
