@@ -2408,9 +2408,6 @@ Status: {6}
   <data name="The saved campaign calendar is invalid. Review the original calendar in Windows, then sync or import the runner and reload recovery." xml:space="preserve">
     <value>Der gespeicherte Kampagnenkalender ist ungültig. Prüfe den ursprünglichen Kalender in Windows, synchronisiere oder importiere den Runner und lade die Erholung neu.</value>
   </data>
-  <data name="Choose the campaign year and week in Calendar, review the change, then Save change. Opening Calendar does not save a week or advance campaign time." xml:space="preserve">
-    <value>Wähle im Kalender Kampagnenjahr und Woche, prüfe die Änderung und wähle dann Änderung speichern. Das Öffnen des Kalenders speichert keine Woche und lässt keine Kampagnenzeit vergehen.</value>
-  </data>
   <data name="Add and save a campaign week" xml:space="preserve">
     <value>Kampagnenwoche hinzufügen und speichern</value>
   </data>
@@ -3890,9 +3887,6 @@ Nach: lokale Ausrüstung dieser Drohne</value>
   </data>
   <data name="Record an actual table result. This form does not roll medical tests or change the canonical character. Imported overflow does not establish stabilization. Record that fact first, with its adjudicator and evidence." xml:space="preserve">
     <value>Erfasse ein tatsächliches Tischergebnis. Dieses Formular würfelt keine medizinischen Proben und ändert den kanonischen Charakter nicht. Importierter Überzähliger Schaden belegt keine Stabilisierung. Erfasse diese zuerst mit entscheidender Person und Beleg.</value>
-  </data>
-  <data name="Record and confirm actual table damage in live Play. Changes stay in that session until you choose Review or recover saved Play changes, compare live and saved wounds, and confirm the save. Then return here to recover against your saved campaign weeks." xml:space="preserve">
-    <value>Erfasse und bestätige den tatsächlichen Tischschaden im laufenden Spiel. Änderungen bleiben dort, bis du Gespeicherte Spieländerungen prüfen oder wiederherstellen wählst, aktuelle und gespeicherte Wunden vergleichst und das Speichern bestätigst. Kehre dann hierher zurück, um anhand deiner gespeicherten Kampagnenwochen zu genesen.</value>
   </data>
   <data name="Record damage in live Play" xml:space="preserve">
     <value>Schaden im laufenden Spiel erfassen</value>
@@ -5606,4 +5600,7 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action." xml:space="preserve"><value>Bei einer Unterbrechung öffne Spieländerungen und Genesung für diesen Runner mit demselben Konto erneut und prüfe das ursprüngliche Ergebnis. Wiederhole die Aktion nicht.</value></data>
   <data name="Reservation checked. The result is still unconfirmed." xml:space="preserve"><value>Reservierung geprüft. Das Ergebnis ist weiterhin unbestätigt.</value></data>
   <data name="Chummer will dismiss this request only if it can confirm that no time was reserved." xml:space="preserve"><value>Chummer verwirft die Anfrage nur, wenn sicher ist, dass keine Zeit reserviert wurde.</value></data>
+  <data name="Play and saved wounds match. Physical {0}/{1} · Stun {2}/{3} · Overflow 0/{4}" xml:space="preserve"><value>Spiel und gespeicherter Stand stimmen überein. Körperlich {0}/{1} · Betäubung {2}/{3} · Überzähliger Schaden 0/{4}</value></data>
+  <data name="Save a campaign week before planning your rest." xml:space="preserve"><value>Speichere zuerst eine Kampagnenwoche, um deine Erholung zu planen.</value></data>
+  <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Prüfe und speichere neuen Schaden aus dem Spiel, bevor du deine Erholung planst.</value></data>
 </root>

@@ -258,6 +258,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     _body.Add(NativeTheme.Body(AiSummary10984(Text("Current Play condition"), session.LiveAi)));
                     _body.Add(NativeTheme.Body(AiSummary10984(Text("Saved condition"), session.CanonicalAi)));
                 }
+                else if (screen.Pending is null && screen.TransferPending is null
+                    && session is { Blocker: null, NeedsTransfer: false, CanonicalAi: null,
+                        Live: { Health: SessionPlayCrashHealth.Conscious, Overflow: 0, Stabilized: null, ExcessStunRemainder: 0 } live }
+                    && session.CanonicalRevision == screen.Entry.Runner.SavedRevision && live == session.Canonical)
+                {
+                    _body.Add(NativeTheme.Body(Format("Play and saved wounds match. Physical {0}/{1} · Stun {2}/{3} · Overflow 0/{4}",
+                        live.Physical, live.PhysicalMaximum, live.Stun, live.StunMaximum, live.OverflowLimit)));
+                }
                 else
                 {
                     _body.Add(NativeTheme.Body(ConditionSummary(Text("Current live wounds"), session.Live)));
@@ -301,20 +309,25 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
             else if (screen.Pending is null && screen.Session?.Blocker is null)
             {
-                foreach (var track in screen.State.Tracks)
-                    _body.Add(NativeTheme.Body(RecoveryTrack(track)));
-                AddPrerequisites(screen);
-                if (screen.State.Calendar.Count > 0)
-                    _body.Add(NativeTheme.Body(Format("Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time.", screen.State.Calendar.Count)));
                 var active = screen.State.Activities.SingleOrDefault(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
+                bool available = screen.State.UnavailableReason is null
+                    && screen.Session?.Live is not ({ Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead });
+                if (active is null || !available)
+                {
+                    foreach (var track in screen.State.Tracks)
+                        _body.Add(NativeTheme.Body(RecoveryTrack(track)));
+                    if (screen.State.Calendar.Count > 0)
+                        _body.Add(NativeTheme.Body(Format("Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time.", screen.State.Calendar.Count)));
+                }
                 foreach (var a in screen.State.Activities.Where(a => a != completed).TakeLast(completed is null ? 4 : 3))
                     _body.Add(NativeTheme.Body(RecoveryPhase(a)));
-                if (screen.State.UnavailableReason is null && screen.Session?.Live is not ({ Overflow: > 0 } or { Health: SessionPlayCrashHealth.Dead }))
+                bool needsWeek = active is null && screen.State.Calendar.Count == 0;
+                if (needsWeek) AddPrerequisites(screen);
+                if (available)
                 {
-                    if (active is null || active.Phase is Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
-                        AddRecoveryTime(render, active is null ? Text("Recovery starts · campaign date and time") : Text("Interrupt at · campaign date and time"));
                     if (active is null)
                     {
+                        AddRecoveryTime(render, Text("Recovery starts · campaign date and time"));
                         foreach (var track in screen.State.Tracks)
                         {
                             var selected = track;
@@ -330,11 +343,17 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                         if (active.Phase == Sr5RecoveryPhase.Started) AddButton(Text("Interval finished · record one roll"), "sr5-healing-roll", () => PreviewAsync(Sr5RecoveryAction.Roll, active.Quote.Track, active));
                         if (active.Phase == Sr5RecoveryPhase.Rolled && active.Completion?.CanComplete == true)
                             AddButton(Text("Review healing from saved roll"), "sr5-healing-complete", () => PreviewAsync(Sr5RecoveryAction.Complete, active.Quote.Track, active));
+                        // Only interruption needs a new campaign time. Roll and completion use the saved interval.
+                        if (active.Phase is Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
+                            AddRecoveryTime(render, Text("Interrupt at · campaign date and time"));
                         if (active.Phase is Sr5RecoveryPhase.Reserved or Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
                             AddButton(active.Phase == Sr5RecoveryPhase.Reserved ? Text("Cancel reservation") : Text("Interrupt recovery"), "sr5-healing-cancel",
                                 () => PreviewAsync(Sr5RecoveryAction.Cancel, active.Quote.Track, active));
                     }
                 }
+                // During an active rest these destinations are locked. Preserve prerequisite
+                // guidance if the runner cannot currently continue.
+                if (!needsWeek && (active is null || !available)) AddPrerequisites(screen);
             }
         }
         else if (!_busy)
@@ -511,9 +530,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 : RecoveryUnavailableNotice()));
         if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Missing)
             _body.Add(NativeTheme.Body(Text("Review the actual table wounds in Live / playtime. Missing saved values must be confirmed from play before recovery; opening Play does not save a healthy condition.")));
+        bool weekFirst = prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Available
+            && screen.State.Calendar.Count == 0 && prerequisites.Calendar != Sr5RecoveryPrerequisiteState.Unavailable;
+        if (weekFirst) AddCalendarShortcut(screen, canOpen);
         if (prerequisites?.Condition is Sr5RecoveryPrerequisiteState.Available or Sr5RecoveryPrerequisiteState.Missing)
         {
-            _body.Add(NativeTheme.Body(Text("Record and confirm actual table damage in live Play. Changes stay in that session until you choose Review or recover saved Play changes, compare live and saved wounds, and confirm the save. Then return here to recover against your saved campaign weeks.")));
+            _body.Add(NativeTheme.Body(Text("Review and save any new Play damage before planning a rest.")));
             AddButton(Text("Record damage in live Play"), "sr5-healing-open-live-play",
                 () => OpenLivePlayAsync(screen), canOpen);
         }
@@ -534,11 +556,17 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         else if (screen.State.UnavailableReason is not null
             && prerequisites is { Condition: Sr5RecoveryPrerequisiteState.Available, Calendar: Sr5RecoveryPrerequisiteState.Available })
             _body.Add(NativeTheme.Body(RecoveryUnavailableNotice()));
-        if (prerequisites?.Calendar == Sr5RecoveryPrerequisiteState.Unavailable)
+        if (!weekFirst) AddCalendarShortcut(screen, canOpen);
+    }
+
+    private void AddCalendarShortcut(NativeRecoveryScreen screen, bool canOpen)
+    {
+        if (screen.State.Prerequisites?.Calendar == Sr5RecoveryPrerequisiteState.Unavailable)
             _body.Add(NativeTheme.Body(Text("The saved campaign calendar is invalid. Review the original calendar in Windows, then sync or import the runner and reload recovery.")));
         else
         {
-            _body.Add(NativeTheme.Body(Text("Choose the campaign year and week in Calendar, review the change, then Save change. Opening Calendar does not save a week or advance campaign time.")));
+            if (screen.State.Calendar.Count == 0)
+                _body.Add(NativeTheme.Body(Text("Save a campaign week before planning your rest.")));
             AddButton(screen.State.Calendar.Count == 0 ? Text("Add and save a campaign week") : Text("Review saved campaign weeks"),
                 "sr5-healing-calendar", OpenCalendarAsync, canOpen);
         }
