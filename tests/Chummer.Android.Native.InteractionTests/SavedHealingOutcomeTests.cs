@@ -378,6 +378,12 @@ internal static partial class AfterRunAuthorityHarness
                         && EnabledButtons().Any(x => x.AutomationId == "sr5-healing-plan-Stun"),
                         "No Play journal or a saved wound-only session must omit unrelated ammunition guidance and preserve recovery planning.");
                 }
+                Require(Copy().Contains("1 in-game hour ·", StringComparison.Ordinal),
+                    "A one-hour Stun interval must use the singular.");
+                var physical = quote with { Track = CharacterSr5HealingTrack.Physical, Interval = TimeSpan.FromHours(24) };
+                ShowRecovery(state with { Tracks = [new(physical.Track, 3, 10, physical)] }, matching);
+                Require(Copy().Contains("24 in-game hours ·", StringComparison.Ordinal),
+                    "Longer rest intervals must retain the full duration.");
                 foreach (var incompleteSession in new Sr5SessionRecoveryView?[]
                 {
                     null,

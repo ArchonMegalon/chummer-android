@@ -1882,8 +1882,8 @@ Fuente: {4}</value>
   <data name="Saved and live condition verified. Review natural recovery below." xml:space="preserve">
     <value>Se han verificado el estado guardado y actual. Revisa la recuperación natural a continuación.</value>
   </data>
-  <data name="Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time." xml:space="preserve">
-    <value>Calendario guardado: {0} semana(s). La recuperación debe caber en las semanas guardadas y no solaparse con tiempo de recuperación conservado.</value>
+  <data name="Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest." xml:space="preserve">
+    <value>Semanas guardadas: {0}. Elige un periodo dentro de esas semanas que no se solape con otro descanso.</value>
   </data>
   <data name="Saved condition" xml:space="preserve">
     <value>Estado guardado</value>
@@ -5602,4 +5602,6 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Play and saved wounds match. Physical {0}/{1} · Stun {2}/{3} · Overflow 0/{4}" xml:space="preserve"><value>El daño en juego coincide con el guardado. Físico {0}/{1} · Aturdimiento {2}/{3} · Daño excedente 0/{4}</value></data>
   <data name="Save a campaign week before planning your rest." xml:space="preserve"><value>Guarda una semana de campaña antes de planificar el descanso.</value></data>
   <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Revisa y guarda los daños nuevos de la partida antes de planificar el descanso.</value></data>
+  <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} de daño guardado · {3} dados (Constitución {4}, Voluntad {5}) · {6:g} hora de juego · ¥{7}</value></data>
+  <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>Reservar {0:g} hora. {1} de daño guardado, {2} dados. Sin coste monetario.</value></data>
 </root>

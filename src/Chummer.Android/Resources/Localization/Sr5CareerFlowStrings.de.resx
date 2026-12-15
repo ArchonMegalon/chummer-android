@@ -1970,8 +1970,8 @@ Quelle: {4}</value>
   <data name="Saved and live condition verified. Review natural recovery below." xml:space="preserve">
     <value>Gespeicherter und aktueller Zustand geprüft. Prüfe unten die natürliche Genesung.</value>
   </data>
-  <data name="Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time." xml:space="preserve">
-    <value>Gespeicherter Kalender: {0} Woche(n). Die Genesung muss in gespeicherte Wochen passen und darf sich nicht mit aufbewahrter Genesungszeit überschneiden.</value>
+  <data name="Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest." xml:space="preserve">
+    <value>Gespeicherte Wochen: {0}. Wähle darin einen Zeitraum, der sich nicht mit einer anderen Ruhephase überschneidet.</value>
   </data>
   <data name="Saved condition" xml:space="preserve">
     <value>Gespeicherter Zustand</value>
@@ -5603,4 +5603,6 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Play and saved wounds match. Physical {0}/{1} · Stun {2}/{3} · Overflow 0/{4}" xml:space="preserve"><value>Spiel und gespeicherter Stand stimmen überein. Körperlich {0}/{1} · Betäubung {2}/{3} · Überzähliger Schaden 0/{4}</value></data>
   <data name="Save a campaign week before planning your rest." xml:space="preserve"><value>Speichere zuerst eine Kampagnenwoche, um deine Erholung zu planen.</value></data>
   <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Prüfe und speichere neuen Schaden aus dem Spiel, bevor du deine Erholung planst.</value></data>
+  <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} gespeicherter Schaden · {3} Würfel (Konstitution {4}, Willenskraft {5}) · {6:g} Spielstunde · ¥{7}</value></data>
+  <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>{0:g} Stunde reservieren. {1} gespeicherter Schaden, {2} Würfel. Keine Geldkosten.</value></data>
 </root>

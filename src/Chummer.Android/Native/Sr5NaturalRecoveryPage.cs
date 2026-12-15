@@ -317,7 +317,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     foreach (var track in screen.State.Tracks)
                         _body.Add(NativeTheme.Body(RecoveryTrack(track)));
                     if (screen.State.Calendar.Count > 0)
-                        _body.Add(NativeTheme.Body(Format("Saved calendar: {0} week(s). Recovery must fit saved weeks and must not overlap retained recovery time.", screen.State.Calendar.Count)));
+                        _body.Add(NativeTheme.Body(Format("Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest.", screen.State.Calendar.Count)));
                 }
                 foreach (var a in screen.State.Activities.Where(a => a != completed).TakeLast(completed is null ? 4 : 3))
                     _body.Add(NativeTheme.Body(RecoveryPhase(a)));
@@ -751,7 +751,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             CampaignTimeLabel(activity.Reservation.Plan.StartsAtUtc), CampaignTimeLabel(activity.Reservation.Plan.CompletesAtUtc));
 
     private static string RecoveryTrack(Sr5RecoveryTrack track) => Format(
-        Text("{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hours · ¥{7}"),
+        track.Quote.Interval == TimeSpan.FromHours(1)
+            ? Text("{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}")
+            : Text("{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hours · ¥{7}"),
         RecoveryTrackLabel(track.Track), track.SavedDamage, track.Capacity, track.Quote.DicePool,
         track.Quote.Body, track.Quote.Willpower, track.Quote.Interval.TotalHours, track.Quote.NuyenCost);
 
@@ -774,6 +776,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             CampaignTimeLabel(a.Reservation.Plan.StartsAtUtc), CampaignTimeLabel(a.Reservation.Plan.CompletesAtUtc));
         return interval + (review.Command.Request.Action switch
         {
+            Sr5RecoveryAction.Reserve when a.Quote.Interval == TimeSpan.FromHours(1) =>
+                Format("Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost.", a.Quote.Interval.TotalHours, a.Quote.DamageBoxesBefore, a.Quote.DicePool),
             Sr5RecoveryAction.Reserve => Format("Reserve {0:g} hours. {1} saved damage, {2} dice. No currency cost.", a.Quote.Interval.TotalHours, a.Quote.DamageBoxesBefore, a.Quote.DicePool),
             Sr5RecoveryAction.Start => Text("Confirm the saved runner is ready to rest for this interval. Starting does not heal damage."),
             Sr5RecoveryAction.Roll => Format("Confirm this in-game interval is finished. Roll {0} dice once and retain the result, including zero hits or a glitch.", a.Quote.DicePool),
