@@ -645,6 +645,7 @@ Vorschau: {3}…</value></data>
   <data name="Condition tracks" xml:space="preserve"><value>Schadensleisten</value></data>
   <data name="Confirm and save exact damage" xml:space="preserve"><value>Exakten Schaden bestätigen und speichern</value></data>
   <data name="Confirmation unavailable" xml:space="preserve"><value>Bestätigung nicht verfügbar</value></data>
+  <data name="This damage change was not saved. Review it before confirming." xml:space="preserve"><value>Die Änderung am Schaden wurde nicht gespeichert. Prüfe sie vor dem Bestätigen.</value></data>
   <data name="Core proved no mutation after restart. Confirm the exact review again." xml:space="preserve"><value>Core hat nach dem Neustart bewiesen, dass keine Mutation erfolgte. Bestätige die exakte Prüfung erneut.</value></data>
   <data name="Damage outcome unknown" xml:space="preserve"><value>Schadenergebnis unbekannt</value></data>
   <data name="Damage saved" xml:space="preserve"><value>Schaden gespeichert</value></data>
@@ -5228,6 +5229,10 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="The original result was recovered. Choose “Reload current local play” to continue." xml:space="preserve">
     <value>Das ursprüngliche Ergebnis wurde wiederhergestellt. Wähle „Aktuellen Spielstand neu laden“, um weiterzuspielen.</value>
   </data>
+  <data name="Equipped: {0}" xml:space="preserve"><value>Ausgerüstet: {0}</value></data>
+  <data name="Unequipped: {0}" xml:space="preserve"><value>Nicht ausgerüstet: {0}</value></data>
+  <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preset {1} von {2}</value></data>
+  <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Gespeichertes Ausrüstungs-Preset: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Exemplar {1} von {2}</value>
   </data>
@@ -5444,7 +5449,9 @@ Konfiguration {3}</value>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Früheres gespeichertes Autosoft-Ergebnis wird geprüft…</value></data>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Anwendbarkeit der gespeicherten RCC-Autosoft wird geprüft…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Änderung der Halterung wird gespeichert …</value></data>
-  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Prüfe die gespeicherte Halterung unter Ausrüstung, bevor du sie erneut änderst.</value></data>
+  <data name="The mount change was rejected. Reopen the runner and review the mount again." xml:space="preserve"><value>Die Änderung wurde abgelehnt. Öffne den Runner erneut und prüfe die Halterung.</value></data>
+  <data name="We couldn't confirm the change. Check the mount in your equipment before making another change." xml:space="preserve"><value>Die Änderung konnte nicht bestätigt werden. Prüfe die Halterung in deiner Ausrüstung, bevor du etwas änderst.</value></data>
+  <data name="Back to cyberware" xml:space="preserve"><value>Zurück zur Cyberware</value></data>
   <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
     <value>Hier siehst du die gespeicherten Verletzungen des Runners. Änderungen am Schaden prüfst und bestätigst du in einem eigenen Schritt.</value>
   </data>

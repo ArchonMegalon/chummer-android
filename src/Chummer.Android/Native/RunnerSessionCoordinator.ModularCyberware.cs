@@ -1,6 +1,9 @@
+using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
+
+internal enum ModularMountOutcome { Unconfirmed, Rejected, Saved }
 
 public sealed partial class RunnerSessionCoordinator
 {
@@ -17,14 +20,22 @@ public sealed partial class RunnerSessionCoordinator
 
     public async Task<bool> ApplyCyberwareModularMountAsync(CyberwareModularMountEditRequest request,
         CancellationToken ct = default)
+        => await SaveModularMountAsync(request, ct) == ModularMountOutcome.Saved;
+
+    internal async Task<ModularMountOutcome> SaveModularMountAsync(CyberwareModularMountEditRequest request,
+        CancellationToken ct = default)
     {
         CharacterOverviewState original = State;
         if (original.WorkspaceId != request.WorkspaceId || original.ContentRevision != request.ExpectedContentRevision
             || original.DisplayOwnerContext != request.OriginalOwner || request.OriginalOwner is null
             || !IsNativePersistenceOwnerCurrent(request.OriginalOwner)
             || _presenter is not ICyberwareModularMountPresenter modular)
-            throw new InvalidOperationException(Sr5CareerFlowStrings.Text("The runner or account changed. Reopen modular cyberlimbs."));
+            return ModularMountOutcome.Rejected;
         var result = await modular.ApplyCyberwareModularMountAsync(request, ct);
-        return await CompleteOriginalMutationSaveAsync(original, result, Sr5CareerFlowStrings.Text("Modular cyberlimb saved."), ct);
+        // An unavailable response may follow a write. Never treat it as permission to submit again.
+        if (result is { Success: false, Value: null, Outcome: WorkspaceOperationOutcome.Conflict or WorkspaceOperationOutcome.Missing })
+            return ModularMountOutcome.Rejected;
+        return await CompleteOriginalMutationSaveAsync(original, result, Sr5CareerFlowStrings.Text("Modular cyberlimb saved."), ct)
+            ? ModularMountOutcome.Saved : ModularMountOutcome.Unconfirmed;
     }
 }
