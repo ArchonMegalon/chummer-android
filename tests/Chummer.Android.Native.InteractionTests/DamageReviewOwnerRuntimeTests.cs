@@ -122,11 +122,13 @@ internal static partial class AfterRunAuthorityHarness
                 try
                 {
                     await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    DamageReviewDispatchRequire(!pending.IsCompleted && boundary.Text == expected
+                    // The paused write holds the owner lease. Coordinator.State would wait
+                    // for that same lease, so inspect the snapshot only after joining.
+                    DamageReviewDispatchRequire(!pending.IsCompleted && owners.ActiveLeases == 1
+                            && boundary.Text == expected
                             && SemanticProperties.GetDescription(progress) == expected
                             && progress.IsVisible && progress.IsRunning && !filled.IsEnabled && !review.IsEnabled
-                            && review.Text == Sr5CareerFlowStrings.Text("Preparing damage review…")
-                            && ReferenceEquals(runtime.Coordinator.State, state),
+                            && review.Text == Sr5CareerFlowStrings.Text("Preparing damage review…"),
                         $"Preparation lost the displayed track/counts, pending guidance, accessibility or disabled controls: {language}/{token}.");
                 }
                 finally
@@ -136,16 +138,19 @@ internal static partial class AfterRunAuthorityHarness
                     await ui.DrainDispatchedAsyncVoidAsync();
                     IssuedPageLifecycle(page, "OnDisappearing");
                 }
+                Require(!backend.WriteTimedOut, $"SETUP: paused damage write timed out: {language}/{token}.");
                 DamageReviewDispatchRequire(!progress.IsVisible && !progress.IsRunning
                         && SemanticProperties.GetDescription(progress) == Sr5CareerFlowStrings.Text("Preparing damage review…")
                         && boundary.Text == boundaryText && filled.IsEnabled && review.IsEnabled
                         && review.Text == Sr5CareerFlowStrings.Text("Review damage change")
-                        && navigation.CurrentPage is Sr5PlaytimeDamageReviewPage
-                        && ReferenceEquals(runtime.Coordinator.State, state) && alerts.Titles.Count == 0
-                        && store.TryRead(out var journal, out _) && journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Reviewed }
+                        && owners.ActiveLeases == 0 && ReferenceEquals(runtime.Coordinator.State, state),
+                    $"Damage preparation did not reset or changed the runner: {language}/{token}.");
+                DamageReviewDispatchRequire(navigation.CurrentPage is Sr5PlaytimeDamageReviewPage && alerts.Titles.Count == 0,
+                    $"Damage preparation did not open the review page: {language}/{token}.");
+                DamageReviewDispatchRequire(store.TryRead(out var journal, out _) && journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Reviewed }
                         && journal.Quote.Original.Track == track && journal.Quote.Original.Filled == before
                         && journal.Quote.FilledAfter == requested,
-                    $"Joined damage preparation did not reset or changed the reviewed values/save state: {language}/{token}.");
+                    $"Damage preparation did not retain the reviewed values: {language}/{token}.");
                 Console.WriteLine($"PASS damage preparation summary: {language}/{token}");
             }
         }
@@ -159,11 +164,13 @@ internal static partial class AfterRunAuthorityHarness
         private string _payload = string.Empty;
         public readonly TaskCompletionSource WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly ManualResetEventSlim ContinueWrite = new();
+        public bool WriteTimedOut { get; private set; }
         public string Read() => _payload;
         public void Write(string payload)
         {
             WriteStarted.TrySetResult();
-            Require(ContinueWrite.Wait(TimeSpan.FromSeconds(10)), "SETUP: damage preparation checkpoint was not released.");
+            WriteTimedOut = !ContinueWrite.Wait(TimeSpan.FromSeconds(10));
+            Require(!WriteTimedOut, "SETUP: damage preparation checkpoint was not released.");
             _payload = payload;
         }
         public void Remove() => _payload = string.Empty;
