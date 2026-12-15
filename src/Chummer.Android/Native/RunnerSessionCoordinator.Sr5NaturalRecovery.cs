@@ -390,14 +390,13 @@ public sealed partial class RunnerSessionCoordinator
             if (historyOnly && (pending.Command.Request.Action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start or Sr5RecoveryAction.Roll)
                 && verifiedReadback is not null)
             {
-                // The guarded journal is cleared. Report on the awaiting UI continuation
-                // before planning can block, synchronously within this activation gate.
-                // This display-only callback must not reenter recovery or enable actions.
-                readbackAccepted?.Invoke(new(fresh, result, false));
-                // The readback lease is already released; canonical planning acquires
-                // its own lease. Do not enter the activation gate again from this gate.
                 try
                 {
+                    // The original journal is clear. A failed display refresh must
+                    // preserve that acknowledgement just like a failed plan read.
+                    // Display only, without reentering recovery or enabling actions.
+                    readbackAccepted?.Invoke(new(fresh, result, false));
+                    // Planning acquires a fresh lease inside this activation gate.
                     prepared = await LoadNaturalRecoveryWithinActivationAsync(fresh, current, token,
                         verifiedReadback, reason => failure = reason);
                     if (prepared is null) failure ??= NativeRecoveryPlanFailure.Unavailable;

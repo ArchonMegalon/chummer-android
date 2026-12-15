@@ -1511,6 +1511,23 @@ internal static partial class AfterRunAuthorityHarness
                         && probe.Submits == submits && probe.Recoveries == recoveries + 1 && journal.Read(entry.Owner, runtime.Id) is null,
                         "Original-result lookup must use the same one-read handoff without another submit.");
 
+                    await Open(pending);
+                    sessions = probe.SessionReads; plans = reader.Reads;
+                    submits = probe.Submits; recoveries = probe.Recoveries;
+                    NativeRecoveryResolution? displayed = null;
+                    var afterDisplayError = await runtime.Coordinator.RecoverNaturalRecoveryAsync(
+                        Issued(), () => true, CancellationToken.None, readbackAccepted: accepted =>
+                        {
+                            displayed = accepted;
+                            throw new InvalidOperationException("Failed to refresh the saved result.");
+                        });
+                    Require(displayed is { Pending: false }
+                        && afterDisplayError is { Pending: false, PreparedScreen: null, PlanFailure: NativeRecoveryPlanFailure.ReadFailed }
+                        && afterDisplayError.Result == displayed.Result
+                        && journal.Read(entry.Owner, runtime.Id) is null && probe.SessionReads == sessions + 1
+                        && reader.Reads == plans && probe.Submits == submits && probe.Recoveries == recoveries + 1,
+                        $"An interrupted display must preserve the verified {action} result without retrying or offering another action.");
+
                     var failures = new[] { "live", "canonical", "revision", "blocked", "throw", "cancel", "stale", "replacement", "receipt" }
                         .Concat(action == Sr5RecoveryAction.Roll
                             ? new[] { "review", "operation", "digest", "invalid-roll", "unresolved", "lost", "ambiguous" } : []);
