@@ -91,7 +91,17 @@ public sealed partial class RunnerSessionCoordinator
             if (!current() || !IsNaturalRecoveryEntryCurrent(entry)
                 || session.CanonicalRevision is { } revision && revision != entry.Runner.SavedRevision) return null;
             Sr5RecoveryScreen? state;
-            if (session.LiveAi is not null)
+            // A pending Start can only look up its original operation. Keep
+            // the live condition read above, but skip planning another action
+            // until the original is resolved and the page loads again.
+            if (transfer is null && session.LiveAi is null
+                && pending is { SessionReview: not null, OriginalReview: { Activity: not null } }
+                && pending.Command.Request.Action == Sr5RecoveryAction.Start
+                && pending.Command.WorkspaceRevision == entry.Runner.SavedRevision
+                && pending.Matches(entry.Owner, entry.Runner.WorkspaceId))
+                state = new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
+                    "Check the original recovery result before planning another action.");
+            else if (session.LiveAi is not null)
                 state = new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [], "AI recovery and terminal effects are unavailable. Only reviewed nonterminal Core/Home damage can be saved.");
             else try { state = WithCanonicalRecoveryOwner(entry, true, current, _ => true,
                 () => _naturalRecovery.Read(entry.Owner.Owner, entry.Runner.WorkspaceId)); }
@@ -119,6 +129,9 @@ public sealed partial class RunnerSessionCoordinator
             {
                 if (!current() || _naturalRecoveryJournal!.Read(screen.Entry.Owner, request.WorkspaceId) is not null
                     || _naturalRecoveryJournal.ReadTransfer(screen.Entry.Owner, request.WorkspaceId) is not null) return false;
+                // The concrete bridge checks the existing Play session, live
+                // condition and pending checkpoint inside the Core review below.
+                if (screen.Session?.HasJournal == true && _sessionRecovery is Sr5SessionRecoveryBridge) return true;
                 var now = ReadRecoverySession(screen.Entry, lease);
                 return now.HasJournal == (screen.Session?.HasJournal == true) && now.Blocker is null
                     && (!now.NeedsTransfer || request.Action == Sr5RecoveryAction.Cancel);
@@ -127,7 +140,9 @@ public sealed partial class RunnerSessionCoordinator
                 return WithRecoveryOwner<NativeRecoveryReview?>(screen.Entry, true, lease =>
                 {
                     if (!Admit(lease)) return null;
-                    var live = _sessionRecovery!.Review(screen.Entry.Owner, lease, request);
+                    var live = _sessionRecovery is Sr5SessionRecoveryBridge bridge
+                        ? bridge.ReviewExisting(screen.Entry.Owner, lease, request, screen.Entry.Runner.SavedRevision)
+                        : _sessionRecovery!.Review(screen.Entry.Owner, lease, request);
                     return live.Failure is null && live.Payload is { } liveReview ? new NativeRecoveryReview(screen, liveReview.Recovery, liveReview) : null;
                 });
             var canonical = WithCanonicalRecoveryOwner(screen.Entry, true, current, Admit,
@@ -206,12 +221,29 @@ public sealed partial class RunnerSessionCoordinator
         {
             return await Task.Run(() => WithRecoveryOwner(screen.Entry, true, lease =>
             {
-                if (!current() || token.IsCancellationRequested
-                    || !pending.SameOriginal(_naturalRecoveryJournal!.Read(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId))) return false;
+                bool OriginalCurrent() => current() && !token.IsCancellationRequested && RecoveryScreenCurrent(screen)
+                    && pending.Matches(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId)
+                    // A lost dismissal response can outlive a later unrelated save.
+                    // The screen must still be current. Core proves the *original* review.
+                    && pending.Command.WorkspaceRevision <= screen.Entry.Runner.SavedRevision
+                    && pending.SameOriginal(_naturalRecoveryJournal!.Read(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId))
+                    && _naturalRecoveryJournal.ReadTransfer(screen.Entry.Owner, screen.Entry.Runner.WorkspaceId) is null;
+                if (!OriginalCurrent()) return false;
                 var proof = _sessionRecovery?.InspectUncommittedReservation(screen.Entry.Owner, lease, review);
-                if (proof?.Failure is not null || proof?.Payload is not { } absent
+                if (proof is { IsImplemented: true, Payload: null, Failure: { Code: "recovery-original-needs-inspection" } failure }
+                    && (failure.OperationId is null || failure.OperationId == pending.Command.Request.OperationId.ToString("D")))
+                {
+                    // This explicit dismissal authorizes only the still-current original.
+                    // Never resolve from ordinary checking, or automatically retry a lost response.
+                    if (!OriginalCurrent()) return false;
+                    proof = _sessionRecovery?.ResolveInterruptedReservation(screen.Entry.Owner, lease, review);
+                }
+                // Only an exact retained Core intent can explain an older pending
+                // request. Never accept a simple missing-intent result across revisions.
+                else if (pending.Command.WorkspaceRevision != screen.Entry.Runner.SavedRevision) return false;
+                if (proof is not { IsImplemented: true, Failure: null, Payload: { } absent }
                     || absent.OperationId != pending.Command.Request.OperationId || absent.CommandDigest != pending.CommandDigest
-                    || !current() || token.IsCancellationRequested || !RecoveryScreenCurrent(screen)) return false;
+                    || !OriginalCurrent()) return false;
                 _naturalRecoveryJournal!.ClearResolved(pending);
                 return true;
             }), token);
@@ -259,9 +291,24 @@ public sealed partial class RunnerSessionCoordinator
             // Report on the awaiting UI continuation, after the owner lease has been released.
             // A matched original operation permits refresh, not success; full readback below still decides that.
             if (saved) stageChanged?.Invoke(NativeRecoveryStage.RefreshingRunner);
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
-            if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry) || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            await SyncShellAsync(token);
+            // A live reservation appends to recovery history without editing the
+            // character. Reloading the whole overview can drop the active runner
+            // after a Calendar edit. Keep the exact selection only for that case.
+            // Both paths must still read back the live and saved condition below.
+            var fresh = entry;
+            bool reservedHere = saved && liveReceipt is not null
+                && pending.Command.Request.Action == Sr5RecoveryAction.Reserve
+                && pending.Command.WorkspaceRevision == entry.Runner.SavedRevision
+                && liveReceipt.Operation.RecordedRevision == entry.Runner.SavedRevision
+                && liveReceipt.Operation.Activity.Phase == Sr5RecoveryPhase.Reserved;
+            if (!reservedHere)
+            {
+                await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+                if (!current() || token.IsCancellationRequested || !RecoveryIdentityCurrent(entry)
+                    || CaptureNaturalRecoveryEntry() is not { } reloaded) return unknown;
+                fresh = reloaded;
+                await RefreshShellAfterPresenterSyncAsync(token);
+            }
             if (!current() || token.IsCancellationRequested || !IsNaturalRecoveryEntryCurrent(fresh) || !RecoveryIdentityCurrent(entry)) return unknown;
             var cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
@@ -282,6 +329,7 @@ public sealed partial class RunnerSessionCoordinator
                     if (continued.HasJournal && (continued.Blocker is not null || continued.Live is null
                         || continued.Live != continued.Canonical || continued.CanonicalRevision != fresh.Runner.SavedRevision)) return false;
                 }
+                if (!current() || token.IsCancellationRequested || !RecoverySelectionCurrent(fresh, true)) return false;
                 _naturalRecoveryJournal!.ClearResolved(pending); return true;
             }));
             if (!cleared || !current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;

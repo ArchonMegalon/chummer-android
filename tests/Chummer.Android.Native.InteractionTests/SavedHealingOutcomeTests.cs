@@ -5,14 +5,251 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Session;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // Synthetic, private state only. The controller supplies contentRoot and invokes this explicitly.
+    public static async Task RunFirstSavedRestAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var culture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            string stage = "setup";
+            void Progress(string next)
+            {
+                stage = next;
+                Console.WriteLine($"FIRST_SAVED_REST stage={stage}");
+            }
+            void Check(bool success, string message) => Require(success, $"FIRST_SAVED_REST stage={stage}: {message}");
+            try
+            {
+                Progress("create-private-runtime");
+                using var account = new ActualAccountFixture(); // Synthetic account transport; no provider calls.
+                await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                    durablePlay: true, creationFinalization: true, accountService: account.Account,
+                    linkedOwners: account.Owner, realNaturalRecovery: true);
+                var coordinator = runtime.Coordinator;
+                await coordinator.InitializeAsync();
+                await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+
+                Progress("prepare-priority-body4-will3");
+                // Continue the existing real finalization fixture after its prerequisites, with the
+                // incident's attributes. Every draft/receipt below is issued by Core.
+                PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
+                var attributes = runtime.Services.GetRequiredService<ICharacterCreationAttributesService>();
+                var attributeState = attributes.Load(new(runtime.Id)).Value!;
+                var allocations = attributeState.Attributes.Select(a => new CharacterCreationAttributeAllocation(
+                    a.AttributeId, a.AttributeId switch { "BOD" => 3, "WIL" => 2, _ => 0 }, 0)).ToArray();
+                var attributePreview = attributes.Preview(new(attributeState.Binding, allocations)).Value!;
+                Check(attributePreview.Attributes.Single(a => a.AttributeId == "BOD").Current == 4
+                    && attributePreview.Attributes.Single(a => a.AttributeId == "WIL").Current == 3,
+                    "Core did not project Body 4 and Willpower 3.");
+                Check(attributes.Confirm(new(attributePreview.Binding, allocations, attributePreview.PreviewDigest, true))
+                    .Outcome == CharacterCreationFoundationOutcomes.Success, "Attribute confirmation failed.");
+
+                Progress("prepare-remaining-creation");
+                var skills = runtime.Services.GetRequiredService<ICharacterCreationSkillsService>();
+                var skillState = skills.Load(new(runtime.Id)).Value!;
+                var native = skillState.Authority.KnowledgeSkills.First(s => s.CanBeNativeLanguage);
+                CharacterCreationSkillAllocation[] skillAllocations =
+                    [new(native.SourceSkillId, CharacterCreationSkillKinds.Knowledge, null, null, true)];
+                var skillPreview = skills.Preview(new(skillState.Binding, skillAllocations, [])).Value!;
+                Check(skills.Confirm(new(skillPreview.Binding, skillAllocations, [], skillPreview.PreviewDigest,
+                    "first-rest-skills", true)).Outcome == CharacterCreationFoundationOutcomes.Success,
+                    "Skill confirmation failed.");
+                var qualities = runtime.Services.GetRequiredService<ICharacterCreationQualitiesService>();
+                var qualityPreview = qualities.Preview(new(qualities.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+                Check(qualities.Confirm(new(qualityPreview.Binding, [], qualityPreview.PreviewDigest,
+                    "first-rest-qualities", Guid.NewGuid(), true)).Outcome == CharacterCreationFoundationOutcomes.Success,
+                    "Quality confirmation failed.");
+                ConfirmActualFinalizationResources(runtime);
+                var gear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
+                var gearPreview = gear.Preview(new(gear.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+                Check(gear.Confirm(new(gearPreview.Binding, [], gearPreview.PreviewDigest, "first-rest-gear", true))
+                    .Outcome == CharacterCreationGearOutcomes.Applied, "Gear confirmation failed.");
+
+                Progress("finalize-career");
+                await runtime.Shell.InitializeAsync(default);
+                await runtime.Presenter.InitializeAsync(default);
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                var ready = coordinator.LoadCreationFinalization().Value!;
+                var finalReview = await coordinator.ReviewCreationFinalizationAsync(ready.Binding, FinalizationFixtureCash(ready));
+                Check(finalReview.Value is { CanConfirm: true }, "Finalization review failed.");
+                var finalized = await coordinator.ConfirmCreationFinalizationAsync(finalReview.Value!, "first-rest-finalization");
+                Check(finalized.Outcome == CharacterCreationFinalizationOutcomes.Applied, "Finalization failed.");
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(w => w.Id == runtime.Id));
+                Check(coordinator.State.Profile?.Created == true && !coordinator.State.IsDirty
+                    && coordinator.State.ContentRevision == coordinator.State.SavedRevision, "Career is not clean and saved.");
+
+                foreach (var (track, filled) in new[]
+                    { (WorkspaceConditionMonitorTrack.Physical, 3), (WorkspaceConditionMonitorTrack.Stun, 2) })
+                {
+                    Progress("save-injury-" + track);
+                    await OpenJournalAccountMonitorAsync(runtime);
+                    var original = coordinator.State;
+                    Check(original.ActiveConditionMonitor is { CareerEditable: true }
+                        && original.ActiveConditionMonitor.Tracks.Single(t => t.Track == track).Filled == 0,
+                        "Expected an editable, initially uninjured track.");
+                    var saved = await coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
+                        new(track, filled), original, () => true);
+                    Check(saved is not null && saved.ContentRevision == original.ContentRevision + 1
+                        && saved.SavedRevision == saved.ContentRevision, "Core did not acknowledge the saved injury.");
+                }
+
+                Progress("open-durable-play");
+                var play = coordinator.CreateLocalPlayPresenter(() => coordinator.CaptureLocalPlayContext(1))
+                    ?? throw new InvalidOperationException("FIRST_SAVED_REST: durable Play presenter unavailable.");
+                await play.LoadAsync(CancellationToken.None);
+                Check(play.Screen.Frame is { } frame && play.IsCurrent(frame) && frame.Snapshot.Play is not null
+                    && play.Screen.LoadFailure is null && play.Screen.Pending is null, "Real Play did not open.");
+                var owner = account.Owner.Capture();
+                var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
+                Check(ReferenceEquals(ledger, runtime.Services.GetRequiredService<ISessionPlayStore>()),
+                    "Play and recovery must share the durable Core store.");
+                Check(ledger.Inspect(owner.Owner, runtime.Id.Value, r => r?.ReadOrigin()) is not null,
+                    "Opening Play did not persist its origin.");
+
+                Progress("save-first-calendar-week");
+                var calendarAuthority = new RunnerSessionSr5DowntimeCalendarAuthority(coordinator);
+                var calendar = await calendarAuthority.LoadAsync();
+                Check(calendar.IsReady && calendar.Editor!.Weeks.Count == 0, "First Calendar authority unavailable.");
+                var calendarSession = new Sr5DowntimeCalendarDesktopSession();
+                calendarSession.Bind(calendar.Binding!, calendar.Editor!);
+                Check(calendarSession.TryPreviewAdd(Guid.NewGuid(), 2078, 12, out _), "First week review rejected.");
+                Check(calendarSession.State.Preview is not null
+                    && calendarSession.TryConfirm(calendarSession.State.Preview.PreviewDigest), "First week confirmation rejected.");
+                var add = calendarSession.CreateAddRequest();
+                Check(add is not null && await coordinator.ApplySr5DowntimeCalendarAsync(add), "First week was not saved.");
+                var savedCalendar = await calendarAuthority.LoadAsync();
+                Check(savedCalendar.IsReady && savedCalendar.Editor!.Weeks.Count == 1
+                    && !coordinator.State.IsDirty && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
+                    "First week failed saved readback.");
+
+                Progress("load-first-rest");
+                var entry = coordinator.CaptureNaturalRecoveryEntry()
+                    ?? throw new InvalidOperationException("FIRST_SAVED_REST: saved recovery entry unavailable.");
+                var screen = await coordinator.LoadNaturalRecoveryAsync(entry, () => true, CancellationToken.None);
+                Check(screen is { Pending: null, TransferPending: null, Session: { HasJournal: true, Blocker: null, NeedsTransfer: false } }
+                    && screen.State.UnavailableReason is null && screen.State.Calendar.Count == 1
+                    && screen.State.Activities.Count == 0, "First recovery screen was rejected or already has recovery work.");
+                var damage = screen!.Session!.Canonical;
+                Check(damage is { Physical: 3, Stun: 2 } && screen.Session.Live == damage,
+                    "Saved and live injuries must agree before reservation.");
+                var stun = screen.State.Tracks.Single(t => t.Track == CharacterSr5HealingTrack.Stun);
+                Check(stun.Quote.CanPlan && stun.Quote.DamageBoxesBefore == 2 && stun.Quote.DicePool == 7,
+                    "Core did not admit the injured Body 4 / Willpower 3 Stun quote.");
+                Check(ledger.Inspect(owner.Owner, runtime.Id.Value, r => r!.ReadNaturalRecoveries().Count) == 0,
+                    "This must be the first recovery operation.");
+                var coldWorkspace = FileWorkspaceStore.CreateWithRetainedRuleSources(
+                    runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                    new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+                Task<string> SavedDocumentAsync() => account.Owner.RunReadAsync(owner, () =>
+                    coldWorkspace.WithCurrentRuleEnvironment(account.Owner, owner, runtime.Id, (saved, _) =>
+                    {
+                        Check(saved.ContentRevision == saved.SavedRevision
+                            && saved.SavedRevision == entry.Runner.SavedRevision,
+                            "The reservation must preserve the revision of the saved sheet.");
+                        return JsonSerializer.Serialize(saved.Document.State);
+                    }), default);
+                string RecoveryRows() => JsonSerializer.Serialize(new FileSessionLedgerStore(runtime.StateDirectory)
+                    .Inspect(owner.Owner, runtime.Id.Value, r => r!.ReadNaturalRecoveries()));
+                var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "natural-recovery"));
+                string beforeReview = await SavedDocumentAsync();
+                string rowsBeforeReview = RecoveryRows();
+                var starts = screen.State.Calendar.Single().Start;
+                var request = new Sr5RecoveryRequest(runtime.Id, Guid.NewGuid(), Guid.NewGuid(),
+                    Sr5RecoveryAction.Reserve, CharacterSr5HealingTrack.Stun, starts, starts);
+
+                Progress("review-reserve-stun");
+                var review = await coordinator.PreviewNaturalRecoveryAsync(screen, request, () => true, CancellationToken.None);
+                Check(review is { SessionReview: not null } && !review.Review.Command.ExplicitlyConfirmed
+                    && review.Review.Command.Request == request, "Real session reservation review was rejected.");
+                Check(await SavedDocumentAsync() == beforeReview && RecoveryRows() == rowsBeforeReview
+                    && journal.Read(owner, runtime.Id) is null && journal.ReadTransfer(owner, runtime.Id) is null,
+                    "Review wrote a reservation or pending request before explicit confirmation.");
+
+                Progress("confirm-reserve-stun-once");
+                // Deliberately no cancellation, retry, interruption, proxy or manual journal repair.
+                var resolution = await coordinator.ConfirmNaturalRecoveryAsync(review!, () => true, CancellationToken.None,
+                    step => Progress("confirm-" + step));
+                Check(resolution is { Pending: false }
+                    && resolution.Result.Outcome is Sr5RecoveryOutcome.Applied or Sr5RecoveryOutcome.Recovered
+                    && resolution.Result.Operation is not null,
+                    $"Confirmation did not resolve: outcome={resolution?.Result.Outcome}, pending={resolution?.Pending}.");
+                var operation = resolution!.Result.Operation!;
+                var command = review!.Review.Command with { ExplicitlyConfirmed = true };
+                Check(operation.Command == command
+                    && operation.CommandDigest == CharacterSr5NaturalRecoveryTransaction.Digest(command)
+                    && CharacterSr5NaturalRecoveryTransaction.ValidActivity(operation.Activity)
+                    && operation.Activity.Phase == Sr5RecoveryPhase.Reserved
+                    && operation.Activity.Quote.ActivityId == request.ActivityId
+                    && operation.Activity.Quote.Track == CharacterSr5HealingTrack.Stun
+                    && operation.Activity.Quote.DamageBoxesBefore == 2 && operation.Activity.Roll is null,
+                    "Saved operation does not prove this exact reservation.");
+
+                Progress("verify-saved-reservation");
+                Check(journal.Read(owner, runtime.Id) is null && journal.ReadTransfer(owner, runtime.Id) is null,
+                    "Native pending recovery survived successful confirmation.");
+                var fresh = coordinator.CaptureNaturalRecoveryEntry();
+                // Reserving time appends to auxiliary history. Only completing
+                // or canceling a rest advances the character content revision.
+                Check(fresh is not null && fresh.Runner.SavedRevision == entry.Runner.SavedRevision
+                    && operation.RecordedRevision == entry.Runner.SavedRevision,
+                    "Reservation unexpectedly changed the saved runner revision.");
+                var reloaded = await coordinator.LoadNaturalRecoveryAsync(fresh!, () => true, CancellationToken.None);
+                Check(reloaded is { Pending: null, TransferPending: null, Session: { HasJournal: true, Blocker: null, NeedsTransfer: false } }
+                    && reloaded.Session.Live == damage && reloaded.Session.Canonical == damage
+                    && reloaded.Session.CanonicalRevision == fresh!.Runner.SavedRevision
+                    && reloaded.State.Activities.Count == 1
+                    && SessionPlayEncoding.Digest(reloaded.State.Activities.Single()) == SessionPlayEncoding.Digest(operation.Activity),
+                    "Saved reservation did not reload with unchanged damage and no pending request.");
+                Check(new FileSessionLedgerStore(runtime.StateDirectory).Inspect(owner.Owner, runtime.Id.Value,
+                    r => r!.ReadNaturalRecoveries().Count) == 1, "Expected exactly one durable recovery operation.");
+
+                Progress("lookup-saved-receipt");
+                string savedBeforeLookup = await SavedDocumentAsync();
+                Check(savedBeforeLookup != beforeReview, "Reservation was absent from the saved auxiliary history.");
+                string rowsBeforeLookup = RecoveryRows();
+                var bridge = runtime.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                Check(bridge is Sr5SessionRecoveryBridge, "Recovery must use the production bridge.");
+                var recovered = await Task.Run(() =>
+                {
+                    var owners = (IOwnerContextLeaseAccessor)account.Owner;
+                    if (!owners.TryAcquire(owner, out var lease))
+                        throw new InvalidOperationException("FIRST_SAVED_REST: original owner lease unavailable.");
+                    using (lease) return bridge.Recover(owner, lease!, runtime.Id.Value, request.OperationId);
+                });
+                Check(recovered.Failure is null && recovered.Payload is { } receipt
+                    && receipt.Intent.Command == command && receipt.Condition == damage
+                    && SessionPlayEncoding.Digest(receipt.Intent.Review) == SessionPlayEncoding.Digest(review.SessionReview)
+                    && SessionPlayEncoding.Digest(receipt.Operation) == SessionPlayEncoding.Digest(operation),
+                    "Original-operation lookup did not recover the exact saved receipt.");
+                Check(await SavedDocumentAsync() == savedBeforeLookup && RecoveryRows() == rowsBeforeLookup
+                    && journal.Read(owner, runtime.Id) is null, "Receipt lookup changed the saved reservation or requeued it.");
+                ui.AssertHealthy();
+                Progress("passed");
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine($"FIRST_SAVED_REST stage={stage} failed={error.GetType().Name}");
+                throw;
+            }
+            finally { CultureInfo.CurrentUICulture = culture; }
+        });
+    }
+
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -31,6 +268,13 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.Coordinator.InitializeAsync();
                 await runtime.LoadRunnerAsync(await CreateRunContactImportAsync(contentRoot, Guid.NewGuid(), Guid.NewGuid()));
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                // Keep one genuine earlier revision available for the interrupted-dismissal fixture.
+                long priorSave = runtime.Coordinator.State.SavedRevision;
+                await runtime.Presenter.UpdateMetadataAsync(new UpdateWorkspaceMetadata(
+                    "Recovery fixture", "Recovery", "An unrelated later save"), default);
+                await runtime.Coordinator.SaveAsync();
+                Require(priorSave > 0 && runtime.Coordinator.State.SavedRevision > priorSave,
+                    "The saved recovery fixture needs a later local revision.");
                 var entry = runtime.Coordinator.CaptureNaturalRecoveryEntry() ?? throw new Exception("Healing fixture requires a saved runner.");
                 probe.Entry = entry;
                 var start = new DateTimeOffset(2088, 1, 5, 9, 0, 0, TimeSpan.Zero);
@@ -417,18 +661,146 @@ internal static partial class AfterRunAuthorityHarness
                 Require(probe.UnexpectedCalls == 0, "Saved-result and prerequisite observations must never dispatch a write.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
+                await CheckLoadedRecoveryHistoryAsync(runtime, ui, probe, entry, saved);
                 await CheckRecoveryReloadFeedbackAsync(runtime, ui, probe, entry, command, saved);
-                await CheckPendingReservationFeedbackAsync(runtime, ui, owners, probe, entry, command, saved);
+                await CheckPendingReservationFeedbackAsync(runtime, ui, owners, probe, entry, command, saved, priorSave);
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
     }
 
+    // Read-only display receipts; these projections never authorize a mutation.
+    private static Sr5RecoveryActivity CompletedRestForDisplay(Sr5RecoveryActivity template, int? hits, int after = 0)
+    {
+        var id = Guid.NewGuid();
+        var start = template.Reservation.Plan.StartsAtUtc;
+        var node = JsonSerializer.SerializeToNode(template with
+        {
+            Quote = template.Quote with { ActivityId = id },
+            Reservation = template.Reservation with { Plan = template.Reservation.Plan with { ActivityId = id } },
+            Phase = Sr5RecoveryPhase.Completed,
+            Roll = hits is { } count ? new CharacterSr5HealingRollReceipt(Guid.NewGuid(), id, 7,
+                Enumerable.Repeat(5, count).Concat(Enumerable.Repeat(2, 7 - count)).ToArray(),
+                count, 0, false, false, start.AddHours(1), "start", "roll") : null
+        })!;
+        node["Completed"] = JsonSerializer.SerializeToNode(new { DamageBoxesBefore = 3, DamageBoxesAfter = after });
+        return node.Deserialize<Sr5RecoveryActivity>() ?? throw new Exception("Completed recovery display fixture was not read.");
+    }
+
+    private static async Task CheckLoadedRecoveryHistoryAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
+        SavedHealingOutcomeProbe probe, CareerSocialEntry entry, Sr5RecoveryActivity template)
+    {
+        Sr5RecoveryActivity Completed(int? hits, int after = 0) => CompletedRestForDisplay(template, hits, after);
+
+        var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
+        var reader = (PendingHealingReadProbe)(object)service;
+        var state = new Sr5RecoveryScreen(runtime.Id, entry.Runner.SavedRevision, "auxiliary", "ledger", [], [], []);
+        var serviceField = typeof(RunnerSessionCoordinator).GetField("_naturalRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var journalField = typeof(RunnerSessionCoordinator).GetField("_naturalRecoveryJournal", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var priorService = serviceField.GetValue(runtime.Coordinator);
+        var priorJournal = journalField.GetValue(runtime.Coordinator);
+        var priorSaved = probe.Saved;
+        var priorSession = probe.Session;
+        int recoveries = probe.Recoveries;
+        serviceField.SetValue(runtime.Coordinator, service);
+        journalField.SetValue(runtime.Coordinator, new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "loaded-healing-history")));
+        probe.Session = new(false);
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var navigation = new NavigationPage(page);
+        Label[] Labels() => IssuedElements(page).OfType<Label>().ToArray();
+        Label Outcome() => Labels().Single(x => x.AutomationId == "sr5-healing-completed-outcome");
+        void RequireReadOnly() => Require(!IssuedElements(page).OfType<Button>().Any(x => x.IsEnabled
+            && x.AutomationId is "sr5-healing-start" or "sr5-healing-roll" or "sr5-healing-confirm"
+                or "sr5-healing-complete" or "sr5-healing-cancel"),
+            "Completed history must never offer another roll or apply healing.");
+        async Task Open(params Sr5RecoveryActivity[] activities)
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            reader.Screen = state with { Activities = activities };
+            probe.Saved = activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        }
+        try
+        {
+            var latest = Completed(5);
+            var earlier = Completed(2, after: 1);
+            var cancelled = template with { Phase = Sr5RecoveryPhase.Cancelled };
+            await Open(earlier, latest, cancelled);
+            // Reopen a fully loaded screen, rather than exercising only its loading receipt.
+            await Open(earlier, latest, cancelled);
+            var text = Outcome().Text;
+            var plan = latest.Reservation.Plan;
+            Require(reader.Reads >= 2 && text.Contains("Stun · ", StringComparison.Ordinal)
+                && text.Contains(plan.StartsAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                && text.Contains(plan.CompletesAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                && text.Contains("Saved roll: 5 hits.", StringComparison.Ordinal)
+                && text.Contains("Recovery saved: 3 → 0 damage.", StringComparison.Ordinal),
+                "A reopened loaded history must show the completed track, interval, actual saved hits and before/after damage.");
+            Require(Labels().Count(x => x.Text?.Contains("Recovery saved: 3 → 0 damage.", StringComparison.Ordinal) == true) == 1
+                && !Labels().Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                && !Labels().Any(x => x.Text?.Contains("Saved roll: 2 hits.", StringComparison.Ordinal) == true)
+                && !text.Contains("Review", StringComparison.Ordinal) && !text.Contains("applying", StringComparison.Ordinal),
+                "A terminal result must appear once without actionable roll-review wording or a duplicate loading receipt.");
+            RequireReadOnly();
+
+            var saved = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
+                Physical: 0, Stun: 0, Overflow: 0, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
+            probe.Session = new(true, saved with { Stun = 2 }, saved, CanonicalRevision: entry.Runner.SavedRevision);
+            await Open(latest);
+            Require(Outcome().Text == text && text.StartsWith("Last completed rest", StringComparison.Ordinal)
+                && IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "sr5-healing-condition-review"),
+                "A new Play injury must preserve the separate previous rest and the live transfer review.");
+            RequireReadOnly();
+            probe.Session = new(true, Blocker: "Saved condition authority is unavailable.");
+            await Open(latest);
+            Require(Outcome().Text == text && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-condition-review"),
+                "A session blocker must retain saved history without offering live transfer.");
+            RequireReadOnly();
+            probe.Session = new(false);
+
+            // Zero is a saved fact; absent rolls must not be reconstructed from healed boxes.
+            var cancellations = Enumerable.Range(0, 4).Select(_ => Completed(null) with
+                { Phase = Sr5RecoveryPhase.Cancelled, Completed = null }).ToArray();
+            foreach (var hits in new int?[] { 0, null })
+            {
+                int after = hits.HasValue ? 3 : 1;
+                await Open(new[] { Completed(hits, after) }.Concat(cancellations).ToArray());
+                text = Outcome().Text;
+                Require(text.Contains($"Recovery saved: 3 → {after} damage.", StringComparison.Ordinal)
+                    && (hits.HasValue ? text.Contains("Saved roll: 0 hits.", StringComparison.Ordinal)
+                        : !text.Contains("Saved roll:", StringComparison.Ordinal)),
+                    "The latest completed rest must survive the recent-history limit, retain zero hits and omit missing roll facts.");
+                RequireReadOnly();
+            }
+            foreach (var (language, expected) in new[]
+            {
+                ("de", "Gespeicherter Wurf: 0 Erfolge."), ("es", "Tirada guardada: 0 éxitos.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                await Open(Completed(0, after: 3));
+                Require(Outcome().Text.Contains(expected, StringComparison.Ordinal), "Saved terminal hits must be localized.");
+            }
+            Require(reader.UnexpectedCalls == 0 && reader.Recoveries == 0
+                && probe.UnexpectedCalls == 0 && probe.Recoveries == recoveries,
+                "Loading and reopening completed history must never dispatch a recovery write.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            serviceField.SetValue(runtime.Coordinator, priorService);
+            journalField.SetValue(runtime.Coordinator, priorJournal);
+            probe.Saved = priorSaved; probe.Session = priorSession;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            GC.KeepAlive(navigation);
+        }
+    }
+
     private static async Task CheckPendingReservationFeedbackAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui,
         ControlledLinkedOwner owners, SavedHealingOutcomeProbe probe, CareerSocialEntry entry,
-        Sr5RecoveryCommand template, Sr5RecoveryActivity activity)
+        Sr5RecoveryCommand template, Sr5RecoveryActivity activity, long earlierRevision)
     {
-        // Supply only read observations. The real coordinator issues the screens,
+        // Supply controlled Core responses. The real coordinator issues the screens,
         // reads the real pending journal and resolves button taps through the bridge.
         var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
         var reader = (PendingHealingReadProbe)(object)service;
@@ -473,11 +845,12 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
             await ui.DrainDispatchedAsyncVoidAsync();
         }
-        Sr5NaturalRecoveryPending Pending(Sr5RecoveryAction action, bool session = true)
+        Sr5NaturalRecoveryPending Pending(Sr5RecoveryAction action, bool session = true,
+            Guid? operationId = null, long? revision = null, string? auxiliaryDigest = null)
         {
             string hash = new('a', 64);
-            var command = new Sr5RecoveryCommand(template.Request with { OperationId = Guid.NewGuid(), Action = action },
-                entry.Owner.Owner.NormalizedValue, entry.Runner.SavedRevision, hash, hash, hash, hash, true);
+            var command = new Sr5RecoveryCommand(template.Request with { OperationId = operationId ?? Guid.NewGuid(), Action = action },
+                entry.Owner.Owner.NormalizedValue, revision ?? entry.Runner.SavedRevision, auxiliaryDigest ?? hash, hash, hash, hash, true);
             command = command with { ReviewDigest = CharacterSr5NaturalRecoveryTransaction.ReviewDigest(command) };
             var review = new Sr5RecoveryReview(command with { ExplicitlyConfirmed = false }, activity, null, null);
             var live = JsonSerializer.Deserialize<SessionNaturalRecoveryReview>(JsonSerializer.Serialize(new
@@ -506,6 +879,168 @@ internal static partial class AfterRunAuthorityHarness
                 && !Copy().Contains("was dismissed.", StringComparison.Ordinal)
                 && !Copy().Contains("Saved recovery refreshed.", StringComparison.Ordinal),
                 "Missing results must neither claim success or absence nor enable another recovery action.");
+        }
+        async Task CheckPreparedReservationDismissal(Sr5NaturalRecoveryPending pending)
+        {
+            var screenField = typeof(Sr5NaturalRecoveryPage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            NativeRecoveryScreen Issued() => (NativeRecoveryScreen)screenField.GetValue(page)!;
+            var absence = new SessionNaturalRecoveryAbsence(pending.Command.Request.OperationId, pending.CommandDigest);
+            var proof = SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(absence);
+            var inspectionRequired = SessionApiResult<SessionNaturalRecoveryAbsence>.Failed(
+                SessionPlayFailures.Conflict("recovery-original-needs-inspection"));
+            int resolutions = probe.ReservationResolutions;
+            try
+            {
+                probe.AbsenceResult = proof;
+                await Tap("sr5-healing-dismiss-reservation");
+                Require(journal.Read(entry.Owner, runtime.Id) is null && probe.ReservationResolutions == resolutions,
+                    "An original with no journal intent must still dismiss using absence proof alone.");
+
+                await Open(pending);
+                probe.AbsenceResult = inspectionRequired;
+                probe.ResolutionResult = proof;
+                probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Failed(inspectionRequired.Failure!);
+                int checks = probe.AbsenceChecks;
+                await Tap("sr5-healing-recover");
+                Require(probe.AbsenceChecks == checks && probe.ReservationResolutions == resolutions,
+                    "Ordinary checking must not inspect absence or resolve even an exact needs-inspection response.");
+                RequireRetained(pending);
+                bool leaseHeld = false;
+                probe.DuringResolution = () => leaseHeld = owners.ActiveLeases == 1;
+                await Tap("sr5-healing-dismiss-reservation");
+                probe.DuringResolution = null;
+                Require(probe.ReservationResolutions == ++resolutions && leaseHeld
+                    && journal.Read(entry.Owner, runtime.Id) is null
+                    && Copy().Contains("The unapplied reservation was dismissed.", StringComparison.Ordinal)
+                    && !Copy().Contains("Time reserved.", StringComparison.Ordinal),
+                    "Only explicit dismissal with exact Core proof under the owner lease may clear a prepared reservation.");
+
+                await Open(pending);
+                foreach (string code in new[] { "original-operation-needs-inspection", "recovery-canonical-original-needs-inspection",
+                    "recovery-original-review-mismatch", "recovery-live-review-stale", "recovery-no-effect-proof-unavailable" })
+                {
+                    probe.AbsenceResult = SessionApiResult<SessionNaturalRecoveryAbsence>.Failed(SessionPlayFailures.Conflict(code));
+                    await Tap("sr5-healing-dismiss-reservation");
+                    Require(probe.ReservationResolutions == resolutions, "Other failures must never authorize reservation resolution.");
+                    RequireRetained(pending);
+                }
+                probe.AbsenceResult = SessionApiResult<SessionNaturalRecoveryAbsence>.Failed(inspectionRequired.Failure! with
+                { OperationId = Guid.NewGuid().ToString("D") });
+                await Tap("sr5-healing-dismiss-reservation");
+                Require(probe.ReservationResolutions == resolutions, "A failure naming a different original must not authorize resolution.");
+                RequireRetained(pending);
+
+                probe.AbsenceResult = inspectionRequired;
+                foreach (var missingOrMismatched in new SessionApiResult<SessionNaturalRecoveryAbsence>?[]
+                {
+                    null, new(), inspectionRequired,
+                    SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(absence with { OperationId = Guid.NewGuid() }),
+                    SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(absence with { CommandDigest = new string('b', 64) })
+                })
+                {
+                    probe.ResolutionResult = missingOrMismatched;
+                    await Tap("sr5-healing-dismiss-reservation");
+                    Require(probe.ReservationResolutions == ++resolutions, "Each explicit dismissal may attempt resolution only once.");
+                    RequireRetained(pending);
+                }
+
+                probe.ResolutionResult = proof;
+                foreach (Exception interruption in new Exception[] { new IOException("Resolution response lost."), new NotSupportedException() })
+                {
+                    string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "pending-healing-feedback"), "*.json").Single();
+                    string before = File.ReadAllText(journalPath);
+                    probe.DuringResolution = () => throw interruption;
+                    await Tap("sr5-healing-dismiss-reservation");
+                    probe.DuringResolution = null;
+                    Require(probe.ReservationResolutions == ++resolutions && File.ReadAllText(journalPath) == before,
+                        "A lost resolution response or unsupported bridge must preserve the original journal bytes.");
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    await Tap("sr5-healing-reload");
+                    await Tap("sr5-healing-recover");
+                    Require(probe.ReservationResolutions == resolutions && File.ReadAllText(journalPath) == before,
+                        "Reopening, reloading and checking after a lost response must never retry resolution.");
+                    RequireRetained(pending);
+                }
+
+                // Preserve both a different command under the same ID and a different
+                // retained review under the same command, before and after resolution.
+                var changedReview = pending.SessionReview! with { Cursor = "different-retained-review", Digest = "" };
+                changedReview = changedReview with { Digest = SessionPlayEncoding.Digest(changedReview) };
+                foreach (var replacement in new[]
+                {
+                    Pending(Sr5RecoveryAction.Reserve, operationId: pending.Command.Request.OperationId, auxiliaryDigest: new string('b', 64)),
+                    pending with { SessionReview = changedReview }
+                })
+                foreach (bool afterResolution in new[] { false, true })
+                {
+                    await Open(pending);
+                    void ReplaceOriginal()
+                    { journal.ClearResolved(pending); journal.Create(replacement); probe.Pending = replacement; }
+                    if (afterResolution) probe.DuringResolution = ReplaceOriginal;
+                    else probe.DuringAbsenceCheck = ReplaceOriginal;
+                    await Tap("sr5-healing-dismiss-reservation");
+                    probe.DuringResolution = null; probe.DuringAbsenceCheck = null;
+                    if (afterResolution) resolutions++;
+                    Require(probe.ReservationResolutions == resolutions,
+                        "A changed original must stop resolution before dispatch or prevent dismissal after its response.");
+                    RequireRetained(replacement);
+                }
+
+                var staleRevision = Pending(Sr5RecoveryAction.Reserve, revision: entry.Runner.SavedRevision + 1);
+                await Open(staleRevision);
+                checks = probe.AbsenceChecks;
+                await Tap("sr5-healing-dismiss-reservation");
+                Require(probe.AbsenceChecks == checks && probe.ReservationResolutions == resolutions,
+                    "A pending command from a future revision must not inspect or resolve.");
+                RequireRetained(staleRevision);
+
+                var older = Pending(Sr5RecoveryAction.Reserve, revision: earlierRevision);
+                var olderProof = SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(
+                    new(older.Command.Request.OperationId, older.CommandDigest));
+                await Open(older);
+                probe.AbsenceResult = olderProof;
+                await Tap("sr5-healing-dismiss-reservation");
+                RequireRetained(older);
+                Require(probe.ReservationResolutions == resolutions,
+                    "Simple absence cannot clear an earlier revision after an unrelated save.");
+                probe.AbsenceResult = inspectionRequired;
+                probe.ResolutionResult = proof;
+                await Tap("sr5-healing-dismiss-reservation");
+                Require(probe.ReservationResolutions == ++resolutions, "Core must check the exact historical review.");
+                RequireRetained(older);
+                probe.ResolutionResult = olderProof;
+                await Tap("sr5-healing-recover");
+                Require(probe.ReservationResolutions == resolutions, "Checking cannot resubmit a historical dismissal.");
+                RequireRetained(older);
+                await Tap("sr5-healing-dismiss-reservation");
+                Require(probe.ReservationResolutions == ++resolutions && journal.Read(entry.Owner, runtime.Id) is null,
+                    "Exact retained no-effect proof must reconcile a lost dismissal response after a later save.");
+                probe.ResolutionResult = proof;
+                await Open(pending);
+                foreach (bool afterResolution in new[] { false, true })
+                {
+                    using var cancellation = new CancellationTokenSource();
+                    if (afterResolution) probe.DuringResolution = cancellation.Cancel;
+                    else probe.DuringAbsenceCheck = cancellation.Cancel;
+                    Require(!await runtime.Coordinator.DismissUncommittedRecoveryReservationAsync(Issued(), () => true, cancellation.Token),
+                        "Cancellation during inspection or resolution must not dismiss the pending original.");
+                    probe.DuringResolution = null; probe.DuringAbsenceCheck = null;
+                    if (afterResolution) resolutions++;
+                    Require(probe.ReservationResolutions == resolutions, "Cancelled inspection must not dispatch resolution.");
+                    RequireRetained(pending);
+                }
+                bool current = true;
+                probe.DuringAbsenceCheck = () => current = false;
+                Require(!await runtime.Coordinator.DismissUncommittedRecoveryReservationAsync(Issued(), () => current, CancellationToken.None)
+                    && probe.ReservationResolutions == resolutions, "A stale page must not dispatch resolution after inspection.");
+                RequireRetained(pending);
+            }
+            finally
+            {
+                probe.AbsenceResult = null; probe.ResolutionResult = null; probe.RecoveryResult = null;
+                probe.DuringResolution = null; probe.DuringAbsenceCheck = null;
+            }
         }
         try
         {
@@ -556,15 +1091,52 @@ internal static partial class AfterRunAuthorityHarness
                 "Only the explicit dismiss choice may request absence proof; missing proof must leave the journal unchanged.");
             RequireRetained(pending);
 
+            await CheckPreparedReservationDismissal(pending);
             foreach (var action in new[] { Sr5RecoveryAction.Start, Sr5RecoveryAction.Roll, Sr5RecoveryAction.Complete, Sr5RecoveryAction.Cancel })
             {
                 var other = Pending(action);
+                int priorPlans = reader.Reads, priorSessions = probe.SessionReads;
+                if (action == Sr5RecoveryAction.Roll)
+                    reader.Screen = reader.Screen! with { Activities = [CompletedRestForDisplay(activity, 2)] };
                 await Open(other);
+                if (action == Sr5RecoveryAction.Roll)
+                {
+                    Require(Copy().Contains("Last completed rest", StringComparison.Ordinal)
+                        && Copy().Contains("Saved roll: 2 hits.", StringComparison.Ordinal)
+                        && Buttons().Any(x => x.AutomationId == "sr5-healing-recover"),
+                        "Checking a new roll must keep the original action separate from previous rest history.");
+                    RequireRetained(other);
+                    reader.Screen = reader.Screen! with { WorkspaceRevision = entry.Runner.SavedRevision + 1 };
+                    await Open(other);
+                    Require(!Copy().Contains("Last completed rest", StringComparison.Ordinal),
+                        "A pending operation cannot disclose history from another revision.");
+                    RequireRetained(other);
+                    reader.Screen = reader.Screen! with { WorkspaceRevision = entry.Runner.SavedRevision, Activities = [] };
+                    priorPlans++; priorSessions++;
+                }
+                Require(probe.SessionReads == priorSessions + 1
+                    && reader.Reads == priorPlans + (action == Sr5RecoveryAction.Start ? 0 : 1),
+                    "A pending live Start needs the live wounds and original interval, without a new recovery plan.");
+                if (action == Sr5RecoveryAction.Start)
+                {
+                    Require(Buttons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == "Check rest start")
+                        && !Buttons().Any(x => x.AutomationId is "sr5-healing-roll" or "sr5-healing-start" or "sr5-healing-confirm"),
+                        "An interrupted Start must offer only its original-result check.");
+                    RequireRetained(other);
+                }
                 await Tap("sr5-healing-recover");
+                if (action == Sr5RecoveryAction.Start)
+                    Require(reader.Reads == priorPlans, "An unresolved Start reload must stay read-only.");
                 Require(!Copy().Contains(checkedCopy, StringComparison.Ordinal) && !Copy().Contains(proofCopy, StringComparison.Ordinal)
                     && !Buttons().Any(x => x.AutomationId == "sr5-healing-dismiss-reservation"),
                     "Other pending actions must retain their own guidance without suggesting reservation dismissal.");
                 RequireRetained(other);
+                var screen = (NativeRecoveryScreen)typeof(Sr5NaturalRecoveryPage)
+                    .GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                int checks = probe.AbsenceChecks, resolutions = probe.ReservationResolutions;
+                Require(!await runtime.Coordinator.DismissUncommittedRecoveryReservationAsync(screen, () => true, CancellationToken.None)
+                    && probe.AbsenceChecks == checks && probe.ReservationResolutions == resolutions,
+                    "The coordinator must reject non-Reserve dismissal without any bridge call.");
             }
             var canonical = Pending(Sr5RecoveryAction.Reserve, session: false);
             await Open(canonical);
@@ -627,20 +1199,29 @@ internal static partial class AfterRunAuthorityHarness
             var activation = (SemaphoreSlim)coordinatorType.GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
             await activation.WaitAsync();
             Task? stale = null;
+            Task<bool>? staleDismissal = null;
             recoveries = probe.Recoveries;
+            int absenceChecks = probe.AbsenceChecks, reservationResolutions = probe.ReservationResolutions;
             try
             {
+                var dismissalScreen = (NativeRecoveryScreen)screenField.GetValue(page)!;
                 check = Buttons().Single(x => x.AutomationId == "sr5-healing-recover");
                 stale = ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked());
+                staleDismissal = runtime.Coordinator.DismissUncommittedRecoveryReservationAsync(
+                    dismissalScreen, () => true, CancellationToken.None);
                 owners.Set(ContactsOwnerB);
                 IssuedPageLifecycle(page, "Refresh");
             }
             finally { activation.Release(); if (stale is not null) await JoinIssuedPageAsync(stale); }
+            Require(staleDismissal is not null && !await staleDismissal
+                && probe.AbsenceChecks == absenceChecks && probe.ReservationResolutions == reservationResolutions,
+                "A queued dismissal must reject an owner change before inspecting or resolving the original.");
             Require(probe.Recoveries == recoveries && !Copy().Contains(checkedCopy, StringComparison.Ordinal)
                 && !Buttons().Any(x => x.AutomationId is "sr5-healing-recover" or "sr5-healing-dismiss-reservation")
                 && pending.SameOriginal(journal.Read(entry.Owner, runtime.Id)),
                 "An owner change must discard stale feedback and choices without checking or removing the original request.");
-            Require(probe.UnexpectedCalls == 0 && reader.UnexpectedCalls == 0, "Feedback must never dispatch a write, review or roll.");
+            Require(probe.UnexpectedCalls == 0 && reader.UnexpectedCalls == 0,
+                "Checking and dismissal must never dispatch Reserve, a review, a roll or another recovery write.");
         }
         finally
         {
@@ -648,6 +1229,8 @@ internal static partial class AfterRunAuthorityHarness
             serviceField.SetValue(runtime.Coordinator, priorService);
             journalField.SetValue(runtime.Coordinator, priorJournal);
             probe.Session = null; probe.Pending = null; probe.DuringRecover = null;
+            probe.AbsenceResult = null; probe.ResolutionResult = null; probe.RecoveryResult = null;
+            probe.DuringAbsenceCheck = null; probe.DuringResolution = null;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             GC.KeepAlive(navigation);
         }
@@ -657,11 +1240,13 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal Sr5RecoveryScreen? Screen { get; set; }
         internal int Reads { get; private set; }
+        internal int Recoveries { get; private set; }
         internal int UnexpectedCalls { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read)) { Reads++; return Screen; }
-            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Recover)) return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown);
+            if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Recover))
+            { Recoveries++; return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown); }
             UnexpectedCalls++;
             throw new InvalidOperationException("Only recovery reads are expected.");
         }
@@ -680,6 +1265,12 @@ internal static partial class AfterRunAuthorityHarness
         internal int SessionReads { get; private set; }
         internal int Recoveries { get; private set; }
         internal int AbsenceChecks { get; private set; }
+        internal int ReservationResolutions { get; private set; }
+        internal SessionApiResult<SessionNaturalRecoveryAbsence>? AbsenceResult { get; set; }
+        internal SessionApiResult<SessionNaturalRecoveryAbsence>? ResolutionResult { get; set; }
+        internal SessionApiResult<SessionNaturalRecoveryReceipt>? RecoveryResult { get; set; }
+        internal Action? DuringAbsenceCheck { get; set; }
+        internal Action? DuringResolution { get; set; }
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -690,11 +1281,16 @@ internal static partial class AfterRunAuthorityHarness
                 { SessionReads++; return Session; }
                 if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover) && args is [_, _, string character, Guid operation]
                     && character == current.Runner.WorkspaceId.Value && operation == Pending?.Command.Request.OperationId)
-                { Recoveries++; DuringRecover?.Invoke(); return null; }
+                { Recoveries++; DuringRecover?.Invoke(); return RecoveryResult; }
                 if (method?.Name == nameof(ISr5SessionRecoveryBridge.InspectUncommittedReservation)
                     && args is [_, _, SessionNaturalRecoveryReview review] && Pending?.SessionReview is { } expected
                     && SessionPlayEncoding.Digest(review) == SessionPlayEncoding.Digest(expected))
-                { AbsenceChecks++; return null; }
+                { AbsenceChecks++; DuringAbsenceCheck?.Invoke(); return AbsenceResult; }
+                if (method?.Name == nameof(ISr5SessionRecoveryBridge.ResolveInterruptedReservation)
+                    && args is [_, _, SessionNaturalRecoveryReview retained] && Pending?.SessionReview is { } original
+                    && Pending.Command.Request.Action == Sr5RecoveryAction.Reserve
+                    && SessionPlayEncoding.Digest(retained) == SessionPlayEncoding.Digest(original))
+                { ReservationResolutions++; DuringResolution?.Invoke(); return ResolutionResult; }
             }
             if (method?.Name != nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome) || Entry is not { } entry
                 || args is not [OwnerContextStamp owner, IOwnerContextLease lease, string characterId, long revision]
@@ -754,6 +1350,7 @@ internal static partial class AfterRunAuthorityHarness
         const string retry = "Choose Reload saved recovery to check the original result. Do not repeat the action.";
         const string unavailable = "Recovery options could not be loaded. Choose Reload saved recovery to continue.";
         var otherOwner = new OwnerContextStamp(ContactsOwnerB, Guid.NewGuid().ToString("N"), 1);
+        var otherSession = new OwnerContextStamp(entry.Owner.Owner, Guid.NewGuid().ToString("N"), 1);
         var otherRunner = new CharacterWorkspaceId(Guid.NewGuid().ToString("D"));
         var pageType = typeof(Sr5NaturalRecoveryPage);
         var attemptType = pageType.GetNestedType("RecoveryAttempt", BindingFlags.NonPublic)!;
@@ -779,7 +1376,10 @@ internal static partial class AfterRunAuthorityHarness
         }
         try
         {
+            int reads = probe.Reads;
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(probe.Reads == reads + 1 && reader.Reads == 1,
+                "A fresh recovery page must read saved history and load the current plan.");
             var issued = (NativeRecoveryScreen)screenField.GetValue(page)!;
             var review = await runtime.Coordinator.PreviewNaturalRecoveryAsync(issued, template.Request, () => true, CancellationToken.None)
                 ?? throw new Exception("Reload feedback fixture requires a coordinator-issued review.");
@@ -788,18 +1388,21 @@ internal static partial class AfterRunAuthorityHarness
             reader.AfterSubmit = () => serviceField.SetValue(runtime.Coordinator, null);
             // An older receipt must not make this new, uncertain reservation look saved.
             probe.Saved = activity with { Quote = activity.Quote with { DamageBoxesBefore = 9 } };
+            reads = probe.Reads;
             await Tap("sr5-healing-confirm");
             var pending = journal.Read(entry.Owner, runtime.Id) ?? throw new Exception("The confirmed request was not retained.");
             string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "recovery-reload-feedback"), "*.json").Single();
             string originalJournal = File.ReadAllText(journalPath);
-            Require(reader.Submits == 1 && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
+            Require(reader.Submits == 1 && probe.Reads == reads + 1
+                && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
                 && Copy().Contains(retry, StringComparison.Ordinal)
                 && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                 && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                 "One real Confirm followed by an unavailable reload must keep the original reservation unconfirmed, without showing an older success.");
             RequireReadOnly();
+            reads = probe.Reads;
             await Tap("sr5-healing-reload");
-            Require(reader.Submits == 1 && File.ReadAllText(journalPath) == originalJournal
+            Require(reader.Submits == 1 && probe.Reads == reads + 1 && File.ReadAllText(journalPath) == originalJournal
                 && Copy().Contains(retry, StringComparison.Ordinal),
                 "Reload must preserve the original pending bytes and guidance without resubmitting.");
 
@@ -816,7 +1419,11 @@ internal static partial class AfterRunAuthorityHarness
                 serviceField.SetValue(runtime.Coordinator, throws ? service : null);
                 reader.ThrowOnRead = throws;
                 SetResolution(accepted);
+                reads = probe.Reads;
+                int planReads = reader.Reads;
                 await Tap("sr5-healing-reload");
+                Require(probe.Reads == reads && reader.Reads == planReads + (throws ? 1 : 0),
+                    "A verified accepted result must skip redundant history while still attempting the current plan reload.");
                 var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
                 Require(saved.Text.Contains("Time reserved.", StringComparison.Ordinal)
                     && saved.Text.Contains("3 damage", StringComparison.Ordinal)
@@ -826,20 +1433,33 @@ internal static partial class AfterRunAuthorityHarness
                     "A missing or throwing reload must preserve only the specific accepted result for the current runner/revision.");
                 RequireReadOnly();
             }
+            reader.ThrowOnRead = false;
+            SetResolution(accepted);
+            reads = probe.Reads;
+            int loadedPlanReads = reader.Reads;
+            await Tap("sr5-healing-reload");
+            Require(probe.Reads == reads && reader.Reads == loadedPlanReads + 1
+                && screenField.GetValue(page) is NativeRecoveryScreen && attemptField.GetValue(page) is null
+                && Copy().Contains("Time reserved.", StringComparison.Ordinal),
+                "A verified fast reload must still load a fresh planning screen and retire the accepted attempt.");
+            reader.ThrowOnRead = true;
             foreach (var unconfirmed in new[]
             {
                 accepted with { Pending = true },
                 accepted with { Pending = true, Result = new(Sr5RecoveryOutcome.NotFound) },
                 accepted with { Result = new(Sr5RecoveryOutcome.Unknown) },
                 accepted with { Entry = entry with { Owner = otherOwner } },
+                accepted with { Entry = entry with { Owner = otherSession } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { ActivationGeneration = entry.Runner.ActivationGeneration + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { WorkspaceId = otherRunner } } }
             })
             {
                 SetResolution(unconfirmed);
+                reads = probe.Reads;
                 await Tap("sr5-healing-reload");
-                Require(Copy().Contains(retry, StringComparison.Ordinal)
+                Require(probe.Reads == reads + 1 && Copy().Contains(retry, StringComparison.Ordinal)
                     && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                     && !Copy().Contains("The original action was not applied.", StringComparison.Ordinal)
                     && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
@@ -864,12 +1484,94 @@ internal static partial class AfterRunAuthorityHarness
             // A late completion belonging to a different selection must be discarded,
             // even if its supplied result happens to name the current runner.
             SetResolution(accepted, entry with { Owner = otherOwner });
+            reads = probe.Reads;
             await Tap("sr5-healing-reload");
-            Require(attemptField.GetValue(page) is null && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+            Require(probe.Reads == reads && attemptField.GetValue(page) is null && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                 && !Copy().Contains(retry, StringComparison.Ordinal)
                 && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                 "An attempt from a stale selection must not leak its result or reservation guidance into the current selection.");
             RequireReadOnly();
+
+            async Task ReloadDuringPlanAsync(Action invalidate)
+            {
+                SetResolution(accepted);
+                int historyReads = probe.Reads, planReads = reader.Reads;
+                var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var release = new ManualResetEventSlim();
+                reader.DuringRead = () =>
+                {
+                    entered.TrySetResult(true);
+                    if (!release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Recovery plan reload was not released.");
+                };
+                var reload = IssuedElements(page).OfType<Button>().Single(x => x.IsEnabled && x.AutomationId == "sr5-healing-reload");
+                Task loading = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Require(probe.Reads == historyReads
+                        && IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                        "The accepted result must remain visible while planning loads without another history read.");
+                    invalidate();
+                }
+                finally
+                {
+                    release.Set();
+                    try { await JoinIssuedPageAsync(loading); }
+                    finally { reader.DuringRead = null; }
+                }
+                Require(probe.Reads == historyReads && reader.Reads == planReads + 1,
+                    "An interrupted fast reload must neither fetch history nor replay an action.");
+            }
+            foreach (var invalidated in new[]
+            {
+                accepted with { Pending = true },
+                accepted with { Entry = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } }
+            })
+            {
+                foreach (bool throws in new[] { false, true })
+                {
+                    reader.ThrowOnRead = throws;
+                    await ReloadDuringPlanAsync(() => SetResolution(invalidated));
+                    Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                        && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+                        && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal),
+                        "An in-flight reload must replace stale success with the unconfirmed reservation.");
+                    if (throws)
+                    {
+                        Require(Copy().Contains(retry, StringComparison.Ordinal),
+                            "A failed plan read must preserve the option to check the original result.");
+                        RequireReadOnly();
+                    }
+                    else
+                    {
+                        Require(screenField.GetValue(page) is NativeRecoveryScreen && attemptField.GetValue(page) is null,
+                            "A successful plan read must retire the stale attempt and display the current plan.");
+                    }
+                }
+            }
+            await ReloadDuringPlanAsync(() =>
+            {
+                SetResolution(accepted, entry with { Owner = otherOwner });
+                IssuedPageLifecycle(page, "Refresh");
+            });
+            Require(attemptField.GetValue(page) is null
+                && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                "A late plan completion must not repaint an accepted result after its selection changes.");
+            long cancelledRender = 0;
+            await ReloadDuringPlanAsync(() =>
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                cancelledRender = (long)pageType.GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            });
+            Require(attemptField.GetValue(page) is null && screenField.GetValue(page) is null
+                && (long)pageType.GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)! == cancelledRender,
+                "A cancelled reload must neither restore an accepted attempt nor repaint the departed page.");
+            reads = probe.Reads;
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(probe.Reads == reads + 1
+                && IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome").Text.Contains("9 damage", StringComparison.Ordinal),
+                "A cold reopen after cancellation must read fresh history instead of retaining the accepted display.");
             Require(reader.Submits == 1 && reader.UnexpectedCalls == 0 && probe.UnexpectedCalls == 0,
                 "Result display and reload must never submit again or acquire new mutation authority.");
         }
@@ -890,13 +1592,18 @@ internal static partial class AfterRunAuthorityHarness
         internal Sr5RecoveryActivity Activity { get; set; } = null!;
         internal Sr5RecoveryCommand Command { get; set; } = null!;
         internal bool ThrowOnRead { get; set; }
+        internal Action? DuringRead { get; set; }
+        internal int Reads { get; private set; }
         internal Action? AfterSubmit { get; set; }
         internal int Submits { get; private set; }
         internal int UnexpectedCalls { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read))
+            {
+                Reads++; DuringRead?.Invoke();
                 return ThrowOnRead ? throw new InvalidOperationException("Recovery reload unavailable.") : Screen;
+            }
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Preview) && args is [_, Sr5RecoveryRequest request, ..])
             {
                 var command = Command with { Request = request };

@@ -191,7 +191,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                         {
                             ShowEarlyEdgeReview(presenter!, context, reviewInitialEdge);
                             // This awaited pre-projection slot already permits a
-                            // live owner capture. Keep both reads serial here,
+                            // live owner capture. Keep all three reads serial here,
                             // after runtime refresh, never alongside projection
                             // or ahead of the compact quick-Edge route.
                             if (!openAllActions && !_initialEdgeOpening && !_working && _recoveryBlock is null
@@ -200,37 +200,74 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                             {
                                 // Inspect same-owner history without creating an
                                 // origin or using an initial-Edge quote as authority.
-                                try
+                                bool OpeningCurrent() => !ct.IsCancellationRequested && _visible
+                                    && _appearance == appearance && _renderGeneration == renderGeneration
+                                    && ReferenceEquals(_appearanceLifetime, lifetime)
+                                    && ReferenceEquals(_presenter, presenter) && Capture() == context;
+                                Task<bool> ReadOpeningAsync(CancellationToken token)
                                 {
-                                    var safeOpening = await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, ct);
-                                    ct.ThrowIfCancellationRequested();
-                                    if (ReferenceEquals(_appearanceLifetime, lifetime)
-                                        && ReferenceEquals(_presenter, presenter) && Capture() == context
-                                        && safeOpening is not null)
+                                    // An observation may invoke its callback off the UI
+                                    // thread. Carry its invocation-local execution context
+                                    // back to the dispatcher: posting without it would
+                                    // detach the nested condition read from the observation.
+                                    if (!body.Dispatcher.IsDispatchRequired) return ReadAsync();
+                                    var observationContext = ExecutionContext.Capture();
+                                    if (observationContext is null) return Task.FromResult(false);
+                                    var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                                    if (!body.Dispatcher.Dispatch(() =>
                                     {
+                                        try { ExecutionContext.Run(observationContext, state => { _ = CompleteAsync(); }, null); }
+                                        catch (Exception error) { completed.TrySetException(error); }
+                                    })) completed.TrySetCanceled();
+                                    // Join the actual callback, even after cancellation.
+                                    // The coordinator's drain must cover all nested reads.
+                                    return completed.Task;
+
+                                    async Task CompleteAsync()
+                                    {
+                                        try { completed.TrySetResult(await ReadAsync()); }
+                                        catch (OperationCanceledException error) { completed.TrySetCanceled(error.CancellationToken); }
+                                        catch (Exception error) { completed.TrySetException(error); }
+                                    }
+
+                                    async Task<bool> ReadAsync()
+                                    {
+                                        token.ThrowIfCancellationRequested();
+                                        if (!OpeningCurrent()) return false;
+                                        var safeOpening = await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token);
+                                        token.ThrowIfCancellationRequested();
+                                        if (!OpeningCurrent() || safeOpening is null) return false;
                                         _openingSavedDamageContext = context;
                                         bool observed = await readOpeningSavedDamage();
-                                        ct.ThrowIfCancellationRequested();
+                                        token.ThrowIfCancellationRequested();
                                         // Keep the original source and journal fences
                                         // across the one ordinary saved-condition read.
-                                        var after = observed && Capture() == context
-                                            ? await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, ct) : null;
-                                        ct.ThrowIfCancellationRequested();
-                                        if (ReferenceEquals(_appearanceLifetime, lifetime)
-                                            && ReferenceEquals(_presenter, presenter)
-                                            && (!observed || after != safeOpening || Capture() != context))
-                                        {
-                                            _openingSavedDamageContext = null;
-                                            invalidateSavedDamage?.Invoke();
-                                        }
+                                        var after = observed && OpeningCurrent()
+                                            ? await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token) : null;
+                                        token.ThrowIfCancellationRequested();
+                                        return observed && after == safeOpening && OpeningCurrent();
                                     }
+                                }
+                                bool acceptedOpening = false;
+                                try
+                                {
+                                    bool observedOpening = await coordinator.ObserveOpeningSavedDamageAsync(context, ReadOpeningAsync, ct);
+                                    ct.ThrowIfCancellationRequested();
+                                    acceptedOpening = observedOpening && OpeningCurrent();
                                 }
                                 catch (Exception error) when (error is IOException or InvalidOperationException
                                     or UnauthorizedAccessException or System.Text.Json.JsonException)
                                 {
                                     // An optional preview failure keeps the ordinary
                                     // full admission/recovery path, without retrying.
-                                    if (ReferenceEquals(_appearanceLifetime, lifetime)
+                                    acceptedOpening = false;
+                                }
+                                finally
+                                {
+                                    // The callback can publish tracks before an outer
+                                    // observation declines, fails or returns late.
+                                    // Only this appearance may retire those values.
+                                    if (!acceptedOpening && ReferenceEquals(_appearanceLifetime, lifetime)
                                         && ReferenceEquals(_presenter, presenter))
                                     {
                                         _openingSavedDamageContext = null;

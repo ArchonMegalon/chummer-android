@@ -27,6 +27,8 @@ public interface ISr5SessionRecoveryBridge
         string characterId, long savedRevision) => null;
     SessionApiResult<SessionNaturalRecoveryAbsence> InspectUncommittedReservation(OwnerContextStamp owner,
         IOwnerContextLease lease, SessionNaturalRecoveryReview review) => throw new NotSupportedException();
+    SessionApiResult<SessionNaturalRecoveryAbsence> ResolveInterruptedReservation(OwnerContextStamp owner,
+        IOwnerContextLease lease, SessionNaturalRecoveryReview review) => throw new NotSupportedException();
     Sr5SessionRecoveryView Read(OwnerContextStamp owner, IOwnerContextLease lease, string characterId);
     SessionApiResult<SessionConditionTransferReview> ReviewTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId);
     SessionApiResult<SessionConditionTransferReceipt> Transfer(OwnerContextStamp owner, IOwnerContextLease lease, SessionConditionTransferReview review);
@@ -131,6 +133,25 @@ public sealed class Sr5SessionRecoveryBridge(FileWorkspaceStore workspace,
         IOwnerContextLease lease, SessionNaturalRecoveryReview review)
         => Bound(owner, lease).InspectUncommittedNaturalRecoveryReservation(owner.Owner, review.CharacterId,
             review, RecoveryStore(owner, lease));
+    public SessionApiResult<SessionNaturalRecoveryAbsence> ResolveInterruptedReservation(OwnerContextStamp owner,
+        IOwnerContextLease lease, SessionNaturalRecoveryReview review)
+    {
+        var command = review.Recovery.Command with { ExplicitlyConfirmed = true };
+        var result = Bound(owner, lease).ResolveInterruptedNaturalRecoveryReservation(owner.Owner, review.CharacterId,
+            command.Request.OperationId, review, RecoveryStore(owner, lease));
+        if (result.Failure is { } failure) return SessionApiResult<SessionNaturalRecoveryAbsence>.Failed(failure);
+        if (!result.IsImplemented || result.Payload is not { } noEffect || noEffect.OperationId != command.Request.OperationId)
+            return SessionApiResult<SessionNaturalRecoveryAbsence>.Failed(SessionPlayFailures.Unavailable("recovery-no-effect-proof-unavailable"));
+        // Only Core's exact-review resolution can grant this proof. A read-only
+        // NoEffect lookup cannot authorize dismissal, and this is never a recovery receipt.
+        return SessionApiResult<SessionNaturalRecoveryAbsence>.Implemented(new(noEffect.OperationId,
+            CharacterSr5NaturalRecoveryTransaction.Digest(command)));
+    }
+    internal SessionApiResult<SessionNaturalRecoveryReview> ReviewExisting(OwnerContextStamp owner,
+        IOwnerContextLease lease, Sr5RecoveryRequest request, long savedRevision)
+        => Bound(owner, lease).ReviewExistingNaturalRecovery(owner.Owner, request.WorkspaceId.Value, request,
+            RecoveryStore(owner, lease), savedRevision);
+
     public SessionApiResult<SessionNaturalRecoveryReview> Review(OwnerContextStamp owner, IOwnerContextLease lease, Sr5RecoveryRequest request)
         => Bound(owner, lease).ReviewNaturalRecovery(owner.Owner, request.WorkspaceId.Value, request, RecoveryStore(owner, lease));
     public SessionApiResult<SessionNaturalRecoveryReceipt> Execute(OwnerContextStamp owner, IOwnerContextLease lease, SessionNaturalRecoveryReview review, CancellationToken token)
