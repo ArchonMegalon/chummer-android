@@ -1113,6 +1113,7 @@ internal static partial class AfterRunAuthorityHarness
         const string retry = "Choose Reload saved recovery to check the original result. Do not repeat the action.";
         const string unavailable = "Recovery options could not be loaded. Choose Reload saved recovery to continue.";
         var otherOwner = new OwnerContextStamp(ContactsOwnerB, Guid.NewGuid().ToString("N"), 1);
+        var otherSession = new OwnerContextStamp(entry.Owner.Owner, Guid.NewGuid().ToString("N"), 1);
         var otherRunner = new CharacterWorkspaceId(Guid.NewGuid().ToString("D"));
         var pageType = typeof(Sr5NaturalRecoveryPage);
         var attemptType = pageType.GetNestedType("RecoveryAttempt", BindingFlags.NonPublic)!;
@@ -1138,7 +1139,10 @@ internal static partial class AfterRunAuthorityHarness
         }
         try
         {
+            int reads = probe.Reads;
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(probe.Reads == reads + 1 && reader.Reads == 1,
+                "A fresh recovery page must read saved history and load the current plan.");
             var issued = (NativeRecoveryScreen)screenField.GetValue(page)!;
             var review = await runtime.Coordinator.PreviewNaturalRecoveryAsync(issued, template.Request, () => true, CancellationToken.None)
                 ?? throw new Exception("Reload feedback fixture requires a coordinator-issued review.");
@@ -1147,18 +1151,21 @@ internal static partial class AfterRunAuthorityHarness
             reader.AfterSubmit = () => serviceField.SetValue(runtime.Coordinator, null);
             // An older receipt must not make this new, uncertain reservation look saved.
             probe.Saved = activity with { Quote = activity.Quote with { DamageBoxesBefore = 9 } };
+            reads = probe.Reads;
             await Tap("sr5-healing-confirm");
             var pending = journal.Read(entry.Owner, runtime.Id) ?? throw new Exception("The confirmed request was not retained.");
             string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "recovery-reload-feedback"), "*.json").Single();
             string originalJournal = File.ReadAllText(journalPath);
-            Require(reader.Submits == 1 && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
+            Require(reader.Submits == 1 && probe.Reads == reads + 1
+                && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
                 && Copy().Contains(retry, StringComparison.Ordinal)
                 && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                 && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                 "One real Confirm followed by an unavailable reload must keep the original reservation unconfirmed, without showing an older success.");
             RequireReadOnly();
+            reads = probe.Reads;
             await Tap("sr5-healing-reload");
-            Require(reader.Submits == 1 && File.ReadAllText(journalPath) == originalJournal
+            Require(reader.Submits == 1 && probe.Reads == reads + 1 && File.ReadAllText(journalPath) == originalJournal
                 && Copy().Contains(retry, StringComparison.Ordinal),
                 "Reload must preserve the original pending bytes and guidance without resubmitting.");
 
@@ -1175,7 +1182,11 @@ internal static partial class AfterRunAuthorityHarness
                 serviceField.SetValue(runtime.Coordinator, throws ? service : null);
                 reader.ThrowOnRead = throws;
                 SetResolution(accepted);
+                reads = probe.Reads;
+                int planReads = reader.Reads;
                 await Tap("sr5-healing-reload");
+                Require(probe.Reads == reads && reader.Reads == planReads + (throws ? 1 : 0),
+                    "A verified accepted result must skip redundant history while still attempting the current plan reload.");
                 var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
                 Require(saved.Text.Contains("Time reserved.", StringComparison.Ordinal)
                     && saved.Text.Contains("3 damage", StringComparison.Ordinal)
@@ -1185,20 +1196,33 @@ internal static partial class AfterRunAuthorityHarness
                     "A missing or throwing reload must preserve only the specific accepted result for the current runner/revision.");
                 RequireReadOnly();
             }
+            reader.ThrowOnRead = false;
+            SetResolution(accepted);
+            reads = probe.Reads;
+            int loadedPlanReads = reader.Reads;
+            await Tap("sr5-healing-reload");
+            Require(probe.Reads == reads && reader.Reads == loadedPlanReads + 1
+                && screenField.GetValue(page) is NativeRecoveryScreen && attemptField.GetValue(page) is null
+                && Copy().Contains("Time reserved.", StringComparison.Ordinal),
+                "A verified fast reload must still load a fresh planning screen and retire the accepted attempt.");
+            reader.ThrowOnRead = true;
             foreach (var unconfirmed in new[]
             {
                 accepted with { Pending = true },
                 accepted with { Pending = true, Result = new(Sr5RecoveryOutcome.NotFound) },
                 accepted with { Result = new(Sr5RecoveryOutcome.Unknown) },
                 accepted with { Entry = entry with { Owner = otherOwner } },
+                accepted with { Entry = entry with { Owner = otherSession } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { ActivationGeneration = entry.Runner.ActivationGeneration + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } },
                 accepted with { Entry = entry with { Runner = entry.Runner with { WorkspaceId = otherRunner } } }
             })
             {
                 SetResolution(unconfirmed);
+                reads = probe.Reads;
                 await Tap("sr5-healing-reload");
-                Require(Copy().Contains(retry, StringComparison.Ordinal)
+                Require(probe.Reads == reads + 1 && Copy().Contains(retry, StringComparison.Ordinal)
                     && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                     && !Copy().Contains("The original action was not applied.", StringComparison.Ordinal)
                     && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
@@ -1223,12 +1247,79 @@ internal static partial class AfterRunAuthorityHarness
             // A late completion belonging to a different selection must be discarded,
             // even if its supplied result happens to name the current runner.
             SetResolution(accepted, entry with { Owner = otherOwner });
+            reads = probe.Reads;
             await Tap("sr5-healing-reload");
-            Require(attemptField.GetValue(page) is null && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
+            Require(probe.Reads == reads && attemptField.GetValue(page) is null && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                 && !Copy().Contains(retry, StringComparison.Ordinal)
                 && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                 "An attempt from a stale selection must not leak its result or reservation guidance into the current selection.");
             RequireReadOnly();
+
+            async Task ReloadDuringPlanAsync(Action invalidate)
+            {
+                SetResolution(accepted);
+                int historyReads = probe.Reads, planReads = reader.Reads;
+                var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var release = new ManualResetEventSlim();
+                reader.DuringRead = () =>
+                {
+                    entered.TrySetResult(true);
+                    if (!release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Recovery plan reload was not released.");
+                };
+                var reload = IssuedElements(page).OfType<Button>().Single(x => x.IsEnabled && x.AutomationId == "sr5-healing-reload");
+                Task loading = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Require(probe.Reads == historyReads
+                        && IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                        "The accepted result must remain visible while planning loads without another history read.");
+                    invalidate();
+                }
+                finally
+                {
+                    release.Set();
+                    try { await JoinIssuedPageAsync(loading); }
+                    finally { reader.DuringRead = null; }
+                }
+                Require(probe.Reads == historyReads && reader.Reads == planReads + 1,
+                    "An interrupted fast reload must neither fetch history nor replay an action.");
+            }
+            foreach (var invalidated in new[]
+            {
+                accepted with { Pending = true },
+                accepted with { Entry = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } } },
+                accepted with { Entry = entry with { Runner = entry.Runner with { ContentRevision = entry.Runner.ContentRevision + 1 } } }
+            })
+            {
+                await ReloadDuringPlanAsync(() => SetResolution(invalidated));
+                Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
+                    && !Copy().Contains("Time reserved.", StringComparison.Ordinal) && Copy().Contains(retry, StringComparison.Ordinal),
+                    "A pending or stale-revision result must replace accepted feedback even when the in-flight plan reload throws.");
+                RequireReadOnly();
+            }
+            await ReloadDuringPlanAsync(() =>
+            {
+                SetResolution(accepted, entry with { Owner = otherOwner });
+                IssuedPageLifecycle(page, "Refresh");
+            });
+            Require(attemptField.GetValue(page) is null
+                && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
+                "A late plan completion must not repaint an accepted result after its selection changes.");
+            long cancelledRender = 0;
+            await ReloadDuringPlanAsync(() =>
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                cancelledRender = (long)pageType.GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            });
+            Require(attemptField.GetValue(page) is null && screenField.GetValue(page) is null
+                && (long)pageType.GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)! == cancelledRender,
+                "A cancelled reload must neither restore an accepted attempt nor repaint the departed page.");
+            reads = probe.Reads;
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(probe.Reads == reads + 1
+                && IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome").Text.Contains("9 damage", StringComparison.Ordinal),
+                "A cold reopen after cancellation must read fresh history instead of retaining the accepted display.");
             Require(reader.Submits == 1 && reader.UnexpectedCalls == 0 && probe.UnexpectedCalls == 0,
                 "Result display and reload must never submit again or acquire new mutation authority.");
         }
@@ -1249,13 +1340,18 @@ internal static partial class AfterRunAuthorityHarness
         internal Sr5RecoveryActivity Activity { get; set; } = null!;
         internal Sr5RecoveryCommand Command { get; set; } = null!;
         internal bool ThrowOnRead { get; set; }
+        internal Action? DuringRead { get; set; }
+        internal int Reads { get; private set; }
         internal Action? AfterSubmit { get; set; }
         internal int Submits { get; private set; }
         internal int UnexpectedCalls { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read))
+            {
+                Reads++; DuringRead?.Invoke();
                 return ThrowOnRead ? throw new InvalidOperationException("Recovery reload unavailable.") : Screen;
+            }
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Preview) && args is [_, Sr5RecoveryRequest request, ..])
             {
                 var command = Command with { Request = request };

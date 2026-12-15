@@ -107,15 +107,21 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // Display the validated original receipt while current rules and
                 // planning availability load. This result grants no action authority.
                 Sr5RecoveryActivity? savedOutcome = null;
-                try { savedOutcome = await Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => Current(generation), token); }
-                catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
+                // A completed readback for this exact entry already supplies the
+                // accepted display; looking up older history would be discarded.
+                bool accepted = _savedOutcome is not null && _recoveryAttempt?.Resolution?.Entry == entry;
+                if (!accepted)
+                {
+                    try { savedOutcome = await Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => Current(generation), token); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
+                }
                 if (!Current(generation)) return;
                 // A previous receipt is not evidence that the latest request succeeded.
                 // Keep only the coordinator's accepted result during its reload.
                 _savedOutcome = _recoveryAttempt is null ? savedOutcome : ConfirmedRecoveryOutcome();
                 // The loading view is unchanged when there is no prior receipt.
                 // A saved result must still appear before planning finishes.
-                if (_savedOutcome is not null) Refresh();
+                if (!accepted && _savedOutcome is not null) Refresh();
             }
             var screen = entry is null ? null : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token);
             if (Current(generation))
@@ -125,6 +131,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _campaignTime.Seed(screen?.State.Calendar.FirstOrDefault()?.Start);
                 if (_recoveryAttempt is not null)
                 {
+                    _savedOutcome = ConfirmedRecoveryOutcome();
                     _notice = RecoveryAttemptNotice(unavailable: screen is null);
                     if (screen is not null) _recoveryAttempt = null;
                 }
@@ -132,7 +139,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) RecoveryReloadUnavailable(); }
-        finally { if (Current(generation)) { _busy = false; if (refreshWhenComplete) Refresh(); } }
+        finally
+        {
+            if (Current(generation))
+            {
+                // Planning may have yielded while the accepted result changed.
+                if (_recoveryAttempt is not null) _savedOutcome = ConfirmedRecoveryOutcome();
+                _busy = false; if (refreshWhenComplete) Refresh();
+            }
+        }
     }
     private static string AiSummary10984(string label, CharacterSheetAiConditionValues? ai)
         => ai is null ? Format("{0}: unavailable", label) : Format("{0}: Core {1}/{2}\n", label, ai.Core.Filled, ai.Core.Maximum)
