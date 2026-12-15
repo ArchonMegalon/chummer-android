@@ -158,7 +158,7 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
-    // Separately callable managed MAUI route; no command-line registration or native device evidence.
+    // Managed MAUI route (--first-saved-rest-page). Native acceptance is separate.
     // Core supplies the roll: this fixture has no injected entropy source. Never reroll for coverage.
     public static async Task RunFirstSavedRestPageRouteAsync(string contentRoot)
     {
@@ -205,8 +205,10 @@ internal static partial class AfterRunAuthorityHarness
                                 "An action is unconfirmed; stop without retrying it.");
                             Check(!account.Account.Snapshot.IsLinked && account.Requests == 0,
                                 "The offline route accessed account transport.");
+                            var latest = rows.OrderByDescending(row => row.Ordinal).FirstOrDefault()?.Receipt?.Operation.Activity;
                             return new SavedRestPageSnapshot(JsonSerializer.Serialize(saved.Document.State), saved.SavedRevision,
-                                monitor!.PhysicalFilled, monitor.StunFilled, JsonSerializer.Serialize(rows), rows.Count);
+                                monitor!.PhysicalFilled, monitor.StunFilled, JsonSerializer.Serialize(rows), rows.Count,
+                                latest is null ? null : SessionPlayEncoding.Digest(latest));
                         }), default);
                 }
 
@@ -223,6 +225,9 @@ internal static partial class AfterRunAuthorityHarness
                     Check(screen!.Session!.Canonical is { Physical: 3 } damage && damage.Stun == saved.Stun
                         && screen.Session.Live == damage && screen.Session.CanonicalRevision == saved.Revision
                         && saved.Physical == 3, "Live recovery and the actual saved damage disagree.");
+                    if (screen.State.Activities.Count == 1)
+                        Check(saved.LatestActivityDigest == SessionPlayEncoding.Digest(screen.State.Activities.Single()),
+                            "The active recovery differs from the latest saved session receipt.");
                     return screen;
                 }
 
@@ -239,7 +244,22 @@ internal static partial class AfterRunAuthorityHarness
                 async Task TapAsync(Sr5NaturalRecoveryPage page, string buttonId)
                 {
                     var button = Buttons(page).Single(b => b.AutomationId == buttonId);
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                    // The first durable commit on a real retained runner can exceed the
+                    // normal 30s UI wait. Observe that delay and join the same click.
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var callback = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    if (buttonId == "sr5-healing-confirm")
+                    {
+                        using var timer = new CancellationTokenSource();
+                        var warning = Task.Delay(TimeSpan.FromSeconds(30), timer.Token);
+                        if (await Task.WhenAny(callback, warning) == warning && !callback.IsCompleted)
+                            Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage} confirmationPendingMs={clock.ElapsedMilliseconds}");
+                        timer.Cancel();
+                        await callback.WaitAsync(TimeSpan.FromSeconds(60));
+                        Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage} confirmationMs={clock.ElapsedMilliseconds}");
+                    }
+                    else
+                        await JoinIssuedPageAsync(callback);
                     await ui.DrainDispatchedAsyncVoidAsync();
                 }
                 async Task<(Sr5NaturalRecoveryPage Page, NavigationPage Navigation)> OpenAsync(NativeRewardRuntime runtime)
@@ -262,8 +282,12 @@ internal static partial class AfterRunAuthorityHarness
                         && activity.Quote.DamageBoxesBefore == 2 && activity.Quote.DicePool == 7,
                         $"The saved activity is not the expected {phase} Stun recovery.");
                     var outcome = await runtime.Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(screen.Entry, () => true, default);
-                    Check(outcome is not null && SessionPlayEncoding.Digest(outcome) == SessionPlayEncoding.Digest(activity),
-                        "The production saved-result lookup disagrees with recovery history.");
+                    // The outcome API exposes only terminal results. Active rest is read from the ledger above.
+                    if (phase == Sr5RecoveryPhase.Completed)
+                        Check(outcome is not null && SessionPlayEncoding.Digest(outcome) == SessionPlayEncoding.Digest(activity),
+                            "The completed outcome disagrees with recovery history.");
+                    else
+                        Check(outcome is null, "A pending rest was exposed as a final recovery outcome.");
                     return activity;
                 }
                 async Task<Sr5RecoveryActivity> ReviewAndConfirmAsync(NativeRewardRuntime runtime,
@@ -468,7 +492,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private sealed record SavedRestPageSnapshot(string Document, long Revision, int Physical, int Stun,
-        string RecoveryRows, int OperationCount);
+        string RecoveryRows, int OperationCount, string? LatestActivityDigest);
 
     // Shared canonical setup: keep the original first-reservation assertions and request path intact.
     private static async Task PrepareFirstSavedRestAsync(NativeRewardRuntime runtime, ActualAccountFixture account,
