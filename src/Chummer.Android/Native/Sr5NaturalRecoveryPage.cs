@@ -89,7 +89,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         return _campaignTime.Selection is { } previous && !Coordinator.IsNaturalRecoverySelectionCurrent(previous)
             && _campaignTime.Bind(null);
     }
-    private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true)
+    private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true,
+        NativeRecoveryScreen? preparedScreen = null)
     {
         _checkedReservation = null;
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
@@ -123,7 +124,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // A saved result must still appear before planning finishes.
                 if (!accepted && _savedOutcome is not null) Refresh();
             }
-            var screen = entry is null ? null : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token);
+            // Only the just-completed resolution may hand off its prepared screen.
+            // Later reloads and every subsequent action still admit fresh reads.
+            bool preparedCurrent = preparedScreen is { Pending: null, TransferPending: null }
+                && preparedScreen.Entry == entry && Current(generation) && !token.IsCancellationRequested
+                && ReferenceEquals(CurrentRecoveryResolution()?.PreparedScreen, preparedScreen);
+            var screen = preparedCurrent ? preparedScreen : entry is null ? null
+                : await Coordinator.LoadNaturalRecoveryAsync(entry, () => Current(generation), token);
             if (Current(generation))
             {
                 _screen = screen; _context = screen?.Entry ?? entry;
@@ -647,16 +654,28 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _recoveryStatus = recover ? Text("Checking original recovery result…") : RecoveryActionStatus(action);
         Refresh();
         void StageChanged(NativeRecoveryStage stage) => ReportRecoveryStage(generation, token, stage);
+        void ReadbackAccepted(NativeRecoveryResolution result)
+        {
+            if (token.IsCancellationRequested || !Current(generation) || !_busy
+                || !ReferenceEquals(_recoveryAttempt, attempt) || result.Pending
+                || !Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry)) return;
+            _recoveryAttempt = attempt with { Resolution = result };
+            _review = null; _screen = null; _context = result.Entry;
+            _savedOutcome = ConfirmedRecoveryOutcome(); _notice = null; _recoveryStatus = null;
+            // Only display the verified result here. Fresh planning still owns the
+            // activation gate; keep the page busy and do not start a nested reload.
+            Refresh();
+        }
         try
         {
             var result = recover
-                ? await Coordinator.RecoverNaturalRecoveryAsync(_screen, () => Current(generation), token, StageChanged)
-                : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token, StageChanged);
+                ? await Coordinator.RecoverNaturalRecoveryAsync(_screen, () => Current(generation), token, StageChanged, ReadbackAccepted)
+                : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token, StageChanged, ReadbackAccepted);
             if (!Current(generation)) return;
             _review = null; _screen = null;
             _recoveryAttempt = attempt with { Resolution = result };
             _notice = RecoveryAttemptNotice(unavailable: false);
-            await ReloadAsync(generation, token);
+            await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen);
             // A completed lookup is feedback, never proof of absence. Bind it only
             // to the same retained request on the current, reloaded screen.
             if (Current(generation) && recover && result is { Pending: true }
