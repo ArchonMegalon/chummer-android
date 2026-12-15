@@ -679,6 +679,7 @@ Preview: {3}…</value></data>
   <data name="Workspace {0} · revision {1} · {2} / {3} boxes" xml:space="preserve"><value>Workspace {0} · revision {1} · {2} / {3} boxes</value></data>
   <data name="{0} The durable Applying journal remains locked for recovery." xml:space="preserve"><value>{0} The durable Applying journal remains locked for recovery.</value></data>
   <data name="{0} boxes {1} → {2} · maximum {3}" xml:space="preserve"><value>{0} boxes {1} → {2} · maximum {3}</value></data>
+  <data name="{0} boxes {1} → {2} · total maximum {3}" xml:space="preserve"><value>{0} boxes {1} → {2} · total maximum {3}</value></data>
   <data name="{0} condition track" xml:space="preserve"><value>{0} condition track</value></data>
   <data name="{0}: {1} → {2} boxes · revision {3} → {4}" xml:space="preserve"><value>{0}: {1} → {2} boxes · revision {3} → {4}</value></data>
 
@@ -2457,6 +2458,7 @@ Status: {6}
   <data name="After saving a correction, reopen After Run to review the updated runner. Cancel or Back leaves wounds and run entries unchanged." xml:space="preserve"><value>After saving a correction, reopen After Run to review the updated runner. Cancel or Back leaves wounds and run entries unchanged.</value></data>
   <data name="{0}: saved injury track unavailable. No healthy state is assumed." xml:space="preserve"><value>{0}: saved injury track unavailable. No healthy state is assumed.</value></data>
   <data name="{0}: {1} filled boxes / {2} maximum" xml:space="preserve"><value>{0}: {1} filled boxes / {2} maximum</value></data>
+  <data name="{0}: {1}/{2} · Overflow {3}/{4}" xml:space="preserve"><value>{0}: {1}/{2} · Overflow {3}/{4}</value></data>
   <data name="Review {0} correction in Playtime" xml:space="preserve"><value>Review {0} correction in Playtime</value></data>
   <data name="Review saved injuries; corrections use a separate Playtime confirmation" xml:space="preserve"><value>Review saved injuries; corrections use a separate Playtime confirmation</value></data>
   <data name="Loading current saved injuries…" xml:space="preserve"><value>Loading current saved injuries…</value></data>
