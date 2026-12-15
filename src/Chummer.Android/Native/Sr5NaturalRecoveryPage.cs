@@ -93,6 +93,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         NativeRecoveryScreen? preparedScreen = null)
     {
         _checkedReservation = null;
+        if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
+            _recoveryAttempt = attempt with { Resolution = previous with { PlanFailure = null } };
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         var next = Coordinator.CaptureNaturalRecoveryEntry();
@@ -190,7 +192,20 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
         if ((!_busy || _recoveryStatus is null) && _notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
-            _body.Add(NativeTheme.Body(_notice));
+        {
+            var notice = NativeTheme.Body(_notice);
+            if (_screen is null && _savedOutcome is not null && _recoveryAttempt?.Resolution?.PlanFailure is { } failure)
+            {
+                // Fixed UI automation markers, without account, character or exception data.
+                notice.AutomationId = failure switch
+                {
+                    NativeRecoveryPlanFailure.Stale => "sr5-healing-options-stale",
+                    NativeRecoveryPlanFailure.ReadFailed => "sr5-healing-options-read-failed",
+                    _ => "sr5-healing-options-unavailable"
+                };
+            }
+            _body.Add(notice);
+        }
         if (_savedOutcome is { } savedOutcome && (_busy || _screen is null))
         {
             var saved = NativeTheme.Body(Text("Last saved recovery result") + "\n" + RecoveryPhase(savedOutcome)
@@ -364,7 +379,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (!needsWeek && (active is null || !available)) AddPrerequisites(screen);
             }
         }
-        else if (!_busy)
+        else if (!_busy && _savedOutcome is null)
         {
             _body.Add(NativeTheme.Body(_context is null
                 ? Text("Save and reopen an SR5 Career runner to use recovery.")
@@ -674,6 +689,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             if (!Current(generation)) return;
             _review = null; _screen = null;
             _recoveryAttempt = attempt with { Resolution = result };
+            if (result is { Pending: false, PlanFailure: not null } && ConfirmedRecoveryOutcome() is { } saved)
+            {
+                // The coordinator already tried to plan from this readback. Keep the
+                // receipt visible and let Reload request the next fresh read.
+                _savedOutcome = saved;
+                _notice = RecoveryAttemptNotice(unavailable: true);
+                return;
+            }
             _notice = RecoveryAttemptNotice(unavailable: false);
             await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen);
             // A completed lookup is feedback, never proof of absence. Bind it only
