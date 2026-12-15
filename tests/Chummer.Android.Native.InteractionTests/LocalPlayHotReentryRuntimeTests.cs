@@ -6,6 +6,7 @@ using Chummer.Application.Session;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
+using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
@@ -39,6 +40,8 @@ internal static partial class AfterRunAuthorityHarness
                 creationFinalization: true, accountService: account.Account, linkedOwners: account.Owner,
                 preferenceStore: new RestartPlayPreferences(Path.Combine(output, "preferences.json")),
                 localPlayClientDecorator: inner => { session.Inner = inner; return client; });
+            Require(session.Inner.SupportsDurableLocalPlay && client.SupportsDurableLocalPlay,
+                "Both the real session client and its projection observer must support durable local Play.");
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
             if (!restoredFixture)
@@ -78,6 +81,10 @@ internal static partial class AfterRunAuthorityHarness
             var observation = (HotReentryObservation)display;
             observation.Inner = runtime.Client;
             observation.Owner = account.Owner;
+            Require(runtime.Client is IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true },
+                "The fixture requires real nested display observations.");
+            Require(display is IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true },
+                "The installed display observer must retain the real client's nested observation capability.");
             typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(runtime.Coordinator, display);
             using var first = new HotReentryReadDelay();
@@ -210,6 +217,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await TogglePerceptionPin(true);
                 int readsBeforePinned = observation.ConditionReads;
+                int observationsBeforePinned = observation.OpeningObservations;
                 object? openingMonitor = null;
                 var checkedPreview = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 session.BeforeProjection = async () =>
@@ -220,24 +228,24 @@ internal static partial class AfterRunAuthorityHarness
                         try
                         {
                             openingMonitor = Field(injuries, "_monitor");
-                            Progress(JsonSerializer.Serialize(new
-                            {
-                                projection = projections,
-                                reads = observation.ConditionReads - readsBeforePinned,
-                                opening = panel.CanDisplayOpeningSavedDamage,
-                                current = panel.IsOpeningViewCurrent(),
-                                panel.CanRefreshSavedDamage, panel.CanReviewSavedDamage,
-                                loaded = openingMonitor is not null,
-                                loading = Field(injuries, "_loading"),
-                                preview = Field(panel, "_openingSavedDamageContext") is not null,
-                                edge = Field(panel, "_earlyEdgeReviewView") is not null
-                            }));
                             Require(panel.CanDisplayOpeningSavedDamage && !panel.CanRefreshSavedDamage
                                 && !panel.CanReviewSavedDamage && openingMonitor is not null
                                 && !(bool)Field(injuries, "_loading")!,
-                                "Pinned opening reached projection before its completed injury observation.");
+                                observation.OpeningFailure ?? "Pinned opening reached projection before its completed injury observation.");
                             Require(observation.ConditionReads == readsBeforePinned + 1,
                                 "Pinned opening duplicated the condition observation.");
+                            Require(observation.OpeningObservations == observationsBeforePinned + 1
+                                && observation.ActiveOpenings == 0
+                                && observation.OpeningReads.SequenceEqual(new[]
+                                    {
+                                        "workspace", // Opening eligibility.
+                                        "condition",
+                                        // ReadWorkspaceAuthorityAsync compares two live snapshots
+                                        // on each side of the condition section.
+                                        "workspace", "workspace", "section", "workspace", "workspace",
+                                        "workspace" // Eligibility must still match.
+                                    }),
+                                "The opening must retain every serial live read inside one retired outer observation.");
                             Require(injuries.Children.OfType<Label>().Count(label => label.AutomationId is
                                     "sr5-after-run-injuries-physical" or "sr5-after-run-injuries-stun") == 2
                                 && !injuries.Children.OfType<Button>().Any(),
@@ -300,6 +308,136 @@ internal static partial class AfterRunAuthorityHarness
                         && button.IsEnabled) && panel.CanReviewSavedDamage,
                     "Pinned quick actions or the ordinary injury gates were lost after projection.");
 
+                // Unsupported clients keep the existing three-read path. A
+                // declined or failed outer scope must retire even a successful
+                // inner display before ordinary full Play admission proceeds.
+                async Task CheckOpeningScopeAsync(bool nested = true, bool skip = false,
+                    bool decline = false, bool fail = false)
+                {
+                    observation.Nested = nested;
+                    observation.SkipOpening = skip;
+                    observation.DeclineOpening = decline;
+                    observation.FailOpening = fail;
+                    Require(((IOwnerBoundWorkspaceDisplayObservationClient)display).SupportsNestedDisplayObservations == nested,
+                        "The coordinator must see the installed observer's actual nested observation capability.");
+                    int reads = observation.ConditionReads;
+                    int scopes = observation.OpeningObservations;
+                    bool previewExpected = !skip && !decline && !fail;
+                    var checkedScope = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    session.BeforeProjection = () =>
+                    {
+                        Interlocked.Increment(ref projections);
+                        Require(play.Dispatcher.Dispatch(() =>
+                        {
+                            try
+                            {
+                                Require(panel.CanDisplayOpeningSavedDamage == previewExpected
+                                    && (Field(injuries, "_monitor") is not null) == previewExpected,
+                                    "The outer observation's outcome did not retire or retain its own preview.");
+                                Require(observation.OpeningObservations == scopes + (nested ? 1 : 0)
+                                    && observation.ActiveOpenings == 0
+                                    && observation.ConditionReads == reads + (skip ? 0 : 1),
+                                    "Opening fallback changed the read count or leaked a display observation into Play.");
+                                checkedScope.TrySetResult();
+                            }
+                            catch (Exception error) { checkedScope.TrySetException(error); }
+                        }), "Opening-scope assertion could not reach the UI dispatcher.");
+                        return checkedScope.Task;
+                    };
+                    try
+                    {
+                        Leave();
+                        await Return().WaitAsync(TimeSpan.FromSeconds(45));
+                        Require(checkedScope.Task.IsCompleted, "Opening-scope fallback blocked full projection.");
+                        await checkedScope.Task;
+                        await Until(() => !(bool)Field(injuries, "_loading")!);
+                        Require(CurrentFrame() && Field(injuries, "_monitor") is not null
+                            && observation.ConditionReads == reads + (previewExpected || skip ? 1 : 2),
+                            "Full Play did not retain the accepted preview or perform its ordinary fallback read.");
+                    }
+                    finally
+                    {
+                        observation.Nested = true;
+                        observation.SkipOpening = observation.DeclineOpening = observation.FailOpening = false;
+                    }
+                }
+                Progress("Opening with a client without nested display observations");
+                await CheckOpeningScopeAsync(nested: false);
+                await CheckOpeningScopeAsync(skip: true);
+                await CheckOpeningScopeAsync(decline: true);
+                await CheckOpeningScopeAsync(fail: true);
+
+                // Hold the real outer callback after its nested condition read
+                // has drained. A canceled appearance must not admit a replacement
+                // until this scope retires, or clear the replacement's preview.
+                Progress("Fallback observations finished. Starting overlapping appearances.");
+                var outerHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var releaseOuter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                observation.AfterOpeningRead = async () =>
+                {
+                    outerHeld.TrySetResult();
+                    await releaseOuter.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                };
+                int projectionsBeforeOuter = projections;
+                int readsBeforeOuter = observation.ConditionReads;
+                var checkedReplacement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                session.BeforeProjection = () =>
+                {
+                    Interlocked.Increment(ref projections);
+                    Require(play.Dispatcher.Dispatch(() =>
+                    {
+                        try
+                        {
+                            Require(panel.CanDisplayOpeningSavedDamage && Field(injuries, "_monitor") is not null
+                                && observation.ActiveOpenings == 0 && observation.ConditionReads == readsBeforeOuter + 2,
+                                "Late outer completion cleared or replaced the new appearance's preview.");
+                            checkedReplacement.TrySetResult();
+                        }
+                        catch (Exception error) { checkedReplacement.TrySetException(error); }
+                    }), "Replacement-preview assertion could not reach the UI dispatcher.");
+                    return checkedReplacement.Task;
+                };
+                Leave();
+                var lateOpening = Return();
+                try
+                {
+                    await outerHeld.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Require(!(bool)Field(injuries, "_loading")! && Field(injuries, "_monitor") is not null,
+                        "The outer-delay fixture did not complete its real nested injury read.");
+                    var outerDrain = injuries.WaitForReadToDrainAsync(default);
+                    Require(!outerDrain.IsCompleted, "The drain forgot the still-active outer observation.");
+                    Leave();
+                    // BeginAsyncVoid owns one join for all outstanding async-void
+                    // callbacks. Dispatch the replacement on the same pump while
+                    // the canceled appearance still owns its observation.
+                    int starts = ui.AsyncVoidStarts;
+                    IssuedPageLifecycle(play, "OnAppearing");
+                    Require(ui.AsyncVoidStarts > starts, "Replacement appearance did not start.");
+                    await Until(() => (bool)Field(panel, "_openingPlay")!);
+                    Require(!lateOpening.IsCompleted && projections == projectionsBeforeOuter
+                        && Field(injuries, "_monitor") is null,
+                        "A new appearance crossed the canceled outer observation or retained its tracks.");
+                    using var canceledOuterWait = new CancellationTokenSource();
+                    var wait = injuries.WaitForReadToDrainAsync(canceledOuterWait.Token);
+                    canceledOuterWait.Cancel();
+                    bool canceledOuter = false;
+                    try { await wait; }
+                    catch (OperationCanceledException) when (canceledOuterWait.IsCancellationRequested) { canceledOuter = true; }
+                    Require(canceledOuter && !outerDrain.IsCompleted && !lateOpening.IsCompleted,
+                        "Canceling an outer-observation waiter retired the actual observation.");
+                    releaseOuter.TrySetResult();
+                    await outerDrain.WaitAsync(TimeSpan.FromSeconds(5));
+                    await lateOpening.WaitAsync(TimeSpan.FromSeconds(45));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(checkedReplacement.Task.IsCompleted, "Replacement never reached full projection.");
+                    await checkedReplacement.Task;
+                    Require(CurrentFrame() && projections == projectionsBeforeOuter + 1
+                        && Field(injuries, "_monitor") is not null,
+                        "Late outer completion changed the replacement's final frame or injuries.");
+                }
+                finally { releaseOuter.TrySetResult(); observation.AfterOpeningRead = null; }
+
+                Progress("Replacement appearance joined.");
                 // Fault injection affects preview inspection only; full Play
                 // keeps its real Core store and original recovery behavior.
                 var storeField = typeof(RunnerSessionCoordinator).GetField("_rccPlayStore", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -454,10 +592,17 @@ internal static partial class AfterRunAuthorityHarness
                 { passed = true, projections, mutations = session.Requests.Count, firstEntry = true,
                     quickReturn = true, crossViewDrain = true, canceledWait = true, changedOwnerSuppressed = true,
                     pinnedPreviewBeforeProjection = true, singleObservation = true, readOnlyOpening = true,
+                    boundedOpeningScope = true, unsupportedNestedFallback = true, declinedOuterSuppressed = true,
+                    failedOuterSuppressed = true, canceledOuterDrained = true, lateOuterSuppressed = true,
                     projectionLeaseRepaint = true, conflictingHistorySuppressed = true, unavailableInspectionFallback = true,
                     pendingPreviewSuppressed = true, canceledPreviewSuppressed = true,
                     savedRunnerUnchanged = true, ledgerUnchanged = true, nativeDeviceTests = 0 }));
                 Progress("PASS: changed-owner stale suppression; zero mutations; saved runner and ledger unchanged");
+            }
+            catch (Exception error)
+            {
+                Progress(error.ToString());
+                throw;
             }
             finally
             {
@@ -511,11 +656,56 @@ public class HotReentryObservation : DispatchProxy
     public AndroidAccountOwnerContextAccessor Owner = null!;
     public HotReentryReadDelay? Next;
     public int ConditionReads;
+    public bool Nested = true;
+    public bool SkipOpening;
+    public bool DeclineOpening;
+    public bool FailOpening;
+    public Func<Task>? AfterOpeningRead;
+    public int OpeningObservations;
+    public int ActiveOpenings;
+    public readonly List<string> OpeningReads = [];
+    public string? OpeningFailure;
+    private readonly AsyncLocal<(OwnerContextStamp Owner, CharacterWorkspaceId Workspace, SynchronizationContext? DispatchContext)?> _opening = new();
+    private readonly AsyncLocal<bool> _condition = new();
+    private bool CanObserveNestedReads => Nested && Inner is IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true };
+
+    // IAfterRunCalendarProjectionClient already inherits the display interface.
+    // DispatchProxy must generate that implementation and route it through Invoke.
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "get_SupportsNestedDisplayObservations")
+            return CanObserveNestedReads;
+        if (method.Name == "ObserveWorkspaceDisplayAsync" && method.GetGenericArguments().Single() == typeof(bool))
+            return ObserveOpeningAsync(method, args!);
+        if (_opening.Value is { } opening && method.Name is "GetWorkspaceAsync" or "GetSectionAsync" or "ObserveWorkspaceDisplayAsync")
+        {
+            if (args![0] is not OwnerContextStamp owner || owner != opening.Owner
+                || args[1] is not CharacterWorkspaceId workspace || workspace != opening.Workspace)
+                throw new InvalidOperationException(OpeningFailure = "Opening display read escaped its owner or workspace.");
+            // The UI's opening callback must return to its dispatcher while
+            // retaining this scope. The provider's nested data callback may
+            // itself run off-thread; it must retain the same owner/workspace.
+            if (!_condition.Value && SynchronizationContext.Current != opening.DispatchContext)
+                throw new InvalidOperationException(OpeningFailure = OpeningReads.Count == 0
+                    ? "Opening callback lost the caller's dispatch context."
+                    : "Opening display reads lost the caller's dispatch context.");
+            OpeningReads.Add(method.Name == "GetWorkspaceAsync" ? "workspace"
+                : method.Name == "GetSectionAsync" ? "section" : "condition");
+        }
         if (method!.Name == "ObserveWorkspaceDisplayAsync"
             && method.GetGenericArguments().Single() == typeof(CharacterConditionMonitorSection))
+        {
             Interlocked.Increment(ref ConditionReads);
+            var read = (Func<CancellationToken, Task<CharacterConditionMonitorSection?>>)args![2]!;
+            args = (object?[])args.Clone();
+            args[2] = (Func<CancellationToken, Task<CharacterConditionMonitorSection?>>)(async token =>
+            {
+                bool previous = _condition.Value;
+                _condition.Value = true;
+                try { return await read(token); }
+                finally { _condition.Value = previous; }
+            });
+        }
         object? result;
         try { result = method!.Invoke(Inner, args); }
         catch (TargetInvocationException error) when (error.InnerException is not null)
@@ -526,6 +716,50 @@ public class HotReentryObservation : DispatchProxy
             return result;
         return typeof(HotReentryObservation).GetMethod(nameof(DelayAsync), BindingFlags.Instance | BindingFlags.NonPublic)!
             .MakeGenericMethod(method.GetGenericArguments()).Invoke(this, [result, args![0], delay]);
+    }
+    private async Task<bool> ObserveOpeningAsync(MethodInfo method, object?[] args)
+    {
+        ++OpeningObservations;
+        OpeningFailure = null;
+        OpeningReads.Clear();
+        if (SkipOpening) return false;
+        if (!CanObserveNestedReads)
+            throw new InvalidOperationException("The installed observer cannot open a nested display observation.");
+        ++ActiveOpenings;
+        var afterRead = Interlocked.Exchange(ref AfterOpeningRead, null);
+        var context = SynchronizationContext.Current;
+        var read = (Func<CancellationToken, Task<bool>>)args[2]!;
+        var forwarded = (object?[])args.Clone();
+        forwarded[2] = (Func<CancellationToken, Task<bool>>)(token => Task.Run(async () =>
+        {
+            // The contract carries an observation, not a UI dispatcher. Start
+            // off-thread inside the real observation and require the host to
+            // preserve that execution context when it returns to the UI.
+            _opening.Value = ((OwnerContextStamp)args[0]!, (CharacterWorkspaceId)args[1]!, context);
+            try
+            {
+                bool result = await read(token);
+                if (afterRead is not null) await afterRead();
+                return result;
+            }
+            finally
+            {
+                _opening.Value = null;
+            }
+        }, token));
+        try
+        {
+            var readTask = (Task<bool>)method.Invoke(Inner, forwarded)!;
+            bool result = await readTask;
+            if (FailOpening) throw new IOException("Fixture outer observation failed after its successful callback.");
+            return !DeclineOpening && result;
+        }
+        catch (Exception error)
+        {
+            OpeningFailure = (error is TargetInvocationException { InnerException: { } inner } ? inner : error).ToString();
+            throw;
+        }
+        finally { --ActiveOpenings; }
     }
     private async Task<T> DelayAsync<T>(Task<T> read, OwnerContextStamp owner, HotReentryReadDelay delay)
     {
