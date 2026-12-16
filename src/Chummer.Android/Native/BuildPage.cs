@@ -1904,7 +1904,6 @@ public sealed class BuildPage : NativePageBase
             skills,
             creationContacts,
             creationResources, readiness);
-        AddCreationCompletionEntry();
         AddBudgetRibbon(snapshot, attributes, skills, readiness, budgetRoutes, projection);
         // Keep ordinary actions ahead of asynchronous guidance. Finalization
         // can finish while a stage is being tapped; adding Continue above that
@@ -1912,6 +1911,7 @@ public sealed class BuildPage : NativePageBase
         AddLegalNextSteps(snapshot, readiness, budgetRoutes, methodRoute);
         var shownCompletionWarnings = new HashSet<string>(StringComparer.Ordinal);
         AddFinalizationReviewAction(shownCompletionWarnings);
+        AddCreationCompletionEntry();
         AddCompletionBlockers(snapshot, shownCompletionWarnings);
         _body.Add(diagnostics);
     }
