@@ -338,13 +338,15 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                         && _store.TryReturnToReview(journal, out Sr5PlaytimeDamageJournal review, out blocker))
                     {
                         journal = review;
-                        notice = Text("Core proved no mutation after restart. Confirm the exact review again.");
+                        notice = Text("This damage change was not saved. Review it before confirming.");
                     }
                     else if (observation == Sr5PlaytimeDamageRecoveryObservation.Applied
                              && _store.TryComplete(journal, snapshot, out Sr5PlaytimeDamageJournal applied, out blocker))
                     {
                         journal = applied;
-                        notice = Text("The exact next-revision damage receipt was recovered after restart.");
+                        // Players see the recovered track and values on the saved card.
+                        if (NativeTheme.TechnicalDetailsEnabled)
+                            notice = Text("The exact next-revision damage receipt was recovered after restart.");
                     }
                     else if (!string.IsNullOrWhiteSpace(blocker))
                     {
@@ -422,24 +424,36 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         await Navigation.PushAsync(new Sr5PlaytimeDamageReviewPage(Coordinator, _store, review));
     }
 
+    internal static string SavedChange(Sr5PlaytimeDamageReceipt receipt)
+        => Format("{0}: {1} → {2}", TrackLabel(receipt.Track), receipt.FilledBefore, receipt.FilledAfter);
+
     private void AddReceipt(Sr5PlaytimeDamageReceipt receipt)
     {
         string token = Token(receipt.Track);
         VerticalStackLayout card = new() { Spacing = 8 };
-        card.Add(NativeTheme.Eyebrow(Text("Verified Playtime damage receipt")));
-        card.Add(NativeTheme.Body(Format(
-            "{0}: {1} → {2} boxes · revision {3} → {4}",
-            receipt.Label,
-            receipt.FilledBefore,
-            receipt.FilledAfter,
-            receipt.ExpectedWorkspaceRevision,
-            receipt.AppliedWorkspaceRevision)));
-        Label digest = NativeTheme.Body(
-            Format("Receipt {0}", Sr5TableWizardPage.ShortDigest(receipt.ReceiptDigest)),
-            NativeTheme.Muted);
-        digest.AutomationId = $"sr5-playtime-damage-{token}-receipt-digest";
-        card.Add(digest);
-        Button acknowledge = NativeTheme.PrimaryButton(Text("Acknowledge receipt"));
+        bool showDetails = NativeTheme.TechnicalDetailsEnabled;
+        if (showDetails)
+        {
+            card.Add(NativeTheme.Eyebrow(Text("Verified Playtime damage receipt")));
+            card.Add(NativeTheme.Body(Format(
+                "{0}: {1} → {2} boxes · revision {3} → {4}",
+                receipt.Label,
+                receipt.FilledBefore,
+                receipt.FilledAfter,
+                receipt.ExpectedWorkspaceRevision,
+                receipt.AppliedWorkspaceRevision)));
+            Label digest = NativeTheme.Body(
+                Format("Receipt {0}", Sr5TableWizardPage.ShortDigest(receipt.ReceiptDigest)),
+                NativeTheme.Muted);
+            digest.AutomationId = $"sr5-playtime-damage-{token}-receipt-digest";
+            card.Add(digest);
+        }
+        else
+        {
+            card.Add(NativeTheme.Eyebrow(Text("Damage saved")));
+            card.Add(NativeTheme.Body(SavedChange(receipt)));
+        }
+        Button acknowledge = NativeTheme.PrimaryButton(showDetails ? Text("Acknowledge receipt") : Text("Done"));
         acknowledge.AutomationId = $"sr5-playtime-damage-{token}-receipt-acknowledge";
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -977,10 +991,10 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         }
         await DisplayAlertAsync(
             Text("Damage saved"),
-            Format(
-                "Verified runner revision {0}. Receipt {1}.",
-                applied.Receipt!.AppliedWorkspaceRevision,
-                Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest)),
+            NativeTheme.TechnicalDetailsEnabled
+                ? Format("Verified runner revision {0}. Receipt {1}.",
+                    applied.Receipt!.AppliedWorkspaceRevision, Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest))
+                : Sr5PlaytimeDamageWizardPage.SavedChange(applied.Receipt!),
             Text("OK"));
         if (IsCurrentReview() && _journal == applied && ProjectCurrent() == observed)
             await Navigation.PopAsync();
