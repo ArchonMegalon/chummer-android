@@ -34,6 +34,9 @@ internal static partial class AfterRunAuthorityHarness
             await (Task)typeof(Sr5PlaytimeDamageWizardPage).GetMethod("PrepareForAppearanceRefreshAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!
                 .Invoke(page, [CancellationToken.None])!;
+            // Match NativePageBase.OnAppearing after the asynchronous read has joined.
+            typeof(Sr5PlaytimeDamageWizardPage).GetMethod("Refresh",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(page, null);
         }
         finally
         {

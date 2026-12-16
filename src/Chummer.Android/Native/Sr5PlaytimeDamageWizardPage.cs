@@ -83,7 +83,6 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         // An unsaved selection belongs only to the exact original owner and
         // saved track snapshot. Rebuilding the controls must not discard it.
         _filledPicker = null;
-        _filledPicker = null;
         _body.Clear();
         string token = Token(_track);
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Playtime")));
@@ -275,9 +274,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
         finally
         {
+            // NativePageBase performs the completed render after checking the appearance again.
             _loading = false;
-            if (!cancellationToken.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance))
-                Refresh();
         }
     }
 
