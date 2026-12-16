@@ -194,6 +194,11 @@
     <Compile Include="ReputationFinishRuntimeTests.cs" />
     <Compile Include="../Chummer.Android.Sr5AfterRunReward.Tests/ReputationTests.cs" Link="ReputationTests.cs" />
     <Compile Include="../Chummer.Android.Sr5AfterRunReward.Tests/ReputationViewTests.cs" Link="ReputationViewTests.cs" />
+    <!-- Reuse Core's hash-pinned synthetic amendment and matching SR5 XML. -->
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Tests/AppliedAmendFixtureData.cs" Link="Fixtures/AppliedAmendFixtureData.cs" />
+    <None Include="$(ChummerCoreEngineRoot)/Chummer/data/**/*.xml" Link="sync-inputs/base/data/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ChummerCoreEngineRoot)/Chummer/lang/**/*.xml" Link="sync-inputs/base/lang/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ChummerCoreEngineRoot)/Chummer.Tests/TestData/AppliedAmend9967/**/*.xml" Link="sync-inputs/amend/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(ChummerCoreEngineRoot)/Chummer/data/settings.xml" Link="core-data/settings.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(ChummerCoreEngineRoot)/Chummer/data/books.xml" Link="core-data/books.xml" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="CreationMagicNativeRuntimeTests.cs" />
