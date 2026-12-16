@@ -1221,8 +1221,8 @@ internal static class CreationPrerequisitePhoneAuthority
                && (option.MetavariantSourceId is not null || option.MetavariantName is not null)
             || isMetavariant && string.IsNullOrWhiteSpace(option.MetavariantName)
             || option.SpecialAttributePoints < 0
-            || option.KarmaCost < 0
-               && !(isMetavariant && !option.IsEnabled && option.Blockers.Count > 0)
+            // Core may project signed metavariant karma; base metatype costs stay non-negative.
+            || isMetatype && option.KarmaCost < 0
             || !CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(
                 option.PriorityChildNodeDigest)
             || option.IsEnabled != (option.Blockers.Count == 0)

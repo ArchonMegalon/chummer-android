@@ -50,32 +50,29 @@ internal static partial class AfterRunAuthorityHarness
             Button FindButton(Page page, string id) => MinimalVisible(page).OfType<Button>()
                 .Single(button => button.AutomationId == id);
             Task Click(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
-            Task Appear(Page page) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => typeof(NativePageBase)
-                .GetMethod("OnAppearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)));
-            void Depart(Page page) => typeof(NativePageBase)
-                .GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            Task Appear(NativePageBase page) => JoinIssuedPageAsync(ui.BeginAsyncVoid(
+                () => IssuedPageLifecycle(page, "OnAppearing")));
+            void Depart(NativePageBase page) => IssuedPageLifecycle(page, "OnDisappearing");
             string? Selection() => draft.SelectedHeritage(state, runtime.Coordinator.State)?.SelectionId;
 
             async Task<CreationPriorityDetailPage> OpenGroup(CreationPriorityDetailPage page, string metatype)
             {
                 string? selection = Selection();
+                var stack = navigation.Navigation.NavigationStack.ToArray();
                 await Click(FindButton(page, GroupId(metatype)));
-                Require(navigation.Navigation.NavigationStack.Last() is CreationPriorityDetailPage child
-                    && !ReferenceEquals(child, page), "Metatype tap did not push a native leaf page.");
-                var leaf = (CreationPriorityDetailPage)navigation.Navigation.NavigationStack.Last();
-                Depart(page);
-                await Appear(leaf);
+                Require(navigation.Navigation.NavigationStack.SequenceEqual(stack)
+                    && page.Title == MagicCatalogStrings.MetatypeName(metatype)
+                    && MinimalVisible(page).Any(view => view.AutomationId == "creation-prerequisite-heritage-metatypes"),
+                    "Metatype tap did not directly open its choices on the current native page.");
                 Require(Selection() == selection, "Parent navigation committed a metatype selection.");
-                return leaf;
+                return page;
             }
-            async Task Back(CreationPriorityDetailPage leaf, CreationPriorityDetailPage parent)
+            void Back(CreationPriorityDetailPage leaf, CreationPriorityDetailPage parent)
             {
                 string? selection = Selection();
-                Depart(leaf);
-                await navigation.PopAsync(animated: false);
-                await Appear(parent);
+                ((IButtonController)FindButton(leaf, "creation-prerequisite-heritage-metatypes")).SendClicked();
                 Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), parent) && Selection() == selection,
-                    "Native Back changed the draft or failed to return to the metatype list.");
+                    "Returning to the families changed the draft or left the compact detail page.");
             }
             async Task AssertGroups(CreationPriorityDetailPage page,
                 IReadOnlyList<CharacterCreationPriorityHeritageOptionProjection> projected)
@@ -103,11 +100,13 @@ internal static partial class AfterRunAuthorityHarness
                             Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, option.SelectionId),
                                 "A hidden rejected Heritage choice bypassed Core admission.");
                     }
-                    await Back(leaf, page);
+                    Back(leaf, page);
                     var stack = navigation.Navigation.NavigationStack.ToArray();
+                    string? selection = Selection();
                     await Click(parent!);
-                    Require(navigation.Navigation.NavigationStack.SequenceEqual(stack),
-                        "A departed parent callback navigated after Back and a fresh appearance.");
+                    Require(navigation.Navigation.NavigationStack.SequenceEqual(stack) && Selection() == selection
+                        && !MinimalVisible(page).Any(view => view.AutomationId == "creation-prerequisite-heritage-metatypes"),
+                        "An obsolete family callback reopened choices after returning to the family list.");
                 }
             }
             try
@@ -138,10 +137,13 @@ internal static partial class AfterRunAuthorityHarness
                     Require(navigation.Navigation.NavigationStack.SequenceEqual(stack) && Selection() == originalSelection,
                         "An obsolete render selected a variant or popped the current page.");
                     await Click(FindButton(leaf, LeafId(cyclops.SelectionId)));
-                    Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page)
-                        && Selection() == cyclops.SelectionId, "Real Troll -> Cyclops tap did not select its exact Core leaf.");
+                    Require(navigation.Navigation.NavigationStack.Count == 1
+                        && Selection() == cyclops.SelectionId,
+                        "Real Troll -> Cyclops tap did not select its exact Core leaf and return to the overview.");
                     Depart(leaf);
+                    await navigation.PushAsync(page, animated: false);
                     await Appear(page);
+                    Back(page, page);
                     string current = WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current typed draft selection");
                     string parentDescription = SemanticProperties.GetDescription(FindButton(page, GroupId(cyclops.MetatypeName)));
                     Require(parentDescription.Contains(cyclops.MetavariantName!) && parentDescription.Contains(current),
@@ -149,11 +151,11 @@ internal static partial class AfterRunAuthorityHarness
                     leaf = await OpenGroup(page, cyclops.MetatypeName);
                     Require(SemanticProperties.GetDescription(FindButton(leaf, LeafId(cyclops.SelectionId))).Contains(current),
                         "Reopened variant leaf lost the current selection indicator.");
-                    await Back(leaf, page);
+                    Back(leaf, page);
 
                     var disclosure = MinimalVisible(page).Single(element =>
                         element.AutomationId == "creation-prerequisite-detail-diagnostics");
-                    await Click(MinimalVisible(disclosure).OfType<Button>().Single());
+                    ((IButtonController)MinimalVisible(disclosure).OfType<Button>().Single()).SendClicked();
                     Require(options.SelectMany(option => option.Blockers).All(code => MinimalVisibleText(page).Contains(code)),
                         "Technical details must retain the exact Core blockers.");
                     foreach (string key in new[] { "Priority.Choice.Changed", "Priority.Choice.Unavailable" })
@@ -164,6 +166,97 @@ internal static partial class AfterRunAuthorityHarness
                     Depart(page);
                     await navigation.PopAsync(animated: false);
                 }
+
+                foreach (string rank in new[] { "A", "B" })
+                {
+                    Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, rank),
+                        "SETUP: Heritage rank unavailable: " + rank);
+                    var projected = draft.HeritageOptions(state, runtime.Coordinator.State);
+                    var rankPage = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                        CharacterCreationPriorityCategoryIds.Heritage);
+                    await navigation.PushAsync(rankPage, animated: false);
+                    await Appear(rankPage);
+                    await AssertGroups(rankPage, projected);
+                    Depart(rankPage);
+                    await navigation.PopAsync(animated: false);
+
+                    foreach (string family in new[] { "Dwarf", "Troll" })
+                    {
+                        var allowed = projected.Where(option => option.MetatypeName == family
+                            && option.IsEnabled && option.Blockers.Count == 0).ToArray();
+                        Require(allowed.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metatype)
+                            && (family != "Dwarf" || allowed.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metavariant)),
+                            "SETUP: Core must project the standard family and allowed Dwarf subtypes: " + family + "/" + rank);
+                        foreach (var option in allowed)
+                        {
+                            var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                                CharacterCreationPriorityCategoryIds.Heritage);
+                            await navigation.PushAsync(page, animated: false);
+                            await Appear(page);
+                            await OpenGroup(page, family);
+                            var renderedIds = MinimalVisible(page).OfType<Button>()
+                                .Select(button => button.AutomationId)
+                                .Where(id => id?.StartsWith("creation-prerequisite-heritage-option-", StringComparison.Ordinal) == true)
+                                .ToHashSet(StringComparer.Ordinal);
+                            Require(renderedIds.SetEquals(allowed.Select(item => LeafId(item.SelectionId))),
+                                "A family tap omitted an allowed subtype or exposed a disabled/other-family leaf: " + family + "/" + rank);
+                            Button row = FindButton(page, LeafId(option.SelectionId));
+                            string description = SemanticProperties.GetDescription(row);
+                            Require(row.IsEnabled && description.Contains(MagicCatalogStrings.MetatypeName(family))
+                                && (option.MetavariantName is null || description.Contains(option.MetavariantName))
+                                && description.Contains(WizardStrings.Format("Priority.DetailPage.Karma", "Karma {0}",
+                                    option.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                                && description.Contains(WizardStrings.Format("Common.SpecialAttributePoints", "Special Attribute points {0}",
+                                    option.SpecialAttributePoints.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                                "An enabled family/leaf lost its name or exact Core costs: " + family + "/" + rank);
+                            await Click(row);
+                            Require(navigation.Navigation.NavigationStack.Count == 1 && Selection() == option.SelectionId,
+                                "A real family/leaf tap failed to select the exact Core ID and return to the overview: " + family + "/" + rank);
+                            var stack = navigation.Navigation.NavigationStack.ToArray();
+                            await Click(row);
+                            Require(navigation.Navigation.NavigationStack.SequenceEqual(stack) && Selection() == option.SelectionId,
+                                "A repeated leaf callback navigated again after returning to the overview.");
+                            Depart(page);
+                        }
+                    }
+                }
+
+                // Check the actual callback guard even before a delayed departure event arrives.
+                Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A"),
+                    "SETUP: rank A unavailable for navigation/rank guard.");
+                var guardedPage = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                    CharacterCreationPriorityCategoryIds.Heritage);
+                await navigation.PushAsync(guardedPage, animated: false);
+                await Appear(guardedPage);
+                Button familyCallback = FindButton(guardedPage, GroupId("Dwarf"));
+                await navigation.PushAsync(new ContentPage { Title = "Covering page" }, animated: false);
+                var coveredStack = navigation.Navigation.NavigationStack.ToArray();
+                string? beforeCoveredTap = Selection();
+                await Click(familyCallback);
+                Require(navigation.Navigation.NavigationStack.SequenceEqual(coveredStack) && Selection() == beforeCoveredTap
+                    && !MinimalVisible(guardedPage).Any(view => view.AutomationId == "creation-prerequisite-heritage-metatypes"),
+                    "A covered family callback changed the hidden page or navigated.");
+                await navigation.PopAsync(animated: false);
+                await OpenGroup(guardedPage, "Dwarf");
+                var oldRankOption = draft.HeritageOptions(state, runtime.Coordinator.State).First(option =>
+                    option.IsEnabled && option.Blockers.Count == 0 && option.MetatypeName == "Dwarf");
+                Button rankCallback = FindButton(guardedPage, LeafId(oldRankOption.SelectionId));
+                Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "B"),
+                    "SETUP: rank B unavailable for stale-rank callback.");
+                var rankStack = navigation.Navigation.NavigationStack.ToArray();
+                string? beforeRankTap = Selection();
+                await Click(rankCallback);
+                Require(navigation.Navigation.NavigationStack.SequenceEqual(rankStack) && Selection() == beforeRankTap,
+                    "A callback rendered for a different rank selected or navigated.");
+                MinimalRender(guardedPage);
+                var currentRankOption = draft.HeritageOptions(state, runtime.Coordinator.State).First(option =>
+                    option.IsEnabled && option.Blockers.Count == 0 && option.MetatypeName == "Dwarf");
+                Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, currentRankOption.SelectionId + "-not-projected"),
+                    "The phone draft accepted an ID absent from the current Core projection.");
+                await Click(FindButton(guardedPage, LeafId(currentRankOption.SelectionId)));
+                Require(navigation.Navigation.NavigationStack.Count == 1 && Selection() == currentRankOption.SelectionId,
+                    "A refreshed rank B Dwarf leaf failed the real tap guard.");
+                Depart(guardedPage);
 
                 // Rank C, including Dwarf, follows the real projection; no phone-specific eligibility table.
                 Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "C"),
@@ -187,7 +280,15 @@ internal static partial class AfterRunAuthorityHarness
                 Require(navigation.Navigation.NavigationStack.SequenceEqual(currentStack)
                     && draft.SelectedHeritage(state, originalOverview)?.SelectionId == beforeOwnerChange,
                     "A stale owner/revision leaf changed selection or navigated under a replacement runner.");
-                Depart(currentLeaf);
+                // Both owners have the same runner, revisions and projection. Owner identity lives on the coordinator.
+                Require(!runtime.Coordinator.IsCreationPrerequisiteStateCurrent(state),
+                    "The coordinator accepted an earlier owner's prerequisite state.");
+                MinimalRender(rankCPage);
+                Require(!MinimalVisible(rankCPage).Any(view => view.AutomationId == LeafId(legalC.SelectionId)),
+                    "Refreshing the previous owner's screen exposed their choices.");
+                var changedRevision = state.Binding with { ContentRevision = state.Binding.ContentRevision + 1 };
+                Require(!draft.TrySelectHeritage(state with { Binding = changedRevision }, originalOverview, legalC.SelectionId),
+                    "A projected Heritage ID bypassed the draft's current revision check.");
                 Depart(rankCPage);
             }
             finally
@@ -197,7 +298,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(PrerequisiteColdRows(runtime).All(pair => pair.Value.Digest == before[pair.Key].Digest),
                 "Hierarchy navigation or local draft selection changed saved runner data.");
             ui.AssertHealthy();
-            Console.WriteLine("PASS actual Core/native Heritage hierarchy: EN/DE/ES, parent/leaf taps, Troll/Cyclops, Back/current selection, rank C, stale callbacks, rejected admission, exact diagnostics, unchanged storage");
+            Console.WriteLine("PASS actual Core/native Heritage choices: EN/DE/ES, compact family/leaf taps, Dwarf/Troll A/B, overview return, current selection, rank C, stale render/rank/owner/navigation callbacks, rejected admission, exact diagnostics, unchanged storage");
         });
     }
 
@@ -545,6 +646,8 @@ internal static partial class AfterRunAuthorityHarness
                 "page-back-departure", "page-back-old-render", "page-back-owner-b", "page-back-owner-aba",
                 "parent-return", "parent-return-fault", "parent-return-departure", "parent-return-owner-b", "parent-return-owner-aba",
                 "parent-return-confirmed", "parent-return-confirmed-sum", "parent-return-confirmed-owner-aba",
+                "parent-return-confirmed-heritage-troll", "parent-return-confirmed-heritage-troll-variant",
+                "parent-return-confirmed-heritage-ork-c-variant",
                 "parent-return-confirmed-load-fault",
                 "parent-return-core-blocked", "parent-return-core-invalid", "parent-return-core-empty",
                 "parent-return-core-copy", "parent-return-core-recovery", "parent-return-core-fault-recovery",
@@ -932,6 +1035,35 @@ internal static partial class AfterRunAuthorityHarness
         return (ranks, new(human.SelectionId, talent.SelectionId, skills, []));
     }
 
+    private static async Task SelectPrerequisiteHeritageThroughUiAsync(CreationPrerequisitePage page,
+        NavigationPage navigation, IssuedPageUiContext ui, CharacterCreationPriorityHeritageOptionProjection option)
+    {
+        string Token(string value) => new(value.Trim().ToLowerInvariant()
+            .Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray());
+        Task Click(Page target, string id)
+        {
+            Button button = MinimalVisible(target).OfType<Button>().Single(item => item.AutomationId == id);
+            Require(button.IsEnabled, "Core-enabled Heritage control was disabled: " + id);
+            return JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+        }
+
+        typeof(CreationPrerequisitePage).GetMethod("Refresh",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(page, null);
+        await Click(page, "creation-prerequisite-heritage-selection");
+        var metatypes = navigation.Navigation.NavigationStack.Last() as CreationPriorityDetailPage;
+        Require(metatypes is not null, "Real Heritage action did not open the metatype list.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(metatypes!, "OnAppearing")));
+        await Click(metatypes!, "creation-prerequisite-heritage-option-metatype-" + Token(option.MetatypeName));
+        var variants = navigation.Navigation.NavigationStack.Last() as CreationPriorityDetailPage;
+        Require(ReferenceEquals(variants, metatypes),
+            "Real metatype action added an unnecessary page before its choices.");
+        await Click(variants!, "creation-prerequisite-heritage-option-" + Token(option.SelectionId));
+        Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page),
+            "Real Heritage leaf selection did not return directly to the priority overview.");
+        IssuedPageLifecycle(variants!, "OnDisappearing");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+    }
+
     private static async Task RunPrerequisiteConfirmedParentReturnAsync(NativeRewardRuntime runtime,
         ControlledLinkedOwner owners, IssuedPageUiContext ui, PrerequisiteCoreProbe probe,
         CharacterCreationPrerequisiteState state, string scenario, AttributesCommitProbe? attributes = null)
@@ -954,11 +1086,56 @@ internal static partial class AfterRunAuthorityHarness
             var draft = (CreationPrerequisitePhoneDraft)typeof(CreationPrerequisitePage)
                 .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
             var (assignments, selections) = PrerequisiteSelections(state, mysticAdept: scenario == "forward");
+            CharacterCreationPriorityHeritageOptionProjection? heritageCaseOption = null;
+            if (scenario.StartsWith("parent-return-confirmed-heritage-", StringComparison.Ordinal))
+            {
+                bool orkC = scenario == "parent-return-confirmed-heritage-ork-c-variant";
+                if (orkC)
+                {
+                    var ranks = new Dictionary<string, string>(assignments, StringComparer.Ordinal);
+                    (ranks[CharacterCreationPriorityCategoryIds.Heritage], ranks[CharacterCreationPriorityCategoryIds.Skills]) =
+                        (ranks[CharacterCreationPriorityCategoryIds.Skills], ranks[CharacterCreationPriorityCategoryIds.Heritage]);
+                    assignments = ranks;
+                    Require(ranks[CharacterCreationPriorityCategoryIds.Heritage] == "C", "SETUP: Ork C rank missing.");
+                }
+                bool variant = scenario.EndsWith("-variant", StringComparison.Ordinal);
+                var heritageRank = state.Authority.Options.Single(item =>
+                    item.CategoryId == CharacterCreationPriorityCategoryIds.Heritage
+                    && item.Rank == assignments[CharacterCreationPriorityCategoryIds.Heritage]);
+                heritageCaseOption = heritageRank.HeritageOptions.First(item =>
+                    item.IsEnabled && item.Blockers.Count == 0 && item.MetatypeName == (orkC ? "Ork" : "Troll")
+                    && item.Kind == (variant ? CharacterCreationPriorityChildKinds.Metavariant : CharacterCreationPriorityChildKinds.Metatype)
+                    && (!orkC || item.KarmaCost < 0));
+                selections = selections with { HeritageSelectionId = heritageCaseOption.SelectionId };
+                var baseOption = heritageRank.HeritageOptions.First(item => item.IsEnabled
+                    && item.MetatypeName == heritageCaseOption.MetatypeName
+                    && item.Kind == CharacterCreationPriorityChildKinds.Metatype);
+                Require(CreationPrerequisitePhoneAuthority.IsExactHeritageOption(heritageCaseOption)
+                    && !CreationPrerequisitePhoneAuthority.IsExactHeritageOption(baseOption with { KarmaCost = -1 })
+                    && !CreationPrerequisitePhoneAuthority.IsExactHeritageOption(heritageCaseOption with { SpecialAttributePoints = -1 })
+                    && !CreationPrerequisitePhoneAuthority.IsExactHeritageOption(heritageCaseOption with { MetatypeSourceId = Guid.Empty.ToString("D") })
+                    && !CreationPrerequisitePhoneAuthority.IsExactHeritageOption(heritageCaseOption with { PriorityChildNodeDigest = "invalid" })
+                    && !CreationPrerequisitePhoneAuthority.IsExactHeritageOption(heritageCaseOption with
+                        { Blockers = [CharacterCreationPrerequisiteBlockers.HeritageSelectionUnsupported] }),
+                    "Signed variant karma weakened another Heritage authority validation.");
+            }
             foreach (var pair in assignments)
                 Require(draft.TrySelect(state, runtime.Coordinator.State, pair.Key, pair.Value), "SETUP: rank unavailable.");
-            Require(draft.TrySelectHeritage(state, runtime.Coordinator.State, selections.HeritageSelectionId)
-                && draft.TrySelectTalent(state, runtime.Coordinator.State, selections.TalentSelectionId),
+            Require(draft.TrySelectTalent(state, runtime.Coordinator.State, selections.TalentSelectionId),
                 "SETUP: exact heritage/talent selections unavailable.");
+            if (heritageCaseOption is null)
+                Require(draft.TrySelectHeritage(state, runtime.Coordinator.State, selections.HeritageSelectionId),
+                    "SETUP: exact heritage selection unavailable.");
+            else
+            {
+                var beforeSelection = PrerequisiteColdRows(runtime);
+                await SelectPrerequisiteHeritageThroughUiAsync(page, navigation, ui, heritageCaseOption);
+                state = (CharacterCreationPrerequisiteState)typeof(CreationPrerequisitePage)
+                    .GetField("_dashboardAuthority", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                Require(draft.SelectedHeritage(state, runtime.Coordinator.State)?.SelectionId == heritageCaseOption.SelectionId
+                    && PrerequisiteColdRows(runtime).All(pair => pair.Value.Digest == beforeSelection[pair.Key].Digest),
+                    "Real Heritage selection lost its exact enabled option or changed persisted data before review.");
+            }
             foreach (string selectionId in selections.TalentActiveSkillSelectionIds)
                 Require(draft.TryToggleTalentActiveSkill(state, runtime.Coordinator.State, selectionId),
                     "SETUP: exact talent skill choice unavailable.");
@@ -1106,7 +1283,8 @@ internal static partial class AfterRunAuthorityHarness
             await navigation.PopAsync(animated: false);
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
-            bool success = scenario is "parent-return-confirmed" or "parent-return-confirmed-sum";
+            bool success = scenario is "parent-return-confirmed" or "parent-return-confirmed-sum"
+                || heritageCaseOption is not null;
             if (success)
             {
                 var current = (CharacterCreationPrerequisiteState?)typeof(CreationPrerequisitePage)
@@ -1117,6 +1295,21 @@ internal static partial class AfterRunAuthorityHarness
                 Require(draft.Assignments(current!, runtime.Coordinator.State).OrderBy(pair => pair.Key)
                         .SequenceEqual(assignments.OrderBy(pair => pair.Key)),
                     "Confirmed assignments were not restored from the exact current Core state.");
+                if (heritageCaseOption is not null)
+                {
+                    var selected = current!.PendingDraft!.HeritageSelection;
+                    string sourceId = current.Authority.Options.Single(item =>
+                        item.CategoryId == CharacterCreationPriorityCategoryIds.Heritage
+                        && item.Rank == assignments[CharacterCreationPriorityCategoryIds.Heritage]).SourceId;
+                    Require(selected is not null
+                        && CreationPrerequisitePhoneAuthority.HeritageSelectionMatchesOption(selected, heritageCaseOption, sourceId)
+                        && !CreationPrerequisitePhoneAuthority.HeritageSelectionMatchesOption(
+                            selected with { KarmaCost = selected.KarmaCost + 1 }, heritageCaseOption, sourceId)
+                        && !CreationPrerequisitePhoneAuthority.HeritageSelectionMatchesOption(
+                            selected with { SelectionId = selected.SelectionId + "-changed" }, heritageCaseOption, sourceId)
+                        && draft.SelectedHeritage(current!, runtime.Coordinator.State)?.SelectionId == heritageCaseOption.SelectionId,
+                        "Real UI preview/confirmation did not persist and restore the exact Core Heritage identity and signed cost.");
+                }
             }
             else Require(!body.IsEnabled, "Failed reload or owner ABA revived a stale parent.");
             int calls = probe.Calls.Count;
