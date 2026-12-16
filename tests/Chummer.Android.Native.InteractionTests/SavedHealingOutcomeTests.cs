@@ -1175,6 +1175,10 @@ internal static partial class AfterRunAuthorityHarness
                     IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = starts.UtcDateTime.Date;
                     IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = starts.UtcDateTime.TimeOfDay;
                     bridgeField.SetValue(first.Coordinator, settledBridge);
+                    var credentials = (SemaphoreSlim)account.Account.GetType()
+                        .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account.Account)!;
+                    var scheduledReads = (SemaphoreSlim)account.Owner.GetType()
+                        .GetField("_scheduledReadGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account.Owner)!;
                     var settledRenders = new Dictionary<Sr5RecoveryAction, int>();
                     async Task ConfirmWithRenderCheckAsync(Sr5RecoveryAction action)
                     {
@@ -1183,8 +1187,15 @@ internal static partial class AfterRunAuthorityHarness
                         var render = typeof(Sr5NaturalRecoveryPage).GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!;
                         var previous = screenField.GetValue(page);
                         var finished = new HashSet<long>();
+                        var writer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         void CountSettledRender(object? sender, ElementEventArgs args)
                         {
+                            // Start a credential refresh only after Reserve has produced its
+                            // verified receipt. The next display read must wait for this gate.
+                            if (action == Sr5RecoveryAction.Reserve && !writer.Task.IsCompleted
+                                && args.Element is Label { AutomationId: "sr5-healing-saved-outcome" }
+                                && busy.GetValue(page) is true && credentials.Wait(0))
+                                writer.SetResult();
                             // A render adds multiple controls, and the same control can
                             // raise layout events more than once. Count the new screen once
                             // per issued render, excluding progress and the original review.
@@ -1193,7 +1204,25 @@ internal static partial class AfterRunAuthorityHarness
                                 finished.Add((long)render.GetValue(page)!);
                         }
                         body.ChildAdded += CountSettledRender;
-                        try { await TapAsync(page, "sr5-healing-confirm"); }
+                        try
+                        {
+                            var confirm = TapAsync(page, "sr5-healing-confirm");
+                            if (action == Sr5RecoveryAction.Reserve)
+                            {
+                                await Task.WhenAny(writer.Task, confirm);
+                                Check(writer.Task.IsCompletedSuccessfully, "Missing saved Reserve feedback before planning.");
+                                bool waiting;
+                                try
+                                {
+                                    bool joined = await Task.Run(() => SpinWait.SpinUntil(
+                                        () => scheduledReads.CurrentCount == 0 || confirm.IsCompleted, TimeSpan.FromSeconds(10)));
+                                    waiting = joined && !confirm.IsCompleted && scheduledReads.CurrentCount == 0;
+                                }
+                                finally { credentials.Release(); }
+                                Check(waiting, "Recovery planning must wait for the credential writer without resubmitting Reserve.");
+                            }
+                            await confirm;
+                        }
                         finally { body.ChildAdded -= CountSettledRender; }
                         settledRenders.Add(action, finished.Count);
                     }
@@ -1209,6 +1238,35 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     await TapAsync(page, "sr5-healing-plan-Stun");
                     await ConfirmHistoryAsync(Sr5RecoveryAction.Reserve, 1);
+                    Check(Buttons(page).Any(button => button.AutomationId == "sr5-healing-start"),
+                        "The accepted reservation must still offer Start after a credential refresh.");
+                    Console.WriteLine("PASS one Reserve and fresh options after credential contention.");
+                    var reservedEntry = ((NativeRecoveryScreen)screenField.GetValue(page)!).Entry;
+                    async Task CancelBlockedReadAsync(Func<CancellationToken, Task> read)
+                    {
+                        using var cancellation = new CancellationTokenSource();
+                        await credentials.WaitAsync();
+                        try
+                        {
+                            var pendingRead = read(cancellation.Token);
+                            Check(await Task.Run(() => SpinWait.SpinUntil(
+                                () => scheduledReads.CurrentCount == 0 || pendingRead.IsCompleted, TimeSpan.FromSeconds(10)))
+                                && !pendingRead.IsCompleted, "A background recovery read did not wait for the writer.");
+                            cancellation.Cancel();
+                            try
+                            {
+                                await pendingRead.WaitAsync(TimeSpan.FromSeconds(10));
+                                Check(false, "A canceled recovery read published a result.");
+                            }
+                            catch (OperationCanceledException) when (pendingRead.IsCanceled) { }
+                            Check(scheduledReads.CurrentCount == 1 && credentials.CurrentCount == 0,
+                                "A canceled read leaked its slot or released the writer's credentials.");
+                        }
+                        finally { credentials.Release(); }
+                    }
+                    await CancelBlockedReadAsync(ct => first.Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(reservedEntry, () => true, ct));
+                    await CancelBlockedReadAsync(ct => first.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(reservedEntry, () => true, ct));
+                    Console.WriteLine("PASS canceled recovery reads leave the original reservation available.");
                     await TapAsync(page, "sr5-healing-start");
                     await ConfirmHistoryAsync(Sr5RecoveryAction.Start, 2);
                     var started = Receipts(first).Last().Operation.Activity;
