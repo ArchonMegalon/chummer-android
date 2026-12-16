@@ -309,7 +309,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 foreach (string scenario in scenarioFilter is null
-                    ? new[] { "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
+                    ? new[] { "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
                     : new[] { scenarioFilter })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario switch
@@ -488,8 +488,31 @@ internal static partial class AfterRunAuthorityHarness
                         confirmation.SetResult(scenario != "loss-decline"); // Explicit synthetic user choice only.
                     });
                     await alerts.PreflightAsync();
+                    if (scenario == "unlink-before-open")
+                        ((CreationPageAccount)(object)account).Status = AndroidAccountLinkStatus.Unlinked;
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                     AssertCompletionHasNoAllocationSettings(page);
+
+                    if (scenario == "unlink-before-open")
+                    {
+                        var back = CompletionPageControl<Button>(page, "creation-completion-return");
+                        Require(back.IsEnabled && !MinimalVisible(page).OfType<Button>().Any(b => b != back),
+                            "A page opened after unlinking must allow return without offering suggestions.");
+                        IssuedPageLifecycle(page, "Refresh");
+                        ((IButtonController)back).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(ReferenceEquals(navigation.NavigationStack.Last(), page),
+                            "A detached Return button navigated after refresh.");
+                        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-completion-return"));
+                        Require(navigation.NavigationStack.Count == 1 && ReferenceEquals(Shell.Current?.CurrentPage, root)
+                            && service!.ReviewCalls == 0 && service.ApplyCalls == 0 && owners.ActiveLeases == 0
+                            && alerts.Titles.Count == 0, "Return after unlinking must leave without review or save.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS actual Core/MAUI completion page: unlink-before-open");
+                        continue;
+                    }
 
                     if (scenario == "prerequisite")
                     {

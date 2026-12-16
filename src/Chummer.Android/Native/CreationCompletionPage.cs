@@ -384,6 +384,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (!Coordinator.Account.IsLinked)
         {
             _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review.")));
+            // A link can change before inputs load. Leave like system Back, without discarding or applying.
+            var back = NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"));
+            back.AutomationId = "creation-completion-return";
+            back.Clicked += async (_, _) =>
+            {
+                if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding
+                    || _applyStarted || Coordinator.Account.IsLinked) return;
+                await ReturnToCreationAsync(back, appearance);
+            };
+            _footer.Add(back);
             return;
         }
         if (_busy && _analysis is not null) AddReadProgress();
@@ -1853,24 +1863,29 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _review = null;
             _draftReview = null;
             _inputVersion++;
-            _leaving = true;
-            cancel.IsEnabled = false;
-            RetireAiRead(requestRemoteCancel: false);
-            _reads?.Cancel();
-            EndReadAnalysis(_analysis);
-            try { await Navigation.PopAsync(); }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                if (IsCurrentPage(appearance))
-                    _body.Add(NativeTheme.Body(Copy("BackFailed", "Could not return to creation. Please try Back again."), NativeTheme.Danger));
-            }
-            finally
-            {
-                _leaving = false;
-                if (IsCurrentPage(appearance)) cancel.IsEnabled = true;
-            }
+            await ReturnToCreationAsync(cancel, appearance);
         };
         _footer.Add(cancel);
+    }
+
+    private async Task ReturnToCreationAsync(Button button, long appearance)
+    {
+        _leaving = true;
+        button.IsEnabled = false;
+        RetireAiRead(requestRemoteCancel: false);
+        _reads?.Cancel();
+        EndReadAnalysis(_analysis);
+        try { await Navigation.PopAsync(); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (IsCurrentPage(appearance))
+                _body.Add(NativeTheme.Body(Copy("BackFailed", "Could not return to creation. Please try Back again."), NativeTheme.Danger));
+        }
+        finally
+        {
+            _leaving = false;
+            if (IsCurrentPage(appearance)) button.IsEnabled = true;
+        }
     }
 
     private Button AddAction(VerticalStackLayout parent, string title, string id, Func<Task> action,
