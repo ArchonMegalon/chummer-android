@@ -171,7 +171,8 @@ internal static partial class AfterRunAuthorityHarness
 
                 // A real save completes while the retry is checking its original authority.
                 backend.FailReads = true;
-                typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlans", flags)!.Invoke(page, null);
+                await (Task)typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlansAsync", flags)!
+                    .Invoke(page, new object[] { CancellationToken.None })!;
                 backend.FailReads = false;
                 RefreshCalendar(page);
                 await RaceAuthority(retry);
@@ -187,7 +188,8 @@ internal static partial class AfterRunAuthorityHarness
 
                 // A save during the asynchronous ledger read must also invalidate its result.
                 backend.FailReads = true;
-                typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlans", flags)!.Invoke(page, null);
+                await (Task)typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlansAsync", flags)!
+                    .Invoke(page, new object[] { CancellationToken.None })!;
                 backend.FailReads = false;
                 RefreshCalendar(page);
                 backend.PauseNextRead();
@@ -216,7 +218,8 @@ internal static partial class AfterRunAuthorityHarness
                     && status.Text == Sr5CareerFlowStrings.Text("The saved runner changed. Cancel this review and review a new plan.")
                     && plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == review
                     && backend.Writes == writes, "Reload discarded or confirmed a stale training review.");
-                await Click(Find<Button>("cancel"));
+                await backend.RequireOffUiAsync(() => Click(Find<Button>("cancel")), "Cancel stale review",
+                    minimumReads: 2, expectedWrites: 1);
                 Inputs();
                 await Click(Find<Button>("review"));
                 Require(plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single(p => p.Phase == Sr5TrainingPlanPhase.Review)
@@ -232,7 +235,11 @@ internal static partial class AfterRunAuthorityHarness
                 RefreshCalendar(page);
                 writes = backend.Writes;
                 savedRunner = workspaceStore.Get(runtime.Id).Value!;
+                int retainedReads = backend.Reads;
                 await Click(retry);
+                Require(backend.Reads == retainedReads && !Find<Button>("review").IsEnabled
+                    && !Find<Button>("cancel").IsEnabled && !Find<Button>("save").IsEnabled,
+                    "A retained calendar action must block training reads and edits after a runner change.");
                 Require(CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal") == journal
                     && backend.Writes == writes && !Find<Button>("save").IsEnabled
                     && status.Text == Sr5CareerFlowStrings.Text("A retained calendar action needs recovery. Reopen Downtime to check its status."),

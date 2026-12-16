@@ -242,6 +242,30 @@ internal static partial class AfterRunAuthorityHarness
                 CreationPriorityCategoryPage? page = null;
                 try
                 {
+                    var reviewed = await runtime.Coordinator.PreviewCreationPrerequisiteAsync(state.Binding, ranks, selections);
+                    Require(reviewed.Value is { CanConfirm: true }, "SETUP: rank review unavailable.");
+                    var review = new CreationPrerequisitePreviewPage(runtime.Coordinator, reviewed.Value!, ranks, selections, method);
+                    await navigation.PushAsync(review, animated: false);
+                    try
+                    {
+                        using var reviewAlerts = new IssuedPageAlerts(review, window);
+                        await reviewAlerts.PreflightAsync();
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(review, "OnAppearing")));
+                        var labels = IssuedElements(review).OfType<Label>().Select(label => label.Text).ToArray();
+                        var points = WizardStrings.Get("Priority.Preview.SumToTenValue", "Sum-to-Ten value");
+                        Require(labels.Count(label => label == points) == (method == CharacterCreationBuildMethods.SumToTen ? 5 : 0),
+                            "Only Sum-to-Ten shows a point value for each rank.");
+                        Require(!labels.Any(label => label?.Contains("preview digest", StringComparison.OrdinalIgnoreCase) == true
+                            || label == "Exact authoritative budget"), "The player review exposed internal validation details.");
+                        Require(IssuedElements(review).OfType<Button>().Single(button =>
+                            button.AutomationId == "creation-prerequisite-confirm").IsEnabled, "Valid ranks cannot be confirmed.");
+                    }
+                    finally
+                    {
+                        IssuedPageLifecycle(review, "OnDisappearing");
+                        await navigation.PopAsync(animated: false);
+                    }
+
                     foreach (string category in new[] { CharacterCreationPriorityCategoryIds.Attributes, CharacterCreationPriorityCategoryIds.Resources })
                     {
                         page = new(runtime.Coordinator, draft, state, category);

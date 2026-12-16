@@ -182,15 +182,12 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             card.Add(NativeTheme.Metric(
                 WizardStrings.Get("Priority.Preview.KarmaCost", "Karma cost"),
                 heritage.KarmaCost.ToString(CultureInfo.InvariantCulture)));
-            card.Add(NativeTheme.Body(
-                heritage.HalvesNormalAttributePoints
-                    ? WizardStrings.Get(
+            if (heritage.HalvesNormalAttributePoints)
+                card.Add(NativeTheme.Body(
+                    WizardStrings.Get(
                         "Priority.Preview.HalveAttributePoints",
-                        "Core applies halveattributepoints to the raw Attribute grant.")
-                    : WizardStrings.Get(
-                        "Priority.Preview.KeepAttributePoints",
-                        "Core keeps the raw normal Attribute grant."),
-                NativeTheme.Muted));
+                        "Your heritage halves normal Attribute points."),
+                    NativeTheme.Muted));
             foreach (string anchor in heritage.SourceAnchorIds)
                 _technicalDetails.Add(NativeTheme.Body(
                     WizardStrings.Format("Common.SourceAnchor", "Source anchor · {0}", anchor),
@@ -297,13 +294,14 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             card.Add(NativeTheme.Metric(WizardStrings.Get("Common.RankLabel", "Rank"), assignment.Rank));
             _technicalDetails.Add(NativeTheme.Metric(WizardStrings.Get("Common.SourceId", "Source ID"), assignment.SourceId));
             _technicalDetails.Add(NativeTheme.Metric(WizardStrings.Get("Common.SourceNode", "Source node"), assignment.SourceNodeDigest));
-            card.Add(NativeTheme.Metric(
-                WizardStrings.Get("Priority.Preview.SumToTenValue", "Sum-to-Ten value"),
-                assignment.SumToTenValue.ToString(CultureInfo.InvariantCulture)));
-            if (assignment.BaseNormalAttributePoints is int raw)
+            if (string.Equals(_buildMethod, CharacterCreationBuildMethods.SumToTen, StringComparison.Ordinal))
+                card.Add(NativeTheme.Metric(
+                    WizardStrings.Get("Priority.Preview.SumToTenValue", "Sum-to-Ten value"),
+                    assignment.SumToTenValue.ToString(CultureInfo.InvariantCulture)));
+            if (assignment.BaseNormalAttributePoints is int raw && raw != _preview.BaseNormalAttributePoints)
             {
                 card.Add(NativeTheme.Metric(
-                    WizardStrings.Get("Priority.Attributes.RawGrantLabel", "Raw normal Attribute grant"),
+                    WizardStrings.Get("Priority.Preview.BaseAttributePoints", "Before heritage adjustment"),
                     raw.ToString(CultureInfo.InvariantCulture)));
             }
             foreach (string anchor in assignment.SourceAnchorIds)
@@ -328,11 +326,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
         card.Add(NativeTheme.Metric(WizardStrings.Get("Common.Total", "Total"), total));
         card.Add(NativeTheme.Metric(WizardStrings.Get("Common.Used", "Used"), used));
         card.Add(NativeTheme.Metric(WizardStrings.Get("Common.Remaining", "Remaining"), remaining));
-        card.Add(NativeTheme.Body(
-            budget.IsExact
-                ? WizardStrings.Get("Priority.Karma.Exact", "Exact authoritative budget")
-                : WizardStrings.Get("Priority.Karma.Inexact", "Budget is not exact"),
-            budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger));
+        if (!budget.IsExact)
+            card.Add(NativeTheme.Body(
+                WizardStrings.Get("Priority.Karma.Inexact", "Budget is not exact"),
+                NativeTheme.Danger));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "creation-prerequisite-preview-karma-budget";
         SemanticProperties.SetDescription(
@@ -368,10 +365,11 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
     private void AddAttributeGrant()
     {
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Attributes.Prerequisite", "Attributes prerequisite")));
-        card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.RawGrantLabel", "Raw normal Attribute grant"),
-            _preview.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
+        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.AttributePoints", "Attribute points")));
+        if (_preview.BaseNormalAttributePoints != _preview.EffectiveNormalAttributePoints)
+            card.Add(NativeTheme.Metric(
+                WizardStrings.Get("Priority.Preview.BaseAttributePoints", "Before heritage adjustment"),
+                _preview.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
             WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "Effective normal Attribute grant"),
             _preview.EffectiveNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
@@ -382,10 +380,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             _preview.RequiresMetatypeAttributeAdjustment
                 ? WizardStrings.Get(
                     "Priority.Preview.AttributesAdjustmentRequired",
-                    "Heritage/metatype halveattributepoints adjustment is still required. Attributes remain disabled.")
+                    "Complete the heritage adjustment to unlock attributes.")
                 : WizardStrings.Get(
                     "Priority.Preview.AttributesReady",
-                    "Core resolved the Heritage/metatype adjustment; Attributes can enter their dedicated wizard stage after confirmation."),
+                    "After confirmation, choose your attributes."),
             _preview.RequiresMetatypeAttributeAdjustment ? NativeTheme.Danger : NativeTheme.Muted));
         Border border = NativeTheme.Card(card);
         border.AutomationId = _preview.RequiresMetatypeAttributeAdjustment
@@ -424,7 +422,7 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             Label complete = NativeTheme.Body(
                 WizardStrings.Get(
                     "Priority.Preview.Confirmed",
-                    "Creation-method draft confirmed and authoritative state reloaded."));
+                    "Assignments confirmed."));
             complete.AutomationId = "creation-prerequisite-confirmed";
             _body.Add(NativeTheme.Card(complete));
             if (_nextStepUnavailable)
@@ -488,10 +486,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             _preview.RequiresExplicitConfirmation
                 ? WizardStrings.Get(
                     "Priority.Preview.ExplicitConfirmation",
-                    "Confirmation is a separate explicit action bound to this exact preview digest.")
+                    "Confirm to save these assignments.")
                 : WizardStrings.Get(
                     "Priority.Preview.NoExplicitConfirmation",
-                    "The authority did not request explicit confirmation."),
+                    "No confirmation is needed for these assignments."),
             NativeTheme.Muted);
         explicitAction.AutomationId = "creation-prerequisite-explicit-confirmation";
         _body.Add(explicitAction);
@@ -512,7 +510,7 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
         }
 
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Receipt", "Atomic draft receipt")));
+        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Receipt", "Saved assignments")));
         card.Add(NativeTheme.Metric(
             WizardStrings.Get("Priority.Preview.PreviousRevision", "Previous revision"),
             receipt.PreviousContentRevision.ToString(CultureInfo.InvariantCulture)));
@@ -541,9 +539,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
         card.Add(NativeTheme.Metric(
             WizardStrings.Get("Priority.Preview.KarmaRemaining", "Creation Karma remaining"),
             receipt.CreationKarmaRemaining.ToString(CultureInfo.InvariantCulture)));
-        card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.RawGrantLabel", "Raw normal Attribute grant"),
-            receipt.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
+        if (receipt.BaseNormalAttributePoints != receipt.EffectiveNormalAttributePoints)
+            card.Add(NativeTheme.Metric(
+                WizardStrings.Get("Priority.Preview.BaseAttributePoints", "Before heritage adjustment"),
+                receipt.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
             WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "Effective normal Attribute grant"),
             receipt.EffectiveNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
@@ -569,14 +568,14 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             refreshed.RequiresMetatypeAttributeAdjustment
                 ? WizardStrings.Get(
                     "Priority.Preview.ReceiptAttributesDisabled",
-                    "Attributes remain disabled: Heritage/metatype halveattributepoints adjustment is required.")
+                    "Complete the heritage adjustment to unlock attributes.")
                 : refreshed.CanEnterAttributes
                     ? WizardStrings.Get(
                         "Priority.Preview.ReceiptAttributesReady",
-                        "Core prerequisite complete: Attributes can enter their dedicated wizard stage.")
+                        "Continue to choose your attributes.")
                     : WizardStrings.Get(
                         "Priority.Preview.ReceiptAttributesClosed",
-                        "The rules-authoritative Attributes prerequisite remains closed."),
+                        "Attributes are not available yet."),
             refreshed.CanEnterAttributes && !refreshed.RequiresMetatypeAttributeAdjustment
                 ? NativeTheme.Muted
                 : NativeTheme.Danger));
