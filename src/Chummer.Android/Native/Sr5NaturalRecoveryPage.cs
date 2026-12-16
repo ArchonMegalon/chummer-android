@@ -213,6 +213,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 {
                     NativeRecoveryPlanFailure.Stale => "sr5-healing-options-stale",
                     NativeRecoveryPlanFailure.ReadFailed => "sr5-healing-options-read-failed",
+                    NativeRecoveryPlanFailure.Interrupted => "sr5-healing-options-interrupted",
                     _ => "sr5-healing-options-unavailable"
                 };
             }
