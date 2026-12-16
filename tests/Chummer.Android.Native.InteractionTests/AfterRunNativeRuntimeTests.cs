@@ -1121,6 +1121,9 @@ internal static partial class AfterRunAuthorityHarness
         IssuedPageUiContext? returning = null)
     {
         await using var runtime = new NativeRewardRuntime(contentRoot);
+        // In the app, startup finishes before a player can save a reward.
+        // Initializing on the returning page would load the runner from scratch.
+        if (returning is not null) await runtime.Coordinator.InitializeAsync();
         await runtime.LoadRunnerAsync();
         var model = await runtime.PrepareRewardAsync();
         using var cancellation = new CancellationTokenSource();
@@ -1156,6 +1159,8 @@ internal static partial class AfterRunAuthorityHarness
         Guid operationId = model.OperationId;
         if (returning is not null)
         {
+            Require(!string.IsNullOrWhiteSpace(runtime.Presenter.State.Error),
+                "SETUP: interrupted refresh did not retain a presenter error.");
             // Leave the original model behind and open an independent Career page.
             var page = new Sr5CareerWizardPage(runtime.Coordinator);
             var navigation = new NavigationPage(page);
