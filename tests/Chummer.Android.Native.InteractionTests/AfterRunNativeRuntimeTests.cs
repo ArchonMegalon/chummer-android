@@ -1167,6 +1167,38 @@ internal static partial class AfterRunAuthorityHarness
         {
             Require(runtime.Coordinator.CaptureAfterRunReload() is not null,
                 "The failed shell refresh must stay recoverable even when the presenter is clean.");
+            // Leave Table while its read is queued. It must finish cancellation
+            // before the gate opens, preserving recovery for the next page.
+            var table = new PhoneTablePage(runtime.Coordinator);
+            var stack = new NavigationPage(table);
+            await returning.BeginAsyncVoid(() => IssuedPageLifecycle(table, "OnAppearing"));
+            await returning.DrainDispatchedAsyncVoidAsync();
+            var tableReload = MinimalVisible(table).OfType<Button>()
+                .Single(b => b.AutomationId == "sr5-after-run-reload-saved");
+            Require(ReferenceEquals(stack.CurrentPage, table) && tableReload.IsEnabled
+                && !MinimalVisible(table).Single(v => v.AutomationId == "phone-table-after-run").IsEnabled,
+                "Table should offer the saved runner instead of a new reward.");
+            var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(runtime.Coordinator)!;
+            await activation.WaitAsync();
+            try
+            {
+                var reloadWait = returning.BeginAsyncVoid(() => ((IButtonController)tableReload).SendClicked());
+                Require(!reloadWait.IsCompleted, "Table reload did not wait for workspace activation.");
+                IssuedPageLifecycle(table, "OnDisappearing");
+                await reloadWait.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                activation.Release();
+            }
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Require(runtime.Coordinator.CaptureAfterRunReload() is not null,
+                "Leaving Table consumed the saved runner reload.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            Console.WriteLine("PASS Table departure cancels queued reward reload and preserves recovery");
+
             // Leave the original model behind and open an independent Career page.
             var page = new Sr5CareerWizardPage(runtime.Coordinator);
             var navigation = new NavigationPage(page);
