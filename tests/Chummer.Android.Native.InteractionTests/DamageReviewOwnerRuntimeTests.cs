@@ -5,7 +5,9 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Contracts.Owners;
+using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Dispatching;
@@ -29,6 +31,7 @@ internal static partial class AfterRunAuthorityHarness
                 DamageReviewDispatchRequire(Sr5CareerFlowStrings.Text(
                         "Waiting for confirmation. Do not repeat this change.", CultureInfo.GetCultureInfo(language)) == expected,
                     "Missing localized pending-confirmation/no-repeat guidance: " + language);
+            await CheckDamagePreparationSummaryAsync(contentRoot, ui);
             try { await PreflightDamageReviewNavigationAsync(); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -64,6 +67,114 @@ internal static partial class AfterRunAuthorityHarness
             Console.WriteLine($"DAMAGE_REVIEW_DISPATCH total={cases.Length} executed={executed} passed={passed} productFailed={failures.Count} setupFailed=0 notRun=0");
             Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
         });
+    }
+
+    private static async Task CheckDamagePreparationSummaryAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(ContactsOwnerA);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
+        CultureInfo prior = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (language, physical, stun, template) in new[]
+            {
+                ("en", "Physical", "Stun", "{0} · {1} to {2} filled boxes. Awaiting confirmation."),
+                ("de", "Körperlich", "Betäubung", "{0} · von {1} auf {2} gefüllte Kästchen. Bestätigung steht noch aus."),
+                ("es", "Físico", "Aturdimiento", "{0} · de {1} a {2} casillas marcadas. Pendiente de confirmación.")
+            })
+            foreach (var track in new[] { WorkspaceConditionMonitorTrack.Physical, WorkspaceConditionMonitorTrack.Stun })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                using var backend = new DamagePreparationBackend();
+                var store = new Sr5PlaytimeDamageJournalStore(backend,
+                    Sr5CareerMutationOwnerStore.CreateDefault(), ContactsOwnerA, runtime.Id, track);
+                var page = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator, track, runtime.Id, store);
+                var navigation = new NavigationPage(page);
+                var window = new Window(navigation);
+                using var alerts = new IssuedPageAlerts(page, window);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                string token = Sr5PlaytimeDamageWizardPage.Token(track);
+                Picker filled = IssuedElements(page).OfType<Picker>().Single();
+                Button review = IssuedElements(page).OfType<Button>().Single(button =>
+                    button.AutomationId == $"sr5-playtime-damage-{token}-open-review");
+                Label boundary = IssuedElements(page).OfType<Label>().Single(label =>
+                    label.AutomationId == $"sr5-playtime-damage-{token}-boundary");
+                ActivityIndicator progress = IssuedElements(page).OfType<ActivityIndicator>().Single(indicator =>
+                    indicator.AutomationId == $"sr5-playtime-damage-{token}-preparing");
+                int before = track == WorkspaceConditionMonitorTrack.Physical ? 2 : 4;
+                int requested = track == WorkspaceConditionMonitorTrack.Physical ? 5 : 1;
+                Require(filled.SelectedIndex == before && review.IsEnabled,
+                    "SETUP: original damage editor values unavailable.");
+                string boundaryText = boundary.Text;
+                DamageReviewDispatchRequire(!progress.IsVisible && !progress.IsRunning
+                        && boundaryText == Sr5CareerFlowStrings.Text("Changes Physical or Stun damage only.")
+                        && review.Text == Sr5CareerFlowStrings.Text("Review damage change"),
+                    "Idle damage editing acquired preparation feedback.");
+                filled.SelectedIndex = requested;
+                string expected = string.Format(CultureInfo.CurrentUICulture, template,
+                    track == WorkspaceConditionMonitorTrack.Physical ? physical : stun, before, requested);
+                var state = runtime.Coordinator.State;
+                Task pending = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                try
+                {
+                    await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    // The paused write holds the owner lease. Coordinator.State would wait
+                    // for that same lease, so inspect the snapshot only after joining.
+                    DamageReviewDispatchRequire(!pending.IsCompleted && owners.ActiveLeases == 1
+                            && boundary.Text == expected
+                            && SemanticProperties.GetDescription(progress) == expected
+                            && progress.IsVisible && progress.IsRunning && !filled.IsEnabled && !review.IsEnabled
+                            && review.Text == Sr5CareerFlowStrings.Text("Preparing damage review…"),
+                        $"Preparation lost the displayed track/counts, pending guidance, accessibility or disabled controls: {language}/{token}.");
+                }
+                finally
+                {
+                    backend.ContinueWrite.Set();
+                    await JoinIssuedPageAsync(pending);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                }
+                Require(!backend.WriteTimedOut, $"SETUP: paused damage write timed out: {language}/{token}.");
+                DamageReviewDispatchRequire(!progress.IsVisible && !progress.IsRunning
+                        && SemanticProperties.GetDescription(progress) == Sr5CareerFlowStrings.Text("Preparing damage review…")
+                        && boundary.Text == boundaryText && filled.IsEnabled && review.IsEnabled
+                        && review.Text == Sr5CareerFlowStrings.Text("Review damage change")
+                        && owners.ActiveLeases == 0 && ReferenceEquals(runtime.Coordinator.State, state),
+                    $"Damage preparation did not reset or changed the runner: {language}/{token}.");
+                DamageReviewDispatchRequire(navigation.CurrentPage is Sr5PlaytimeDamageReviewPage && alerts.Titles.Count == 0,
+                    $"Damage preparation did not open the review page: {language}/{token}.");
+                DamageReviewDispatchRequire(store.TryRead(out var journal, out _) && journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Reviewed }
+                        && journal.Quote.Original.Track == track && journal.Quote.Original.Filled == before
+                        && journal.Quote.FilledAfter == requested,
+                    $"Damage preparation did not retain the reviewed values: {language}/{token}.");
+                Console.WriteLine($"PASS damage preparation summary: {language}/{token}");
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = prior; }
+    }
+
+    // Pause only the review checkpoint so the real Clicked callback's transient
+    // presentation can be inspected. This is not durable-storage/device evidence.
+    private sealed class DamagePreparationBackend : ISr5CareerCheckpointBackend, IDisposable
+    {
+        private string _payload = string.Empty;
+        public readonly TaskCompletionSource WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly ManualResetEventSlim ContinueWrite = new();
+        public bool WriteTimedOut { get; private set; }
+        public string Read() => _payload;
+        public void Write(string payload)
+        {
+            WriteStarted.TrySetResult();
+            WriteTimedOut = !ContinueWrite.Wait(TimeSpan.FromSeconds(10));
+            Require(!WriteTimedOut, "SETUP: damage preparation checkpoint was not released.");
+            _payload = payload;
+        }
+        public void Remove() => _payload = string.Empty;
+        public void Dispose() => ContinueWrite.Dispose();
     }
 
     private static async Task RunDamageReviewOwnerDispatchCaseAsync(
