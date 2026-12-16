@@ -4,14 +4,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Chummer.Android.Platform;
 using Chummer.Android.Native;
+using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
+using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
+using Microsoft.Extensions.DependencyInjection;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -230,7 +234,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -238,6 +242,8 @@ internal static partial class AfterRunAuthorityHarness
             {
                 File.WriteAllText(Path.Combine(directory.FullName, "scenario"), scenario);
                 await Child("save");
+                if (scenario == "retained-offline-open")
+                    Directory.Delete(Path.Combine(directory.FullName, "amended-sources"), recursive: true);
                 await Child("reopen");
                 if (scenario is "offline" or "coalesced") await Child("unmodified");
                 Console.WriteLine("PASS fresh-process saved runner: " + scenario);
@@ -256,8 +262,17 @@ internal static partial class AfterRunAuthorityHarness
                 using var process = Process.Start(start)!;
                 Task<string> output = process.StandardOutput.ReadToEndAsync();
                 Task<string> error = process.StandardError.ReadToEndAsync();
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                // The amended case also creates a finalized runner and captures
+                // the entire ordered rule environment in the first child.
+                // Keep the separate deadlines on actual Save and roster actions.
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
+                    scenario == "retained-offline-open" ? 300 : 90));
                 try { await process.WaitForExitAsync(deadline.Token); }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    throw new TimeoutException($"Cold {scenario} {phase} exceeded its deadline. {await output}");
+                }
                 catch { process.Kill(entireProcessTree: true); throw; }
                 Console.Write(await output);
                 Require(process.ExitCode == 0, "Cold process " + phase + " failed: " + await error);
@@ -268,6 +283,22 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessAsync(string contentRoot, string packet, string phase)
     {
         string scenario = File.ReadAllText(Path.Combine(packet, "scenario"));
+        bool retained = scenario == "retained-offline-open";
+        var elapsed = Stopwatch.StartNew();
+        void Observe(string step)
+        {
+            if (retained) Console.WriteLine($"Retained {phase} {step} {elapsed.ElapsedMilliseconds}ms");
+        }
+        // Use the ordinary runtime and installed base files on reopen. Only
+        // the first process has the amendment, before a genuine Core capture.
+        string importXml = ContactsCreationXml;
+        if (retained && phase == "save")
+        {
+            string finalized = await CreateRunContactImportAsync(contentRoot,
+                Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01"), Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc02"));
+            (contentRoot, importXml) = PrepareAmendedSyncImport(packet, finalized);
+            Observe("fixture-ready");
+        }
         string statePath = Path.Combine(packet, "device");
         Directory.CreateDirectory(statePath);
         using var account = new ContinuationAccountFixture();
@@ -280,12 +311,16 @@ internal static partial class AfterRunAuthorityHarness
             .Invoke(account.Account, [statePath, null, null]);
         string remotePath = Path.Combine(packet, "remote.json");
         JsonObject? remote = File.Exists(remotePath) ? JsonNode.Parse(File.ReadAllText(remotePath))!.AsObject() : null;
-        int publishes = 0, publishAttempts = 0, recoveries = 0;
+        int publishes = 0, publishAttempts = 0, recoveries = 0, offlineLists = 0;
         bool offline = false, loseResponse = false;
         CharacterWorkspaceId id = default;
         account.ListResponse = () =>
         {
-            if (offline) throw new HttpRequestException("Synthetic offline before dispatch");
+            if (offline)
+            {
+                offlineLists++;
+                throw new HttpRequestException("Synthetic offline before dispatch");
+            }
             return ContinuationJsonResponse(new JsonObject { ["snapshots"] = remote is null ? new JsonArray() : new JsonArray(remote.DeepClone()) });
         };
         account.UpsertResponse = request =>
@@ -329,13 +364,19 @@ internal static partial class AfterRunAuthorityHarness
             return ContinuationJsonResponse(proof);
         };
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
-            persistenceRoaming: sync, accountService: account.Account, retainedStateDirectory: statePath, localRosterMetadata: true);
+            persistenceRoaming: sync, accountService: account.Account, retainedStateDirectory: statePath, localRosterMetadata: true,
+            retainedRuleSources: retained);
+        WorkspaceStoredDocument ReadLocal() => retained
+            ? ((FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>())
+                .WithCurrentRuleEnvironment(account.Owner, owner, id, (saved, _) => saved)
+            : new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value!;
         if (phase == "save")
         {
             using (sync.ObserveSave(owner, new("not-the-imported-runner"), 1, () => false))
-                id = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(ContactsCreationXml, "sr5"), default)).Id;
+                id = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(importXml, "sr5"), default)).Id;
             Require(store.SaveCheckpoint(owner.Owner, id, 1).Success, "Initial saved import failed.");
             File.WriteAllText(Path.Combine(packet, "workspace"), id.Value);
+            Observe("saved-import");
             if (scenario != "imported")
             {
                 // Simulate the already-imported exact Windows copy. The normal
@@ -348,24 +389,52 @@ internal static partial class AfterRunAuthorityHarness
                 var selected = (await account.Transport.ListContinuationsAsync(owner, default)).Single();
                 Require(await sync.RecordAdoptedRemoteAsync(owner, selected), "Could not establish the production persisted adopted common base.");
             }
+            if (retained)
+            {
+                // Start with a continuation-only base. The following capture
+                // and offline edit must not detach the local runner from it.
+                await CaptureNativeRunnerRulesAsync(runtime, id);
+                Observe("capture-complete");
+                File.WriteAllText(Path.Combine(packet, "retained-sources.json"),
+                    ReadRetainedSavedRunnerSources(runtime, account.Owner, owner, id).Sources);
+            }
             publishes = 0;
             await runtime.Coordinator.InitializeAsync();
             if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator) is Task startup)
                 await startup.WaitAsync(TimeSpan.FromSeconds(10));
             await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single());
+            Observe("switched");
             if (scenario is not ("clean" or "imported"))
             {
                 offline = !scenario.StartsWith("unknown", StringComparison.Ordinal);
                 loseResponse = scenario.StartsWith("unknown", StringComparison.Ordinal);
                 foreach (string edit in scenario == "coalesced" ? new[] { "Offline original modification", "Latest offline modification" } : new[] { "Offline original modification" })
                 {
-                    var current = store.Get(owner.Owner, id).Value!;
-                    var document = current.Document with { State = current.Document.State with
-                        { Payload = current.Document.Content.Replace(current.ContentRevision == 1 ? "Contacts owner fixture" : "Offline original modification", edit, StringComparison.Ordinal) } };
-                    Require(document.Content != current.Document.Content && store.ReplaceWorkspaceDocument(owner.Owner, id, current.ContentRevision, document).Success, "Offline edit failed.");
+                    var current = ReadLocal();
+                    if (retained)
+                    {
+                        var profile = runtime.Coordinator.State.Profile!;
+                        var updated = await ((IOwnerBoundWorkspacePersistencePresenter)runtime.Presenter).UpdateMetadataAsync(
+                            owner, id, current.ContentRevision, new UpdateWorkspaceMetadata(profile.Name, profile.Alias, edit)
+                            { GameNotes = "Offline retained game notes", GroupNotes = "Offline retained group notes" }, default);
+                        Require(updated.Success && updated.Value is { } metadata
+                            && metadata.ContentRevision == current.ContentRevision + 1 && metadata.SavedRevision == current.SavedRevision,
+                            "The native metadata edit did not retain the admitted environment and dirty revision.");
+                    }
+                    else
+                    {
+                        var document = current.Document with { State = current.Document.State with
+                            { Payload = current.Document.Content.Replace(current.ContentRevision == 1 ? "Contacts owner fixture" : "Offline original modification", edit, StringComparison.Ordinal) } };
+                        Require(document.Content != current.Document.Content && store.ReplaceWorkspaceDocument(owner.Owner, id, current.ContentRevision, document).Success, "Offline edit failed.");
+                    }
                     await runtime.Presenter.LoadAsync(id, default);
-                    await runtime.Coordinator.SaveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    int offlineListsBeforeSave = offlineLists;
+                    Observe("edited");
+                    await runtime.Coordinator.SaveAsync().WaitAsync(TimeSpan.FromSeconds(retained ? 100 : 5));
+                    Observe("save-completed");
                     await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+                    if (retained) Require(offlineLists > offlineListsBeforeSave && runtime.Coordinator.HasDurableSaveNotice,
+                        "Retained toolbar Save did not finish locally and attempt its automatic offline sync.");
                 }
                 Require(publishAttempts == publishes && publishes == (scenario.StartsWith("unknown", StringComparison.Ordinal) ? 1 : 0)
                     && sync.ReadPendingSync(owner, id) == scenario.StartsWith("unknown", StringComparison.Ordinal), "Unexpected offline/uncertain baseline custody.");
@@ -378,14 +447,23 @@ internal static partial class AfterRunAuthorityHarness
                 Require(store.ReplaceWorkspaceDocument(owner.Owner, id, previous.ContentRevision, next).Success
                     && store.SaveCheckpoint(owner.Owner, id, previous.ContentRevision + 1).Success, "Newer uncertain-case checkpoint failed.");
             }
-            File.WriteAllText(Path.Combine(packet, "local.json"), JsonSerializer.Serialize(store.Get(owner.Owner, id).Value));
+            if (retained)
+            {
+                Require(offlineLists > 0 && publishAttempts == 0 && recoveries == 0 && sync.ReadPendingSync(owner, id) == false,
+                    "Retained offline Save did not attempt preflight or dispatched an original publication.");
+                RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+                Observe("local-checkpoint");
+                File.WriteAllBytes(Path.Combine(packet, "retained-record.json"), File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)));
+            }
+            File.WriteAllText(Path.Combine(packet, "local.json"), JsonSerializer.Serialize(ReadLocal()));
             Console.WriteLine($"OBSERVATION save process {Environment.ProcessId}: {scenario}, publications={publishes}, pending={sync.ReadPendingSync(owner, id)}");
             return;
         }
         id = new(File.ReadAllText(Path.Combine(packet, "workspace")));
         string before = File.ReadAllText(Path.Combine(packet, "local.json"));
+        RetainedSyncInterruptedTransport? amendedUpload = null;
         if (scenario == "remote-conflict") remote!["serverToken"] = new string('f', 64);
-        offline = scenario is "offline-open" or "unknown-newer-offline";
+        offline = scenario is "offline-open" or "retained-offline-open" or "unknown-newer-offline";
         loseResponse = scenario is "unknown-offline" or "unknown-newer-offline";
         await runtime.Coordinator.InitializeAsync();
         if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator) is Task hydration)
@@ -396,7 +474,7 @@ internal static partial class AfterRunAuthorityHarness
                 "A changed account saw or uploaded the original runner.");
             return;
         }
-        bool interrupted = scenario.EndsWith("-open", StringComparison.Ordinal) && scenario != "offline-open";
+        bool interrupted = scenario.EndsWith("-open", StringComparison.Ordinal) && scenario is not ("offline-open" or "retained-offline-open");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (interrupted) account.BeforeHttpResponse = async () =>
@@ -406,7 +484,11 @@ internal static partial class AfterRunAuthorityHarness
         };
         using var cancellation = new CancellationTokenSource();
         var rowToOpen = runtime.Coordinator.State.OpenWorkspaces.Single(row => row.Id == id);
-        var activation = await runtime.Coordinator.SwitchWorkspaceAsync(rowToOpen, cancellation.Token).WaitAsync(TimeSpan.FromSeconds(5));
+        int offlineListsBeforeOpen = offlineLists;
+        Observe("opening");
+        var activation = await runtime.Coordinator.SwitchWorkspaceAsync(rowToOpen, cancellation.Token)
+            .WaitAsync(TimeSpan.FromSeconds(retained ? 100 : 5));
+        Observe("opened");
         Require(activation is not null && runtime.Coordinator.State.ContentRevision == runtime.Coordinator.State.SavedRevision,
             "Normal cold roster reopen failed.");
         if (interrupted)
@@ -445,6 +527,20 @@ internal static partial class AfterRunAuthorityHarness
             finally { release.TrySetResult(); }
         }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        if (retained)
+        {
+            Require(offlineLists > offlineListsBeforeOpen && publishAttempts == 0 && recoveries == 0
+                && sync.ReadPendingSync(owner, id) == false && runtime.Coordinator.CanSyncSavedRunner,
+                "Fresh retained reopen must attempt offline preflight, keep the saved-runner action and remain unsent.");
+            RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            Require(File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)).AsSpan()
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+                "Unsuccessful reopen sync changed the durable retained record or binding.");
+            offline = false;
+            Observe("offline-reopen-verified");
+            amendedUpload = await CheckAmendedReconnectAsync(runtime, account, owner, id, packet);
+            Observe("reconnect-checked");
+        }
         if (scenario == "unknown-newer-offline")
         {
             Require(publishes == 0 && sync.ReadPendingSync(owner, id) == true
@@ -477,7 +573,7 @@ internal static partial class AfterRunAuthorityHarness
         }
         int expected = !baseline && phase != "unmodified" && scenario is "offline" or "coalesced" or "offline-open" or "unknown-newer" or "unknown-newer-offline" or "save-open" ? 1 : 0;
         Require(publishAttempts == publishes && publishes == expected, $"Normal reopen attempted {publishAttempts}, published {publishes}, expected {expected}; notice: {runtime.Coordinator.ToolbarSaveMessage}");
-        Require(JsonSerializer.Serialize(new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value) == before,
+        Require(JsonSerializer.Serialize(ReadLocal()) == before,
             "Reopen changed the durable local runner instead of syncing it.");
         if (scenario is "clean" or "imported" || phase == "unmodified")
             Require(account.ContinuationRequests == 0, "Unmodified/unlinked reopening entered the network sync path.");
@@ -494,5 +590,388 @@ internal static partial class AfterRunAuthorityHarness
         if (scenario == "remote-conflict") Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true,
             "Remote conflict was not explained to the user.");
         Console.WriteLine($"OBSERVATION reopen process {Environment.ProcessId}: {scenario}/{phase}, publications={publishes}, recoveries={recoveries}, local bytes unchanged");
+        if (amendedUpload is not null)
+        {
+            await CheckAmendedConfirmedReturnAsync(runtime, account, owner, id, packet, amendedUpload);
+            Observe("confirmed-return-checked");
+        }
+    }
+
+    // Exercise the real retained export and lineage checks after the failed
+    // offline preflight. First simulate a lost response and an uncertain lookup.
+    private static async Task<RetainedSyncInterruptedTransport> CheckAmendedReconnectAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet)
+    {
+        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var queries = runtime.Services.GetRequiredService<ICharacterFileQueries>();
+        var rules = new WorkspaceRuleEnvironmentClient(store, account.Owner, runtime.SourceResolver, queries);
+        var transport = new RetainedSyncInterruptedTransport(account.Transport, queries, runtime.StateDirectory);
+        var sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
+            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
+        bool StillSelected() => account.Owner.Capture() == owner && runtime.Coordinator.State.WorkspaceId == id
+            && runtime.Coordinator.State.ContentRevision == 2 && runtime.Coordinator.State.SavedRevision == 2;
+        var result = await sync.SynchronizeSavedRunnerAsync(owner, id, 2, StillSelected);
+        Require(transport.Attempts == 1 && transport.Operation != Guid.Empty && transport.Owner == owner
+            && transport.ExpectedRevision == 1 && transport.ExpectedToken == new string('a', 64)
+            && transport.LegacyAttempts == 0 && result.Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
+            && transport.Environment is not null && sync.ReadPendingSync(owner, id) == true,
+            $"Expected a single interrupted amended upload. Attempts={transport.Attempts}, archive checked={transport.Environment is not null}. "
+            + sync.RecoveryMessage);
+
+        // A new coordinator must find the original operation and check it
+        // without creating a second publication or dropping the pending record.
+        var restarted = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
+            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
+        var checkedResult = await restarted.SynchronizeSavedRunnerAsync(owner, id, 2, StillSelected);
+        Require(checkedResult.Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
+            && transport.Attempts == 1 && transport.LegacyAttempts == 0 && transport.Lookups == 1
+            && transport.Operation == transport.CheckedOperation && transport.CheckedWorkspace == id
+            && transport.CheckedOwner == owner && restarted.ReadPendingSync(owner, id) == true,
+            "Interrupted sync must look up the original operation and keep its identity. " + restarted.RecoveryMessage);
+        byte[] record = File.ReadAllBytes(Path.Combine(packet, "retained-record.json"));
+        using var retained = JsonDocument.Parse(record);
+        var savedBinding = retained.RootElement.GetProperty("RetainedRuleSources")
+            .GetProperty("CurrentEnvironment").Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
+        Require(transport.Environment is { } sent && sent.OwnerId == owner.Owner.NormalizedValue && sent.WorkspaceId == id
+            && sent.ContentRevision == 2 && sent.SavedRevision == 2 && sent.CaptureDigest == savedBinding.CaptureDigest
+            && sent.EffectivePolicyDigest == savedBinding.EffectivePolicyDigest
+            && sent.ExecutionProfileFingerprint == savedBinding.ExecutionProfileFingerprint
+            && JsonSerializer.Serialize(sent.OrderedCustomSources) == JsonSerializer.Serialize(savedBinding.OrderedCustomSources)
+            && JsonSerializer.Serialize(sent.RequiredAssets) == JsonSerializer.Serialize(savedBinding.RequiredAssets)
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
+            "The reconnect changed the saved runner or omitted its original rule inputs.");
+        Console.WriteLine("OBSERVATION amended reconnect: retained export verified, interrupted original checked without replay");
+        return transport;
+    }
+
+    private static async Task CheckAmendedConfirmedReturnAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet,
+        RetainedSyncInterruptedTransport interrupted)
+    {
+        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var rules = new WorkspaceRuleEnvironmentClient(store, account.Owner, runtime.SourceResolver,
+            runtime.Services.GetRequiredService<ICharacterFileQueries>());
+        var transport = new RetainedSyncConfirmedTransport(account, interrupted, runtime.StateDirectory,
+            (await account.Transport.ListContinuationsAsync(owner)).Single());
+        var sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
+            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
+        bool StillSelected(long revision) => account.Owner.Capture() == owner
+            && runtime.Coordinator.State.WorkspaceId == id && runtime.Coordinator.State.ContentRevision == revision
+            && runtime.Coordinator.State.SavedRevision == revision;
+        var confirmed = await sync.SynchronizeSavedRunnerAsync(owner, id, 2, () => StillSelected(2));
+        Require(confirmed.Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
+            && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('b', 64)
+            && transport.Attempts == 0 && transport.Lookups == 1 && interrupted.Attempts == 1
+            && sync.ReadPendingSync(owner, id) == false
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+            "The exact original receipt did not advance the base without replay or local changes. " + sync.RecoveryMessage);
+
+        int requests = account.ContinuationRequests;
+        var persistence = (IOwnerBoundWorkspacePersistencePresenter)runtime.Presenter;
+        var profile = runtime.Coordinator.State.Profile!;
+        // Metadata and checkpoint each have their own post-commit sync callback.
+        // Defer both as the native toolbar does for Save. Only the explicit
+        // amended transport below knows the just-confirmed remote revision.
+        var localSync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
+        bool SameRunner() => account.Owner.Capture() == owner && runtime.Coordinator.State.WorkspaceId == id;
+        using (localSync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
+        {
+            var edited = await persistence.UpdateMetadataAsync(owner, id, 2,
+                new UpdateWorkspaceMetadata(profile.Name, profile.Alias, "Later confirmed modification")
+                { GameNotes = "Later confirmed game notes", GroupNotes = "Later confirmed group notes" }, default);
+            Require(edited.Success && edited.Value is { ContentRevision: 3, SavedRevision: 2 },
+                "The independent owner-bound metadata edit did not create the next dirty revision.");
+        }
+        Require(account.ContinuationRequests == requests, "The later metadata edit entered the original account transport.");
+        using (localSync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
+        {
+            var observed = await persistence.ObserveSaveAsync(owner, id, 3, default);
+            Require(observed.CanonicalResult is { Success: true, Value: { ContentRevision: 3, SavedRevision: 3 } receipt }
+                && receipt.Id == id && !string.IsNullOrEmpty(receipt.ReceiptId), "The later owner-bound Save failed.");
+        }
+        Require(account.ContinuationRequests == requests, "The later checkpoint entered the original account transport.");
+        Require(await persistence.RefreshLocalSaveViewAsync(owner, id, 3, default) && StillSelected(3),
+            "The local refresh did not retain the owner and selected revision.");
+        Require(account.ContinuationRequests == requests, "Local refresh unexpectedly entered transport.");
+        var (saved, sources) = ReadRetainedSavedRunnerSources(runtime, account.Owner, owner, id);
+        Require(saved.ContentRevision == 3 && saved.SavedRevision == 3, "The later revision was not durable.");
+        Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json")),
+            "The later local Save lost its retained amendments.");
+        byte[] record = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
+        var second = await sync.SynchronizeSavedRunnerAsync(owner, id, 3, () => StillSelected(3));
+        Require(second.Outcome == DesktopWorkspaceRoamingOutcome.Applied && transport.Attempts == 1
+            && transport.Lookups == 1 && transport.Remote.RemoteRevision == 3
+            && transport.Remote.ServerToken == new string('c', 64) && interrupted.Attempts == 2
+            && interrupted.ExpectedRevision == 2 && interrupted.ExpectedToken == new string('b', 64)
+            && sync.ReadPendingSync(owner, id) == false,
+            "The later saved edit conflicted or failed to use the acknowledged CAS base. " + sync.RecoveryMessage);
+        var unchanged = await sync.SynchronizeSavedRunnerAsync(owner, id, 3, () => StillSelected(3));
+        Require(unchanged.Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
+            && transport.Attempts == 1 && transport.Lookups == 1 && interrupted.LegacyAttempts == 0
+            && sync.ReadPendingSync(owner, id) == false
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
+            "Confirmed retained sync replayed a write, lost custody, or changed the local runner.");
+        Console.WriteLine("OBSERVATION amended return: original confirmed, later metadata/save published with acknowledged CAS, exact no-op");
+    }
+
+    // Synthetic server boundary only. Use the production journal's exact original
+    // and receipt validation; roaming itself must persist/advance/retire its base.
+    private sealed class RetainedSyncConfirmedTransport(ContinuationAccountFixture account,
+        RetainedSyncInterruptedTransport interrupted, string stateDirectory, AndroidWorkspaceContinuationItem initial)
+        : IAndroidWorkspaceContinuationTransport
+    {
+        private readonly Guid _original = interrupted.Operation;
+        private readonly OwnerContextStamp? _owner = interrupted.Owner;
+        private readonly WorkspaceCurrentRuleEnvironmentBinding _sources = interrupted.Environment!;
+        private readonly AndroidRuleEnvironmentTransferJournal _journal = new(stateDirectory);
+        internal AndroidWorkspaceContinuationItem Remote = initial;
+        internal int Attempts, Lookups;
+
+        public Task<IReadOnlyList<AndroidWorkspaceContinuationItem>> ListContinuationsAsync(
+            OwnerContextStamp owner, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(owner == _owner && account.Owner.Capture() == owner, "Retained roster changed owner.");
+            return Task.FromResult<IReadOnlyList<AndroidWorkspaceContinuationItem>>([Remote]);
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> RecoverOriginalContinuationAsync(
+            OwnerContextStamp owner, CharacterWorkspaceId id, Guid operation, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(++Lookups == 1 && Attempts == 0 && operation == _original
+                && id.Value == initial.Character.WorkspaceId, "Confirmation did not look up the exact interrupted original.");
+            return Task.FromResult(Confirm(owner, id, operation, 1, new string('a', 64)));
+        }
+
+        public async Task<AndroidWorkspaceContinuationWriteResult> PublishOriginalContinuationAsync(
+            OwnerContextStamp owner, Guid operation, WorkspaceContinuationExport continuation,
+            WorkspaceRuleEnvironmentTransfer? transfer, ReadOnlyMemory<byte> bytes,
+            long expectedRevision, string? expectedToken, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(owner == _owner && account.Owner.Capture() == owner
+                && ++Attempts == 1 && Lookups == 1 && operation != Guid.Empty && operation != _original
+                && expectedRevision == 2 && expectedToken == new string('b', 64), "Later upload reused an operation or stale CAS.");
+            // Reuse the existing archive import/digest guards, including rejection
+            // of a plain upload. Exact asset digests/order retain the applied 80-nuyen amendments.
+            await interrupted.PublishOriginalContinuationAsync(owner, operation, continuation, transfer, bytes,
+                expectedRevision, expectedToken, ct);
+            var sent = interrupted.Environment!;
+            var xml = XElement.Parse(continuation.Snapshot.Workspace.Document.Content);
+            Require(owner == _owner && account.Owner.Capture() == owner
+                && continuation.Snapshot.OwnerId == owner.Owner.NormalizedValue
+                && continuation.Snapshot.Workspace.Id.Value == initial.Character.WorkspaceId
+                && sent.OwnerId == _sources.OwnerId && sent.WorkspaceId == _sources.WorkspaceId
+                && sent.ContentRevision == 3 && sent.SavedRevision == 3
+                && sent.EffectivePolicyDigest == _sources.EffectivePolicyDigest
+                && sent.ExecutionProfileFingerprint == _sources.ExecutionProfileFingerprint
+                && JsonSerializer.Serialize(sent.OrderedCustomSources) == JsonSerializer.Serialize(_sources.OrderedCustomSources)
+                && JsonSerializer.Serialize(sent.RequiredAssets) == JsonSerializer.Serialize(_sources.RequiredAssets)
+                && xml.Element("nuyen")?.Value == "1000"
+                && xml.Element("notes")?.Value == "Later confirmed modification"
+                && xml.Element("gamenotes")?.Value == "Later confirmed game notes"
+                && xml.Element("groupnotes")?.Value == "Later confirmed group notes",
+                "The later exported archive lost its owner, revision, actual amendments or independent metadata edit.");
+            return Confirm(owner, continuation.Snapshot.Workspace.Id, operation, expectedRevision, expectedToken!);
+        }
+
+        private AndroidWorkspaceContinuationWriteResult Confirm(OwnerContextStamp owner, CharacterWorkspaceId id,
+            Guid operation, long expectedRevision, string expectedToken)
+        {
+            Require(account.Owner.Capture() == owner && owner == _owner
+                && Remote.RemoteRevision == expectedRevision && Remote.ServerToken == expectedToken,
+                "Synthetic confirmation changed owner or remote CAS.");
+            using var writer = _journal.Enter();
+            var original = _journal.ReadOriginalPublication(owner, id, operation)
+                ?? throw new InvalidDataException("The attempted upload was not retained.");
+            Require(_journal.OriginalWasDispatched(owner, operation)
+                && original.ExpectedRevision == expectedRevision && original.ExpectedToken == expectedToken
+                && original.Submitted.Environment is not null && _journal.ReadOriginalOutcome(owner, original) is null,
+                "Expected one outstanding request with an exact remote predecessor.");
+            string token = new string(expectedRevision == 1 ? 'b' : 'c', 64);
+            _journal.RecordOriginalOutcome(owner, original, new(original.Digest, "committed", expectedRevision + 1, token, null));
+            Remote = Remote with { Continuation = null, RemoteRevision = expectedRevision + 1, ServerToken = token,
+                RuleEnvironment = original.Submitted.Environment };
+            return new(AndroidWorkspaceContinuationWriteOutcome.Applied, expectedRevision + 1, token, OriginalOperationId: operation);
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> UpsertContinuationAsync(OwnerContextStamp owner,
+            WorkspaceContinuationExport continuation, long expectedRevision, string? expectedToken, CancellationToken ct = default)
+            => interrupted.UpsertContinuationAsync(owner, continuation, expectedRevision, expectedToken, ct);
+    }
+
+    private sealed class RetainedSyncInterruptedTransport(IAndroidWorkspaceContinuationTransport roster,
+        ICharacterFileQueries queries, string stateDirectory) : IAndroidWorkspaceContinuationTransport
+    {
+        private readonly AndroidRuleEnvironmentTransferJournal _journal = new(stateDirectory);
+        internal int Attempts, LegacyAttempts;
+        internal int Lookups;
+        internal Guid CheckedOperation;
+        internal CharacterWorkspaceId CheckedWorkspace;
+        internal OwnerContextStamp? CheckedOwner;
+        internal OwnerContextStamp? Owner;
+        internal Guid Operation;
+        internal long ExpectedRevision;
+        internal string? ExpectedToken;
+        internal WorkspaceCurrentRuleEnvironmentBinding? Environment;
+
+        public Task<IReadOnlyList<AndroidWorkspaceContinuationItem>> ListContinuationsAsync(
+            OwnerContextStamp originalOwner, CancellationToken cancellationToken = default)
+            => roster.ListContinuationsAsync(originalOwner, cancellationToken);
+
+        public Task<AndroidWorkspaceContinuationWriteResult> PublishOriginalContinuationAsync(
+            OwnerContextStamp owner, Guid operationId, WorkspaceContinuationExport continuation,
+            WorkspaceRuleEnvironmentTransfer? transfer, ReadOnlyMemory<byte> bytes,
+            long expectedRemoteRevision, string? expectedServerToken, CancellationToken ct = default)
+        {
+            Attempts++;
+            Owner = owner;
+            Operation = operationId;
+            ExpectedRevision = expectedRemoteRevision;
+            ExpectedToken = expectedServerToken;
+            if (transfer is null || !transfer.MatchesBytes(bytes.Span)
+                || !transfer.IsValid(owner.Owner.NormalizedValue, continuation.Snapshot.Workspace.Id.Value, continuation.SnapshotDigest))
+                throw new InvalidDataException("Missing or mismatched private rule archive.");
+            var closure = WorkspacePrivateRuleSourceClosure.Import(bytes, transfer.Binding,
+                WorkspacePrivateRuleSourceClosureBinding.MaximumBytes, queries, ct);
+            if (closure.ExportContinuation().SnapshotDigest != continuation.SnapshotDigest)
+                throw new InvalidDataException("The private archive belongs to a different continuation.");
+            Environment = closure.InspectCurrentEnvironment();
+            // The synthetic server may lose the response, but the client must
+            // already have durable custody of the exact request before sending.
+            using var writer = _journal.Enter();
+            var id = continuation.Snapshot.Workspace.Id;
+            var intent = _journal.ReadPreparation(owner, id, operationId)
+                ?? throw new InvalidDataException("Missing prepared upload.");
+            var row = JsonNode.Parse(intent.ProjectionJson)!.AsObject();
+            row["installationId"] = "synthetic-retained-sync";
+            var original = _journal.CaptureOriginalPublication(owner, id, operationId,
+                intent.Submitted, expectedRemoteRevision, expectedServerToken, row.ToJsonString());
+            Require(original.Submitted.Environment == transfer && original.Submitted.Digest == continuation.SnapshotDigest,
+                "Prepared and transmitted rule archives differ.");
+            _journal.MarkOriginalDispatch(owner, original);
+            _journal.PinOriginalRequestDigest(owner, original, original.Digest);
+            return Task.FromResult(new AndroidWorkspaceContinuationWriteResult(
+                AndroidWorkspaceContinuationWriteOutcome.Unavailable, OriginalOperationId: operationId,
+                UnknownRemoteOutcome: true));
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> RecoverOriginalContinuationAsync(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, Guid operationId, CancellationToken ct = default)
+        {
+            Lookups++;
+            CheckedOperation = operationId;
+            CheckedWorkspace = workspaceId;
+            CheckedOwner = owner;
+            return Task.FromResult(new AndroidWorkspaceContinuationWriteResult(
+                AndroidWorkspaceContinuationWriteOutcome.Unavailable, OriginalOperationId: operationId,
+                UnknownRemoteOutcome: true));
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> UpsertContinuationAsync(
+            OwnerContextStamp originalOwner, WorkspaceContinuationExport continuation,
+            long expectedRemoteRevision, string? expectedServerToken, CancellationToken cancellationToken = default)
+        {
+            LegacyAttempts++;
+            throw new InvalidOperationException("An amended runner must never fall back to a plain upload.");
+        }
+    }
+
+    private static (string Sources, string Xml) PrepareAmendedSyncImport(string packet, string finalized)
+    {
+        string fixtures = Path.Combine(AppContext.BaseDirectory, "sync-inputs");
+        string baseline = Chummer.Tests.AppliedAmendFixtureData.RequireBaseSources(Path.Combine(fixtures, "base"));
+        string amend = Chummer.Tests.AppliedAmendFixtureData.RequireFixture(Path.Combine(fixtures, "amend"));
+        string sources = Path.Combine(packet, "amended-sources");
+        Require(!Directory.Exists(sources), "Expected an empty private source directory.");
+        CopyXml(baseline, "data");
+        CopyXml(baseline, "lang");
+        CopyXml(Path.Combine(amend, "initialize"), "data");
+        CopyXml(Path.Combine(amend, "amended"), "customdata");
+
+        // This is synthetic import XML, before any admission or local history.
+        // Select the real ordered overlays. Reversing them would yield 50 instead of 80.
+        var character = XElement.Parse(finalized);
+        character.SetElementValue("nuyen", "1000");
+        character.Elements("customdatadirectorynames").Remove();
+        character.Add(new XElement("customdatadirectorynames",
+            new[] { "Seed9967", "First", "Second" }.Select(name => new XElement("directoryname", name))));
+        return (sources, character.ToString(SaveOptions.DisableFormatting));
+
+        void CopyXml(string from, string folder)
+        {
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(from, folder), "*.xml", SearchOption.AllDirectories))
+            {
+                string to = Path.Combine(sources, Path.GetRelativePath(from, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(file, to, overwrite: true);
+                File.SetAttributes(to, FileAttributes.Normal);
+            }
+        }
+    }
+
+    private static string RetainedSavedRunnerPath(string statePath, CharacterWorkspaceId id)
+        => Directory.EnumerateFiles(statePath, id.Value + ".json", SearchOption.AllDirectories)
+            .Single(path => Path.GetFileName(Path.GetDirectoryName(path)) == "workspaces");
+
+    private static (WorkspaceStoredDocument Saved, string Sources) ReadRetainedSavedRunnerSources(
+        NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id)
+    {
+        Require(!new FileWorkspaceStore(runtime.StateDirectory).Get(owner.Owner, id).Success,
+            "The retained fixture unexpectedly admits an ordinary ambient document read.");
+        var saved = ((FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>())
+            .WithCurrentRuleEnvironment(owners, owner, id, (document, sources) =>
+            {
+                // Ask the production shopping rules for the cost. An ambient
+                // fallback, lost overlay, or source reordering cannot pass this.
+                var item = Guid.Parse("22222222-2222-2222-2222-222222222222");
+                Require(CharacterCareerGearPurchaseTransaction.TryRead(owner.Owner, document, item, sources,
+                    CharacterCareerGearPurchaseTransaction.Hash("android-retained-offline-shop"),
+                    out var snapshot, out string error), error);
+                var request = new CharacterCareerGearPurchaseRequest(id, Guid.NewGuid(), item, 0, 1m,
+                    new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Unspecified));
+                Require(CharacterCareerGearPurchaseTransaction.TryPreview(snapshot!, request, out var preview, out error), error);
+                Require(preview!.Quote.TotalCost == 80m, "The retained amended item must still cost 80 nuyen.");
+                return document;
+            });
+        using var record = JsonDocument.Parse(File.ReadAllText(RetainedSavedRunnerPath(runtime.StateDirectory, id)));
+        var manifest = record.RootElement.GetProperty("RetainedRuleSources");
+        var binding = manifest.GetProperty("CurrentEnvironment").Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
+        Require(manifest.GetProperty("OwnerId").GetString() == owner.Owner.NormalizedValue
+            && manifest.GetProperty("WorkspaceId").GetString() == id.Value
+            && binding.OwnerId == owner.Owner.NormalizedValue && binding.WorkspaceId == id
+            && binding.ContentRevision == saved.ContentRevision && binding.SavedRevision == saved.SavedRevision
+            && !string.IsNullOrEmpty(binding.CaptureDigest) && !string.IsNullOrEmpty(binding.ExecutionProfileFingerprint)
+            && binding.RequiredAssets.Count > 0 && binding.OrderedCustomSources.Count >= 7,
+            "Expected the original owner, saved revision, seed and six ordered overlay contributions.");
+        // A metadata edit recaptures the changed character. Compare original
+        // source identities here; the full post-save binding is compared at reopen.
+        return (saved, JsonSerializer.Serialize(new { binding.EffectivePolicyDigest,
+            binding.ChosenRuleProfileId, binding.CompatibilityProfile, binding.CompatibilityDefinitionFingerprint,
+            binding.ResolverSemantics, binding.SourceOrder, binding.RequiredPackageSetDigest, binding.RequiredRulePacks,
+            binding.RequiredAssets, binding.OrderedCustomSources, binding.RetainedSettingsFile,
+            binding.ExecutionProfile, binding.ExecutionProfileFingerprint }));
+    }
+
+    private static void RequireRetainedSavedRunnerEdit(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet)
+    {
+        var (saved, sources) = ReadRetainedSavedRunnerSources(runtime, owners, owner, id);
+        Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json")),
+            "Offline edit/save or process restart replaced the captured SR5 source identities.");
+        var xml = XElement.Parse(saved.Document.Content);
+        Require(saved.ContentRevision == 2 && saved.SavedRevision == 2
+            && runtime.Coordinator.State.WorkspaceId == id
+            && runtime.Coordinator.State.ContentRevision == 2 && runtime.Coordinator.State.SavedRevision == 2
+            && xml.Element("nuyen")?.Value == "1000"
+            && xml.Element("customdatadirectorynames")?.Elements("directoryname").Select(item => item.Value)
+                .SequenceEqual(new[] { "Seed9967", "First", "Second" }) == true
+            && xml.Element("notes")?.Value == "Offline original modification"
+            && xml.Element("gamenotes")?.Value == "Offline retained game notes"
+            && xml.Element("groupnotes")?.Value == "Offline retained group notes",
+            "The admitted retained runner lost the native notes edit or exact durable revision on reopen.");
     }
 }

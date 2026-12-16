@@ -108,6 +108,7 @@ public abstract class NativePageBase : ContentPage
 
 public static class NativeTheme
 {
+    public static bool TechnicalDetailsEnabled { get; set; }
     public static Color Muted => Colors.Gray;
     public static Color Danger => Colors.Red;
     public static Label Eyebrow(string value) => new() { Text = value };
