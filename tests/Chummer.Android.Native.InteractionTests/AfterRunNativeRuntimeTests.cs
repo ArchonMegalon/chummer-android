@@ -1123,7 +1123,13 @@ internal static partial class AfterRunAuthorityHarness
         await using var runtime = new NativeRewardRuntime(contentRoot);
         // In the app, startup finishes before a player can save a reward.
         // Initializing on the returning page would load the runner from scratch.
-        if (returning is not null) await runtime.Coordinator.InitializeAsync();
+        if (returning is not null)
+        {
+            // The page reads its owner from preferences. Use the same selection
+            // as the reward model instead of generating a second test owner.
+            runtime.Settings.Set("sr5.career.owner.v1", runtime.Owner.CurrentOwnerId.ToString("D"));
+            await runtime.Coordinator.InitializeAsync();
+        }
         await runtime.LoadRunnerAsync();
         var model = await runtime.PrepareRewardAsync();
         using var cancellation = new CancellationTokenSource();
