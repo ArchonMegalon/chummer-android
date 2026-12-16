@@ -118,6 +118,7 @@ internal static partial class AfterRunAuthorityHarness
             await NativeRewardWizardStagesAsync(contentRoot, ui);
             await NativeRewardStaleReviewCanChangeAsync(contentRoot, ui);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false);
+            await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false, returning: ui);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: true);
             ui.AssertHealthy();
         });
@@ -1116,7 +1117,8 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS native reward commit, actual presenter/shell reload and recorded-history resume");
     }
 
-    private static async Task NativeRewardRefreshFailureRecoversWithoutCreditAsync(string contentRoot, bool cancel)
+    private static async Task NativeRewardRefreshFailureRecoversWithoutCreditAsync(string contentRoot, bool cancel,
+        IssuedPageUiContext? returning = null)
     {
         await using var runtime = new NativeRewardRuntime(contentRoot);
         await runtime.LoadRunnerAsync();
@@ -1152,6 +1154,40 @@ internal static partial class AfterRunAuthorityHarness
             "The reward was not durably committed before refresh was interrupted.");
         string digest = model.Checkpoint!.CommandDigest;
         Guid operationId = model.OperationId;
+        if (returning is not null)
+        {
+            // Leave the original model behind and open an independent Career page.
+            var page = new Sr5CareerWizardPage(runtime.Coordinator);
+            var navigation = new NavigationPage(page);
+            await returning.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Button ButtonFor(string id) => MinimalVisible(page).OfType<Button>().Single(b => b.AutomationId == id);
+            Require(!ButtonFor("sr5-career-action-after-run").IsEnabled
+                && !ButtonFor("sr5-career-action-after-run-governed").IsEnabled,
+                "A failed refresh must not enable new rewards.");
+            var reload = ButtonFor("sr5-after-run-reload-saved");
+            Require(reload.IsEnabled, "The returning player cannot reload the saved runner.");
+            await returning.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Require(ReferenceEquals(navigation.CurrentPage, page) && runtime.Presenter.State.Error is null
+                && runtime.Presenter.State.SavedRevision == 2 && runtime.Presenter.State.Progress?.Karma == 38
+                && ButtonFor("sr5-career-action-after-run").IsEnabled
+                && !MinimalVisible(page).Any(v => v.AutomationId == "sr5-after-run-reload-saved"),
+                "Reload did not restore the clean original selection.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await returning.BeginAsyncVoid(() => RewardPropagateClick(reload));
+            var reopened = await runtime.Coordinator.PrepareAfterRunRewardEntryAsync(allowNewReward: true);
+            Require(reopened is not null, "Reopening After Run did not find the reward model.");
+            if (reopened!.HasRetainedIntent) await reopened.RecoverAsync();
+            else await reopened.ResumeRecordedRewardAsync(operationId);
+            Require(reopened.CanContinue && reopened.OperationId == operationId
+                && reopened.Checkpoint!.CommandDigest == digest && !reopened.CanConfirm,
+                "Reopening After Run lost the original operation.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            Console.WriteLine("PASS After Run reopen after interrupted reward refresh, no second credit");
+            return;
+        }
         Task pending = Task.CompletedTask;
         var view = new Sr5AfterRunRewardView(model, action => pending = action(),
             () => throw new InvalidOperationException("Recovery invoked Done."),

@@ -152,7 +152,10 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run-governed"));
-        if (!string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
+        if (!canOpenAfterRun && SavedRunnerReloadRow(Coordinator, Current, RunAsync,
+                _loadLifetime?.Token ?? new CancellationToken(canceled: true)) is { } reload)
+            _body.Add(reload);
+        else if (!string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
         {
             Label blocker = NativeTheme.Body(
                 _afterRunEntryBlocker,
@@ -310,6 +313,25 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             entryStillCurrent: () => Coordinator.IsCareerSocialEntryCurrent(entry));
         destination.RequireCurrentEntry(token);
         await Navigation.PushAsync(destination);
+    }
+
+    // A failed refresh can outlive the reward page. Keep settlement and
+    // new rewards disabled until the saved runner is clean again.
+    internal static View? SavedRunnerReloadRow(RunnerSessionCoordinator coordinator,
+        Func<bool> current, Func<Func<Task>, Task> run, CancellationToken token)
+    {
+        if (!coordinator.SupportsAfterRunRewardEntry || string.IsNullOrWhiteSpace(coordinator.State.Error)
+            || coordinator.CaptureSr5CareerWizardNavigation() is not { } entry
+            || !entry.Runner.CanReloadSavedSr5() || entry.Runner.IsCleanSavedSr5()) return null;
+
+        return NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Reload saved runner"),
+            Sr5CareerFlowStrings.Text("Reload to check the last run. This won’t add rewards."),
+            () => !token.IsCancellationRequested && current()
+                && coordinator.CaptureSr5CareerWizardNavigation() == entry
+                ? run(() => coordinator.ReloadAfterRunRewardWorkspaceAsync(entry.Runner, token, entry))
+                : Task.CompletedTask,
+            automationId: "sr5-after-run-reload-saved");
     }
 
     private Task OpenAfterRunSettlementAsync() => OpenAfterRunSettlementAsync(requestGovernedProposal: false);

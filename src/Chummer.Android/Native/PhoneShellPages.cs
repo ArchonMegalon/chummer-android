@@ -195,6 +195,12 @@ public sealed class PhoneTablePage : NativePageBase
             automationId: "phone-table-after-run");
         afterRun.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(afterRun);
+        long appearance = CaptureAppearanceGeneration();
+        if (!hasExactSr5CareerAuthority && Sr5CareerWizardPage.SavedRunnerReloadRow(Coordinator,
+                () => IsCurrentAppearanceGeneration(appearance) && Navigation.ModalStack.Count == 0
+                    && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+                RunAsync, CancellationToken.None) is { } reload)
+            _body.Add(reload);
         AddCapabilityScope("After Run authority", Sr5CareerRunCapabilityCatalog.AfterRun);
         View downtime = NativeTheme.NavigationRow(
             Text("Downtime calendar"),

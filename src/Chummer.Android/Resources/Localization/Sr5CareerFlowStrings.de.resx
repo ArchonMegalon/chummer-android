@@ -5615,4 +5615,6 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Prüfe und speichere neuen Schaden aus dem Spiel, bevor du deine Erholung planst.</value></data>
   <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} gespeicherter Schaden · {3} Würfel (Konstitution {4}, Willenskraft {5}) · {6:g} Spielstunde · ¥{7}</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>{0:g} Stunde reservieren. {1} gespeicherter Schaden, {2} Würfel. Keine Geldkosten.</value></data>
+  <data name="Reload saved runner" xml:space="preserve"><value>Gespeicherten Runner neu laden</value></data>
+  <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Lade den Runner neu, um den letzten Run zu prüfen. Dabei werden keine Belohnungen hinzugefügt.</value></data>
 </root>

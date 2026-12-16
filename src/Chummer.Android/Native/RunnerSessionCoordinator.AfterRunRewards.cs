@@ -123,7 +123,7 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     internal async Task ReloadAfterRunRewardWorkspaceAsync(Sr5AfterRunRewardRunnerBinding expected,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CareerSocialEntry? returning = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         long refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -133,6 +133,12 @@ public sealed partial class RunnerSessionCoordinator
         {
             TraceAfterRunRewardRefreshTiming("activation-entered", refreshStarted);
             var original = State;
+            // The original reward page can be gone. A replacement page may
+            // refresh only the exact errored selection it offered to reload.
+            if (returning is not null && (returning.Runner != expected
+                || string.IsNullOrWhiteSpace(expected.Error)
+                || CaptureSr5CareerWizardNavigation() != returning))
+                throw new InvalidOperationException("The selected reward runner changed before reload.");
             var before = CaptureAfterRunRewardBinding(expected.OwnerId);
             if (!expected.CanReloadSavedSr5() || before != expected
                 || original.WorkspaceId != expected.WorkspaceId)
