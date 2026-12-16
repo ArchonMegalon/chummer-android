@@ -30,6 +30,8 @@ public interface ISr5SessionRecoveryBridge
     SessionApiResult<SessionNaturalRecoveryAbsence> ResolveInterruptedReservation(OwnerContextStamp owner,
         IOwnerContextLease lease, SessionNaturalRecoveryReview review) => throw new NotSupportedException();
     Sr5SessionRecoveryView Read(OwnerContextStamp owner, IOwnerContextLease lease, string characterId);
+    Sr5SessionRecoveryView ReadAcknowledged(OwnerContextStamp owner, IOwnerContextLease lease, string characterId,
+        Guid operationId, string expectedReceiptDigest);
     SessionApiResult<SessionConditionTransferReview> ReviewTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId);
     SessionApiResult<SessionConditionTransferReceipt> Transfer(OwnerContextStamp owner, IOwnerContextLease lease, SessionConditionTransferReview review);
     SessionApiResult<SessionConditionTransferReceipt> RecoverTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId);
@@ -57,6 +59,14 @@ public sealed class Sr5SessionRecoveryBridge(FileWorkspaceStore workspace,
         => new(workspace, resolver, sources, owners, owner, lease);
 
     public Sr5SessionRecoveryView Read(OwnerContextStamp owner, IOwnerContextLease lease, string characterId)
+        => ReadCurrent(owner, lease, characterId, null);
+
+    public Sr5SessionRecoveryView ReadAcknowledged(OwnerContextStamp owner, IOwnerContextLease lease, string characterId,
+        Guid operationId, string expectedReceiptDigest)
+        => ReadCurrent(owner, lease, characterId, (operationId, expectedReceiptDigest));
+
+    private Sr5SessionRecoveryView ReadCurrent(OwnerContextStamp owner, IOwnerContextLease lease, string characterId,
+        (Guid OperationId, string Digest)? expected)
     {
         if (owners.Capture() != owner || lease.Stamp != owner) throw new InvalidOperationException("Recovery owner changed.");
         // Inspect first: opening canonical-only recovery must never manufacture a live origin.
@@ -76,8 +86,19 @@ public sealed class Sr5SessionRecoveryBridge(FileWorkspaceStore workspace,
         var values = binding.Authority.Trackers.ToDictionary(t => t.TrackerId, t => t.DefaultValue);
         SessionPlayConditionRecovery5412.Seed(binding.Authority, values);
         var canonical = SessionPlayConditionRecovery5412.Project(binding.Authority, values)?.Current;
-        bool ammunitionPending = journal.Inspect(owner.Owner, characterId,
-            reader => SessionAmmunitionSettlementRules5712.RequiresSettlement(reader, binding.PlayCheckpoint5712));
+        bool ammunitionPending = journal.Inspect(owner.Owner, characterId, reader =>
+        {
+            // Check the exact durable receipt in the same live read that checks
+            // ammunition. A returned response alone never clears the pending save.
+            if (expected is { } proof)
+            {
+                var saved = reader?.ReadNaturalRecoveries().SingleOrDefault(item =>
+                    item.Intent.Command.Request.OperationId == proof.OperationId)?.Receipt;
+                if (saved is null || SessionPlayEncoding.Digest(saved) != proof.Digest)
+                    throw new InvalidOperationException("The saved recovery receipt changed.");
+            }
+            return SessionAmmunitionSettlementRules5712.RequiresSettlement(reader, binding.PlayCheckpoint5712);
+        });
         return new(true, live.Current, canonical, canonical is null ? "Saved condition authority is unavailable. Reopen the saved runner." : null, binding.SavedRevision) {
             LiveAmmunition = projection.Payload!.Overlay.Play!.Ammunition,
             CanonicalAmmunition = binding.Authority.Ammunition, AmmunitionCheckpointPending = ammunitionPending

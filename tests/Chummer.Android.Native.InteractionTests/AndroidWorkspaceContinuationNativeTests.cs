@@ -26,8 +26,92 @@ internal static partial class AfterRunAuthorityHarness
         foreach (bool cancel in new[] { false, true })
             await RunNativeContinuationPostcommitAsync(contentRoot, cancel);
         await RunNativeContinuationActivationOwnerAsync(contentRoot);
+        await RunOnlineRunnerReviewCasesAsync(contentRoot);
         await RunAndroidCatalogSequencingCasesAsync(contentRoot);
-        Console.WriteLine("PASS 13 actual native/Core continuation review, restore, receipt, sequencing and owner cases");
+        Console.WriteLine("PASS 14 actual native/Core continuation review, restore, receipt, sequencing and owner cases");
+    }
+
+    public static async Task RunOnlineRunnerReviewCasesAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot);
+            using var review = await fixture.ReviewAsync();
+            var navigation = new NavigationPage(new ContentPage()).Navigation;
+            const string privateName = "Private runner from the first account";
+            async Task<(Task<bool> Decision, OnlineRunnerReviewPage Page)> OpenAsync()
+            {
+                var decision = OnlineRunnerReviewPage.ShowAsync(navigation, review, privateName);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var page = navigation.ModalStack.OfType<OnlineRunnerReviewPage>().Single();
+                Require(!decision.IsCompleted && IssuedElements(page).OfType<Label>().Any(label =>
+                    label.AutomationId == "online-runner-review-summary" && label.Text?.Contains(privateName) == true),
+                    "The open review did not display the selected runner.");
+                return (decision, page);
+            }
+            Button Action(Page page, string id) => IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == id);
+            Task Click(Button button) => ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            foreach (bool confirm in new[] { false, true })
+            {
+                var prompt = await OpenAsync();
+                await Click(Action(prompt.Page, confirm ? "online-runner-confirm" : "online-runner-cancel"));
+                Require(await prompt.Decision.WaitAsync(TimeSpan.FromSeconds(5)) == confirm && navigation.ModalStack.Count == 0,
+                    "The ordinary restore decision was lost or the review stayed open.");
+                fixture.AssertNoTarget();
+            }
+            var active = await OpenAsync();
+            var staleConfirm = Action(active.Page, "online-runner-confirm");
+            await fixture.Account.LinkAsync("native-continuation-B", "native-continuation-B");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            void RequireCleared()
+            {
+                Require(!IssuedElements(active.Page).OfType<Label>().Any(l => l.Text?.Contains(privateName) == true)
+                    && !IssuedElements(active.Page).Any(e => e.AutomationId is "online-runner-confirm" or "online-runner-review-summary"),
+                    "An account change left the original runner or a usable restore action on screen.");
+            }
+            RequireCleared();
+            Require(!await active.Decision.WaitAsync(TimeSpan.FromSeconds(5)), "An expired review returned approval.");
+            var other = fixture.Account.Owner.Capture();
+            Require(!new FileWorkspaceStore(fixture.Runtime.StateDirectory).Get(other.Owner, fixture.Id).Success,
+                "A review created a runner for the other account.");
+            await fixture.Account.LinkAsync("subject", "native-continuation-A2");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RequireCleared();
+            await Click(staleConfirm);
+            Require(!review.IsDisplayCurrent && !await active.Decision, "A stale button revived an earlier review.");
+            fixture.AssertNoTarget();
+            Console.WriteLine("PASS online restore review, explicit decisions and visible account retirement across A-B-A");
+        });
+        await ui.RunAsync(async () =>
+        {
+            // PopModalAsync can complete before Home reappears. Drive the real row,
+            // then hold back the next appearance until the restore has finished.
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot);
+            var home = new RunnersPage(fixture.Runtime.Coordinator);
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+            var row = IssuedElements(home).OfType<Button>().Single(b =>
+                b.AutomationId == "home-online-rule-review-" + fixture.Character.WorkspaceId);
+            Task opened = ui.BeginAsyncVoid(() => ((IButtonController)row).SendClicked());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (!opened.IsCompleted && home.Navigation.ModalStack.Count == 0)
+                await Task.Delay(10, timeout.Token);
+            var page = home.Navigation.ModalStack.OfType<OnlineRunnerReviewPage>().Single();
+            IssuedPageLifecycle(home, "OnDisappearing");
+            var confirm = IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "online-runner-confirm");
+            ((IButtonController)confirm).SendClicked();
+            await opened.WaitAsync(timeout.Token);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var restored = new FileWorkspaceStore(fixture.Runtime.StateDirectory).Get(fixture.Owner.Owner, fixture.Id).Value;
+            Require(restored is { ContentRevision: 2, SavedRevision: 1, LocalHistory.LastRestore: not null }
+                && restored.Document.AuxiliaryState.CharacterCreationBootstrapBinding is not null,
+                "The approved restore was discarded while Home was waiting to reappear.");
+            string saved = fixture.TargetBytes();
+            await ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+            Require(fixture.TargetBytes() == saved && home.Navigation.ModalStack.Count == 0,
+                "The detached action repeated a restore or reopened the comparison.");
+            Console.WriteLine("PASS restore from the real online row before Home reappears, with one saved receipt");
+        });
     }
 
     public static async Task RunAndroidCatalogSequencingCasesAsync(string contentRoot)

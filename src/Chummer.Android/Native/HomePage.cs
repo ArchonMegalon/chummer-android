@@ -1996,26 +1996,21 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
                     }
                     bool confirmed = review.RuleUpdatePreview is not null
                         ? await RuleUpdateReviewPage.ShowAsync(Navigation, review)
-                        : await DisplayAlertAsync(
-                        PhoneStrings.Get("OnlineContinuationTitle", "Restore workspace"),
-                        review.IncludesRuleEnvironment
-                            ? PhoneStrings.Format("OnlineRuleEnvironmentReview",
-                                "Adopt {0} and its exact private rule environment on this device? Content revision: {1}; saved revision: {2}. Both are checked together before replacing the local workspace.",
-                                name, review.ContentRevision, review.SavedRevision)
-                            : PhoneStrings.Format("OnlineContinuationReview",
-                                "Open {0} with its complete wizard history? Content revision: {1}; saved revision: {2}. Local conflicts will not be overwritten.",
-                                name, review.ContentRevision, review.SavedRevision),
-                        PhoneStrings.Get("OnlineContinuationConfirm", "Restore and open"),
-                        PhoneStrings.Get("Cancel", "Cancel"));
-                    // The comparison modal owns its existing review-display lease across
-                    // Home disappearance/reappearance. A simple alert still belongs to this row.
-                    if (!review.IsDisplayCurrent || review.RuleUpdatePreview is null && !CurrentRow()) return;
+                        : await OnlineRunnerReviewPage.ShowAsync(Navigation, review, name);
+                    // Both modals can replace Home's rows. Keep the original account,
+                    // runner selection and online catalog bound across that transition.
+                    bool CurrentReview() => review.IsDisplayCurrent
+                        && (review.RuleUpdatePreview is not null || ReferenceEquals(Coordinator.OnlineCharacters, roster)
+                            && Coordinator.HasCompleteOnlineContinuation(character));
+                    if (!CurrentReview()) return;
                     long confirmationAppearance = CaptureAppearanceGeneration();
                     if (CurrentRow()) button.Text = confirmed && review.RuleUpdatePreview is not null
                         ? PhoneStrings.Get("HomeOnlineUpdating", "Preserving local branch and updating…")
                         : PhoneStrings.Get("HomeOnlineOpening", "Opening runner…");
                     await Task.Yield();
-                    if (!review.IsDisplayCurrent || review.RuleUpdatePreview is null && !CurrentRow()) return;
+                    // Home can still be waiting for OnAppearing after PopModalAsync.
+                    // Confirm only the issued review. Gate subsequent UI on Home below.
+                    if (!CurrentReview()) return;
                     var restored = await Coordinator.ConfirmOnlineAsync(review, confirmed);
                     if (!IsCurrentAppearanceGeneration(confirmationAppearance)
                         || !Coordinator.HasCompleteOnlineContinuation(character)) return;
@@ -2454,6 +2449,73 @@ internal sealed class PortableRunnerReviewPage : ContentPage
 }
 
 // The owner or runner can change while a comparison is on screen.
+// A system alert cannot retire a runner's name when the account changes.
+// Keep the decision in the same display lifetime as other restore reviews.
+internal sealed class OnlineRunnerReviewPage : ContentPage
+{
+    private readonly TaskCompletionSource<bool> _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private RunnerReviewDisplay? _display;
+    private readonly INavigation _host;
+    private bool _closing;
+
+    private OnlineRunnerReviewPage(INavigation host, NativeWorkspaceContinuationReview review, string name)
+    {
+        _host = host;
+        AutomationId = "online-runner-review";
+        Title = PhoneStrings.Get("OnlineContinuationTitle", "Restore workspace");
+        NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
+        var summary = NativeTheme.Body(review.IncludesRuleEnvironment
+            ? PhoneStrings.Format("OnlineRuleEnvironmentReview",
+                "Adopt {0} and its exact private rule environment on this device? Content revision: {1}; saved revision: {2}. Both are checked together before replacing the local workspace.",
+                name, review.ContentRevision, review.SavedRevision)
+            : PhoneStrings.Format("OnlineContinuationReview",
+                "Open {0} with complete wizard and history? Content revision: {1}; saved revision: {2}. Local conflicts will not be overwritten.",
+                name, review.ContentRevision, review.SavedRevision));
+        summary.AutomationId = "online-runner-review-summary";
+        var confirm = NativeTheme.PrimaryButton(PhoneStrings.Get("OnlineContinuationConfirm", "Restore and open"));
+        confirm.AutomationId = "online-runner-confirm";
+        confirm.Clicked += async (_, _) => await FinishAsync(true);
+        var cancel = NativeTheme.ReadingButton(PhoneStrings.Get("Cancel", "Cancel"));
+        cancel.AutomationId = "online-runner-cancel";
+        cancel.Clicked += async (_, _) => await FinishAsync(false);
+        Content = new ScrollView { Content = new VerticalStackLayout {
+            Padding = new Thickness(20), Spacing = 12, Children = { NativeTheme.Title(Title, 24), summary, confirm, cancel }
+        } };
+    }
+
+    internal static async Task<bool> ShowAsync(INavigation navigation, NativeWorkspaceContinuationReview review, string name)
+    {
+        if (!review.IsDisplayCurrent || !review.CanConfirm || review.RuleUpdatePreview is not null) return false;
+        var page = new OnlineRunnerReviewPage(navigation, review, name);
+        using var display = new RunnerReviewDisplay(review, page, () => page._decision.TrySetResult(false));
+        page._display = display;
+        if (!display.Check()) return false;
+        await navigation.PushModalAsync(page);
+        display.Check();
+        return await page._decision.Task && review.IsDisplayCurrent && review.CanConfirm;
+    }
+
+    private async Task FinishAsync(bool confirm)
+    {
+        if (_closing || !ReferenceEquals(_host.ModalStack.LastOrDefault(), this)) return;
+        _closing = true;
+        try
+        {
+            await _host.PopModalAsync();
+            _decision.TrySetResult(confirm && _display?.Check() == true);
+        }
+        catch
+        {
+            _closing = false;
+            await DisplayAlertAsync(Title!, PhoneStrings.Get("PortableRunnerCloseFailed",
+                "The review could not close. No decision was applied. Close it again to continue."), PhoneStrings.Get("Ok", "OK"));
+        }
+    }
+
+    protected override bool OnBackButtonPressed() { _ = FinishAsync(false); return true; }
+    protected override void OnDisappearing() { base.OnDisappearing(); if (!_closing) _display?.Retire(); }
+}
+
 internal sealed class RunnerReviewDisplay : IDisposable
 {
     private readonly NativeWorkspaceContinuationReview _review;
@@ -2494,9 +2556,11 @@ internal sealed class RunnerReviewDisplay : IDisposable
         _retired = true;
         var close = NativeTheme.ReadingButton(PhoneStrings.Get("PortableRunnerCloseReview", "Close review"));
         close.Clicked += async (_, _) => await CloseRetiredAsync();
-        string message = _portable is null
-            ? PhoneStrings.Get("RuleReviewContextChanged", "This review is out of date. Close it and open the rule comparison again.")
-            : PhoneStrings.Get("PortableRunnerReviewRetired", "This review is no longer current. Close it and review the file again.");
+        string message = _page is OnlineRunnerReviewPage
+            ? PhoneStrings.Get("DeleteRunnerChanged", "The runner or account changed. Open the runner list and try again.")
+            : _portable is null
+                ? PhoneStrings.Get("RuleReviewContextChanged", "This review is out of date. Close it and open the rule comparison again.")
+                : PhoneStrings.Get("PortableRunnerReviewRetired", "This review is no longer current. Close it and review the file again.");
         _page.Content = new VerticalStackLayout
         {
             Padding = new Thickness(20), Spacing = 12,

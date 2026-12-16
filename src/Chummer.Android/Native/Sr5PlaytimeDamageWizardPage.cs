@@ -83,7 +83,6 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         // An unsaved selection belongs only to the exact original owner and
         // saved track snapshot. Rebuilding the controls must not discard it.
         _filledPicker = null;
-        _filledPicker = null;
         _body.Clear();
         string token = Token(_track);
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Playtime")));
@@ -188,10 +187,18 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             IsVisible = false
         };
         SemanticProperties.SetDescription(progress, preparing);
+        string boundaryText = Text("Changes Physical or Stun damage only.");
+        Label boundary = NativeTheme.Body(boundaryText, NativeTheme.Muted);
+        boundary.AutomationId = $"sr5-playtime-damage-{token}-boundary";
         reviewButton.Clicked += async (_, _) => await RunAsync(async () =>
         {
             if (!IsIssuedEditor()) return;
             int requested = SelectedNumber(filled, displayed.Filled);
+            string summary = Format(
+                "{0} · {1} to {2} filled boxes. Awaiting confirmation.",
+                TrackLabel(displayed.Track), displayed.Filled, requested);
+            boundary.Text = summary;
+            SemanticProperties.SetDescription(progress, summary);
             filled.IsEnabled = false;
             reviewButton.IsEnabled = false;
             if (resume is not null) resume.IsEnabled = false;
@@ -206,8 +213,10 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             {
                 progress.IsRunning = false;
                 progress.IsVisible = false;
+                SemanticProperties.SetDescription(progress, preparing);
                 if (IsIssuedEditor())
                 {
+                    boundary.Text = boundaryText;
                     filled.IsEnabled = true;
                     reviewButton.IsEnabled = true;
                     if (resume is not null) resume.IsEnabled = true;
@@ -217,10 +226,6 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         });
         _body.Add(reviewButton);
         _body.Add(progress);
-        Label boundary = NativeTheme.Body(
-            Text("Changes Physical or Stun damage only."),
-            NativeTheme.Muted);
-        boundary.AutomationId = $"sr5-playtime-damage-{token}-boundary";
         _body.Add(NativeTheme.Card(boundary));
     }
 
@@ -269,9 +274,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
         finally
         {
+            // NativePageBase performs the completed render after checking the appearance again.
             _loading = false;
-            if (!cancellationToken.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance))
-                Refresh();
         }
     }
 

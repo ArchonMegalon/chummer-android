@@ -92,6 +92,9 @@
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>{0} skill(s) are omitted because their exact authority cannot be reproduced safely.</value></data>
   <data name="Review advancement" xml:space="preserve"><value>Review advancement</value></data>
   <data name="No exact active-skill quote is available." xml:space="preserve"><value>No exact active-skill quote is available.</value></data>
+  <data name="{0} · {1} · rating {2} · blocked" xml:space="preserve"><value>{0} · {1} · rating {2} · blocked</value></data>
+  <data name="Current {0} · maximum {1}" xml:space="preserve"><value>Current {0} · maximum {1}</value></data>
+  <data name="Cost {0} Karma · available {1}" xml:space="preserve"><value>Cost {0} Karma · available {1}</value></data>
   <data name="Current {0} · after {1} · maximum {2}" xml:space="preserve"><value>Current {0} · after {1} · maximum {2}</value></data>
   <data name="This public action is available only to a created SR5 runner." xml:space="preserve"><value>This public action is available only to a created SR5 runner.</value></data>
   <data name="This runner changed. Reopen advancement." xml:space="preserve"><value>This runner changed. Reopen advancement.</value></data>
@@ -202,7 +205,6 @@
   <data name="Saved knowledge skill" xml:space="preserve"><value>Saved knowledge skill</value></data>
   <data name="{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced.</value></data>
   <data name="{0} · {1} · {2} → {3} · {4} Karma" xml:space="preserve"><value>{0} · {1} · {2} → {3} · {4} Karma</value></data>
-  <data name="{0} · {1} · {2} → {3} · blocked" xml:space="preserve"><value>{0} · {1} · {2} → {3} · blocked</value></data>
   <data name="No exact knowledge skill quote is available." xml:space="preserve"><value>No exact knowledge skill quote is available.</value></data>
   <data name="This runner changed. Reopen knowledge skill advancement." xml:space="preserve"><value>This runner changed. Reopen knowledge skill advancement.</value></data>
   <data name="No exact knowledge skill projection is available." xml:space="preserve"><value>No exact knowledge skill projection is available.</value></data>
@@ -2123,6 +2125,15 @@ Source: {4}</value>
   <data name="Last completed rest" xml:space="preserve">
     <value>Last completed rest</value>
   </data>
+  <data name="Saved roll: {0} hit." xml:space="preserve">
+    <value>Saved roll: {0} hit.</value>
+  </data>
+  <data name="Review {0} box of healing before applying." xml:space="preserve">
+    <value>Review {0} box of healing before applying.</value>
+  </data>
+  <data name="Review {0} boxes of healing before applying." xml:space="preserve">
+    <value>Review {0} boxes of healing before applying.</value>
+  </data>
   <data name="Saved roll: {0} hits." xml:space="preserve">
     <value>Saved roll: {0} hits.</value>
   </data>
@@ -2739,7 +2750,7 @@ Status: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Review a whole stack and its supported contents, then confirm removal.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Review cost</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>Review remains pending</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Review this cost, then confirm once to save the purchase.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Confirm and save before closing the app. Otherwise, review the cost again next time.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>Save could not be verified here. Return to the runner to review or recover the save before trying again.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Save runner and reload</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Saving runner…</value></data>
@@ -4835,6 +4846,8 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Was the armor change saved?" xml:space="preserve"><value>Was the armor change saved?</value></data>
   <data name="Check armor change" xml:space="preserve"><value>Check armor change</value></data>
   <data name="Was {0} equipped?" xml:space="preserve"><value>Was {0} equipped?</value></data>
+  <data name="Saved · Equipped" xml:space="preserve"><value>Saved · Equipped</value></data>
+  <data name="Saved · Unequipped" xml:space="preserve"><value>Saved · Unequipped</value></data>
   <data name="Was {0} unequipped?" xml:space="preserve"><value>Was {0} unequipped?</value></data>
   <data name="Preset saved. Nuyen and Karma are unchanged." xml:space="preserve"><value>Preset saved. Nuyen and Karma are unchanged.</value></data>
   <data name="Modular cyberlimb" xml:space="preserve"><value>Modular cyberlimb</value></data>
@@ -5221,6 +5234,7 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Equipped: {0}" xml:space="preserve"><value>Equipped: {0}</value></data>
   <data name="Unequipped: {0}" xml:space="preserve"><value>Unequipped: {0}</value></data>
   <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preset {1} of {2}</value></data>
+  <data name="Saved loadout preset" xml:space="preserve"><value>Saved loadout preset</value></data>
   <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Saved loadout preset: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Copy {1} of {2}</value>
@@ -5535,6 +5549,7 @@ Setup {3}</value>
   <data name="Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first." xml:space="preserve"><value>Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first.</value></data>
   <data name="Original-account damage history is unavailable." xml:space="preserve"><value>Original-account damage history is unavailable.</value></data>
   <data name="Preparing damage review…" xml:space="preserve"><value>Preparing damage review…</value></data>
+  <data name="{0} · {1} to {2} filled boxes. Awaiting confirmation." xml:space="preserve"><value>{0} · {1} to {2} filled boxes. Awaiting confirmation.</value></data>
   <data name="Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again." xml:space="preserve"><value>Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again.</value></data>
   <data name="The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again." xml:space="preserve"><value>The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again.</value></data>
   <data name="Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved." xml:space="preserve"><value>Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved.</value></data>
@@ -5610,4 +5625,9 @@ No specialization added. No Karma spent.</value></data>
   <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Review and save any new Play damage before planning a rest.</value></data>
   <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost.</value></data>
+  <data name="Reload saved runner" xml:space="preserve"><value>Reload saved runner</value></data>
+  <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Reload to check the last run. This won’t add rewards.</value></data>
+  <data name="Loading current local play…" xml:space="preserve"><value>Loading current local play…</value></data>
+  <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>Recovery options could not be loaded. Choose Reload saved recovery to continue.</value></data>
+  <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Choose Reload saved recovery to check the original result. Do not repeat the action.</value></data>
 </root>

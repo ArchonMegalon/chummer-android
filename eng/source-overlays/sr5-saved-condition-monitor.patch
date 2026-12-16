@@ -1,0 +1,34 @@
+--- a/ui/Chummer.Presentation/Overview/CharacterOverviewPresenter.Workspace.cs
++++ b/ui/Chummer.Presentation/Overview/CharacterOverviewPresenter.Workspace.cs
+@@ -427,15 +427,25 @@
+                             ?? _shellCatalogResolver.ResolveNavigationTabs(ruleset).FirstOrDefault(item => item.Id == tabId);
+                         if (tab is null || !RulesetUiDirectiveCatalog.IsLoadedRunnerVisibleNavigationTab(tab.Id))
+                             throw new InvalidOperationException("The initial dossier tab is unavailable.");
+-                        WorkspaceSurfaceActionDefinition? action = _shellCatalogResolver.ResolveWorkspaceActionsForTab(tab.Id, ruleset)
+-                            .FirstOrDefault(item => item.Kind == WorkspaceSurfaceActionKind.Section && item.TargetId == tab.SectionId);
++                        var actions = _shellCatalogResolver.ResolveWorkspaceActionsForTab(tab.Id, ruleset);
++                        // Preserve the selected monitor on a same-runner refresh. The
++                        // tab default is a different section. Restore only the route
++                        // and read current tracks under the staged owner observation.
++                        WorkspaceSurfaceActionDefinition? monitor = expectedOwner is not null
++                            && display.ActiveTabId == tab.Id && display.ActiveActionId is not null
++                            ? actions.FirstOrDefault(item => item.Kind == WorkspaceSurfaceActionKind.Section
++                                && item.Id == display.ActiveActionId && item.TargetId == "conditionmonitor")
++                            : null;
++                        string sectionId = monitor?.TargetId ?? tab.SectionId;
++                        WorkspaceSurfaceActionDefinition? action = monitor ?? actions.FirstOrDefault(item =>
++                            item.Kind == WorkspaceSurfaceActionKind.Section && item.TargetId == sectionId);
+                         var sectionRead = await _workspaceOperationCoordinator.RunCurrentAsync(id,
+                             sectionToken => renderer is WorkspaceSectionRenderer concrete
+-                                && concrete.TryRenderStagedOverviewSection(display, tab.SectionId, tab.Id,
+-                                    action?.Id ?? $"{tab.Id}.{tab.SectionId}") is { } initialSection
++                                && concrete.TryRenderStagedOverviewSection(display, sectionId, tab.Id,
++                                    action?.Id ?? $"{tab.Id}.{sectionId}") is { } initialSection
+                                     ? Task.FromResult(initialSection)
+-                                    : renderer.RenderSectionAsync(projection, display, tab.SectionId,
+-                                        tab.Id, action?.Id ?? $"{tab.Id}.{tab.SectionId}", sectionToken), token);
++                                    : renderer.RenderSectionAsync(projection, display, sectionId,
++                                        tab.Id, action?.Id ?? $"{tab.Id}.{sectionId}", sectionToken), token);
+                         token.ThrowIfCancellationRequested();
+                         if (!sectionRead.CanPublish || !IsStagedDisplayCurrent()) return null;
+                         WorkspaceSectionRenderResult section = sectionRead.Value;

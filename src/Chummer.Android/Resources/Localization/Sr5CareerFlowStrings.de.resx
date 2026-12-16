@@ -92,6 +92,9 @@
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>{0} Fertigkeit(en) werden ausgelassen, weil ihre exakte Instanz nicht sicher reproduziert werden kann.</value></data>
   <data name="Review advancement" xml:space="preserve"><value>Steigerung prüfen</value></data>
   <data name="No exact active-skill quote is available." xml:space="preserve"><value>Es ist kein exaktes Angebot für eine aktive Fertigkeit verfügbar.</value></data>
+  <data name="{0} · {1} · rating {2} · blocked" xml:space="preserve"><value>{0} · {1} · Stufe {2} · gesperrt</value></data>
+  <data name="Current {0} · maximum {1}" xml:space="preserve"><value>Aktuell {0} · Maximum {1}</value></data>
+  <data name="Cost {0} Karma · available {1}" xml:space="preserve"><value>Kosten {0} Karma · verfügbar {1}</value></data>
   <data name="Current {0} · after {1} · maximum {2}" xml:space="preserve"><value>Aktuell {0} · danach {1} · Maximum {2}</value></data>
   <data name="This public action is available only to a created SR5 runner." xml:space="preserve"><value>Diese öffentliche Aktion ist nur für einen erschaffenen SR5-Runner verfügbar.</value></data>
   <data name="This runner changed. Reopen advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Steigerung erneut öffnen.</value></data>
@@ -202,7 +205,6 @@
   <data name="Saved knowledge skill" xml:space="preserve"><value>Gespeicherte Wissensfertigkeit</value></data>
   <data name="{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} Wissensfertigkeitsangebot(e) und {1} Beleg(e) wurden ausgelassen, weil die exakte Instanz nicht reproduziert werden konnte.</value></data>
   <data name="{0} · {1} · {2} → {3} · {4} Karma" xml:space="preserve"><value>{0} · {1} · {2} → {3} · {4} Karma</value></data>
-  <data name="{0} · {1} · {2} → {3} · blocked" xml:space="preserve"><value>{0} · {1} · {2} → {3} · blockiert</value></data>
   <data name="No exact knowledge skill quote is available." xml:space="preserve"><value>Es ist kein exaktes Wissensfertigkeitsangebot verfügbar.</value></data>
   <data name="This runner changed. Reopen knowledge skill advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Wissensfertigkeitssteigerung erneut öffnen.</value></data>
   <data name="No exact knowledge skill projection is available." xml:space="preserve"><value>Es ist keine exakte Wissensfertigkeitsprojektion verfügbar.</value></data>
@@ -1983,6 +1985,15 @@ Quelle: {4}</value>
   <data name="Last completed rest" xml:space="preserve">
     <value>Letzte abgeschlossene Ruhephase</value>
   </data>
+  <data name="Saved roll: {0} hit." xml:space="preserve">
+    <value>Gespeicherter Wurf: {0} Erfolg.</value>
+  </data>
+  <data name="Review {0} box of healing before applying." xml:space="preserve">
+    <value>Prüfe {0} Kästchen Heilung vor dem Anwenden.</value>
+  </data>
+  <data name="Review {0} boxes of healing before applying." xml:space="preserve">
+    <value>Prüfe {0} Kästchen Heilung vor dem Anwenden.</value>
+  </data>
   <data name="Saved roll: {0} hits." xml:space="preserve">
     <value>Gespeicherter Wurf: {0} Erfolge.</value>
   </data>
@@ -2741,7 +2752,7 @@ Status: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Prüfe einen vollständigen Stapel samt unterstützten Inhalten und bestätige das Entfernen.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Kosten prüfen</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>Prüfung bleibt ausstehend</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Prüfe diese Kosten und bestätige dann einmal, um den Kauf zu speichern.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Bestätige und speichere vor dem Schließen der App. Sonst musst du die Kosten beim nächsten Mal erneut prüfen.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>Speicherung hier nicht bestätigt. Kehre zum Runner zurück, um die Speicherung vor einem erneuten Versuch zu prüfen oder wiederherzustellen.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Runner speichern und neu laden</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Runner wird gespeichert…</value></data>
@@ -4837,6 +4848,8 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Was the armor change saved?" xml:space="preserve"><value>Wurde die Rüstungsänderung gespeichert?</value></data>
   <data name="Check armor change" xml:space="preserve"><value>Rüstungsänderung prüfen</value></data>
   <data name="Was {0} equipped?" xml:space="preserve"><value>Wurde {0} ausgerüstet?</value></data>
+  <data name="Saved · Equipped" xml:space="preserve"><value>Gespeichert · Ausgerüstet</value></data>
+  <data name="Saved · Unequipped" xml:space="preserve"><value>Gespeichert · Nicht ausgerüstet</value></data>
   <data name="Was {0} unequipped?" xml:space="preserve"><value>Wurde {0} abgelegt?</value></data>
   <data name="Preset saved. Nuyen and Karma are unchanged." xml:space="preserve"><value>Ausrüstungsvorlage gespeichert. Nuyen und Karma bleiben unverändert.</value></data>
   <data name="Modular cyberlimb" xml:space="preserve"><value>Modulare Cybergliedmaße</value></data>
@@ -5223,6 +5236,7 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Equipped: {0}" xml:space="preserve"><value>Ausgerüstet: {0}</value></data>
   <data name="Unequipped: {0}" xml:space="preserve"><value>Nicht ausgerüstet: {0}</value></data>
   <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preset {1} von {2}</value></data>
+  <data name="Saved loadout preset" xml:space="preserve"><value>Gespeicherte Ausrüstungsvorlage</value></data>
   <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Gespeichertes Ausrüstungs-Preset: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Exemplar {1} von {2}</value>
@@ -5537,6 +5551,7 @@ Konfiguration {3}</value>
   <data name="Finish or resolve the pending action before correcting injuries. Use After Run to review and save Play changes first." xml:space="preserve"><value>Schließe die offene Aktion ab, bevor du Wunden korrigierst. Prüfe und speichere zuerst unter „Nach dem Run“ die Änderungen aus dem Spiel.</value></data>
   <data name="Original-account damage history is unavailable." xml:space="preserve"><value>Der Schadensverlauf des ursprünglichen Kontos ist nicht verfügbar.</value></data>
   <data name="Preparing damage review…" xml:space="preserve"><value>Schadensprüfung wird vorbereitet…</value></data>
+  <data name="{0} · {1} to {2} filled boxes. Awaiting confirmation." xml:space="preserve"><value>{0} · von {1} auf {2} gefüllte Kästchen. Bestätigung steht noch aus.</value></data>
   <data name="Saved damage history is unavailable. Reopen the same runner and check its saved damage. If you already confirmed a change, check the original result before saving again." xml:space="preserve"><value>Der gespeicherte Schadensverlauf ist nicht verfügbar. Öffne denselben Runner erneut und prüfe seinen gespeicherten Schaden. Hast du eine Änderung bereits bestätigt, prüfe das ursprüngliche Ergebnis, bevor du erneut speicherst.</value></data>
   <data name="The save result could not be confirmed. Reopen the same runner and check the original result. Do not save this change again." xml:space="preserve"><value>Das Speicherergebnis konnte nicht bestätigt werden. Öffne denselben Runner erneut und prüfe das ursprüngliche Ergebnis. Speichere diese Änderung nicht erneut.</value></data>
   <data name="Legacy unattributed Playtime damage history is quarantined. No account was assigned and its mutation owner remains unresolved." xml:space="preserve"><value>Der ältere Playtime-Schadensverlauf ohne Kontozuordnung ist isoliert. Es wurde kein Konto zugewiesen, und der Eigentümer der Änderung ist weiterhin ungeklärt.</value></data>
@@ -5612,4 +5627,9 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Review and save any new Play damage before planning a rest." xml:space="preserve"><value>Prüfe und speichere neuen Schaden aus dem Spiel, bevor du deine Erholung planst.</value></data>
   <data name="{0}: {1}/{2} saved damage · {3} dice (Body {4}, Willpower {5}) · {6:g} in-game hour · ¥{7}" xml:space="preserve"><value>{0}: {1}/{2} gespeicherter Schaden · {3} Würfel (Konstitution {4}, Willenskraft {5}) · {6:g} Spielstunde · ¥{7}</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>{0:g} Stunde reservieren. {1} gespeicherter Schaden, {2} Würfel. Keine Geldkosten.</value></data>
+  <data name="Reload saved runner" xml:space="preserve"><value>Gespeicherten Runner neu laden</value></data>
+  <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Lade den Runner neu, um den letzten Run zu prüfen. Dabei werden keine Belohnungen hinzugefügt.</value></data>
+  <data name="Loading current local play…" xml:space="preserve"><value>Lokales Spiel wird geladen…</value></data>
+  <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>Genesungsoptionen konnten nicht geladen werden. Wähle Gespeicherte Genesung neu laden, um fortzufahren.</value></data>
+  <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Wähle Gespeicherte Genesung neu laden, um das ursprüngliche Ergebnis zu prüfen. Wiederhole die Aktion nicht.</value></data>
 </root>

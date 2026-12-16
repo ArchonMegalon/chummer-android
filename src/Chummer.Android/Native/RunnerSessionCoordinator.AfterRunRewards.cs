@@ -10,6 +10,9 @@ public sealed partial class RunnerSessionCoordinator
     private readonly object _afterRunRewardSelectionGate = new();
     private long _afterRunRewardSelectionGeneration = 1;
     private CharacterWorkspaceId? _afterRunRewardObservedWorkspace;
+    // A shell refresh can fail after the presenter has cleared its own
+    // error. Keep only a navigation hint, never a receipt or write authority.
+    private volatile CareerSocialEntry? _afterRunRefreshPending;
     private ICharacterAfterRunRewardService? _afterRunRewardService;
     private Sr5AfterRunRewardCheckpointStore? _afterRunRewardCheckpoints;
 
@@ -107,6 +110,7 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (_afterRunRewardObservedWorkspace == workspaceId) return;
         _afterRunRewardObservedWorkspace = workspaceId;
+        _afterRunRefreshPending = null;
         _afterRunRewardSelectionGeneration = checked(_afterRunRewardSelectionGeneration + 1);
     }
 
@@ -119,11 +123,24 @@ public sealed partial class RunnerSessionCoordinator
         {
             _afterRunRewardSelectionGeneration = checked(_afterRunRewardSelectionGeneration + 1);
             _afterRunRewardObservedWorkspace = State.WorkspaceId;
+            _afterRunRefreshPending = null;
         }
     }
 
+    internal CareerSocialEntry? CaptureAfterRunReload()
+    {
+        var pending = _afterRunRefreshPending;
+        if (!SupportsAfterRunRewardEntry || (pending is null && string.IsNullOrWhiteSpace(State.Error))
+            || CaptureSr5CareerWizardNavigation() is not { } entry
+            || !entry.Runner.CanReloadSavedSr5()) return null;
+
+        return !entry.Runner.IsCleanSavedSr5()
+            || (pending is not null && pending.Owner == entry.Owner && entry.Runner.SameSelection(pending.Runner))
+            ? entry : null;
+    }
+
     internal async Task ReloadAfterRunRewardWorkspaceAsync(Sr5AfterRunRewardRunnerBinding expected,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CareerSocialEntry? returning = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         long refreshStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -133,6 +150,10 @@ public sealed partial class RunnerSessionCoordinator
         {
             TraceAfterRunRewardRefreshTiming("activation-entered", refreshStarted);
             var original = State;
+            // Revalidate the page's original selection after acquiring the gate.
+            if (returning is not null && (returning.Runner != expected
+                || CaptureAfterRunReload() != returning))
+                throw new InvalidOperationException("The selected reward runner changed before reload.");
             var before = CaptureAfterRunRewardBinding(expected.OwnerId);
             if (!expected.CanReloadSavedSr5() || before != expected
                 || original.WorkspaceId != expected.WorkspaceId)
@@ -154,6 +175,8 @@ public sealed partial class RunnerSessionCoordinator
                 return true;
             }
 
+            if (original.DisplayOwnerContext is { IsValid: true } displayOwner)
+                _afterRunRefreshPending = new(displayOwner, expected);
             if (original.DisplayOwnerContext is { } owner
                 && _client is IOwnerBoundWorkspaceRefreshObservationClient observations)
                 await observations.ObserveWorkspaceRefreshAsync(owner, expected.WorkspaceId,
@@ -161,6 +184,7 @@ public sealed partial class RunnerSessionCoordinator
             else
                 await RefreshAndSynchronizeAsync(cancellationToken);
             RequireRewardReloadSelection(expected, original.DisplayOwnerContext);
+            _afterRunRefreshPending = null;
             NotifyChanged();
             TraceAfterRunRewardRefreshTiming("host-reload-completed", refreshStarted);
         }

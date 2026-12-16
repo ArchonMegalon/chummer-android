@@ -464,15 +464,24 @@ internal static partial class AfterRunAuthorityHarness
                             Button openReview = Find(damage, openId);
                             ActivityIndicator preparing = IssuedElements(damage).OfType<ActivityIndicator>().Single(indicator =>
                                 indicator.AutomationId == "sr5-playtime-damage-" + token + "-preparing");
+                            Label boundary = IssuedElements(damage).OfType<Label>().Single(label =>
+                                label.AutomationId == "sr5-playtime-damage-" + token + "-boundary");
+                            string preparingText = Sr5CareerFlowStrings.Text("Preparing damage review…");
+                            string expectedSummary = Sr5CareerFlowStrings.Format(
+                                "{0} · {1} to {2} filled boxes. Awaiting confirmation.",
+                                Sr5PlaytimeDamageWizardPage.TrackLabel(track), 0, filled);
                             bool observedPreparing = false;
                             preparing.PropertyChanged += (_, change) =>
                             {
                                 if (change.PropertyName == nameof(ActivityIndicator.IsRunning) && preparing.IsRunning)
                                     observedPreparing = preparing.IsVisible && !picker.IsEnabled && !openReview.IsEnabled
-                                        && openReview.Text == SemanticProperties.GetDescription(preparing);
+                                        && picker.SelectedIndex == filled && openReview.Text == preparingText
+                                        && boundary.Text == expectedSummary
+                                        && SemanticProperties.GetDescription(preparing) == expectedSummary;
                             };
                             await Click(damage, openReview);
-                            Require(observedPreparing && !preparing.IsRunning && !preparing.IsVisible,
+                            Require(observedPreparing && !preparing.IsRunning && !preparing.IsVisible
+                                && SemanticProperties.GetDescription(preparing) == preparingText,
                                 "The damage editor must announce review preparation and freeze the selected boxes.");
                             var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
                                 ?? throw new InvalidOperationException("The damage picker did not issue review.");
@@ -539,11 +548,24 @@ internal static partial class AfterRunAuthorityHarness
                         // the damage picker would run its legitimate appearance-time reconciliation.
                         await Click(play, Find(play, "sr5-table-playtime-damage-physical"));
                         var pickerPage = (Sr5PlaytimeDamageWizardPage)navigation.CurrentPage;
-                        await Appear(pickerPage);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        var damageBody = (VerticalStackLayout)((ScrollView)pickerPage.Content!).Content!;
+                        var receiptCards = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+                        void CountReceipt(object? sender, ElementEventArgs args)
+                        {
+                            if (args.Element is { AutomationId: "sr5-playtime-damage-physical-receipt" } card)
+                                receiptCards.Add(card);
+                        }
+                        damageBody.ChildAdded += CountReceipt;
+                        try { await Appear(pickerPage); }
+                        finally { damageBody.ChildAdded -= CountReceipt; }
+                        Require(receiptCards.Count == 1, $"Expected one saved damage receipt per appearance, got {receiptCards.Count}.");
                         await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-receipt-acknowledge"));
                         var fillPicker = IssuedElements(pickerPage).OfType<Picker>()
                             .Single(p => p.AutomationId == "sr5-playtime-damage-physical-filled");
-                        fillPicker.SelectedIndex = acceptedWounds.Receipts.Single(r => r.Track == WorkspaceConditionMonitorTrack.Physical).FilledAfter + 1;
+                        int savedPhysical = acceptedWounds.Receipts.Single(r => r.Track == WorkspaceConditionMonitorTrack.Physical).FilledAfter;
+                        Require(fillPicker.SelectedIndex == savedPhysical, "Acknowledging the receipt lost the saved damage value.");
+                        fillPicker.SelectedIndex = savedPhysical + 1;
                         await Click(pickerPage, Find(pickerPage, "sr5-playtime-damage-physical-open-review"));
                         var pendingReview = (Sr5PlaytimeDamageReviewPage)navigation.CurrentPage;
                         var reviewed = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)

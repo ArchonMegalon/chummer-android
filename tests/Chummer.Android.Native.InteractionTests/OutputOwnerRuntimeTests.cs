@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Maui.Controls;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Contracts.Owners;
@@ -6,8 +7,126 @@ using Chummer.Infrastructure.Workspaces;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    public static async Task RunPdfRunnerRetryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            using var announcements = new PdfAnnouncements();
+            var pdf = new PausedSheetShare();
+            await using var runtime = new NativeRewardRuntime(contentRoot,
+                linkedOwners: account.Owner, accountService: account.Account, pdfShare: pdf);
+            await runtime.LoadRunnerAsync();
+            var other = runtime.Id;
+            await runtime.LoadRunnerAsync("""
+                <character><name>Orchid</name><alias>Orchid</alias><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion>
+                <appversion>5.225.0</appversion><created>True</created><karma>30</karma><nuyen>1000</nuyen>
+                <improvements/><contacts/><expenses/></character>
+                """);
+            var original = runtime.Id;
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            var page = new BuildPage(runtime.Coordinator);
+            var scroll = (IScrollViewController)(ScrollView)page.Content!;
+            scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+            var window = new Window(page);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            T Control<T>(string id) where T : VisualElement =>
+                IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            var picker = Control<Picker>("build-workspace-picker");
+            var button = Control<Button>("character-sheet-share-pdf");
+            var workspaces = runtime.Coordinator.State.OpenWorkspaces.ToList();
+            int originalIndex = workspaces.FindIndex(w => w.Id == original);
+            int otherIndex = workspaces.FindIndex(w => w.Id == other);
+            Require(originalIndex >= 0 && otherIndex >= 0 && originalIndex != otherIndex
+                && picker.SelectedIndex == originalIndex && picker.IsEnabled, "Two saved runners are required.");
+
+            void TapShare() => ((IButtonController)button).SendClicked();
+            Task first = ui.BeginAsyncVoid(TapShare);
+            try
+            {
+                await Task.WhenAny(pdf.Started.Task, first).WaitAsync(TimeSpan.FromSeconds(60));
+                Require(pdf.Started.Task.IsCompletedSuccessfully && !picker.IsEnabled && button.IsEnabled,
+                    "Preparing a PDF must disable switching while keeping Cancel available.");
+                // Model the late native callback from a picker opened before preparation.
+                picker.SelectedIndex = otherIndex;
+                Require(picker.SelectedIndex == originalIndex && runtime.Coordinator.State.WorkspaceId == original,
+                    "A refused switch changed the displayed runner.");
+            }
+            finally
+            {
+                if (!first.IsCompleted) TapShare();
+                await JoinIssuedPageAsync(first);
+            }
+            Require(announcements.Messages.Count >= 2
+                && announcements.Messages[^1] == Control<Label>("character-sheet-pdf-status").Text,
+                "The cancellation must also be announced to assistive technology.");
+            Require(pdf.Cancelled && picker.IsEnabled && picker.SelectedIndex == originalIndex,
+                "Cancel must restore the picker on the runner whose sheet was prepared.");
+            await ui.BeginAsyncVoid(TapShare).WaitAsync(TimeSpan.FromSeconds(60));
+            Require(pdf.Sheets.Count == 2 && pdf.Sheets.All(html => html.Contains("Orchid", StringComparison.Ordinal))
+                && picker.SelectedIndex == originalIndex && picker.IsEnabled && alerts.Titles.Count == 0,
+                "Retry did not prepare the visible runner's sheet.");
+            await ui.BeginAsyncVoid(() => picker.SelectedIndex = otherIndex);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(runtime.Coordinator.State.WorkspaceId == other
+                && Control<Picker>("build-workspace-picker").IsEnabled, "Switching did not resume after sharing.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+        });
+        Console.WriteLine("PASS PDF cancellation, retained runner, retry and subsequent workspace selection.");
+    }
+
+    // The managed MAUI target has no platform announcer. Keep the actual page
+    // callbacks and restore the process-wide adapter even when a check fails.
+    private sealed class PdfAnnouncements : Microsoft.Maui.Accessibility.ISemanticScreenReader, IDisposable
+    {
+        private readonly Microsoft.Maui.Accessibility.ISemanticScreenReader _previous =
+            Microsoft.Maui.Accessibility.SemanticScreenReader.Default;
+        private readonly MethodInfo _setDefault = typeof(Microsoft.Maui.Accessibility.SemanticScreenReader)
+            .GetMethod("SetDefault", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            ?? throw new InvalidOperationException("Screen reader adapter unavailable.");
+        internal List<string> Messages { get; } = [];
+
+        internal PdfAnnouncements() => _setDefault.Invoke(null, [this]);
+        public void Announce(string text) => Messages.Add(text);
+        public void Dispose() => _setDefault.Invoke(null, [_previous]);
+    }
+
+    private sealed class PausedSheetShare : IAndroidPdfShareService
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly List<string> Sheets = [];
+        internal bool Cancelled { get; private set; }
+
+        public async Task<bool> ShareHtmlAsPdfAsync(string html, Func<bool> isOriginalContextCurrent,
+            Func<IDisposable?> acquireOriginalOwnerLease, CancellationToken cancellationToken)
+        {
+            Require(isOriginalContextCurrent(), "Stale PDF request.");
+            Sheets.Add(html);
+            if (Sheets.Count == 1)
+            {
+                Started.SetResult();
+                try { await Task.Delay(TimeSpan.FromSeconds(60), cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    Cancelled = true;
+                    throw;
+                }
+            }
+            return false; // No Android intent or external recipient.
+        }
+    }
+
     private static async Task RunOutputOwnerCasesAsync(string contentRoot)
     {
+        await RunPdfRunnerRetryAsync(contentRoot);
         var failures = new List<string>();
         foreach (string kind in new[] { "download", "export", "print" })
         foreach (string scenario in new[] { "same", "stale-b", "stale-aba", "queued-b", "queued-aba" })

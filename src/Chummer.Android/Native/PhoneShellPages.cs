@@ -145,6 +145,29 @@ public sealed class PhoneTablePage : NativePageBase
         Spacing = 16
     };
 
+    private CancellationTokenSource? _reloadLifetime;
+
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        EndReloadLifetime();
+        _reloadLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    protected override void OnDisappearing()
+    {
+        EndReloadLifetime();
+        base.OnDisappearing();
+    }
+
+    private void EndReloadLifetime()
+    {
+        var lifetime = _reloadLifetime;
+        _reloadLifetime = null;
+        lifetime?.Cancel();
+        lifetime?.Dispose();
+    }
+
     public PhoneTablePage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
         Title = Text("Table");
@@ -195,6 +218,15 @@ public sealed class PhoneTablePage : NativePageBase
             automationId: "phone-table-after-run");
         afterRun.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(afterRun);
+        long appearance = CaptureAppearanceGeneration();
+        if (Sr5CareerWizardPage.SavedRunnerReloadRow(Coordinator,
+                () => IsCurrentAppearanceGeneration(appearance) && Navigation.ModalStack.Count == 0
+                    && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+                RunAsync, _reloadLifetime?.Token ?? new CancellationToken(canceled: true)) is { } reload)
+        {
+            afterRun.IsEnabled = false;
+            _body.Add(reload);
+        }
         AddCapabilityScope("After Run authority", Sr5CareerRunCapabilityCatalog.AfterRun);
         View downtime = NativeTheme.NavigationRow(
             Text("Downtime calendar"),

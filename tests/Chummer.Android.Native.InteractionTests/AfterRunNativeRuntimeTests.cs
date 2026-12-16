@@ -118,7 +118,9 @@ internal static partial class AfterRunAuthorityHarness
             await NativeRewardWizardStagesAsync(contentRoot, ui);
             await NativeRewardStaleReviewCanChangeAsync(contentRoot, ui);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false);
+            await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false, returning: ui);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: true);
+            await NativeRewardDoneReturnsToCareerAsync(contentRoot, ui);
             ui.AssertHealthy();
         });
         Console.WriteLine("PASS actual reward wizard staging, Change/review/save, continuation disclosure, lifetime/busy denial and retained-result recovery");
@@ -314,6 +316,164 @@ internal static partial class AfterRunAuthorityHarness
             "Primary Done did not finish exactly once without entering an optional destination.");
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
         Console.WriteLine("PASS actual reward view buttons: staged input/review/saved, safe Change, fresh amount, one receipt, folded continuations, busy and departed callbacks");
+    }
+
+    private static async Task NativeRewardDoneReturnsToCareerAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        RewardDoneService? service = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot,
+            rewardDecorator: inner => service = new RewardDoneService(inner));
+        var probe = service ?? throw new InvalidOperationException("SETUP: reward service decorator unavailable.");
+        await runtime.LoadRunnerAsync();
+        var workspaceId = runtime.Id;
+        var owner = new RewardDoneOwner(runtime.Owner.CurrentOwnerId);
+        var model = runtime.Coordinator.CreateAfterRunRewardModel(new DateTime(2026, 9, 7), owner);
+        await model.InitializeAsync();
+        Require(model.UpdateDraft(model.Draft with { Karma = "8", Nuyen = "12500", Reason = "Reward Done routing" }),
+            "SETUP: reward draft unavailable.");
+        await model.PreviewAsync(CultureInfo.InvariantCulture);
+        Require(model.CanConfirm, "SETUP: reward preview unavailable.");
+        var pages = new List<Sr5AfterRunRewardWizardPage>();
+
+        Sr5AfterRunRewardView View(Sr5AfterRunRewardWizardPage page)
+            => (Sr5AfterRunRewardView)typeof(Sr5AfterRunRewardWizardPage)
+                .GetField("_view", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        async Task<(NavigationPage Navigation, Sr5AfterRunRewardWizardPage Page)> OpenAsync(Page? origin,
+            bool appeared = true)
+        {
+            var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, model);
+            pages.Add(page);
+            var navigation = new NavigationPage(origin ?? page);
+            if (origin is not null) await navigation.PushAsync(page, animated: false);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            // Managed appearance authority only; this does not assert Android
+            // handler attachment or OS lifecycle behavior.
+            if (appeared)
+            {
+                var lifetime = new CancellationTokenSource();
+                typeof(Sr5AfterRunRewardWizardPage).GetField("_lifetime", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(page, lifetime);
+                View(page).SetLifetime(lifetime.Token);
+            }
+            return (navigation, page);
+        }
+        async Task ClickAsync(Sr5AfterRunRewardWizardPage page, string action, bool retained = false)
+        {
+            var button = RewardElement<Button>(View(page), "sr5-reward-" + action);
+            if (!retained) Require(button.IsVisible && button.IsEnabled, "Reward action unavailable: " + action);
+            await ui.BeginAsyncVoid(() =>
+            {
+                if (retained) RewardPropagateClick(button);
+                else ((IButtonController)button).SendClicked();
+            });
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task DeniedAsync((NavigationPage Navigation, Sr5AfterRunRewardWizardPage Page) flow, string scenario)
+        {
+            var stack = flow.Navigation.Navigation.NavigationStack.ToArray();
+            var modals = flow.Navigation.Navigation.ModalStack.ToArray();
+            await ClickAsync(flow.Page, "done", retained: true);
+            Require(flow.Navigation.Navigation.NavigationStack.SequenceEqual(stack)
+                && flow.Navigation.Navigation.ModalStack.SequenceEqual(modals), scenario + " changed navigation.");
+        }
+
+        try
+        {
+            var table = new PhoneTablePage(runtime.Coordinator);
+            var flow = await OpenAsync(table);
+            runtime.Settings.FailSelectedWorkspaceWrite = true;
+            try { await ClickAsync(flow.Page, "confirm"); }
+            finally { runtime.Settings.FailSelectedWorkspaceWrite = false; }
+            Require(model.Status == Sr5AfterRunRewardPhoneStatus.RefreshRequired && !model.CanContinue
+                && model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied && probe.CommitCalls == 1,
+                "SETUP: real reward must be committed with its presenter refresh interrupted.");
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var saved = store.Get(runtime.Id).Value!;
+            var operation = model.OperationId;
+            var digest = model.Checkpoint!.CommandDigest;
+            await DeniedAsync(flow, "Unrecovered saved result");
+            await ClickAsync(flow.Page, "recover");
+            Require(model.CanContinue && probe.CommitCalls == 1, "Recovery did not verify the original reward read-only.");
+            var checkpoint = model.Checkpoint;
+            void Unchanged()
+            {
+                Require(probe.CommitCalls == 1 && model.OperationId == operation
+                    && model.Checkpoint!.CommandDigest == digest && ReferenceEquals(model.Checkpoint, checkpoint),
+                    "Done dispatched again or replaced the recovered operation/checkpoint.");
+                RequireSameRewardDocument(saved, store.Get(workspaceId).Value!);
+            }
+
+            await ClickAsync(flow.Page, "done");
+            Require(flow.Navigation.CurrentPage is BuildPage career && career.UsesCoordinator(runtime.Coordinator)
+                && flow.Navigation.Navigation.NavigationStack.SequenceEqual(new Page[] { table, career }),
+                "Recovered reward Done must open the real Career destination and retire the wizard.");
+            await DeniedAsync(flow, "Repeated Done");
+            await flow.Navigation.PopAsync(animated: false);
+            Require(ReferenceEquals(flow.Navigation.CurrentPage, table)
+                && flow.Navigation.Navigation.NavigationStack.SequenceEqual(new Page[] { table }),
+                "Back from Career returned to the completed reward or lost Table.");
+            Unchanged();
+
+            foreach (Page? origin in new Page?[] { null, new BuildPage(runtime.Coordinator), new Sr5CareerWizardPage(runtime.Coordinator) })
+            {
+                var direct = await OpenAsync(origin);
+                await ClickAsync(direct.Page, "done");
+                Require(direct.Navigation.Navigation.NavigationStack.Count == 1
+                    && (origin is null ? direct.Navigation.CurrentPage is BuildPage
+                        : ReferenceEquals(direct.Navigation.CurrentPage, origin)),
+                    "Done failed to replace a standalone root or reuse the adjacent Career page.");
+                await DeniedAsync(direct, "Repeated direct/root Done");
+                Unchanged();
+            }
+
+            var unopened = await OpenAsync(new PhoneTablePage(runtime.Coordinator), appeared: false);
+            await DeniedAsync(unopened, "Unappeared Done");
+            var departed = await OpenAsync(new PhoneTablePage(runtime.Coordinator));
+            IssuedPageLifecycle(departed.Page, "OnDisappearing");
+            await DeniedAsync(departed, "Departed Done");
+            var covered = await OpenAsync(new PhoneTablePage(runtime.Coordinator));
+            await covered.Navigation.PushAsync(new ContentPage(), animated: false);
+            await DeniedAsync(covered, "Covered Done");
+            var modal = await OpenAsync(new PhoneTablePage(runtime.Coordinator));
+            await modal.Navigation.Navigation.PushModalAsync(new ContentPage(), animated: false);
+            await DeniedAsync(modal, "Modal-covered Done");
+            await modal.Navigation.Navigation.PopModalAsync(animated: false);
+            var stale = await OpenAsync(new PhoneTablePage(runtime.Coordinator));
+            owner.CurrentOwnerId = Guid.NewGuid();
+            Require(!model.CanContinue, "SETUP: owner switch retained continuation authority.");
+            await DeniedAsync(stale, "Changed owner Done");
+            owner.CurrentOwnerId = runtime.Owner.CurrentOwnerId;
+            Unchanged();
+            await runtime.LoadRunnerAsync(); // A different actual selected workspace retires this handoff.
+            Require(!model.CanContinue, "SETUP: selection switch retained continuation authority.");
+            await DeniedAsync(stale, "Changed runner Done");
+            Unchanged();
+            Console.WriteLine("PASS actual reward Done: recovered Table-to-Career, safe Back, adjacent Career/root, stale/departed/covered/modal/repeated refusal, one Core commit and retained operation");
+        }
+        finally
+        {
+            foreach (var page in pages) IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+    }
+
+    private sealed class RewardDoneOwner(Guid ownerId) : ISr5CareerCheckpointOwnerAuthority
+    {
+        public Guid CurrentOwnerId { get; set; } = ownerId;
+    }
+
+    private sealed class RewardDoneService(ICharacterAfterRunRewardService inner) : ICharacterAfterRunRewardService
+    {
+        internal int CommitCalls;
+        public CharacterAfterRunRewardReadResult Read(CharacterWorkspaceId id) => inner.Read(id);
+        public CharacterAfterRunRewardPreviewResult Preview(CharacterAfterRunRewardPreviewRequest request) => inner.Preview(request);
+        public CharacterAfterRunRewardResult Commit(CharacterAfterRunRewardCommand command, CancellationToken token = default)
+        {
+            Interlocked.Increment(ref CommitCalls);
+            return inner.Commit(command, token);
+        }
+        public CharacterAfterRunRewardResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
+            => inner.Lookup(id, operation, digest);
     }
 
     private static async Task NativeRewardStaleReviewCanChangeAsync(string contentRoot, IssuedPageUiContext ui)
@@ -1116,9 +1276,19 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS native reward commit, actual presenter/shell reload and recorded-history resume");
     }
 
-    private static async Task NativeRewardRefreshFailureRecoversWithoutCreditAsync(string contentRoot, bool cancel)
+    private static async Task NativeRewardRefreshFailureRecoversWithoutCreditAsync(string contentRoot, bool cancel,
+        IssuedPageUiContext? returning = null)
     {
         await using var runtime = new NativeRewardRuntime(contentRoot);
+        // In the app, startup finishes before a player can save a reward.
+        // Initializing on the returning page would load the runner from scratch.
+        if (returning is not null)
+        {
+            // The page reads its owner from preferences. Use the same selection
+            // as the reward model instead of generating a second test owner.
+            runtime.Settings.Set("sr5.career.owner.v1", runtime.Owner.CurrentOwnerId.ToString("D"));
+            await runtime.Coordinator.InitializeAsync();
+        }
         await runtime.LoadRunnerAsync();
         var model = await runtime.PrepareRewardAsync();
         using var cancellation = new CancellationTokenSource();
@@ -1152,6 +1322,74 @@ internal static partial class AfterRunAuthorityHarness
             "The reward was not durably committed before refresh was interrupted.");
         string digest = model.Checkpoint!.CommandDigest;
         Guid operationId = model.OperationId;
+        if (returning is not null)
+        {
+            Require(runtime.Coordinator.CaptureAfterRunReload() is not null,
+                "The failed shell refresh must stay recoverable even when the presenter is clean.");
+            // Leave Table while its read is queued. It must finish cancellation
+            // before the gate opens, preserving recovery for the next page.
+            var table = new PhoneTablePage(runtime.Coordinator);
+            var stack = new NavigationPage(table);
+            await returning.BeginAsyncVoid(() => IssuedPageLifecycle(table, "OnAppearing"));
+            await returning.DrainDispatchedAsyncVoidAsync();
+            var tableReload = MinimalVisible(table).OfType<Button>()
+                .Single(b => b.AutomationId == "sr5-after-run-reload-saved");
+            Require(ReferenceEquals(stack.CurrentPage, table) && tableReload.IsEnabled
+                && !MinimalVisible(table).Single(v => v.AutomationId == "phone-table-after-run").IsEnabled,
+                "Table should offer the saved runner instead of a new reward.");
+            var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(runtime.Coordinator)!;
+            await activation.WaitAsync();
+            try
+            {
+                var reloadWait = returning.BeginAsyncVoid(() => ((IButtonController)tableReload).SendClicked());
+                Require(!reloadWait.IsCompleted, "Table reload did not wait for workspace activation.");
+                IssuedPageLifecycle(table, "OnDisappearing");
+                await reloadWait.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                activation.Release();
+            }
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Require(runtime.Coordinator.CaptureAfterRunReload() is not null,
+                "Leaving Table consumed the saved runner reload.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            Console.WriteLine("PASS Table departure cancels queued reward reload and preserves recovery");
+
+            // Leave the original model behind and open an independent Career page.
+            var page = new Sr5CareerWizardPage(runtime.Coordinator);
+            var navigation = new NavigationPage(page);
+            await returning.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Button ButtonFor(string id) => MinimalVisible(page).OfType<Button>().Single(b => b.AutomationId == id);
+            Require(!ButtonFor("sr5-career-action-after-run").IsEnabled
+                && !ButtonFor("sr5-career-action-after-run-governed").IsEnabled,
+                "A failed refresh must not enable new rewards.");
+            var reload = ButtonFor("sr5-after-run-reload-saved");
+            Require(reload.IsEnabled, "The returning player cannot reload the saved runner.");
+            await returning.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+            await returning.DrainDispatchedAsyncVoidAsync();
+            Require(ReferenceEquals(navigation.CurrentPage, page) && runtime.Presenter.State.Error is null
+                && runtime.Presenter.State.SavedRevision == 2 && runtime.Presenter.State.Progress?.Karma == 38
+                && ButtonFor("sr5-career-action-after-run").IsEnabled
+                && !MinimalVisible(page).Any(v => v.AutomationId == "sr5-after-run-reload-saved"),
+                "Reload did not restore the clean original selection.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await returning.BeginAsyncVoid(() => RewardPropagateClick(reload));
+            var reopened = await runtime.Coordinator.PrepareAfterRunRewardEntryAsync(allowNewReward: true);
+            Require(reopened is not null, "Reopening After Run did not find the reward model.");
+            if (reopened!.HasRetainedIntent) await reopened.RecoverAsync();
+            else await reopened.ResumeRecordedRewardAsync(operationId);
+            Require(reopened.CanContinue && reopened.OperationId == operationId
+                && reopened.Checkpoint!.CommandDigest == digest && !reopened.CanConfirm,
+                "Reopening After Run lost the original operation.");
+            RequireSameRewardDocument(committed, cold.Get(runtime.Id).Value!);
+            Console.WriteLine("PASS After Run reopen after interrupted reward refresh, no second credit");
+            return;
+        }
         Task pending = Task.CompletedTask;
         var view = new Sr5AfterRunRewardView(model, action => pending = action(),
             () => throw new InvalidOperationException("Recovery invoked Done."),
@@ -1276,8 +1514,10 @@ internal static partial class AfterRunAuthorityHarness
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
             bool careerAugmentationPurchases = false,
             ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null,
+            IAndroidPdfShareService? pdfShare = null,
             Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null,
-            bool realNaturalRecovery = false)
+            bool realNaturalRecovery = false,
+            Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1386,6 +1626,11 @@ internal static partial class AfterRunAuthorityHarness
                         ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>()
                     : null;
                 Presenter = new CharacterOverviewPresenter(Client, shellPresenter: Shell,
+                    // MauiProgram resolves the presenter through DI. The fallback
+                    // catalog has no Combat condition monitor to restore.
+                    shellCatalogResolver: realNaturalRecovery
+                        ? _provider.GetRequiredService<Chummer.Contracts.Rulesets.IRulesetShellCatalogResolver>()
+                        : null,
                     characterSourceDataResolver: _provider.GetRequiredService<ICharacterSourceDataResolver>(),
                     workspaceOverviewLoader: _provider.GetRequiredService<IWorkspaceOverviewLoader>(),
                     commandDispatcher: bootstrapCommandDispatcher,
@@ -1423,6 +1668,11 @@ internal static partial class AfterRunAuthorityHarness
                 var reputationService = reputation ? _provider.GetRequiredService<ICharacterCareerReputationService>() : null;
                 if (reputationService is not null && reputationDecorator is not null)
                     reputationService = reputationDecorator(reputationService);
+                ICharacterAfterRunRewardService rewardService = runContacts
+                    ? new WorkspaceCharacterAfterRunRewardService(store,
+                        (IOwnerContextLeaseAccessor)_provider.GetRequiredService<IOwnerContextAccessor>())
+                    : new WorkspaceCharacterAfterRunRewardService(store);
+                if (rewardDecorator is not null) rewardService = rewardDecorator(rewardService);
                 var checkpoints = governedConsequences || reputation ? Sr5AfterRunRewardCheckpointStore.CreateDefault(StateDirectory)
                     : new Sr5AfterRunRewardCheckpointStore(
                     new FileSr5AfterRunRewardJournalBackend(StateDirectory),
@@ -1475,10 +1725,7 @@ internal static partial class AfterRunAuthorityHarness
                     afterRunProposalCatalog: governedConsequences ? _provider.GetRequiredService<Sr5AfterRunManualProposalSource>() : null,
                     // Contacts retain private rule sources and may use a linked owner.
                     // Match MauiProgram's guarded reward service for that journey.
-                    afterRunRewardService: runContacts
-                        ? new WorkspaceCharacterAfterRunRewardService(store,
-                            (IOwnerContextLeaseAccessor)_provider.GetRequiredService<IOwnerContextAccessor>())
-                        : new WorkspaceCharacterAfterRunRewardService(store),
+                    afterRunRewardService: rewardService,
                     afterRunRewardCheckpoints: checkpoints,
                     ownerBoundCreationAttributesService: creationAttributes
                         ? attributesDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationAttributesService>())
@@ -1506,6 +1753,7 @@ internal static partial class AfterRunAuthorityHarness
                     naturalRecovery: realNaturalRecovery ? _provider.GetRequiredService<ICharacterSr5NaturalRecoveryService>() : null,
                     naturalRecoveryJournal: realNaturalRecovery ? _provider.GetRequiredService<Sr5NaturalRecoveryJournal>() : null,
                     sessionRecovery: realNaturalRecovery ? _provider.GetRequiredService<ISr5SessionRecoveryBridge>() : sessionRecovery,
+                    pdfShareService: pdfShare,
                     damageJournalOwnerAccessor: damageJournalAccessorDecorator is null
                         ? _provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()
                         : damageJournalAccessorDecorator(_provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()),

@@ -55,12 +55,16 @@ public sealed partial class RunnerSessionCoordinator
             current.ThrowIfCancellationRequested();
             if (!IsBeforeRunGearCurrent(frame))
                 throw new InvalidOperationException("The runner changed before loading Gear.");
-            if (!_beforeRunGearJournal!.TryInspect(owner, selection.WorkspaceId, out var retained, out string error))
+            if (!_beforeRunGearJournal!.TryInspect(owner, selection.WorkspaceId, out var retained, out var saved, out string error))
                 return frame with { Blocker = error };
             if (retained is not null) return frame with { Retained = retained };
             var read = _careerGearEquipmentService!.Read(owner, selection.WorkspaceId, current);
             return read is { Outcome: CharacterCareerGearEquipmentOutcome.Available, Catalog: not null, Error: null }
-                ? frame with { Catalog = read.Catalog }
+                ? frame with
+                {
+                    Catalog = read.Catalog,
+                    LastSavedEquipment = Sr5BeforeRunGearFrame.MatchSavedEquipment(read.Catalog, saved)
+                }
                 : frame with { Blocker = "Equipped gear is unavailable for this runner." };
         }, current), token);
         token.ThrowIfCancellationRequested();
