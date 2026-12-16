@@ -114,12 +114,17 @@ public sealed partial class RunnerSessionCoordinator
             && CharacterCreationFinalizationDigest.Compute(state.Custody) == identity;
     }
 
+    // A saved suggestion replaces the ordinary stage selection, even when
+    // the player deliberately kept no qualities. The old draft is history.
+    internal static IReadOnlyList<string> RetainedCompletionQualityIds(CharacterCreationCompletionReviewInputs inputs)
+        => inputs.CompositeBaseline?.Selections.QualityOptionIds ?? inputs.Lifestyles.Qualities.SelectedOptionIds;
+
     internal NativeCompletionQualitySnapshot? CreationCompletionQualitySnapshot()
     {
         var state = Volatile.Read(ref _completionQualityReview);
         if (state is null || !state.Lifetime.Current() || !CompletionDisplayCurrent(state.Display)
             || state.Response.QualityBundle is not { Selection: not null, Quote: not null } status) return null;
-        var originals = state.Prepared.Inputs.Lifestyles.Qualities.SelectedOptionIds.ToHashSet(StringComparer.Ordinal);
+        var originals = RetainedCompletionQualityIds(state.Prepared.Inputs).ToHashSet(StringComparer.Ordinal);
         var options = state.Prepared.Inputs.Lifestyles.Qualities.Authority.Options.Select(q =>
             new CompletionQualityChoiceOption(q.OptionId, q.Name, q.Type.ToString(), q.Rating, q.KarmaCost,
                 q.FollowUpChoiceLabel, originals.Contains(q.OptionId), q.IsSelectable && q.EligibilityIsExact)).ToArray();

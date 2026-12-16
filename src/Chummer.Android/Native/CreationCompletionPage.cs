@@ -1033,7 +1033,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (_inputs is not { } inputs || _proposal is not { } proposal) return;
         var qualities = proposal.Evaluation.Value?.Review.UpstreamBudget?.Qualities.Qualities;
         VerticalStackLayout changes = new() { AutomationId = "creation-completion-quality-changes", Spacing = 6 };
-        var retained = inputs.Lifestyles.Qualities.SelectedOptionIds.ToHashSet(StringComparer.Ordinal);
+        var savedIds = RunnerSessionCoordinator.RetainedCompletionQualityIds(inputs);
+        var retained = savedIds.ToHashSet(StringComparer.Ordinal);
         if (qualities is null)
         {
             // Missing combined review does not erase captured selections. Catalog
@@ -1042,7 +1043,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             var requested = proposal.Evaluation.Value?.Selections.QualityOptionIds ?? proposal.Request.QualityOptionIds;
             foreach (bool kept in new[] { true, false })
             {
-                var ids = (kept ? inputs.Lifestyles.Qualities.SelectedOptionIds : requested.Where(id => !retained.Contains(id)))
+                var ids = (kept ? savedIds : requested.Where(id => !retained.Contains(id)))
                     .Distinct(StringComparer.Ordinal).ToArray();
                 var grants = kept && authority.IsAuthoritative ? authority.GrantedQualities : [];
                 if (ids.Length == 0 && grants.Count == 0) continue;
@@ -2251,7 +2252,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     area = Copy("Review.Qualities", "Qualities");
                     if (Guid.TryParse(delta.TargetId, out var qualityId) && delta.TargetName is { } qualityName)
                         label = QualityCatalogStrings.Name(qualityId, qualityName);
-                    retained = inputs.Lifestyles.Qualities.SelectedOptionIds.Any(id => delta.DeltaId == "quality:" + id)
+                    retained = RunnerSessionCoordinator.RetainedCompletionQualityIds(inputs).Any(id => delta.DeltaId == "quality:" + id)
                         || delta.DeltaId.StartsWith("talent-quality:", StringComparison.Ordinal)
                         || delta.DeltaId.StartsWith("racial-quality:", StringComparison.Ordinal);
                     if (retained) before = after;
