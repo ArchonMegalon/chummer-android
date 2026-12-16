@@ -405,8 +405,15 @@ public sealed partial class RunnerSessionCoordinator
             if (!cleared || !current() || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             NativeRecoveryScreen? prepared = null;
             NativeRecoveryPlanFailure? failure = null;
-            if (historyOnly && (pending.Command.Request.Action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start or Sr5RecoveryAction.Roll)
-                && verifiedReadback is not null)
+            // Complete advances the runner. Only lend the readback after the
+            // presenter's reload and verification of the exact successor. Later
+            // revisions, Cancel and canonical recovery keep their own reload.
+            bool completed = saved && pending.Command.Request.Action == Sr5RecoveryAction.Complete
+                && liveReceipt?.Operation is { Activity.Phase: Sr5RecoveryPhase.Completed } completion
+                && completion.RecordedRevision == fresh.Runner.SavedRevision
+                && completion.RecordedRevision > 0
+                && pending.Command.WorkspaceRevision == completion.RecordedRevision - 1;
+            if ((historyOnly || completed) && verifiedReadback is not null)
             {
                 try
                 {

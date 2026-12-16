@@ -1267,9 +1267,52 @@ internal static partial class AfterRunAuthorityHarness
 
                     CheckOriginalOnly();
                     probe.OriginalOverride = null;
-                    await TapAsync(page, "sr5-healing-recover");
+                    var serviceField = typeof(RunnerSessionCoordinator).GetField("_naturalRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var realService = (ICharacterSr5NaturalRecoveryService)serviceField.GetValue(reopened.Coordinator)!;
+                    var service = DispatchProxy.Create<ICharacterSr5NaturalRecoveryService, PendingHealingReadProbe>();
+                    var reader = (PendingHealingReadProbe)(object)service;
+                    reader.Inner = realService;
+                    var planningEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var releasePlanning = new ManualResetEventSlim();
+                    reader.DuringRead = () =>
+                    {
+                        planningEntered.TrySetResult(true);
+                        if (!releasePlanning.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Complete planning was not released.");
+                    };
+                    serviceField.SetValue(reopened.Coordinator, service);
+                    var recovering = TapAsync(page, "sr5-healing-recover");
+                    try
+                    {
+                        await planningEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                        void CheckCompletedWhilePlanning()
+                        {
+                            var saved = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-saved-outcome");
+                            var copy = string.Join("\n", IssuedElements(page).OfType<Label>().Select(label => label.Text));
+                            Check(!recovering.IsCompleted && reader.Reads == 1 && journal.Read(account.Owner.Capture(), id) is null
+                                && saved.IsVisible && saved.Text?.Contains("Recovery saved: 2 → 1 damage.", StringComparison.Ordinal) == true
+                                && !copy.Contains("unconfirmed", StringComparison.Ordinal)
+                                && !copy.Contains("Checking original recovery result", StringComparison.Ordinal)
+                                && !copy.Contains("Refreshing runner", StringComparison.Ordinal)
+                                && screenField.GetValue(page) is null && reviewField.GetValue(page) is null
+                                && IssuedElements(page).OfType<ActivityIndicator>().Any(element => element.AutomationId == "sr5-healing-working" && element.IsRunning)
+                                && Buttons(page).Any(button => button.AutomationId == "sr5-healing-back")
+                                && Buttons(page).All(button => button.AutomationId == "sr5-healing-back"),
+                                "Verified Complete must remain visible while fresh planning blocks; only Back may remain enabled.");
+                        }
+                        CheckCompletedWhilePlanning();
+                        IssuedPageLifecycle(page, "Refresh");
+                        CheckCompletedWhilePlanning();
+                    }
+                    finally
+                    {
+                        releasePlanning.Set();
+                        try { await recovering; }
+                        finally { reader.DuringRead = null; serviceField.SetValue(reopened.Coordinator, realService); }
+                    }
                     var screen = (NativeRecoveryScreen)screenField.GetValue(page)!;
                     var completed = screen.State.Activities.Single();
+                    Check(probe.LiveReads == 1 && probe.HistoryReads == 0,
+                        "Complete must verify live wounds once and plan from that readback without another history lookup.");
                     Check(probe.Recoveries == 3 && probe.Submits == 0 && probe.OptionalReads > 0
                         && probe.Recovered is { } original
                         && SessionPlayEncoding.Digest(original) == SessionPlayEncoding.Digest(committed)
@@ -1284,6 +1327,8 @@ internal static partial class AfterRunAuthorityHarness
                         && await SnapshotAsync(reopened) == committedSave && diceDraws == 7,
                         "Original lookup must recover exactly the committed Complete, retain its roll and reload the new revision without another write.");
                     await TapAsync(page, "sr5-healing-reload");
+                    Check(probe.LiveReads == 2 && probe.HistoryReads == 1,
+                        "Explicit reload must reread the saved outcome and current wounds independently of the resolved attempt.");
                     Check(await SnapshotAsync(reopened) == committedSave && probe.Submits == 0 && probe.Recoveries == 3
                         && IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-completed-outcome")
                             .Text?.Contains("Recovery saved: 2 → 1 damage.", StringComparison.Ordinal) == true,
@@ -1312,7 +1357,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool OriginalUnavailable { get; set; } = true;
-        internal int OptionalReads { get; private set; }
+        internal int LiveReads { get; private set; }
+        internal int HistoryReads { get; private set; }
+        internal int OptionalReads => LiveReads + HistoryReads;
         internal SessionNaturalRecoveryReceipt? OriginalOverride { get; set; }
         internal SessionNaturalRecoveryReceipt? Committed { get; private set; }
         internal SessionNaturalRecoveryReceipt? Recovered { get; private set; }
@@ -1320,8 +1367,8 @@ internal static partial class AfterRunAuthorityHarness
         internal int Recoveries { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method?.Name is nameof(ISr5SessionRecoveryBridge.Read) or nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome))
-                OptionalReads++;
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read)) LiveReads++;
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome)) HistoryReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover))
             {
                 Recoveries++;
@@ -2462,6 +2509,7 @@ internal static partial class AfterRunAuthorityHarness
 
     public class PendingHealingReadProbe : DispatchProxy
     {
+        internal ICharacterSr5NaturalRecoveryService? Inner { get; set; }
         internal Sr5RecoveryScreen? Screen { get; set; }
         internal int Reads { get; private set; }
         internal int Recoveries { get; private set; }
@@ -2473,7 +2521,8 @@ internal static partial class AfterRunAuthorityHarness
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Read))
             {
                 Reads++; DuringRead?.Invoke();
-                return ThrowOnRead ? throw new IOException("Planning unavailable") : Screen;
+                if (ThrowOnRead) throw new IOException("Planning unavailable");
+                return Inner is null ? Screen : method.Invoke(Inner, args);
             }
             if (method?.Name == nameof(ICharacterSr5NaturalRecoveryService.Recover))
             { Recoveries++; return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown); }
