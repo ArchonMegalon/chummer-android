@@ -62,7 +62,30 @@ internal static partial class AfterRunAuthorityHarness
                     var window = new Window(navigation);
                     using var alerts = new IssuedPageAlerts(page, window);
                     await alerts.PreflightAsync();
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    Button? priorLoadCancel = null;
+                    if (scenario is "double-tap" or "initiation-double-tap")
+                    {
+                        using var resumeOpening = new ManualResetEventSlim();
+                        var openingRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        tx.AfterRead = () =>
+                        {
+                            openingRead.TrySetResult();
+                            Require(resumeOpening.Wait(TimeSpan.FromSeconds(10)), "Opening read was never released.");
+                        };
+                        var opening = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        try
+                        {
+                            await openingRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            priorLoadCancel = Button("career-magic-cancel-loading");
+                        }
+                        finally
+                        {
+                            tx.AfterRead = null;
+                            resumeOpening.Set();
+                            await JoinIssuedPageAsync(opening);
+                        }
+                    }
+                    else await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                     Button Button(string id) => MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
                     Task Click(string id) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Button(id)).SendClicked()));
                     async Task Pick(string id, int index)
@@ -303,6 +326,10 @@ internal static partial class AfterRunAuthorityHarness
                                 && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), pending),
                                 "Confirmation did not persist its exact reviewed operation before dispatch.");
                             var busyControls = MinimalVisible(page).ToArray();
+                            // An event queued while opening must never cancel a later purchase.
+                            Require(priorLoadCancel is not null && !Has("career-magic-cancel-loading"),
+                                "Expected a retired loading control and a non-cancelable commit.");
+                            ((IButtonController)priorLoadCancel!).SendClicked();
                             ((IButtonController)cancel).SendClicked();
                             ((IButtonController)confirm).SendClicked();
                             await Task.Yield();
