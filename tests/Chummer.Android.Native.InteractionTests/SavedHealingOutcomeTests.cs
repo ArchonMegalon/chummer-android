@@ -1819,7 +1819,10 @@ internal static partial class AfterRunAuthorityHarness
         var condition = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
             Physical: 3, Stun: 2, Overflow: 0, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
         probe.Session = new(true, condition, condition, CanonicalRevision: entry.Runner.SavedRevision);
-        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var clock = new DamageSaveFeedbackClock();
+        DamageSaveFeedbackTimer? timer = null;
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator, clock, () => timer = new DamageSaveFeedbackTimer());
+        Label Progress() => IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status");
         var navigation = new NavigationPage(page);
         const string checkedCopy = "Reservation checked. The result is still unconfirmed.";
         const string proofCopy = "Chummer will dismiss this request only if it can confirm that no time was reserved.";
@@ -1949,6 +1952,19 @@ internal static partial class AfterRunAuthorityHarness
                     Require(original.SameOriginal(journal.Read(entry.Owner, runtime.Id))
                         && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                         "An original receipt must not show acceptance before verified readback clears the guarded journal.");
+                    var wait = timer ?? throw new Exception("Recovery needs progress while readback is pending.");
+                    var status = Progress();
+                    string? originalStage = status.Text;
+                    var reads = (reader.Reads, probe.SessionReads, probe.Reads, probe.Submits, probe.Recoveries);
+                    clock.Advance(4);
+                    wait.Fire();
+                    Require(wait.IsRunning && wait.IsRepeating && wait.Interval == TimeSpan.FromSeconds(5)
+                        && status.Text == originalStage, "A short wait must show just the current stage.");
+                    clock.Advance(1);
+                    wait.Fire();
+                    Require(ReferenceEquals(Progress(), status) && status.Text == $"{originalStage}\nStill working. 5 s elapsed."
+                        && reads == (reader.Reads, probe.SessionReads, probe.Reads, probe.Submits, probe.Recoveries),
+                        "A long readback must update the issued status without new reads, writes or a redraw.");
                     releaseReadback.Set();
                     await planningEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
                     var saved = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-saved-outcome");
@@ -1967,6 +1983,11 @@ internal static partial class AfterRunAuthorityHarness
                         && Buttons().Any(x => x.AutomationId == "sr5-healing-back")
                         && Buttons().All(x => x.AutomationId == "sr5-healing-back"),
                         "Verified Reserve/Start/Roll acknowledgement must be visible while fresh planning blocks; only Back may remain enabled.");
+                    clock.Advance(5);
+                    wait.Fire();
+                    Require(ReferenceEquals(timer, wait) && Progress().Text?.EndsWith("Still working. 10 s elapsed.", StringComparison.Ordinal) == true
+                        && status.Text == $"{originalStage}\nStill working. 5 s elapsed.",
+                        "Fresh planning must keep elapsed time and leave the retired readback label untouched.");
                     // Retained controls must not reenter the coordinator while the gate is held.
                     ((IButtonController)button).SendClicked();
                     ((IButtonController)reload).SendClicked();
@@ -2946,7 +2967,13 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                var waiting = timer ?? throw new Exception("Missing original lookup timer.");
+                var waitingLabel = Progress();
+                string? initial = waitingLabel.Text;
                 IssuedPageLifecycle(page, "OnDisappearing");
+                clock.Advance(10);
+                waiting.FireQueued();
+                Require(!waiting.IsRunning && waitingLabel.Text == initial, "Leaving must retire progress and ignore a queued tick.");
             }
             finally { release.Set(); await JoinIssuedPageAsync(interrupted); probe.DuringRecover = null; }
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
@@ -2967,8 +2994,15 @@ internal static partial class AfterRunAuthorityHarness
                 stale = ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked());
                 staleDismissal = runtime.Coordinator.DismissUncommittedRecoveryReservationAsync(
                     dismissalScreen, () => true, CancellationToken.None);
+                var waiting = timer ?? throw new Exception("Missing queued recovery progress.");
+                var waitingLabel = Progress();
+                string? initial = waitingLabel.Text;
                 owners.Set(ContactsOwnerB);
                 IssuedPageLifecycle(page, "Refresh");
+                clock.Advance(10);
+                waiting.FireQueued();
+                Require(!waiting.IsRunning && waitingLabel.Text == initial && !Copy().Contains("Still working.", StringComparison.Ordinal),
+                    "Changing the owner must stop the previous wait and ignore late feedback.");
             }
             finally { activation.Release(); if (stale is not null) await JoinIssuedPageAsync(stale); }
             Require(staleDismissal is not null && !await staleDismissal
