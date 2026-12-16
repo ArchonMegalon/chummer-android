@@ -129,7 +129,9 @@ public sealed class Sr5CareerReputationView : ContentView
             bool edit = active && !busy && _model.CanEdit;
             // Keep the original operation and draft in the model for recovery.
             // A disabled editor still exposes its text to the next runner.
-            _inputs.IsVisible = current && !_model.CanFinish;
+            var pending = current ? _model.PendingOperation : null;
+            bool pendingBurn = pending == CharacterCareerReputationOperation.BurnStreetCred;
+            _inputs.IsVisible = current && !_model.CanFinish && !pendingBurn;
             _working.IsVisible = _working.IsRunning = current && (busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading);
             _status.Text = !current ? T("RunnerChanged") : busy ? T("Working") : T(_model.Status.ToString());
             var draft = current ? _model.Draft : null;
@@ -140,11 +142,15 @@ public sealed class Sr5CareerReputationView : ContentView
             _streetCred.IsEnabled = _notoriety.IsEnabled = _awareness.IsEnabled = _reason.IsEnabled = edit;
             _preview.IsEnabled = edit;
             _burn.IsEnabled = edit && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
-            _confirm.IsVisible = _review.IsVisible = current && _model.CanConfirm;
+            _confirm.IsVisible = current && _model.CanConfirm;
+            _review.IsVisible = _confirm.IsVisible || pending.HasValue;
             _confirm.IsEnabled = active && !busy && _model.CanConfirm;
-            _review.Text = current && _model.Review is { } review ? Format("Comparison",
-                T(review.Preview.Quote.Operation == CharacterCareerReputationOperation.BurnStreetCred ? "Burn" : "Preview"),
-                Facts(review.Preview.Quote.Before), Facts(review.Preview.Quote.After)) : "";
+            _review.Text = pendingBurn ? T("PendingBurn") +
+                    (string.IsNullOrWhiteSpace(draft?.Reason) ? "" : Environment.NewLine + draft.Reason)
+                : pending.HasValue ? T("PendingAdjustment")
+                : current && _model.Review is { } review ? Format("Comparison",
+                    T(review.Preview.Quote.Operation == CharacterCareerReputationOperation.BurnStreetCred ? "Burn" : "Preview"),
+                    Facts(review.Preview.Quote.Before), Facts(review.Preview.Quote.After)) : "";
             _facts.Text = current && _model.Snapshot is { } snapshot ? Facts(snapshot.Reputation) : "";
             _recover.IsVisible = current && _model.HasRetainedIntent && !_model.CanFinish;
             _retry.IsVisible = _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
