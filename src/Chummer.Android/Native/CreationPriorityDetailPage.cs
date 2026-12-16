@@ -14,7 +14,7 @@ public sealed class CreationPriorityDetailPage : NativePageBase
     private long _renderGeneration;
     private VerticalStackLayout _technicalDetails = new() { Spacing = 6 };
     private readonly string _categoryId;
-    private readonly string? _heritageMetatypeName;
+    private string? _heritageMetatypeName;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -55,6 +55,11 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         _renderGeneration++;
         _body.Clear();
         _technicalDetails = new() { Spacing = 6 };
+        Title = _heritageMetatypeName is null
+            ? _categoryId == CharacterCreationPriorityCategoryIds.Heritage
+                ? WizardStrings.Get("Priority.DetailPage.ChooseHeritage", "Choose heritage")
+                : WizardStrings.Get("Priority.DetailPage.ChooseTalent", "Choose talent")
+            : MagicCatalogStrings.MetatypeName(_heritageMetatypeName);
         string categoryFallback = RunnerSessionCoordinator.HumanizeId(_categoryId);
         _body.Add(NativeTheme.Title(_heritageMetatypeName is null
             ? WizardStrings.PriorityCategory(_categoryId, categoryFallback)
@@ -93,16 +98,18 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                 CharacterCreationPriorityCategoryIds.Heritage,
                 StringComparison.Ordinal))
         {
-            AddHeritageOptions(state);
+            AddHeritageOptions(state, rank);
         }
         else
         {
-            AddTalentOptions(state);
+            AddTalentOptions(state, rank);
         }
         _body.Add(NativeTheme.TechnicalDetails(_technicalDetails, "creation-prerequisite-detail-diagnostics"));
     }
 
-    private void AddHeritageOptions(CharacterCreationPrerequisiteState state)
+    private void AddHeritageOptions(
+        CharacterCreationPrerequisiteState state,
+        CharacterCreationPriorityOptionProjection rank)
     {
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
@@ -131,8 +138,8 @@ public sealed class CreationPriorityDetailPage : NativePageBase
 
         if (_heritageMetatypeName is null)
         {
-            // A parent row only navigates. Core's exact leaf IDs remain the only
-            // selections, including when a metatype's base choice is unavailable.
+            // Drill into the family on this page. Only an exact Core leaf selects;
+            // keeping one detail page lets selection return straight to the overview.
             foreach (var group in options.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))
             {
                 if (!group.Any(option => option.IsEnabled && option.Blockers.Count == 0))
@@ -145,15 +152,32 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                     isSelected ? JoinDetails(
                         HeritageTitle(selected!),
                         WizardStrings.Get("Priority.DetailPage.CurrentSelection", "Current selection")) : null,
-                    () => IsCurrentSelection(render, appearance)
-                        ? Navigation.PushAsync(new CreationPriorityDetailPage(
-                            Coordinator, _draft, state, _categoryId, group.Key)) : Task.CompletedTask,
+                    () =>
+                    {
+                        if (IsCurrentSelection(render, appearance, rank))
+                        {
+                            _heritageMetatypeName = group.Key;
+                            Refresh();
+                        }
+                        return Task.CompletedTask;
+                    },
                     automationId: $"creation-prerequisite-heritage-option-metatype-{Token(group.Key)}"));
             }
             if (!options.Any(option => option.IsEnabled && option.Blockers.Count == 0))
                 AddBlockers([CharacterCreationPrerequisiteBlockers.AuthorityUnavailable]);
             return;
         }
+
+        Button families = NativeTheme.SecondaryButton(
+            WizardStrings.Get("Priority.DetailPage.ChooseHeritage", "Choose heritage"));
+        families.AutomationId = "creation-prerequisite-heritage-metatypes";
+        families.Clicked += (_, _) =>
+        {
+            if (!IsCurrentSelection(render, appearance, rank)) return;
+            _heritageMetatypeName = null;
+            Refresh();
+        };
+        _body.Add(families);
 
         CharacterCreationPriorityHeritageOptionProjection[] leaves = options
             .Where(option => string.Equals(option.MetatypeName, _heritageMetatypeName, StringComparison.Ordinal))
@@ -191,7 +215,7 @@ public sealed class CreationPriorityDetailPage : NativePageBase
             _body.Add(NativeTheme.NavigationRow(
                 title,
                 detail,
-                () => IsCurrentSelection(render, appearance)
+                () => IsCurrentSelection(render, appearance, rank)
                     ? SelectHeritageAsync(state, option.SelectionId) : Task.CompletedTask,
                 option.IsEnabled && option.Blockers.Count == 0,
                 $"creation-prerequisite-heritage-option-{Token(option.SelectionId)}"));
@@ -203,9 +227,11 @@ public sealed class CreationPriorityDetailPage : NativePageBase
     private static string HeritageTitle(CharacterCreationPriorityHeritageOptionProjection option)
         => string.IsNullOrWhiteSpace(option.MetavariantName)
             ? MagicCatalogStrings.MetatypeName(option.MetatypeName)
-            : option.MetavariantName;
+            : JoinDetails(MagicCatalogStrings.MetatypeName(option.MetatypeName), option.MetavariantName);
 
-    private void AddTalentOptions(CharacterCreationPrerequisiteState state)
+    private void AddTalentOptions(
+        CharacterCreationPrerequisiteState state,
+        CharacterCreationPriorityOptionProjection rank)
     {
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
@@ -282,7 +308,7 @@ public sealed class CreationPriorityDetailPage : NativePageBase
             _body.Add(NativeTheme.NavigationRow(
                 MagicCatalogStrings.TalentName(option.Name),
                 detail,
-                () => IsCurrentSelection(render, appearance)
+                () => IsCurrentSelection(render, appearance, rank)
                     ? SelectTalentAsync(state, option.SelectionId) : Task.CompletedTask,
                 option.IsEnabled && option.Blockers.Count == 0 && grantBlockers.Count == 0,
                 $"creation-prerequisite-talent-option-{Token(option.SelectionId)}"));
@@ -324,9 +350,17 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         await Navigation.PopAsync(animated: false);
     }
 
-    private bool IsCurrentSelection(long render, long appearance)
+    private bool IsCurrentSelection(
+        long render,
+        long appearance,
+        CharacterCreationPriorityOptionProjection rank)
         => render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
-           && Coordinator.IsCreationPrerequisiteStateCurrent(_state);
+           && Navigation.ModalStack.Count == 0
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+           && Coordinator.IsCreationPrerequisiteStateCurrent(_state)
+           && _draft.SelectedOption(_state, Coordinator.State, _categoryId) is { } current
+           && string.Equals(current.Rank, rank.Rank, StringComparison.Ordinal)
+           && string.Equals(current.SourceId, rank.SourceId, StringComparison.Ordinal);
 
     private void AddBlockers(IReadOnlyList<string> blockers)
     {
