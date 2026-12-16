@@ -647,6 +647,7 @@ Preview: {3}…</value></data>
   <data name="Condition tracks" xml:space="preserve"><value>Condition tracks</value></data>
   <data name="Confirm and save exact damage" xml:space="preserve"><value>Confirm and save exact damage</value></data>
   <data name="Confirmation unavailable" xml:space="preserve"><value>Confirmation unavailable</value></data>
+  <data name="This damage change was not saved. Review it before confirming." xml:space="preserve"><value>This damage change was not saved. Review it before confirming.</value></data>
   <data name="Core proved no mutation after restart. Confirm the exact review again." xml:space="preserve"><value>Core proved no mutation after restart. Confirm the exact review again.</value></data>
   <data name="Damage outcome unknown" xml:space="preserve"><value>Damage outcome unknown</value></data>
   <data name="Damage saved" xml:space="preserve"><value>Damage saved</value></data>
@@ -2749,7 +2750,7 @@ Status: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Review a whole stack and its supported contents, then confirm removal.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Review cost</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>Review remains pending</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Review this cost, then confirm once to save the purchase.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Confirm and save before closing the app. Otherwise, review the cost again next time.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>Save could not be verified here. Return to the runner to review or recover the save before trying again.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Save runner and reload</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Saving runner…</value></data>
@@ -5230,6 +5231,10 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="The original result was recovered. Choose “Reload current local play” to continue." xml:space="preserve">
     <value>The original result was recovered. Choose “Reload current local play” to continue.</value>
   </data>
+  <data name="Equipped: {0}" xml:space="preserve"><value>Equipped: {0}</value></data>
+  <data name="Unequipped: {0}" xml:space="preserve"><value>Unequipped: {0}</value></data>
+  <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preset {1} of {2}</value></data>
+  <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Saved loadout preset: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Copy {1} of {2}</value>
   </data>
@@ -5446,7 +5451,9 @@ Setup {3}</value>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Checking the earlier saved autosoft result…</value></data>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Reviewing saved RCC autosoft applicability…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Saving the mount change…</value></data>
-  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Check the saved mount in equipment before making another change.</value></data>
+  <data name="The mount change was rejected. Reopen the runner and review the mount again." xml:space="preserve"><value>The mount change was rejected. Reopen the runner and review the mount again.</value></data>
+  <data name="We couldn't confirm the change. Check the mount in your equipment before making another change." xml:space="preserve"><value>We couldn't confirm the change. Check the mount in your equipment before making another change.</value></data>
+  <data name="Back to cyberware" xml:space="preserve"><value>Back to cyberware</value></data>
   <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
     <value>Review the runner's saved wounds. Changing damage requires a separate review and confirmation.</value>
   </data>

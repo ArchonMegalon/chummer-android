@@ -12,7 +12,7 @@ public sealed class CyberwareModularMountPage : NativePageBase
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
     private CharacterModularCyberwareTarget? _reviewedTarget;
     private bool _visible;
-    private bool _submitted;
+    private ModularMountOutcome? _outcome;
     private bool _saving;
 
     public CyberwareModularMountPage(RunnerSessionCoordinator coordinator, CyberwareModularMountEditorState editor)
@@ -33,13 +33,13 @@ public sealed class CyberwareModularMountPage : NativePageBase
         _review.AutomationId = "cyberware-modular-mount-review";
         _review.Clicked += (_, _) =>
         {
-            if (!_visible || _submitted || !Current() || _target.SelectedIndex < 0 ||
+            if (!_visible || _outcome is not null || !Current() || _target.SelectedIndex < 0 ||
                 _target.SelectedIndex >= targets.Length) return;
             _reviewedTarget = targets[_target.SelectedIndex];
             Refresh();
         };
         _target.SelectedIndexChanged += (_, _) => _review.IsEnabled =
-            !_submitted && Current() && _target.SelectedIndex >= 0;
+            _outcome is null && Current() && _target.SelectedIndex >= 0;
         Content = new ScrollView { Content = _body };
     }
 
@@ -91,9 +91,23 @@ public sealed class CyberwareModularMountPage : NativePageBase
             _body.Add(NativeTheme.Body(status));
             return;
         }
-        if (_submitted)
+        if (_outcome is { } outcome)
         {
-            _body.Add(NativeTheme.Body(Text("Check the saved mount in equipment before making another change.")));
+            _body.Add(NativeTheme.Body(outcome switch
+            {
+                ModularMountOutcome.Rejected => Text("The mount change was rejected. Reopen the runner and review the mount again."),
+                ModularMountOutcome.Saved => Text("Modular cyberlimb saved."),
+                _ => Text("We couldn't confirm the change. Check the mount in your equipment before making another change.")
+            }));
+            var back = NativeTheme.SecondaryButton(Text("Back to cyberware"));
+            back.AutomationId = "cyberware-modular-mount-back";
+            back.Clicked += async (_, _) =>
+            {
+                if (_visible && !_saving && Navigation.ModalStack.Count == 0 &&
+                    ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                    await Navigation.PopAsync();
+            };
+            _body.Add(back);
             return;
         }
         if (!Current())
@@ -164,17 +178,18 @@ public sealed class CyberwareModularMountPage : NativePageBase
 
     private async Task SaveAsync(CharacterModularCyberwareTarget target)
     {
-        if (!_visible || _submitted || !Current() || !ReferenceEquals(_reviewedTarget, target) ||
+        if (!_visible || _outcome is not null || !Current() || !ReferenceEquals(_reviewedTarget, target) ||
             Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
-        _submitted = _saving = true;
+        _outcome = ModularMountOutcome.Unconfirmed;
+        _saving = true;
         _reviewedTarget = null;
         Refresh();
         try
         {
-            bool saved = await Coordinator.ApplyCyberwareModularMountAsync(new(_editor.WorkspaceId,
+            _outcome = await Coordinator.SaveModularMountAsync(new(_editor.WorkspaceId,
                 _editor.ContentRevision, _editor.Review.ModuleId, target.MountId, _editor.Review.Revision)
                 { OriginalOwner = _editor.OriginalOwner, ReplacedModuleId = target.ReplacedModuleId });
-            if (saved && _visible && Coordinator.IsCurrentModularMountRunner(_editor) &&
+            if (_outcome == ModularMountOutcome.Saved && _visible && Coordinator.IsCurrentModularMountRunner(_editor) &&
                 ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
                 await Navigation.PopAsync();
         }

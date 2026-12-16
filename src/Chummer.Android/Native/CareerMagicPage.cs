@@ -102,7 +102,16 @@ public sealed partial class CareerMagicPage : NativePageBase
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "career-magic-loading" });
             _body.Add(NativeTheme.Body(S(_cancelableRead
                 ? FamilyText("Checking available Magic choices…", "Checking available Resonance choices…") : "Checking the saved result…")));
-            if (_cancelableRead) AddButton("Cancel loading", "career-magic-cancel-loading", () => { _work?.Cancel(); return Task.CompletedTask; });
+            if (_cancelableRead && _work is { } loading)
+            {
+                long loadingAppearance = CaptureAppearanceGeneration();
+                AddButton("Cancel loading", "career-magic-cancel-loading", () =>
+                {
+                    if (_busy && _cancelableRead && ReferenceEquals(_work, loading) && Here(loadingAppearance))
+                        loading.Cancel();
+                    return Task.CompletedTask;
+                });
+            }
             return;
         }
         if (_message is not null) _body.Add(NativeTheme.Body(_message, NativeTheme.Danger));
@@ -188,7 +197,8 @@ public sealed partial class CareerMagicPage : NativePageBase
         }), selectionCurrent);
         AddButton("Cancel", "career-magic-cancel-review", () =>
         {
-            if (selectionCurrent()) { _review = null; _message = S("Canceled. Nothing was submitted."); Refresh(); }
+            if (_busy || !selectionCurrent() || !ReferenceEquals(review, _review)) return Task.CompletedTask;
+            _review = null; _message = S("Canceled. Nothing was submitted."); Refresh();
             return Task.CompletedTask;
         }, selectionCurrent);
     }
