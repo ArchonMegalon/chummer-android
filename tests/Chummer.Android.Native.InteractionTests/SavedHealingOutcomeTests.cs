@@ -1896,10 +1896,24 @@ internal static partial class AfterRunAuthorityHarness
                     probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
                     probe.ReviewResult = SessionApiResult<SessionNaturalRecoveryReview>.Implemented(sessionReview);
                     reader.Screen = before with { LedgerDigest = hash, Activities = [reviewed] };
+                    int initialHistory = probe.Reads, initialSessions = probe.SessionReads, initialPlans = reader.Reads;
+                    int initialSubmits = probe.Submits, initialLookups = probe.Recoveries;
                     await Open(pending);
-                    if (action == Sr5RecoveryAction.Start)
-                        Require(Issued() is { Session: null, TransferPending: null } && pending.SameOriginal(Issued().Pending),
-                            "A retained Start must reach the existing receipt/readback flow from a journal-only screen.");
+                    Require(Issued() is { Session: null, TransferPending: null } && pending.SameOriginal(Issued().Pending)
+                        && probe.Reads == initialHistory && probe.SessionReads == initialSessions && reader.Reads == initialPlans
+                        && probe.Submits == initialSubmits && probe.Recoveries == initialLookups
+                        && Buttons().Single(b => b.AutomationId == "sr5-healing-recover").IsEnabled,
+                        $"Opening a pending {action} must offer the original check without reading optional details or executing it.");
+                    RequireRetained(pending);
+                    if (action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Roll)
+                    {
+                        await Tap("sr5-healing-reload");
+                        Require(Issued().Session is not null && pending.SameOriginal(Issued().Pending)
+                            && probe.SessionReads == initialSessions + 1 && reader.Reads == initialPlans + 1
+                            && probe.Submits == initialSubmits && probe.Recoveries == initialLookups,
+                            "Explicit reload must still read current wounds and planning details without repeating the action.");
+                        RequireRetained(pending);
+                    }
                     journal.ClearResolved(pending);
                     await Tap("sr5-healing-reload");
                     var review = await runtime.Coordinator.PreviewNaturalRecoveryAsync(Issued(), pending.Command.Request,
@@ -2059,7 +2073,7 @@ internal static partial class AfterRunAuthorityHarness
                         string nextAction = checkingRoll ? "sr5-healing-complete" : "sr5-healing-start";
                         await Open(pending);
                         Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
-                            CancellationToken.None, pending.Command with { ReviewDigest = hash }) is null,
+                            CancellationToken.None, pending.Command with { ReviewDigest = hash }, openingPage: true) is null,
                             "A different request must not borrow this original check.");
                         journal.ClearResolved(pending);
                         await Tap("sr5-healing-reload");
