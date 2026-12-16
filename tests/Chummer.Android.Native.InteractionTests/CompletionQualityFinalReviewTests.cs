@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
@@ -38,6 +39,35 @@ internal static partial class AfterRunAuthorityHarness
         });
         Require(example.Value is not null, "SETUP Core example unavailable.");
         var plan = example.Value!;
+        // The final review and the Skip action must agree about the existing
+        // choices, even if the ordinary stage has a stale or empty draft.
+        string guts = inputs.Lifestyles.Qualities.Authority.Options.Single(q => q.Name == "Guts").OptionId;
+        var saved = new CharacterCreationCompositeBaseline(inputs.SnapshotDigest, 1,
+            plan.Selections with { QualityOptionIds = [guts] });
+        var prior = inputs.Lifestyles.Qualities.SelectedOptionIds;
+        var reopened = inputs with
+        {
+            Skills = inputs.Skills with { Attributes = inputs.Skills.Attributes with { CompositeBaseline = saved } }
+        };
+        Require(RunnerSessionCoordinator.RetainedCompletionQualityIds(inputs).SequenceEqual(prior)
+            && RunnerSessionCoordinator.RetainedCompletionQualityIds(reopened).SequenceEqual(new[] { guts }),
+            "The reviewed Guts selection was replaced by the ordinary stage.");
+        var cleared = reopened with
+        {
+            Skills = reopened.Skills with
+            {
+                Attributes = reopened.Skills.Attributes with
+                {
+                    CompositeBaseline = saved with { Selections = saved.Selections with { QualityOptionIds = [] } }
+                }
+            },
+            Lifestyles = reopened.Lifestyles with
+            {
+                Qualities = reopened.Lifestyles.Qualities with { SelectedOptionIds = [guts] }
+            }
+        };
+        Require(RunnerSessionCoordinator.RetainedCompletionQualityIds(cleared).Count == 0,
+            "An explicitly empty reviewed selection restored a stale ordinary quality.");
         var request = baseline with
         {
             Attributes = baseline.Attributes with { Targets = plan.Attributes!.Preview.Attributes
