@@ -92,6 +92,9 @@
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>{0} skill(s) are omitted because their exact authority cannot be reproduced safely.</value></data>
   <data name="Review advancement" xml:space="preserve"><value>Review advancement</value></data>
   <data name="No exact active-skill quote is available." xml:space="preserve"><value>No exact active-skill quote is available.</value></data>
+  <data name="{0} · {1} · rating {2} · blocked" xml:space="preserve"><value>{0} · {1} · rating {2} · blocked</value></data>
+  <data name="Current {0} · maximum {1}" xml:space="preserve"><value>Current {0} · maximum {1}</value></data>
+  <data name="Cost {0} Karma · available {1}" xml:space="preserve"><value>Cost {0} Karma · available {1}</value></data>
   <data name="Current {0} · after {1} · maximum {2}" xml:space="preserve"><value>Current {0} · after {1} · maximum {2}</value></data>
   <data name="This public action is available only to a created SR5 runner." xml:space="preserve"><value>This public action is available only to a created SR5 runner.</value></data>
   <data name="This runner changed. Reopen advancement." xml:space="preserve"><value>This runner changed. Reopen advancement.</value></data>
@@ -202,7 +205,6 @@
   <data name="Saved knowledge skill" xml:space="preserve"><value>Saved knowledge skill</value></data>
   <data name="{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced.</value></data>
   <data name="{0} · {1} · {2} → {3} · {4} Karma" xml:space="preserve"><value>{0} · {1} · {2} → {3} · {4} Karma</value></data>
-  <data name="{0} · {1} · {2} → {3} · blocked" xml:space="preserve"><value>{0} · {1} · {2} → {3} · blocked</value></data>
   <data name="No exact knowledge skill quote is available." xml:space="preserve"><value>No exact knowledge skill quote is available.</value></data>
   <data name="This runner changed. Reopen knowledge skill advancement." xml:space="preserve"><value>This runner changed. Reopen knowledge skill advancement.</value></data>
   <data name="No exact knowledge skill projection is available." xml:space="preserve"><value>No exact knowledge skill projection is available.</value></data>
@@ -5617,4 +5619,7 @@ No specialization added. No Karma spent.</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost.</value></data>
   <data name="Reload saved runner" xml:space="preserve"><value>Reload saved runner</value></data>
   <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Reload to check the last run. This won’t add rewards.</value></data>
+  <data name="Loading current local play…" xml:space="preserve"><value>Loading current local play…</value></data>
+  <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>Recovery options could not be loaded. Choose Reload saved recovery to continue.</value></data>
+  <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Choose Reload saved recovery to check the original result. Do not repeat the action.</value></data>
 </root>

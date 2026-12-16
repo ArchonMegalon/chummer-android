@@ -92,6 +92,9 @@
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>{0} Fertigkeit(en) werden ausgelassen, weil ihre exakte Instanz nicht sicher reproduziert werden kann.</value></data>
   <data name="Review advancement" xml:space="preserve"><value>Steigerung prüfen</value></data>
   <data name="No exact active-skill quote is available." xml:space="preserve"><value>Es ist kein exaktes Angebot für eine aktive Fertigkeit verfügbar.</value></data>
+  <data name="{0} · {1} · rating {2} · blocked" xml:space="preserve"><value>{0} · {1} · Stufe {2} · gesperrt</value></data>
+  <data name="Current {0} · maximum {1}" xml:space="preserve"><value>Aktuell {0} · Maximum {1}</value></data>
+  <data name="Cost {0} Karma · available {1}" xml:space="preserve"><value>Kosten {0} Karma · verfügbar {1}</value></data>
   <data name="Current {0} · after {1} · maximum {2}" xml:space="preserve"><value>Aktuell {0} · danach {1} · Maximum {2}</value></data>
   <data name="This public action is available only to a created SR5 runner." xml:space="preserve"><value>Diese öffentliche Aktion ist nur für einen erschaffenen SR5-Runner verfügbar.</value></data>
   <data name="This runner changed. Reopen advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Steigerung erneut öffnen.</value></data>
@@ -202,7 +205,6 @@
   <data name="Saved knowledge skill" xml:space="preserve"><value>Gespeicherte Wissensfertigkeit</value></data>
   <data name="{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} Wissensfertigkeitsangebot(e) und {1} Beleg(e) wurden ausgelassen, weil die exakte Instanz nicht reproduziert werden konnte.</value></data>
   <data name="{0} · {1} · {2} → {3} · {4} Karma" xml:space="preserve"><value>{0} · {1} · {2} → {3} · {4} Karma</value></data>
-  <data name="{0} · {1} · {2} → {3} · blocked" xml:space="preserve"><value>{0} · {1} · {2} → {3} · blockiert</value></data>
   <data name="No exact knowledge skill quote is available." xml:space="preserve"><value>Es ist kein exaktes Wissensfertigkeitsangebot verfügbar.</value></data>
   <data name="This runner changed. Reopen knowledge skill advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Wissensfertigkeitssteigerung erneut öffnen.</value></data>
   <data name="No exact knowledge skill projection is available." xml:space="preserve"><value>Es ist keine exakte Wissensfertigkeitsprojektion verfügbar.</value></data>
@@ -5619,4 +5621,7 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>{0:g} Stunde reservieren. {1} gespeicherter Schaden, {2} Würfel. Keine Geldkosten.</value></data>
   <data name="Reload saved runner" xml:space="preserve"><value>Gespeicherten Runner neu laden</value></data>
   <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Lade den Runner neu, um den letzten Run zu prüfen. Dabei werden keine Belohnungen hinzugefügt.</value></data>
+  <data name="Loading current local play…" xml:space="preserve"><value>Lokales Spiel wird geladen…</value></data>
+  <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>Genesungsoptionen konnten nicht geladen werden. Wähle Gespeicherte Genesung neu laden, um fortzufahren.</value></data>
+  <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Wähle Gespeicherte Genesung neu laden, um das ursprüngliche Ergebnis zu prüfen. Wiederhole die Aktion nicht.</value></data>
 </root>
