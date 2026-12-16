@@ -132,7 +132,8 @@ internal sealed class RetainedRunner
             var native = skillState.Authority.KnowledgeSkills.First(x => x.CanBeNativeLanguage);
             CharacterCreationSkillAllocation[] allocations = [new(native.SourceSkillId, CharacterCreationSkillKinds.Knowledge, null, null, true)];
             var athletics = skillState.Authority.SkillGroups.Single(group => group.Name == "Athletics");
-            CharacterCreationSkillGroupAllocation[] groups = [new(athletics.GroupId, 1)];
+            var stealth = skillState.Authority.SkillGroups.Single(group => group.Name == "Stealth");
+            CharacterCreationSkillGroupAllocation[] groups = [new(athletics.GroupId, 1), new(stealth.GroupId, 1)];
             var skillPreview = skills.Preview(new(skillState.Binding, allocations, groups)).Value!;
             Verify.Equal(CharacterCreationFoundationOutcomes.Success, skills.Confirm(new(skillPreview.Binding,
                 allocations, groups, skillPreview.PreviewDigest, "skills-import10101", true)).Outcome);
