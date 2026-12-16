@@ -144,6 +144,54 @@ internal static partial class AfterRunAuthorityHarness
                     && !Node(Options()[Picker().SelectedIndex]).Equipped,
                     culture + ": read-only recovery after reopening must retain the selected duplicate identity, even with reordered Core nodes.");
                 Require(service.Commits == 1, "Checking the original must not dispatch another write.");
+                if (reconstruct)
+                {
+                    // Recreate the file journal and UI after resolution without using
+                    // the success message. No page state or dispatch permit survives.
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    var fresh = await runtime.Coordinator.PrepareBeforeRunGearAsync();
+                    Require(fresh is { Retained: null, Blocker: null, Catalog: not null, LastSavedEquipment: not null }
+                        && fresh.LastSavedEquipment.GearPath.Last() == Guid.Parse(secondId),
+                        "The settled change must remain visible without pending custody.");
+                    var catalog = fresh.Catalog!;
+                    var reopened = Sr5BeforeRunGearJournal.CreateDefault(runtime.StateDirectory, service);
+                    Require(reopened.TryInspect(fresh.Owner, runtime.Id, out var pending, out var receipt, out _)
+                        && pending is null && receipt is not null
+                        && receipt.ReceiptDigest == service.LastResult!.Receipt!.ReceiptDigest
+                        && Sr5BeforeRunGearFrame.MatchSavedEquipment(catalog, receipt)?.GearPath.Last() == Guid.Parse(secondId),
+                        "A new file journal must expose the same saved copy without reacquiring a mutation.");
+                    Require(Sr5BeforeRunGearFrame.MatchSavedEquipment(catalog with { Nodes = [] }, receipt) is null,
+                        "A missing item must suppress the saved status.");
+                    var otherWorkspace = new Chummer.Contracts.Workspaces.CharacterWorkspaceId(Guid.NewGuid().ToString("N"));
+                    Require(reopened.TryInspect(fresh.Owner, otherWorkspace, out var otherPending, out var otherResult, out _)
+                        && otherPending is null && otherResult is null, "Another runner must not inherit saved equipment feedback.");
+                    foreach (var other in new[] {
+                        catalog.Binding with { OwnerId = "another-owner" },
+                        catalog.Binding with { TrustedLocalOwner = !catalog.Binding.TrustedLocalOwner },
+                        catalog.Binding with { WorkspaceId = otherWorkspace },
+                        catalog.Binding with { ContentRevision = catalog.Binding.ContentRevision + 1,
+                            SavedRevision = catalog.Binding.SavedRevision + 1 },
+                        catalog.Binding with { SlotGeneration = "another-slot" },
+                        catalog.Binding with { IncarnationId = "another-incarnation" } })
+                        Require(Sr5BeforeRunGearFrame.MatchSavedEquipment(catalog with { Binding = other }, receipt) is null,
+                            "Prior equipment feedback must not cross accounts, runners, slots or revisions.");
+                    // Before Run navigates with a shell frame. The appearance
+                    // read must select the saved identity, even with no previous picker.
+                    page = new Sr5BeforeRunGearPage(runtime.Coordinator,
+                        fresh with { Catalog = null, LastSavedEquipment = null });
+                    navigation = new NavigationPage(page);
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    string expected = culture switch
+                    {
+                        "de-DE" => "Gespeichert · Nicht ausgerüstet",
+                        "es-ES" => "Guardado · Sin equipar",
+                        _ => "Saved · Unequipped"
+                    };
+                    Require(Picker().SelectedIndex >= 0 && Label(Options()[Picker().SelectedIndex]) == secondCopy
+                        && IssuedElements(page).OfType<Label>().Single(l => l.AutomationId == "gear1946-saved-result").Text == expected
+                        && !IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "gear1946-check-original")
+                        && service.Commits == 1, "A new page must show the exact saved copy and status without another action.");
+                }
                 RequireSameRewardDocument(uncertain, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 var after = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 var savedXml = XElement.Parse(after.Document.Content);
@@ -156,6 +204,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Label(Options()[Picker().SelectedIndex]) == secondCopy
                     && Node(Options()[Picker().SelectedIndex]).Identity.GearPath.Last() == Guid.Parse(secondId), "Explicit refresh must retain the selected copy when ordering changes again.");
                 Picker().SelectedIndex = Array.FindIndex(Options(), o => Label(o) == "Flashlight");
+                Require(!IssuedElements(page).Any(e => e.AutomationId == "gear1946-saved-result"),
+                    "Changing selection must not attribute the result to the next item.");
                 await ClickLoadout10819(ui, Button("review-no"));
                 Require(Review().StartsWith("Flashlight\nEquipped:", StringComparison.Ordinal), "A unique name must remain unchanged in confirmation too.");
                 await ClickLoadout10819(ui, Button("cancel-review"));

@@ -9,7 +9,28 @@ using Chummer.Contracts.Workspaces;
 namespace Chummer.Android.Native;
 
 internal sealed record Sr5BeforeRunGearFrame(OwnerContextStamp Owner, Sr5AfterRunRewardRunnerBinding Selection,
-    CharacterCareerGearEquipmentCatalog? Catalog, Sr5BeforeRunGearCheckpoint? Retained, string? Blocker);
+    CharacterCareerGearEquipmentCatalog? Catalog, Sr5BeforeRunGearCheckpoint? Retained, string? Blocker)
+{
+    // Display only. Never return a dispatchable command for a settled operation.
+    internal CharacterGearEquipmentIdentity? LastSavedEquipment { get; init; }
+
+    internal static CharacterGearEquipmentIdentity? MatchSavedEquipment(
+        CharacterCareerGearEquipmentCatalog catalog, CharacterCareerGearEquipmentReceipt? receipt)
+    {
+        if (receipt is not { Outcome: CharacterCareerGearEquipmentOutcome.Applied,
+                Command: { Loadout: null, Autosoft: null, WeaponSwap: null, Before: not null } command }
+            || !CharacterCareerGearEquipmentTransaction.IsCoherent(receipt)) return null;
+        var current = catalog.Binding;
+        var prior = command.Binding;
+        if (prior.OwnerId != current.OwnerId || prior.TrustedLocalOwner != current.TrustedLocalOwner
+            || prior.WorkspaceId != current.WorkspaceId || prior.IncarnationId != current.IncarnationId
+            || prior.SlotGeneration != current.SlotGeneration || receipt.CommittedRevision != current.ContentRevision
+            || current.ContentRevision != current.SavedRevision) return null;
+        var node = catalog.Nodes.FirstOrDefault(item =>
+            CharacterGearEquipmentRules.IdentityEquals(item.Identity, command.Request.Identity));
+        return node is not null && node.Equipped == command.Request.Equipped ? node.Identity : null;
+    }
+}
 internal sealed record Sr5BeforeRunGearResolution(bool Resolved, bool Applied, string Message);
 
 internal sealed record Sr5BeforeRunGearCheckpoint(Guid CustodyId, CharacterCareerGearEquipmentCommand Command,
@@ -53,11 +74,17 @@ public sealed class Sr5BeforeRunGearJournal
 
     internal bool TryInspect(OwnerContextStamp owner, CharacterWorkspaceId workspace,
         out Sr5BeforeRunGearCheckpoint? retained, out string error)
+        => TryInspect(owner, workspace, out retained, out _, out error);
+
+    internal bool TryInspect(OwnerContextStamp owner, CharacterWorkspaceId workspace,
+        out Sr5BeforeRunGearCheckpoint? retained, out CharacterCareerGearEquipmentReceipt? saved, out string error)
     {
+        saved = null;
         Sr5BeforeRunGearCheckpoint? observed = null;
         RetiredCheckpoint? retiredOwner = null;
         bool restoreSharedOwner = false;
-        if (!TryCompactResolved(owner, null, out error)) { retained = null; return false; }
+        if (!TryCompactResolved(owner, null, workspace, out var latest, out error))
+        { retained = null; return false; }
         bool success = _owners.TryInspectCurrent(active =>
         {
             lock (Gate)
@@ -79,6 +106,9 @@ public sealed class Sr5BeforeRunGearJournal
                     return (false, "Resolve the original Gear operation in its original account.");
                 if (pending is not null && retiredOwner is not null)
                     return (false, "Gear custody has conflicting retained owners; preserve recovery evidence.");
+                if (latest is not null && !ledger.Entries.Any(e => e.Resolution?.ReceiptDigest == latest.ReceiptDigest
+                    && e.Command.Request.OperationId == latest.Command.Request.OperationId))
+                    latest = null;
                 observed = pending;
                 restoreSharedOwner = pending is not null && active is null;
                 return (true, "");
@@ -90,6 +120,7 @@ public sealed class Sr5BeforeRunGearJournal
             success = _owners.TryBegin(original.MutationOwner(), () =>
                 new(Require(original), false, "Restore the exact retained Gear owner before another Career mutation."), out error);
         retained = observed;
+        if (success && observed is null) saved = latest;
         return success;
     }
 
@@ -195,7 +226,12 @@ public sealed class Sr5BeforeRunGearJournal
     // Deletion receipts or missing files alone are insufficient: independently read
     // each exact Core original and its observed incarnation location before compaction.
     internal bool TryCompactResolved(OwnerContextStamp owner, CharacterWorkspaceId? workspace, out string error)
+        => TryCompactResolved(owner, workspace, null, out _, out error);
+
+    private bool TryCompactResolved(OwnerContextStamp owner, CharacterWorkspaceId? workspace,
+        CharacterWorkspaceId? displayWorkspace, out CharacterCareerGearEquipmentReceipt? saved, out string error)
     {
+        saved = null;
         lock (Gate)
         {
             error = "Resolved Gear history could not be compacted; recovery evidence remains retained.";
@@ -214,6 +250,16 @@ public sealed class Sr5BeforeRunGearJournal
                 if (!entry.Matches(observed.Original) || !CharacterCareerGearEquipmentTransaction.Same(entry.Resolution, observed.Original)
                     || observed.Outcome is not (CharacterCareerGearEquipmentOutcome.Recorded or CharacterCareerGearEquipmentOutcome.Rejected))
                 { unknown = true; continue; }
+                // Reuse the live lookup already required by compaction. A journal entry
+                // alone, a deleted runner or an archived proof cannot supply this result.
+                if (b.WorkspaceId == displayWorkspace
+                    && observed.OriginalLocation == CharacterCareerGearEquipmentOriginalLocation.LiveOriginal
+                    && observed.Outcome == CharacterCareerGearEquipmentOutcome.Recorded
+                    && observed.Receipt is { Outcome: CharacterCareerGearEquipmentOutcome.Applied } receipt
+                    && receipt.CommittedRevision == observed.CurrentRevision
+                    && entry.Resolution!.ReceiptDigest == receipt.ReceiptDigest
+                    && entry.CommandDigest == receipt.CommandDigest)
+                    saved = receipt;
                 if (observed.OriginalLocation is not (CharacterCareerGearEquipmentOriginalLocation.Missing
                     or CharacterCareerGearEquipmentOriginalLocation.DifferentIncarnation)) continue;
                 entries.Remove(entry);

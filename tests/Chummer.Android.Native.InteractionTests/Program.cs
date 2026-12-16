@@ -313,6 +313,12 @@ if (args is ["--first-saved-rest", var firstRestRoot])
     return;
 }
 
+if (args is ["--pdf-runner-retry", var pdfRunnerRoot])
+{
+    await AfterRunAuthorityHarness.RunPdfRunnerRetryAsync(pdfRunnerRoot);
+    return;
+}
+
 if (args is ["--saved-healing-outcome", var healingRoot])
 {
     await AfterRunAuthorityHarness.RunSavedHealingOutcomeAsync(healingRoot);
@@ -1248,6 +1254,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 2 && args[0] == "--android-catalog-sequencing-content-root")
         {
             await AfterRunAuthorityHarness.RunAndroidCatalogSequencingCasesAsync(args[1]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--android-online-review-content-root")
+        {
+            await AfterRunAuthorityHarness.RunOnlineRunnerReviewCasesAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--android-continuation-native-content-root")

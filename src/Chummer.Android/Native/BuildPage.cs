@@ -946,6 +946,13 @@ public sealed class BuildPage : NativePageBase
     private CreationKarmaPhoneSession? _karmaDashboardSession;
     private ToolbarItem? _creationRules;
     private CancellationTokenSource? _pdfShareCancellation;
+    private Picker? _workspacePicker;
+
+    protected override void OnPageActionAvailabilityChanged()
+    {
+        if (_workspacePicker is { } picker)
+            picker.IsEnabled = !IsPageActionRunning;
+    }
 
     public BuildPage(
         RunnerSessionCoordinator coordinator,
@@ -1135,6 +1142,7 @@ public sealed class BuildPage : NativePageBase
         // This page survives child navigation and workspace selection. Neither
         // path may expose old controls while the current quote/receipt loads.
         _dossierRenderGeneration++;
+        _workspacePicker = null;
         _body.Clear();
         Title = "Runner";
         // Retained toolbar actions belong to the previous rendered runner too.
@@ -1220,6 +1228,7 @@ public sealed class BuildPage : NativePageBase
     {
         StopPartialProjectionFeedback();
         _dossierRenderGeneration++;
+        _workspacePicker = null;
         _body.Clear();
         _save.Text = Coordinator.ToolbarSaveText
             ?? BuildPageUiProjection.SaveToolbarText(Coordinator.HasDurableSaveNotice);
@@ -4634,12 +4643,14 @@ public sealed class BuildPage : NativePageBase
 
     private bool AddWorkspacePicker(VerticalStackLayout? destination = null)
     {
-        IReadOnlyList<OpenWorkspaceState> workspaces = Coordinator.State.OpenWorkspaces;
+        var displayed = Coordinator.State;
+        IReadOnlyList<OpenWorkspaceState> workspaces = displayed.OpenWorkspaces;
         if (workspaces.Count <= 1)
         {
             return false;
         }
 
+        int displayedIndex = workspaces.ToList().FindIndex(workspace => workspace.Id == displayed.WorkspaceId);
         string[] labels = workspaces.Select(static workspace =>
             PhoneStrings.RunnerName(workspace.Name, workspace.Alias)).ToArray();
         Picker picker = NativeTheme.WithColors(new Picker()
@@ -4647,13 +4658,13 @@ public sealed class BuildPage : NativePageBase
             AutomationId = "build-workspace-picker",
             Title = "Runner",
             ItemsSource = labels,
-            SelectedIndex = Math.Max(0, workspaces.ToList().FindIndex(workspace =>
-                workspace.Id == Coordinator.State.WorkspaceId)),
+            SelectedIndex = displayedIndex,
+            IsEnabled = !IsPageActionRunning,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Ink,
             TitleColor = NativeTheme.Muted
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty);
-        var displayed = Coordinator.State;
+        _workspacePicker = picker;
         long appearance = CaptureAppearanceGeneration();
         long render = _dossierRenderGeneration;
         bool Current() => render == _dossierRenderGeneration
@@ -4662,9 +4673,15 @@ public sealed class BuildPage : NativePageBase
         picker.SelectedIndexChanged += async (_, _) =>
         {
             int index = picker.SelectedIndex;
-            if (index < 0 || index >= workspaces.Count || !Current()) return;
+            if (index == displayedIndex || !ReferenceEquals(_workspacePicker, picker)) return;
+            // Android can deliver the selection after a page action disabled the
+            // picker. PDF cancellation keeps this same view for a possible retry.
+            if (IsPageActionRunning || index < 0 || index >= workspaces.Count || !Current())
+            {
+                picker.SelectedIndex = displayedIndex;
+                return;
+            }
             OpenWorkspaceState selected = workspaces[index];
-            if (selected.Id == displayed.WorkspaceId) return;
             await RunAsync(async () =>
             {
                 // Let Android dismiss the native Picker before any render can
