@@ -229,6 +229,8 @@
   <data name="ReputationWizardAwareness" xml:space="preserve"><value>Public Awareness change</value></data>
   <data name="ReputationWizardReason" xml:space="preserve"><value>Reason / run name (optional)</value></data>
   <data name="ReputationWizardPreview" xml:space="preserve"><value>Review manual changes</value></data>
+  <data name="ReputationWizardPendingBurn" xml:space="preserve"><value>Burn Street Cred</value></data>
+  <data name="ReputationWizardPendingAdjustment" xml:space="preserve"><value>Adjust reputation</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Review burning Street Cred</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Confirm and save this change</value></data>
   <data name="ReputationWizardRecover" xml:space="preserve"><value>Check saved reputation</value></data>
