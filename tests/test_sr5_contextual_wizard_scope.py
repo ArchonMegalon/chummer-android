@@ -93,8 +93,9 @@ def test_damage_confirmation_retains_review_owner_and_requires_explicit_save() -
 
     assert "_reviewFrame = coordinator.State;" in review
     assert "_originalOwner = _reviewFrame.DisplayOwnerContext;" in review
-    assert "ConfirmAsync(renderGeneration, appearanceGeneration)" in review
+    assert "ConfirmAsync(renderGeneration, appearanceGeneration, identity)" in review
     assert "IsCurrentAppearanceGeneration(appearanceGeneration)" in confirm
+    assert confirm.index("_journal.Quote.MatchesOriginal(before)") < confirm.index("identity.Text = ReviewGuidance()")
     assert "_reviewFrame," in confirm
     assert "if (saved is null || observed is null" in confirm
     assert "TryReturnToReview(" not in confirm

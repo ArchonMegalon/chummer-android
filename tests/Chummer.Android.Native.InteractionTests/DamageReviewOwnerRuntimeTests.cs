@@ -325,9 +325,24 @@ internal static partial class AfterRunAuthorityHarness
                 await activation.WaitAsync();
                 gateHeld = true;
             }
-            pending = ui.BeginAsyncVoid(() => Deliver(originalButton));
+            // Count only the synchronous UI projections. Applying runs on a
+            // worker and must acquire its own lease regardless of this count.
+            int clickThread = Environment.CurrentManagedThreadId;
+            int reviewReads = 0;
+            bool controlsLocked = false;
+            if (gateHeld)
+                owners.AfterAcquire = () =>
+                {
+                    if (Environment.CurrentManagedThreadId != clickThread) return;
+                    reviewReads++;
+                    controlsLocked = !originalButton.IsEnabled && elapsed.IsVisible;
+                };
+            try { pending = ui.BeginAsyncVoid(() => Deliver(originalButton)); }
+            finally { owners.AfterAcquire = null; }
             if (gateHeld)
             {
+                DamageReviewDispatchRequire(reviewReads == 1 && controlsLocked,
+                    $"Expected one review read after locking the controls, observed {reviewReads} (locked={controlsLocked}).");
                 Require(!pending.IsCompleted && actionGate.IsClaimed,
                     "SETUP: actual Confirm callback did not queue behind the native activation barrier.");
                 ActivityIndicator saving = IssuedElements(page).OfType<ActivityIndicator>()
