@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Maui.Dispatching;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
@@ -25,15 +26,26 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private string? _notice;
     private string? _recoveryStatus;
     private Label? _recoveryStatusLabel;
+    private readonly TimeProvider _clock;
+    private readonly Func<IDispatcherTimer>? _timerFactory;
+    private NativePlayOpeningProgress? _progress;
+    private long? _elapsedSeconds;
     private Sr5NaturalRecoveryPending? _checkedReservation;
     private readonly Sr5NaturalRecoveryCampaignTime _campaignTime = new();
     private readonly Sr5CareerMutationOwnerStore _mutations = Sr5CareerMutationOwnerStore.CreateDefault();
-    public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator) : base(coordinator)
+    public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator)
+        : this(coordinator, TimeProvider.System, null) { }
+
+    internal Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator, TimeProvider clock,
+        Func<IDispatcherTimer>? timerFactory) : base(coordinator)
     {
+        _clock = clock;
+        _timerFactory = timerFactory;
         Title = Text("Play changes and recovery"); AutomationId = Route; Content = new ScrollView { Content = _body };
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
+        StopRecoveryProgress();
         _lifetime?.Cancel(); _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // NativePageBase renders after preparation; keep the intermediate
@@ -42,6 +54,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override void OnDisappearing()
     {
+        StopRecoveryProgress();
         ++_generation; _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
@@ -180,6 +193,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
             if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
             _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null;
+            StopRecoveryProgress();
             ++_generation; _busy = false;
             _recoveryStatus = null;
             _checkedReservation = null;
@@ -238,14 +252,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_busy)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
-            var status = NativeTheme.Body(_recoveryStatus ?? (_screen is null
-                ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
-                : Text("Checking your saved progress…")));
+            var status = NativeTheme.Body(RecoveryProgressText());
             status.AutomationId = "sr5-healing-status";
             _body.Add(status);
+            _recoveryStatusLabel = status;
             if (_recoveryStatus is not null)
             {
-                _recoveryStatusLabel = status;
                 _body.Add(NativeTheme.Body(Text("If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action.")));
             }
         }
@@ -727,6 +739,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         try
         {
+            StartRecoveryProgress(generation, token);
             var result = recover
                 ? await Coordinator.RecoverNaturalRecoveryAsync(_screen, () => Current(generation), token, StageChanged, ReadbackAccepted)
                 : await Coordinator.ConfirmNaturalRecoveryAsync(_review!, () => Current(generation), token, StageChanged, ReadbackAccepted);
@@ -759,15 +772,56 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) { _review = null; _screen = null; RecoveryReloadUnavailable(); } }
-        finally { if (Current(generation)) { _busy = false; _recoveryStatus = null; _recoveryStatusLabel = null; Refresh(); } }
+        finally
+        {
+            if (generation == _generation) StopRecoveryProgress();
+            if (Current(generation)) { _busy = false; _recoveryStatus = null; _recoveryStatusLabel = null; Refresh(); }
+        }
     }
+
+    private string RecoveryProgressText()
+    {
+        string stage = _recoveryStatus ?? (_screen is null
+            ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
+            : Text("Checking your saved progress…"));
+        return _elapsedSeconds is { } seconds
+            ? $"{stage}\n{Format("Still working. {0} s elapsed.", seconds)}" : stage;
+    }
+
+    private void StartRecoveryProgress(long generation, CancellationToken token)
+    {
+        // Only update the issued label. A rules read can hold the owner lease
+        // for the whole wait, so a tick must never query the runner or owner.
+        if (generation != _generation || token.IsCancellationRequested || !_busy) return;
+        try
+        {
+            _progress = new NativePlayOpeningProgress(_clock, _timerFactory?.Invoke() ?? _body.Dispatcher.CreateTimer(),
+                () => generation == _generation && !token.IsCancellationRequested && _busy && _progress is not null,
+                seconds =>
+                {
+                    _elapsedSeconds = seconds;
+                    if (_recoveryStatusLabel is { } label) label.Text = RecoveryProgressText();
+                });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { StopRecoveryProgress(); }
+    }
+
+    private void StopRecoveryProgress()
+    {
+        var progress = _progress;
+        _progress = null;
+        _elapsedSeconds = null;
+        try { progress?.Dispose(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+    }
+
     private void ReportRecoveryStage(long generation, CancellationToken token, NativeRecoveryStage stage)
     {
         if (token.IsCancellationRequested || !Current(generation) || !_busy || _recoveryStatus is null) return;
         _recoveryStatus = Text(stage == NativeRecoveryStage.RefreshingRunner
             ? "Refreshing runner…" : "Checking original recovery result…");
         // Keep the issued controls and busy page intact; progress requires no recovery reads or render.
-        if (_recoveryStatusLabel is { } label) label.Text = _recoveryStatus;
+        if (_recoveryStatusLabel is { } label) label.Text = RecoveryProgressText();
     }
     private static string RecoveryActionStatus(Sr5RecoveryAction? action) => Text(action switch
     {
