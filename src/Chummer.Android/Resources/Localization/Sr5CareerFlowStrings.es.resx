@@ -5235,6 +5235,7 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Equipped: {0}" xml:space="preserve"><value>Equipado: {0}</value></data>
   <data name="Unequipped: {0}" xml:space="preserve"><value>Sin equipar: {0}</value></data>
   <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preajuste {1} de {2}</value></data>
+  <data name="Saved loadout preset" xml:space="preserve"><value>Preajuste de equipo guardado</value></data>
   <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Preajuste de equipo guardado: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Copia {1} de {2}</value>

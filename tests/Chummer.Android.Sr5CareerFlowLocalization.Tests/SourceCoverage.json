@@ -467,7 +467,8 @@
     "{0}: unavailable; no healthy state is assumed.",
     "{0}: {1}\nKarma spent: {2}",
     "{0}: {1}\nPurchase rejected; no Karma spent.",
-    "{0}: {1}. No recovery interval can be planned."
+    "{0}: {1}. No recovery interval can be planned.",
+    "Core proved no mutation after restart. Confirm the exact review again."
   ],
   "UnresolvedReason": "Exact computed call boundaries whose complete runtime key set is not proven. Known literal alternatives and finite renderer arguments are still checked. New or changed expressions fail and need a source-ownership review. Arbitrary names, IDs, blockers and translated values are not accepted as resource-key evidence.",
   "UnresolvedTemplates": [

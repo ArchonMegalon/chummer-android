@@ -5236,6 +5236,7 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Equipped: {0}" xml:space="preserve"><value>Ausgerüstet: {0}</value></data>
   <data name="Unequipped: {0}" xml:space="preserve"><value>Nicht ausgerüstet: {0}</value></data>
   <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preset {1} von {2}</value></data>
+  <data name="Saved loadout preset" xml:space="preserve"><value>Gespeicherte Ausrüstungsvorlage</value></data>
   <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Gespeichertes Ausrüstungs-Preset: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Exemplar {1} von {2}</value>
