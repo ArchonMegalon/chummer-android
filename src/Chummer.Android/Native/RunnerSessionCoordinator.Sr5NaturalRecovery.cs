@@ -63,12 +63,20 @@ public sealed partial class RunnerSessionCoordinator
             return action(lease);
         }
     }
+    // A credential refresh can overlap the read immediately after a saved result.
+    // Wait off the UI thread for the same owner. Each reader still takes its own
+    // lease. Keep submission, original-result resolution and journal writes outside.
+    private Task<T> ReadNaturalRecoveryDisplayAsync<T>(CareerSocialEntry entry, Func<T> read, CancellationToken token)
+        => _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor android
+            ? android.RunReadAsync(entry.Owner, read, token)
+            : Task.Run(read, token);
+
     internal Task<Sr5RecoveryActivity?> LoadSavedNaturalRecoveryOutcomeAsync(CareerSocialEntry entry,
         Func<bool> current, CancellationToken token)
         => WithWorkspaceActivationGateAsync<Sr5RecoveryActivity?>(async () =>
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _sessionRecovery is null) return null;
-        var result = await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+        var result = await ReadNaturalRecoveryDisplayAsync(entry, () => WithRecoveryOwner(entry, true, lease =>
             _sessionRecovery.ReadSavedOutcome(entry.Owner, lease, entry.Runner.WorkspaceId.Value, entry.Runner.SavedRevision)), token);
         return current() && IsNaturalRecoveryEntryCurrent(entry) && !token.IsCancellationRequested ? result : null;
     }, token);
@@ -116,7 +124,7 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null
             || _naturalRecoveryJournal is null || _sessionRecovery is null) return null;
-        var screen = await Task.Run(() => WithRecoveryOwner<NativeRecoveryScreen?>(entry, true, lease =>
+        var screen = await ReadNaturalRecoveryDisplayAsync(entry, () => WithRecoveryOwner<NativeRecoveryScreen?>(entry, true, lease =>
         {
             token.ThrowIfCancellationRequested();
             if (!current() || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return null;
@@ -144,7 +152,7 @@ public sealed partial class RunnerSessionCoordinator
         Action<NativeRecoveryPlanFailure>? planFailed = null)
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null || _naturalRecoveryJournal is null) return null;
-        var screen = await Task.Run(() =>
+        var screen = await ReadNaturalRecoveryDisplayAsync(entry, () =>
         {
             var (pending, transfer, session) = WithRecoveryOwner(entry, true, lease =>
             {
