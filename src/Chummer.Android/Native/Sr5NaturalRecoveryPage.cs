@@ -38,7 +38,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // NativePageBase renders after preparation; keep the intermediate
         // loading/receipt views without rendering the completed screen twice.
-        ++_generation; await ReloadAsync(_generation, _lifetime.Token, refreshWhenComplete: false);
+        ++_generation; await ReloadAsync(_generation, _lifetime.Token, refreshWhenComplete: false, openingPage: true);
     }
     protected override void OnDisappearing()
     {
@@ -90,7 +90,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             && _campaignTime.Bind(null);
     }
     private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true,
-        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedCommand = null)
+        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false)
     {
         _checkedReservation = null;
         if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
@@ -108,12 +108,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         try
         {
             var entry = next;
-            // An interrupted start or completion can be checked directly. Do not start
+            // Check an interrupted recovery before loading optional details. Do not start
             // optional reads that could hide that choice or hold the gate behind it.
             // Keep the just-verified readback handoff on its existing route.
             var retainedCheck = entry is not null && preparedScreen is null
                 ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token,
-                    attemptedCommand) : null;
+                    attemptedCommand, openingPage) : null;
             if (!Current(generation) || token.IsCancellationRequested) return;
             if (entry is not null && retainedCheck is null)
             {
