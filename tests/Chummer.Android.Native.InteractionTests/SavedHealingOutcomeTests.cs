@@ -599,6 +599,7 @@ internal static partial class AfterRunAuthorityHarness
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(() => CheckCommittedHealingAsync(contentRoot, ui, returnReceipt: true));
         await ui.RunAsync(async () =>
         {
             var culture = CultureInfo.CurrentUICulture;
@@ -1071,10 +1072,10 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
-        await ui.RunAsync(() => CheckCommittedHealingResponseLossAsync(contentRoot, ui));
+        await ui.RunAsync(() => CheckCommittedHealingAsync(contentRoot, ui, returnReceipt: false));
     }
 
-    private static async Task CheckCommittedHealingResponseLossAsync(string contentRoot, IssuedPageUiContext ui)
+    private static async Task CheckCommittedHealingAsync(string contentRoot, IssuedPageUiContext ui, bool returnReceipt)
     {
         var culture = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
@@ -1159,6 +1160,7 @@ internal static partial class AfterRunAuthorityHarness
                 var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
                 var probe = (CommittedHealingResponseLossProbe)(object)bridge;
                 probe.Inner = realBridge;
+                probe.ReturnReceipt = returnReceipt;
                 var settledBridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
                 var settled = (CommittedHealingResponseLossProbe)(object)settledBridge;
                 settled.Inner = realBridge;
@@ -1173,10 +1175,32 @@ internal static partial class AfterRunAuthorityHarness
                     IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = starts.UtcDateTime.Date;
                     IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = starts.UtcDateTime.TimeOfDay;
                     bridgeField.SetValue(first.Coordinator, settledBridge);
+                    var settledRenders = new Dictionary<Sr5RecoveryAction, int>();
+                    async Task ConfirmWithRenderCheckAsync(Sr5RecoveryAction action)
+                    {
+                        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                        var busy = typeof(Sr5NaturalRecoveryPage).GetField("_busy", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                        var render = typeof(Sr5NaturalRecoveryPage).GetField("_render", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                        var previous = screenField.GetValue(page);
+                        var finished = new HashSet<long>();
+                        void CountSettledRender(object? sender, ElementEventArgs args)
+                        {
+                            // A render adds multiple controls, and the same control can
+                            // raise layout events more than once. Count the new screen once
+                            // per issued render, excluding progress and the original review.
+                            if (busy.GetValue(page) is false && screenField.GetValue(page) is NativeRecoveryScreen next
+                                && !ReferenceEquals(next, previous))
+                                finished.Add((long)render.GetValue(page)!);
+                        }
+                        body.ChildAdded += CountSettledRender;
+                        try { await TapAsync(page, "sr5-healing-confirm"); }
+                        finally { body.ChildAdded -= CountSettledRender; }
+                        settledRenders.Add(action, finished.Count);
+                    }
                     async Task ConfirmHistoryAsync(Sr5RecoveryAction action, int count)
                     {
                         int reads = settled.LiveReads;
-                        await TapAsync(page, "sr5-healing-confirm");
+                        await ConfirmWithRenderCheckAsync(action);
                         Check(settled.Submits == count && settled.Recoveries == 0
                             && settled.ReceiptReads == count && settled.LiveReads == reads + 1
                             && settled.Committed?.Intent.Command.Request.Action == action
@@ -1233,8 +1257,53 @@ internal static partial class AfterRunAuthorityHarness
                     Check(await SnapshotAsync(first) == rolledSave && review.SessionReview is not null,
                         "Complete review wrote damage or bypassed live review.");
                     bridgeField.SetValue(first.Coordinator, bridge);
-                    await TapAsync(page, "sr5-healing-confirm");
+                    bool pendingAtReadback = false;
+                    probe.BeforeAcknowledgedRead = (operationId, digest) =>
+                    {
+                        var retained = journal.Read(originalOwner, id);
+                        pendingAtReadback = probe.Committed is { } saved && retained?.Command == saved.Intent.Command
+                            && saved.Intent.Command.Request.OperationId == operationId && SessionPlayEncoding.Digest(saved) == digest;
+                    };
+                    if (returnReceipt) await ConfirmWithRenderCheckAsync(Sr5RecoveryAction.Complete);
+                    else await TapAsync(page, "sr5-healing-confirm");
                     committed = probe.Committed ?? throw new Exception("Complete never committed through the production bridge.");
+                    if (returnReceipt)
+                    {
+                        var saved = await SnapshotAsync(first);
+                        var screen = (NativeRecoveryScreen?)screenField.GetValue(page);
+                        Check(probe.Submits == 1 && probe.Recoveries == 0,
+                            "One confirmed Complete must not dispatch another recovery operation.");
+                        Check(saved.Revision == rolledSave.Revision + 1 && saved is { Physical: 3, Stun: 1, OperationCount: 4 }
+                            && committed.Operation.Activity.Phase == Sr5RecoveryPhase.Completed
+                            && SessionPlayEncoding.Digest(committed.Operation.Activity.Roll!) == SessionPlayEncoding.Digest(rolled.Roll!)
+                            && Receipts(first).Count(receipt => receipt.Intent.Command.Request.Action == Sr5RecoveryAction.Complete) == 1
+                            && diceDraws == 7 && account.Requests == 0,
+                            "Complete changed the saved roll, wound result, operation count or offline state.");
+                        var display = first.Coordinator.State;
+                        Check(display.WorkspaceId == id && display.SavedRevision == saved.Revision
+                            && display.DisplayOwnerContext == originalOwner && !display.IsDirty,
+                            $"Complete lost the selected successor (matching runner: {display.WorkspaceId == id}, "
+                            + $"matching owner: {display.DisplayOwnerContext == originalOwner}, "
+                            + $"revision: {display.SavedRevision}, busy: {display.IsBusy}, error: {display.Error is not null}).");
+                        Check(display.ActiveTabId == "tab-combat" && display.ActiveActionId == "tab-combat.conditionmonitor"
+                            && display.ActiveSectionId == "conditionmonitor" && display.ActiveConditionMonitor is { } monitor
+                            && monitor.Tracks.Single(t => t.Track == WorkspaceConditionMonitorTrack.Physical).Filled == saved.Physical
+                            && monitor.Tracks.Single(t => t.Track == WorkspaceConditionMonitorTrack.Stun).Filled == saved.Stun,
+                            "The selected condition monitor must show the completed rest's saved wounds.");
+                        Check(probe.ReceiptReads == 1 && probe.LiveReads == 1 && probe.HistoryReads == 0 && pendingAtReadback,
+                            "Complete must check the original receipt and live wounds together before clearing.");
+                        Check(journal.Read(originalOwner, id) is null && screen is { Pending: null, Session.Live: { Physical: 3, Stun: 1 } }
+                            && screen.Session.Live == screen.Session.Canonical && screen.Session.CanonicalRevision == saved.Revision
+                            && screen.Entry.Runner.SavedRevision == committed.Operation.RecordedRevision,
+                            "The completed rest is not visible with the exact successor and no pending command.");
+                        RequireNoResubmit(page, pending: false);
+                        Check(settledRenders.Count == 4, "Expected to observe all four rest confirmations.");
+                        foreach (var (action, renders) in settledRenders)
+                            Check(renders == 1, $"{action} rendered the settled screen {renders} times.");
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS one Complete submission, exact successor and durable readback without another recovery transaction.");
+                        return;
+                    }
                     pending = journal.Read(account.Owner.Capture(), id) ?? throw new Exception("Lost Complete must remain pending.");
                     committedSave = await SnapshotAsync(first);
                     Check(probe.Submits == 1 && probe.Recoveries == 1 && pending.Command == committed.Intent.Command
@@ -1402,6 +1471,7 @@ internal static partial class AfterRunAuthorityHarness
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool OriginalUnavailable { get; set; } = true;
         internal bool ReturnReceipt { get; set; }
+        internal Action<Guid, string>? BeforeAcknowledgedRead { get; set; }
         internal int ReceiptReads { get; private set; }
         internal int LiveReads { get; private set; }
         internal int HistoryReads { get; private set; }
@@ -1413,7 +1483,11 @@ internal static partial class AfterRunAuthorityHarness
         internal int Recoveries { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadAcknowledged)) { ReceiptReads++; LiveReads++; }
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadAcknowledged))
+            {
+                ReceiptReads++; LiveReads++;
+                BeforeAcknowledgedRead?.Invoke((Guid)args![3]!, (string)args[4]!);
+            }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read)) LiveReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome)) HistoryReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover))
