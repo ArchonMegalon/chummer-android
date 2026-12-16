@@ -433,7 +433,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             if (!_busy && _savedDraftInputs is { } savedInputs
                 && Coordinator.IsCreationCompletionInputsCurrent(savedInputs))
+            {
                 RenderSavedDraftQualities(savedInputs);
+                AddBlockers(_blockers);
+                return;
+            }
             if (_busy) _body.Add(NativeTheme.Body(CreationKarmaCopy.Loading, NativeTheme.Muted));
             else if (_missingPrerequisite is { } prerequisite)
                 _body.Add(NativeTheme.Body(Coordinator.IsCreationPrerequisiteStateCurrent(prerequisite)

@@ -455,6 +455,36 @@ internal static partial class AfterRunAuthorityHarness
                         && onReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
                         && editorOnReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
                         "The reopened Qualities page did not select the exact reviewed qualities.");
+                    // Return through the real Creation entry and read the accepted draft
+                    // without preparing a new suggestion or attempting another save.
+                    var persisted = CompletionFiles(runtime);
+                    int reviewCount = service.DraftReviewCalls;
+                    IssuedPageLifecycle(root, "Refresh");
+                    await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
+                    var savedPage = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+                    IssuedPageLifecycle(root, "OnDisappearing");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(savedPage, "OnAppearing")));
+                    const string qualityPrefix = "creation-completion-saved-quality:";
+                    var labels = MinimalVisible(savedPage).OfType<Label>()
+                        .Where(x => x.AutomationId?.StartsWith(qualityPrefix, StringComparison.Ordinal) == true).ToArray();
+                    Require(labels.Select(x => x.AutomationId![qualityPrefix.Length..]).Order(StringComparer.Ordinal)
+                            .SequenceEqual(expected),
+                        "The saved Starter suggestions page did not show every accepted quality exactly once.");
+                    foreach (var label in labels)
+                    {
+                        var id = label.AutomationId![qualityPrefix.Length..];
+                        var option = reopened.Value!.Lifestyles.Qualities.Authority.Options.Single(x => x.OptionId == id);
+                        Require(label.Text == string.Format(CultureInfo.CurrentCulture,
+                                CreationCompletionPage.Copy("Draft.SavedQuality", "{0} · Rating {1}"), option.Name, option.Rating),
+                            "A saved quality lost its reviewed name or rating on return.");
+                    }
+                    Require(!MinimalVisible(savedPage).OfType<Label>().Any(x => x.TextColor == NativeTheme.Danger)
+                        && service.DraftReviewCalls == reviewCount && service.DraftApplyCalls == 1,
+                        "Reopening an accepted draft displayed an error or repeated the original review or save.");
+                    IssuedPageLifecycle(savedPage, "OnDisappearing");
+                    await root.Navigation.PopAsync(false);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    AssertCompletionFilesUnchanged(runtime, persisted);
                     Console.WriteLine("PASS exact quality IDs on saved runner and Qualities editor after Apply, count=" + expected.Length);
                 }
                 var savedFiles = CompletionFiles(runtime);
