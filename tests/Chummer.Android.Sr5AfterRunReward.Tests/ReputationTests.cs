@@ -21,6 +21,8 @@ internal static partial class ReputationTests
         ("ReputationLostCoreResponse", LostCoreResponse),
         ("ReputationLookupDoesNotCommit", LookupDoesNotCommit),
         ("ReputationConfirmationWriteLostAck", () => JournalLostAck(1)),
+        ("ReputationUnknownCommitNeverRepreparesMissingJournal", MissingAfterCommit),
+        ("ReputationFailedPreparationCannotMoveToAnotherOwner", PreparationOwnerChange),
         ("ReputationApplyingWriteLostAck", () => JournalLostAck(2)),
         ("ReputationReceiptWriteLostAck", () => JournalLostAck(4)),
         ("ReputationOtherCareerOwnerBlocks", OtherOwnerBlocks),
@@ -115,6 +117,45 @@ internal static partial class ReputationTests
         Equal(0, f.Core.Commits);
         Recorded(await f.Coordinator.RetryAsync(review.Preview.Command.Request.OperationId));
         Equal(1, f.Core.Commits);
+    }
+
+    private static async Task MissingAfterCommit()
+    {
+        using var f = new Fixture();
+        var model = await PhoneReview(f);
+        var original = model.OperationId;
+        f.Core.LoseResponse = true;
+        await model.ConfirmAsync();
+        Equal(1, f.Core.Commits);
+        Check(model.CanRetry);
+        int writes = f.Backend.Writes;
+        f.Core.LoseResponse = false;
+        f.Backend.HideContents = true;
+        await model.RetryAsync();
+        Equal(writes, f.Backend.Writes);
+        Equal(1, f.Core.Commits);
+        Check(!model.CanFinish && model.HasRetainedIntent);
+        f.Backend.HideContents = false;
+        await model.RecoverAsync();
+        Check(model.CanFinish);
+        Equal(original, model.Checkpoint!.Receipt!.Command.Request.OperationId);
+        Equal(1, f.Core.Commits);
+    }
+
+    private static async Task PreparationOwnerChange()
+    {
+        using var f = new Fixture();
+        var model = await PhoneReview(f);
+        f.Backend.RejectBeforeWrite = true;
+        await model.ConfirmAsync();
+        Check(model.CanRetry);
+        f.Backend.RejectBeforeWrite = false;
+        f.Authority.Current = f.Authority.Current with { OwnerId = Guid.NewGuid(), ActivationGeneration = 2 };
+        Check(!model.CanRetry);
+        int writes = f.Backend.Writes;
+        await model.RetryAsync();
+        Equal(writes, f.Backend.Writes);
+        Equal(0, f.Core.Commits);
     }
 
     private static async Task JournalLostAck(int write)
@@ -596,10 +637,18 @@ internal static partial class ReputationTests
     {
         public int Writes { get; private set; }
         public int LoseAtWrite { get; set; }
+        public bool RejectBeforeWrite { get; set; }
+        public bool HideContents { get; set; }
         public List<int> WriteThreads { get; } = [];
-        public string Read() => inner.Read();
+        public string Read() => HideContents ? "" : inner.Read();
         public void Write(string payload)
-        { Writes++; WriteThreads.Add(Environment.CurrentManagedThreadId); inner.Write(payload); if (Writes == LoseAtWrite) throw new IOException("Simulated journal ack loss."); }
+        {
+            Writes++;
+            WriteThreads.Add(Environment.CurrentManagedThreadId);
+            if (RejectBeforeWrite) throw new IOException("Simulated write failure before persistence.");
+            inner.Write(payload);
+            if (Writes == LoseAtWrite) throw new IOException("Simulated journal ack loss.");
+        }
     }
     private sealed class TrackedCore(ICharacterCareerReputationService inner) : ICharacterCareerReputationService
     {
