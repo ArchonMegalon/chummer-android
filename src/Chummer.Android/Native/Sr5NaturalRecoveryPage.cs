@@ -198,7 +198,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _body.Add(NativeTheme.Title(Text("After Run · Play changes and recovery")));
         bool aiCondition = _screen?.Session?.LiveAi is not null || _transferReview?.Review.AiCondition is not null
             || _screen?.TransferPending?.Review.AiCondition is not null;
-        if (_screen is not { Pending: not null, TransferPending: null })
+        bool showAttemptNotice = _screen is null && _recoveryAttempt is not null && _notice is not null;
+        if (!showAttemptNotice && _screen is not { Pending: not null, TransferPending: null })
             _body.Add(NativeTheme.Body(aiCondition
                 ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
                 : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
@@ -392,7 +393,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (!needsWeek && (active is null || !available)) AddPrerequisites(screen);
             }
         }
-        else if (!_busy && _savedOutcome is null)
+        else if (!_busy && _savedOutcome is null && !showAttemptNotice)
         {
             _body.Add(NativeTheme.Body(_context is null
                 ? Text("Save and reopen an SR5 Career runner to use recovery.")
@@ -413,8 +414,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
 
     private static bool ShowAmmunitionStatus(NativeRecoveryScreen screen)
-        => screen.TransferPending is not null
-            || screen.Session is not { AmmunitionCheckpointPending: false, LiveAmmunition: null, CanonicalAmmunition: null };
+    {
+        if (screen.TransferPending is not null) return true;
+        // The original-result check deliberately skips reading the Play session.
+        // Only a session read can tell us whether its records are unavailable.
+        if (screen is { Pending.SessionReview: not null, Session: null }) return false;
+        return screen.Session is not { AmmunitionCheckpointPending: false, LiveAmmunition: null, CanonicalAmmunition: null };
+    }
 
     private static bool CanCheckReservationAbsence(Sr5NaturalRecoveryPending? pending)
         => pending is { IsValid: true, SessionReview: not null }

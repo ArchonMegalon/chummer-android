@@ -2297,6 +2297,9 @@ internal static partial class AfterRunAuthorityHarness
                             && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
                             && !Copy().Contains("Recovery started.", StringComparison.Ordinal),
                             "A retained Start must offer only its exact check, reload and Back without displaying success or current wounds.");
+                        Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-ammunition-status")
+                            && !Copy().Contains("Recorded Play ammunition is unavailable.", StringComparison.Ordinal),
+                            "A retained check with no session read must not claim that Play records are unavailable.");
                         RequireRetained(pending);
                         Require(await runtime.Coordinator.PreviewNaturalRecoveryAsync(Issued(), pending.Command.Request,
                             () => true, CancellationToken.None) is null
@@ -2958,6 +2961,10 @@ internal static partial class AfterRunAuthorityHarness
                 && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                 && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                 "One real Confirm followed by an unavailable reload must keep the original reservation unconfirmed, without showing an older success.");
+            Require(!Copy().Contains("Reload saved recovery to check which actions are available.", StringComparison.Ordinal)
+                && !Copy().Contains("Rest to recover Stun or Physical damage.", StringComparison.Ordinal)
+                && IssuedElements(page).OfType<Label>().Count(x => x.Text?.Contains(retry, StringComparison.Ordinal) == true) == 1,
+                "The pending action needs one recovery instruction without a second generic prompt.");
             RequireReadOnly();
             reads = probe.Reads;
             await Tap("sr5-healing-reload");
