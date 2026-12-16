@@ -265,7 +265,7 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             "_originalOwner = _reviewFrame.DisplayOwnerContext;", declaring_type=declaring))
         self.assertTrue(inventory._csharp_method_contains(page, "Refresh", "protected override void Refresh(",
             "long renderGeneration = ++_renderGeneration;", "long appearanceGeneration = CaptureAppearanceGeneration();",
-            "ConfirmAsync(renderGeneration, appearanceGeneration)", declaring_type=declaring))
+            "ConfirmAsync(renderGeneration, appearanceGeneration, identity)", declaring_type=declaring))
         confirm = inventory._csharp_method_source(page, "ConfirmAsync", "private async Task ConfirmAsync(", declaring_type=declaring)
         self.assertIsNotNone(confirm)
         self.assertNotIn("TryReturnToReview(", confirm)

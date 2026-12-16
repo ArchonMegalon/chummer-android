@@ -750,8 +750,6 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
                 return;
             _confirmationAppearanceGeneration = appearanceGeneration;
-            if (identity is not null && ProjectCurrent() is not null)
-                identity.Text = ReviewGuidance();
             confirm.IsEnabled = false;
             cancel.IsEnabled = false;
             confirm.Text = saving;
@@ -760,7 +758,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             try
             {
                 StartSavingFeedback(elapsed, renderGeneration, appearanceGeneration);
-                await ConfirmAsync(renderGeneration, appearanceGeneration);
+                await ConfirmAsync(renderGeneration, appearanceGeneration, identity);
             }
             finally
             {
@@ -884,7 +882,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     ? Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
                     : Text("Nothing is saved until you confirm.");
 
-    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration)
+    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration, Label? identity)
     {
         bool IsCurrentReview()
             => renderGeneration == _renderGeneration
@@ -902,6 +900,10 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                 Text("OK"));
             return;
         }
+        // Use the verified review for guidance before the first await. Journal
+        // admission still checks the runner again under its own owner lease.
+        if (identity is not null) identity.Text = ReviewGuidance();
+        if (!IsCurrentReview()) return;
         Sr5PlaytimeDamageJournal applying = null!;
         string blocker = "Original-account damage history is unavailable.";
         Sr5PlaytimeDamageJournal reviewed = _journal;
