@@ -12,6 +12,8 @@ internal static partial class ReputationTests
     [
         ("NativeReputationActualEditorsPreviewAndConfirm", ViewConfirmation),
         ("NativeReputationActualBurnPreviewAndConfirm", ViewBurnConfirmation),
+        ("NativeReputationRetryOriginalAfterUnwrittenPreparation", ViewRetryPreparation),
+        ("NativeReputationReopenPendingBurnBeforeRetry", ViewPendingBurn),
         ("NativeReputationSupersededCloseShowsClosedResult", ViewSupersededClose),
         ("NativeReputationQueuedOldAppearanceCannotConfirm", ViewOldAppearance),
         ("NativeReputationLostResponseLocksEditorsUntilLookup", ViewRecovery),
@@ -164,6 +166,60 @@ internal static partial class ReputationTests
         Check(ui.Model.CanConfirm && !ui.Model.HasRetainedIntent);
     }
 
+    private static async Task ViewRetryPreparation()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        ui.Find<Entry>("street-cred").Text = "1";
+        await ui.Click("preview");
+        var operation = ui.Model.OperationId;
+        var original = ui.Model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        f.Backend.RejectBeforeWrite = true;
+        await ui.Click("confirm");
+        Check(!ui.Model.CanEdit && ui.Model.CanRetry && ui.Find<Label>("review").IsVisible);
+        Equal(0, f.Core.Commits);
+        await ui.Click("retry");
+        Equal(0, f.Core.Commits);
+        f.Backend.RejectBeforeWrite = false;
+        int writes = f.Backend.Writes;
+        await ui.Click("recover");
+        Equal(writes, f.Backend.Writes);
+        Equal(0, f.Core.Commits);
+        Check(ui.Model.CanRetry);
+        await ui.Click("retry");
+        Check(ui.Model.CanFinish);
+        Equal(operation, ui.Model.OperationId);
+        Equal(original, ui.Model.Checkpoint!.Receipt!.Command);
+        Equal(1, f.Core.Commits);
+        Equal(1, (await f.Coordinator.InspectAsync()).History.Count);
+    }
+
+    private static async Task ViewPendingBurn()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        const string reason = "Keep a lower profile";
+        ui.Find<Editor>("reason").Text = reason;
+        await ui.Click("burn");
+        var operation = ui.Model.OperationId;
+        f.Backend.LoseAtWrite = 1;
+        await ui.Click("confirm");
+        Equal(0, f.Core.Commits);
+        f.Backend.LoseAtWrite = 0;
+        var reopened = await ReputationView.Create(f);
+        Equal(operation, reopened.Model.OperationId);
+        var label = reopened.Find<Label>("review");
+        Check(label.IsVisible && !reopened.Find<VerticalStackLayout>("inputs").IsVisible);
+        Equal(PhoneStrings.Get("ReputationWizardPendingBurn", "PendingBurn") + Environment.NewLine + reason, label.Text);
+        Check(!reopened.Find<Button>("confirm").IsVisible && reopened.Find<Button>("retry").IsEnabled);
+        Equal(0, f.Core.Commits);
+        await reopened.Click("retry");
+        Check(reopened.Model.CanFinish);
+        Equal(operation, reopened.Model.Checkpoint!.Receipt!.Command.Request.OperationId);
+        Equal(2, reopened.Model.Checkpoint.Receipt.Quote.After.Inputs.BurntStreetCred);
+        Equal(1, f.Core.Commits);
+    }
+
     private static async Task ViewRecovery()
     {
         using var f = new Fixture();
@@ -307,7 +363,9 @@ internal static partial class ReputationTests
             var keys = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!
                 .Cast<System.Collections.DictionaryEntry>().Select(pair => (string)pair.Key)
                 .Where(key => key.StartsWith("ReputationWizard", StringComparison.Ordinal)).ToArray();
-            Equal(39, keys.Length);
+            Equal(41, keys.Length);
+            Check(keys.Contains("ReputationWizardPendingBurn"));
+            Check(keys.Contains("ReputationWizardPendingAdjustment"));
             foreach (string language in new[] { "en-GB", "de-AT", "es-MX" })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);

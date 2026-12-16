@@ -211,10 +211,21 @@ internal static partial class Program
         public int Commits, Lookups;
         public Exception? Failure;
         public Action? OnCommit;
+        public CharacterCareerSpecializationCatalog? Catalog;
+        public readonly List<CharacterCareerSpecializationRequest> PreviewRequests = [];
         public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
-            => new(CharacterCareerSpecializationOutcome.Available, new(SpecializationPreview().Binding, [SpecializationInput()], 0));
+            => new(CharacterCareerSpecializationOutcome.Available,
+                Catalog ?? new(SpecializationPreview().Binding, [SpecializationInput()], 0));
         public CharacterCareerSpecializationPreviewResult Preview(OwnerContextStamp owner, CharacterCareerSpecializationBinding binding, CharacterCareerSpecializationRequest request)
-            => new(CharacterCareerSpecializationOutcome.Available, SpecializationPreview() with { Request = request });
+        {
+            if (Catalog is null)
+                return new(CharacterCareerSpecializationOutcome.Available, SpecializationPreview() with { Request = request });
+            PreviewRequests.Add(request);
+            var input = Catalog.Skills.Single(skill => skill.Identity == request.SkillIdentity) with { Selection = request.Selection };
+            Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(input, out var quote) && quote.CanAdd,
+                "Invalid selected specialization quote.");
+            return new(CharacterCareerSpecializationOutcome.Available, new(request, binding, quote));
+        }
         public CharacterCareerSpecializationCommand Confirm(CharacterCareerSpecializationCommand preview)
         {
             var confirmed = preview with { ExplicitlyConfirmed = true };
@@ -235,6 +246,7 @@ internal static partial class Program
     private static async Task SpecializationDurabilityAsync(string mode)
     {
         if (mode == "legacy-load") { await LegacyLoadAsync("specialization"); return; }
+        if (mode == "categories") { await SpecializationCategoriesAsync(); return; }
         var disk = global::Android.Preferences.PreferenceManager.Store;
         if (mode is "legacy-write" or "legacy-write-false" or "legacy-remove" or "legacy-remove-false")
         {
@@ -352,6 +364,89 @@ internal static partial class Program
             Console.WriteLine($"PASS specialization {mode}: actual page confirmation, disk fence, dispatch and replay guards");
         }
         finally { release.Set(); }
+    }
+
+    private static async Task SpecializationCategoriesAsync()
+    {
+        var academic = SpecializationInput() with
+        {
+            Identity = new(Guid.Parse("77777777-7777-7777-7777-777777777777"), null, CharacterCareerSkillKind.Knowledge),
+            SkillName = "History", SkillCategory = "Academic", DictionaryKey = "History",
+            SkillGroup = string.Empty, EnabledSkillGroupMemberCount = 0
+        };
+        var interests = academic with
+        {
+            Identity = new(Guid.Parse("88888888-8888-8888-8888-888888888888"), null, CharacterCareerSkillKind.Knowledge),
+            SkillCategory = "Interests"
+        };
+        var duplicate = interests with
+        {
+            Identity = new(Guid.Parse("99999999-9999-9999-9999-999999999999"), null, CharacterCareerSkillKind.Knowledge)
+        };
+        CharacterCareerSkillSpecializationInput[] skills = [academic, interests, duplicate];
+        foreach (var skill in skills)
+            Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(skill, out var quote) && quote.CanAdd,
+                "Invalid Knowledge specialization catalog row.");
+
+        var host = new SpecializationHost();
+        var service = new SpecializationService { Catalog = new(SpecializationPreview().Binding, skills, 0) };
+        var journal = SpecJournal();
+        var coordinator = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, SpecOwner, WorkspaceId);
+        var page = new Sr5CareerSpecializationWizardPage(Session(host.Binding), coordinator);
+        await page.ModelAppearance();
+        var picker = Field<Picker>(page, "_skills");
+        var labels = picker.ItemsSource?.Cast<string>().ToArray() ?? [];
+        Require(labels.Length == skills.Length && labels.Distinct(StringComparer.Ordinal).Count() == skills.Length,
+            "Same-name Knowledge skills were conflated in the specialization picker.");
+        for (int i = 0; i < skills.Length; i++)
+            Require(labels[i].Contains(skills[i].SkillName, StringComparison.Ordinal)
+                && labels[i].Contains(skills[i].SkillCategory, StringComparison.Ordinal)
+                && !labels[i].Contains(i == 0 ? interests.SkillCategory : academic.SkillCategory, StringComparison.Ordinal),
+                "The specialization picker did not distinguish each Knowledge category.");
+
+        void RequireNoIdentities(string text)
+        {
+            foreach (var skill in skills)
+                Require(!text.Contains(skill.Identity.SkillId.ToString("D"), StringComparison.OrdinalIgnoreCase)
+                    && !text.Contains(skill.Identity.SkillId.ToString("N"), StringComparison.OrdinalIgnoreCase),
+                    "A hidden skill GUID was exposed as a specialization label.");
+        }
+        foreach (string label in labels) RequireNoIdentities(label);
+
+        async Task<string> PreviewSkillAsync(int index)
+        {
+            picker.SelectedIndex = index;
+            Field<Entry>(page, "_custom").Text = "Urban";
+            var button = Field<Button>(page, "_previewButton");
+            Require(button.IsEnabled, "The selected Knowledge skill did not allow a custom specialization preview.");
+            int before = service.PreviewRequests.Count;
+            ((IButtonController)button).SendClicked();
+            await page.LastAction.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(service.PreviewRequests.Count == before + 1, "The page did not request exactly one preview.");
+            var request = service.PreviewRequests[^1];
+            Require(request.SkillIdentity == skills[index].Identity
+                && request.Selection == new CharacterCareerSkillSpecializationSelection("Urban", CharacterCareerSkillSpecializationOptionKind.Custom, null),
+                "The custom specialization request targeted a different typed skill identity or selection.");
+            var preview = Field<CharacterCareerSpecializationCommand?>(page, "_preview");
+            Require(preview is not null && preview.Request == request && preview.Quote.Identity == skills[index].Identity,
+                "The page did not retain the selected Knowledge skill preview.");
+            string review = Field<Label>(page, "_review").Text ?? string.Empty;
+            Require(review.Contains(skills[index].SkillCategory, StringComparison.Ordinal)
+                && !review.Contains(academic.SkillCategory, StringComparison.Ordinal),
+                "The specialization preview lost the selected category or showed another category.");
+            RequireNoIdentities(review);
+            Require(service.Commits == 0 && service.Lookups == 0,
+                "Selecting or previewing a specialization dispatched a purchase or recovery lookup.");
+            return review.Split('\n')[0];
+        }
+
+        string secondReview = await PreviewSkillAsync(1);
+        string duplicateReview = await PreviewSkillAsync(2);
+        Require(secondReview != duplicateReview, "Same-category duplicate skills shared a specialization preview label.");
+        Require(await PreviewSkillAsync(1) == secondReview, "Returning to the second skill changed its specialization preview label.");
+        Require(journal.TryRead(out var saved, out _) && saved is null,
+            "Previewing Knowledge specializations created a durable purchase.");
+        Console.WriteLine("PASS specialization categories: actual page labels, typed custom previews and same-category duplicates without commit");
     }
 
     private static async Task SpecializationResultDisplayAsync(Sr5CareerSpecializationWizardPage page,
