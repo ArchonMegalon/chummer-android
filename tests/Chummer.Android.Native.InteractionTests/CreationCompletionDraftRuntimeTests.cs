@@ -432,6 +432,23 @@ internal static partial class AfterRunAuthorityHarness
                     && cold.Document.Content == before.Document.Content
                     && coordinator.State.Profile?.Created == false,
                     "The actual editable draft did not save one Creation revision.");
+                if (scenario == "draft-reopen-edit-finish")
+                {
+                    var expected = proposal.Request.QualityOptionIds.Order(StringComparer.Ordinal).ToArray();
+                    Require(expected.Length > 0, "Test setup proposed no qualities before Apply.");
+                    var reopened = await coordinator.LoadCreationCompletionInputsAsync();
+                    var savedIds = reopened.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds;
+                    Require(savedIds is not null && savedIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
+                        "The saved character does not contain every reviewed quality after Apply.");
+                    var freshQualities = coordinator.LoadCreationQualities().Value!;
+                    var editorOnReturn = CreationQualitiesPhoneAuthority.ProjectEditor(freshQualities, coordinator.State);
+                    var onReturn = new CreationQualitiesPhoneDraft();
+                    Require(onReturn.Bind(freshQualities, coordinator.State)
+                        && onReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && editorOnReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
+                        "The reopened Qualities page did not select the exact reviewed qualities.");
+                    Console.WriteLine("PASS exact quality IDs on saved runner and Qualities editor after Apply, count=" + expected.Length);
+                }
                 var savedFiles = CompletionFiles(runtime);
                 if (scenario is "draft-navigation-fault" or "draft-reload-fault")
                 {
@@ -491,10 +508,17 @@ internal static partial class AfterRunAuthorityHarness
                     Require(next.Value is not null && coordinator.IsCreationCompletionProposalCurrent(next.Value),
                         "Fresh Finish could not issue a new proposal after the saved draft was edited.");
                     var retained = fresh.Value!.Skills.CompositeBaseline!.Selections;
-                    Require(retained.Contacts.All(before => next.Value!.Request.Contacts.Any(after =>
-                            System.Text.Json.JsonSerializer.Serialize(before) == System.Text.Json.JsonSerializer.Serialize(after)))
-                        && retained.QualityOptionIds.All(id => next.Value!.Request.QualityOptionIds.Contains(id)),
-                        "Fresh Finish discarded or recreated previously accepted contacts or qualities.");
+                    var reviewedIds = proposal.Request.QualityOptionIds.Order(StringComparer.Ordinal).ToArray();
+                    var retainedIds = retained.QualityOptionIds.Order(StringComparer.Ordinal).ToArray();
+                    var proposedIds = next.Value!.Request.QualityOptionIds;
+                    var retainedContacts = retained.Contacts.Count(before => next.Value!.Request.Contacts.Any(after =>
+                        System.Text.Json.JsonSerializer.Serialize(before) == System.Text.Json.JsonSerializer.Serialize(after)));
+                    Require(retainedIds.SequenceEqual(reviewedIds),
+                        $"Attribute edit changed the {reviewedIds.Length} reviewed qualities to {retainedIds.Length}.");
+                    Require(retainedIds.All(id => proposedIds.Contains(id)),
+                        $"Fresh Finish dropped {retainedIds.Count(id => !proposedIds.Contains(id))} of {retainedIds.Length} qualities. Kept {retainedContacts} of {retained.Contacts.Count()} contact records.");
+                    Require(retainedContacts == retained.Contacts.Count(),
+                        $"Fresh Finish retained the qualities but matched only {retainedContacts} of {retained.Contacts.Count()} contacts.");
                     Require(next.Value!.Evaluation.Value is not null,
                         $"Fresh Finish proposal has no evaluated plan: {next.Outcome}; blockers="
                         + string.Join(",", next.Blockers.Concat(next.Value.Evaluation.Blockers).Take(8))
