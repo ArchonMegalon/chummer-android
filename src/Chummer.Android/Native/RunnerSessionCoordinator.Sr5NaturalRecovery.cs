@@ -16,7 +16,7 @@ internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending);
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
     NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null);
-internal enum NativeRecoveryPlanFailure { Unavailable, Stale, ReadFailed }
+internal enum NativeRecoveryPlanFailure { Unavailable, Stale, ReadFailed, Interrupted }
 internal enum NativeRecoveryStage { CheckingOriginalResult, RefreshingRunner }
 
 public sealed partial class RunnerSessionCoordinator
@@ -473,16 +473,24 @@ public sealed partial class RunnerSessionCoordinator
                 && pending.Command.WorkspaceRevision == completion.RecordedRevision - 1;
             if ((historyOnly || completed) && verifiedReadback is not null)
             {
+                // A failed progress display says nothing about which actions are
+                // available. Check the selection again before requesting a fresh plan.
+                try { readbackAccepted?.Invoke(new(fresh, result, false)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
+                    || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
                 try
                 {
-                    // The original journal is clear. A failed display refresh must
-                    // preserve that acknowledgement just like a failed plan read.
-                    // Display only, without reentering recovery or enabling actions.
-                    readbackAccepted?.Invoke(new(fresh, result, false));
                     // Planning acquires a fresh lease inside this activation gate.
                     prepared = await LoadNaturalRecoveryWithinActivationAsync(fresh, current, token,
                         verifiedReadback, reason => failure = reason);
                     if (prepared is null) failure ??= NativeRecoveryPlanFailure.Unavailable;
+                }
+                catch (OperationCanceledException)
+                {
+                    // A reader can stop independently of the page's lifetime.
+                    // Page cancellation and selection changes are checked below.
+                    failure = NativeRecoveryPlanFailure.Interrupted;
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -497,8 +505,8 @@ public sealed partial class RunnerSessionCoordinator
             try { NotifyChanged(); }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                prepared = null;
-                failure = NativeRecoveryPlanFailure.ReadFailed;
+                // Keep the freshly admitted screen or its actual load failure.
+                // A subscriber may have navigated away. Recheck before returning.
             }
             if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
                 || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;

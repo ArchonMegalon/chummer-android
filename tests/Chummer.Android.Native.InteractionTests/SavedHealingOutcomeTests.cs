@@ -1893,11 +1893,31 @@ internal static partial class AfterRunAuthorityHarness
                             throw new InvalidOperationException("Failed to refresh the saved result.");
                         });
                     Require(displayed is { Pending: false }
-                        && afterDisplayError is { Pending: false, PreparedScreen: null, PlanFailure: NativeRecoveryPlanFailure.ReadFailed }
+                        && afterDisplayError is { Pending: false, PreparedScreen: { } freshPlan, PlanFailure: null }
                         && afterDisplayError.Result == displayed.Result
+                        && freshPlan.Entry == entry && freshPlan.Pending is null && freshPlan.TransferPending is null
+                        && freshPlan.State.Activities.Single() == completed
                         && journal.Read(entry.Owner, runtime.Id) is null && probe.SessionReads == sessions + 1
-                        && reader.Reads == plans && probe.Submits == submits && probe.Recoveries == recoveries + 1,
-                        $"An interrupted display must preserve the verified {action} result without retrying or offering another action.");
+                        && reader.Reads == plans + 1 && probe.Submits == submits && probe.Recoveries == recoveries + 1,
+                        $"A display failure must preserve the verified {action} result and load one fresh plan without replay.");
+
+                    foreach (var cancel in new[] { true, false })
+                    {
+                        await Open(pending);
+                        using var lifetime = new CancellationTokenSource();
+                        bool selected = true;
+                        sessions = probe.SessionReads; plans = reader.Reads; recoveries = probe.Recoveries;
+                        var abandoned = await runtime.Coordinator.RecoverNaturalRecoveryAsync(
+                            Issued(), () => selected, lifetime.Token, readbackAccepted: _ =>
+                            {
+                                if (cancel) lifetime.Cancel(); else selected = false;
+                                throw new InvalidOperationException("The view went away during acknowledgement.");
+                            });
+                        Require(abandoned is { Pending: true, PreparedScreen: null } && reader.Reads == plans
+                            && journal.Read(entry.Owner, runtime.Id) is null && probe.SessionReads == sessions + 1
+                            && probe.Submits == submits && probe.Recoveries == recoveries + 1,
+                            "A verified receipt stays settled when the page leaves. No read or action can cross the selection.");
+                    }
 
                     foreach (string fault in new[] { "checking", "refreshing", "changed", "cancel-progress", "stale-progress" })
                     {
@@ -1940,8 +1960,9 @@ internal static partial class AfterRunAuthorityHarness
                         Require(observed is { Pending: false } && stages == 2 && probe.Recoveries == recoveries + 1
                             && probe.SessionReads == sessions + 1 && observed.Result.Operation == receipt.Operation
                             && journal.Read(entry.Owner, runtime.Id) is null
-                            && (fault != "changed" || views == 1 && observed.PreparedScreen is null
-                                && observed.PlanFailure == NativeRecoveryPlanFailure.ReadFailed),
+                            && observed.PlanFailure is null && observed.PreparedScreen is { } currentPlan
+                            && currentPlan.Entry == entry && currentPlan.State.Activities.Single() == completed
+                            && (fault != "changed" || views == 1),
                             $"A {fault} display failure must preserve the matched {action} receipt and readback.");
                     }
 
@@ -2076,11 +2097,38 @@ internal static partial class AfterRunAuthorityHarness
                         probe.RecoveryResult = SessionApiResult<SessionNaturalRecoveryReceipt>.Implemented(receipt);
                     }
 
-                    foreach (string failure in new[] { "revision", "throw", "null" })
+                    // Exercise the page itself with a failing observer. In particular,
+                    // Reserve should immediately offer Start without another user reload.
+                    await Open(pending);
+                    sessions = probe.SessionReads; plans = reader.Reads; recoveries = probe.Recoveries;
+                    int notifications = 0;
+                    void DisplayError(object? sender, EventArgs args)
+                    {
+                        notifications++;
+                        throw new InvalidOperationException("A different view could not refresh.");
+                    }
+                    runtime.Coordinator.Changed += DisplayError;
+                    try { await Tap("sr5-healing-recover"); }
+                    finally { runtime.Coordinator.Changed -= DisplayError; }
+                    string next = action switch
+                    {
+                        Sr5RecoveryAction.Reserve => "sr5-healing-start",
+                        Sr5RecoveryAction.Start => "sr5-healing-roll",
+                        _ => "sr5-healing-complete"
+                    };
+                    Require(notifications == 1 && Issued().State.Activities.Single() == completed
+                        && Buttons().Any(x => x.AutomationId == next)
+                        && !Buttons().Any(x => x.AutomationId is "sr5-healing-recover" or "sr5-healing-confirm")
+                        && journal.Read(entry.Owner, runtime.Id) is null && probe.SessionReads == sessions + 1
+                        && reader.Reads == plans + 1 && probe.Submits == submits && probe.Recoveries == recoveries + 1,
+                        $"An unrelated view error must leave the {action} receipt and its next step available.");
+
+                    foreach (string failure in new[] { "revision", "throw", "interrupted", "null" })
                     {
                         await Open(pending);
                         var validPlan = reader.Screen ?? throw new Exception("Readback fixture needs a valid fallback plan.");
                         if (failure == "throw") reader.ThrowOnRead = true;
+                        else if (failure == "interrupted") reader.DuringRead = () => throw new OperationCanceledException();
                         else if (failure == "null") reader.Screen = null;
                         else reader.Screen = validPlan with { WorkspaceRevision = entry.Runner.SavedRevision + 1 };
                         sessions = probe.SessionReads; plans = reader.Reads; history = probe.Reads;
@@ -2106,6 +2154,7 @@ internal static partial class AfterRunAuthorityHarness
                         string reason = failure switch
                         {
                             "throw" => "sr5-healing-options-read-failed",
+                            "interrupted" => "sr5-healing-options-interrupted",
                             "null" => "sr5-healing-options-unavailable",
                             _ => "sr5-healing-options-stale"
                         };
@@ -2115,7 +2164,7 @@ internal static partial class AfterRunAuthorityHarness
                             && Buttons().Any(x => x.AutomationId == "sr5-healing-back")
                             && Buttons().All(x => x.AutomationId is "sr5-healing-reload" or "sr5-healing-back"),
                             "Unavailable recovery options must offer only Reload saved recovery and Back.");
-                        reader.ThrowOnRead = false; reader.Screen = validPlan;
+                        reader.ThrowOnRead = false; reader.DuringRead = null; reader.Screen = validPlan;
                         sessions = probe.SessionReads; plans = reader.Reads;
                         await Tap("sr5-healing-reload");
                         var resumed = Issued();
