@@ -420,6 +420,10 @@ internal static partial class AfterRunAuthorityHarness
                             completionReader!, service!, loadoutService!, scenario, finalizationReader);
                         continue;
                     }
+                    static bool IsManualAction(Button button) =>
+                        button.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true
+                        || button.AutomationId == "creation-finalization-open-review";
+
                     Button open = CompletionPageControl<Button>(root, "creation-completion-open");
                     Require(open.IsEnabled, "SETUP: the unfinished Priority runner has no completion entry.");
                     if (scenario == "cancel")
@@ -435,17 +439,21 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             link.Status = status;
                             IssuedPageLifecycle(root, "Refresh");
-                            Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                            var unlinkedDashboard = MinimalVisible(root).ToList();
+                            Require(!unlinkedDashboard.Any(x => x.AutomationId == "creation-completion-open"),
                                 "Only a linked device may display Starter suggestions.");
+                            Require(unlinkedDashboard.OfType<Button>().Any(IsManualAction),
+                                "Hiding Starter suggestions must preserve manual creation or final review.");
                         }
                         link.Status = AndroidAccountLinkStatus.Linked;
                         IssuedPageLifecycle(root, "Refresh");
                         open = CompletionPageControl<Button>(root, "creation-completion-open");
                     }
                     var dashboardControls = MinimalVisible(root).ToList();
-                    foreach (var manual in dashboardControls.OfType<Button>().Where(x =>
-                        x.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true
-                        || x.AutomationId == "creation-finalization-open-review"))
+                    var manualActions = dashboardControls.OfType<Button>().Where(IsManualAction).ToList();
+                    if (scenario == "cancel")
+                        Require(manualActions.Count > 0, "Restoring suggestions lost the manual creation route.");
+                    foreach (var manual in manualActions)
                         Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
                             "Optional starter suggestions displaced the legal manual continuation or final review.");
                     await ClickCompletionControlAsync(ui, open);
