@@ -212,10 +212,12 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "initiation-cancel")
                     {
                         var canceledConfirm = Button("career-magic-confirm");
+                        var canceledCancel = Button("career-magic-cancel-review");
                         await Click("career-magic-cancel-review");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledConfirm).SendClicked()));
                         Require(!Has("career-magic-confirm") && Has("career-magic-review-initiation") && tx.Commits == 0
-                            && tx.Operation == Guid.Empty && tx.Lookups.Count == 0 && journal.Read(reviewOwner, runtime.Id) is null,
+                            && tx.Operation == Guid.Empty && tx.Lookups.Count == 0 && journal.Read(reviewOwner, runtime.Id) is null
+                            && MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
                             "Canceled initiation retained confirmation dispatched or persisted intent.");
                         await Click("career-magic-review-initiation");
                         var fresh = Review();
@@ -225,14 +227,18 @@ internal static partial class AfterRunAuthorityHarness
                             "Fresh initiation review reused the canceled transaction or silently changed the explicit choice.");
                         expectedInitiation = new(reviewOwner, null, fresh.Initiation);
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledConfirm).SendClicked()));
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledCancel).SendClicked()));
                         Require(tx.Commits == 0 && tx.Operation == Guid.Empty && tx.Lookups.Count == 0
-                            && journal.Read(reviewOwner, runtime.Id) is null && ReferenceEquals(fresh, Review()),
-                            "Canceled confirmation reused or replaced the fresh initiation review.");
+                            && journal.Read(reviewOwner, runtime.Id) is null && ReferenceEquals(fresh, Review())
+                            && Has("career-magic-confirm") && !MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
+                            "Canceled review callbacks changed the fresh initiation review.");
                     }
                     if (scenario == "cancel")
                     {
                         await Click("career-magic-cancel-review");
-                        Require(tx.Commits == 0 && journal.Read(owners.Capture(), runtime.Id) is null, "Cancel submitted or retained a purchase.");
+                        Require(tx.Commits == 0 && journal.Read(owners.Capture(), runtime.Id) is null
+                            && !Has("career-magic-confirm") && MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
+                            "Cancel did not dismiss the unsubmitted review without retaining a purchase.");
                         IssuedPageLifecycle(page, "OnDisappearing"); continue;
                     }
                     if (scenario is "owner" or "owner-aba" or "revision" or "initiation-owner" or "initiation-owner-aba" or "initiation-revision")
@@ -285,28 +291,41 @@ internal static partial class AfterRunAuthorityHarness
                         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         tx.BeforeCommit = () => { entered.TrySetResult(); Require(release.Wait(TimeSpan.FromSeconds(10)), "Commit release missing."); };
                         var confirm = Button("career-magic-confirm");
+                        var cancel = Button("career-magic-cancel-review");
+                        var review = Review();
+                        var pending = new CareerMagicPending(reviewOwner, review.Power, review.Initiation);
+                        Require(pending.IsValid, "SETUP: confirmation lacks a valid reviewed operation.");
                         var first = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
                         try
                         {
                             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                            if (initiationConfirmation)
-                                Require(tx.Commits == 0 && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), expectedInitiation),
-                                    "Initiation did not persist its exact reviewed operation before dispatch.");
+                            Require(tx.Commits == 0 && ReferenceEquals(review, Review())
+                                && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), pending),
+                                "Confirmation did not persist its exact reviewed operation before dispatch.");
+                            var busyControls = MinimalVisible(page).ToArray();
+                            ((IButtonController)cancel).SendClicked();
                             ((IButtonController)confirm).SendClicked();
-                            Require(!Has("career-magic-confirm") && Has("career-magic-loading"), "Busy action left overlapping controls.");
-                            if (initiationConfirmation)
-                                Require(tx.Commits == 0 && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), expectedInitiation),
-                                    "Overlapping initiation confirmation replaced or lost pending identity.");
+                            await Task.Yield();
+                            Require(ReferenceEquals(review, Review()) && MinimalVisible(page).SequenceEqual(busyControls)
+                                && !Has("career-magic-confirm") && Has("career-magic-loading")
+                                && !MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
+                                "Retained busy confirmation callbacks canceled the review or changed its controls.");
+                            Require(tx.Commits == 0 && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), pending),
+                                "Overlapping confirmation callbacks replaced or lost pending identity.");
                         }
                         finally { release.Set(); }
                         await JoinIssuedPageAsync(first);
-                        if (initiationConfirmation)
-                        {
-                            int lookups = tx.Lookups.Count;
-                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
-                            Require(tx.Lookups.Count == lookups && Has("career-magic-forward") && !Has("career-magic-confirm"),
-                                "Repeated completed initiation confirmation queried or reopened a transaction.");
-                        }
+                        int lookups = tx.Lookups.Count;
+                        var savedControls = MinimalVisible(page).ToArray();
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked()));
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+                        Require(tx.Commits == 1 && tx.Operation == pending.Operation && tx.Lookups.Count == lookups
+                            && tx.Lookups.All(x => x == pending.Operation)
+                            && CharacterCareerInitiationRules.Same(journal.Read(reviewOwner, runtime.Id), pending)
+                            && MinimalVisible(page).SequenceEqual(savedControls) && Has("career-magic-forward") && !Has("career-magic-confirm")
+                            && MinimalVisibleText(page).Contains("Magic change saved")
+                            && !MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
+                            "Retained completed confirmation callbacks changed the saved operation or falsely reported cancellation.");
                     }
                     else await Click("career-magic-confirm");
                     Require(tx.Commits == 1, "Confirm did not call exactly one typed transaction.");
