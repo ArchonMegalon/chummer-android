@@ -139,6 +139,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         bool canOpenAfterRun = Sr5AfterRunSettlementEntryGuard.TryValidate(
             afterRunPresenter.Binding,
             out string afterRunBlocker);
+        var reload = SavedRunnerReloadRow(Coordinator, Current, RunAsync,
+            _loadLifetime?.Token ?? new CancellationToken(canceled: true));
+        if (reload is not null) canOpenAfterRun = false;
         _afterRunEntryBlocker = canOpenAfterRun ? null : afterRunBlocker;
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("After the run"),
@@ -152,8 +155,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run-governed"));
-        if (!canOpenAfterRun && SavedRunnerReloadRow(Coordinator, Current, RunAsync,
-                _loadLifetime?.Token ?? new CancellationToken(canceled: true)) is { } reload)
+        if (reload is not null)
             _body.Add(reload);
         else if (!string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
         {
@@ -320,15 +322,13 @@ public sealed class Sr5CareerWizardPage : NativePageBase
     internal static View? SavedRunnerReloadRow(RunnerSessionCoordinator coordinator,
         Func<bool> current, Func<Func<Task>, Task> run, CancellationToken token)
     {
-        if (!coordinator.SupportsAfterRunRewardEntry || string.IsNullOrWhiteSpace(coordinator.State.Error)
-            || coordinator.CaptureSr5CareerWizardNavigation() is not { } entry
-            || !entry.Runner.CanReloadSavedSr5() || entry.Runner.IsCleanSavedSr5()) return null;
+        if (coordinator.CaptureAfterRunReload() is not { } entry) return null;
 
         return NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("Reload saved runner"),
             Sr5CareerFlowStrings.Text("Reload to check the last run. This won’t add rewards."),
             () => !token.IsCancellationRequested && current()
-                && coordinator.CaptureSr5CareerWizardNavigation() == entry
+                && coordinator.CaptureAfterRunReload() == entry
                 ? run(() => coordinator.ReloadAfterRunRewardWorkspaceAsync(entry.Runner, token, entry))
                 : Task.CompletedTask,
             automationId: "sr5-after-run-reload-saved");

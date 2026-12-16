@@ -1159,8 +1159,8 @@ internal static partial class AfterRunAuthorityHarness
         Guid operationId = model.OperationId;
         if (returning is not null)
         {
-            Require(!string.IsNullOrWhiteSpace(runtime.Presenter.State.Error),
-                "SETUP: interrupted refresh did not retain a presenter error.");
+            Require(runtime.Coordinator.CaptureAfterRunReload() is not null,
+                "The failed shell refresh must stay recoverable even when the presenter is clean.");
             // Leave the original model behind and open an independent Career page.
             var page = new Sr5CareerWizardPage(runtime.Coordinator);
             var navigation = new NavigationPage(page);
