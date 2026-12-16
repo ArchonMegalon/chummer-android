@@ -819,7 +819,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         Sr5RecoveryPhase.Reserved => Text("Time reserved. Start recovery after confirming the prerequisites."),
         Sr5RecoveryPhase.Started => Text("Recovery started. Finish the in-game interval, then record one roll. Time alone does not heal."),
         Sr5RecoveryPhase.RollUnresolved => Text("Check the original roll result. Do not roll again or apply healing while it is unconfirmed."),
-        Sr5RecoveryPhase.Rolled when activity.Roll?.Glitch == true => RecoveryBlocker(CharacterSr5HealingBlocker.GlitchRequiresResolution),
+        Sr5RecoveryPhase.Rolled when activity.Roll is { Glitch: true } glitch => SavedRollSummary(glitch.Hits) + " "
+            + RecoveryBlocker(CharacterSr5HealingBlocker.GlitchRequiresResolution),
         Sr5RecoveryPhase.Rolled => SavedRollSummary(activity.Roll!.Hits) + " "
             + Format(activity.Completion!.BoxesHealed == 1
                 ? "Review {0} box of healing before applying." : "Review {0} boxes of healing before applying.", activity.Completion.BoxesHealed),
