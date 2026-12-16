@@ -90,7 +90,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             && _campaignTime.Bind(null);
     }
     private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true,
-        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedReservation = null)
+        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedCommand = null)
     {
         _checkedReservation = null;
         if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
@@ -99,7 +99,10 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         var next = Coordinator.CaptureNaturalRecoveryEntry();
         // This binding survives disappearance; _context belongs only to the current load.
-        if (BindCampaignTime(next)) _notice = null;
+        // A manual reload replaces the previous phase with fresh history.
+        // Leave unresolved action prompts and read failures in place.
+        if (BindCampaignTime(next) || (_recoveryAttempt is null && _savedOutcome is { } previousOutcome
+            && _notice == RecoveryPhase(previousOutcome))) _notice = null;
         _review = null; _transferReview = null; _context = next ?? _recoveryAttempt?.Entry;
         _busy = true; _screen = null; _savedOutcome = ConfirmedRecoveryOutcome(); Refresh();
         try
@@ -110,7 +113,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             // Keep the just-verified readback handoff on its existing route.
             var retainedCheck = entry is not null && preparedScreen is null
                 ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token,
-                    attemptedReservation) : null;
+                    attemptedCommand) : null;
             if (!Current(generation) || token.IsCancellationRequested) return;
             if (entry is not null && retainedCheck is null)
             {
@@ -203,6 +206,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _body.Add(NativeTheme.Body(aiCondition
                 ? Text("Review and save Core and Home damage. Recovery is unavailable for this runner.")
                 : Text("Rest to recover Stun or Physical damage. Choose the time in your campaign. Recovery is independent of your phone’s clock.")));
+        string? displayedNotice = null;
         if ((!_busy || _recoveryStatus is null) && _notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
         {
@@ -219,7 +223,20 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 };
             }
             _body.Add(notice);
+            displayedNotice = _notice;
         }
+
+        void AddActivityPhase(Sr5RecoveryActivity activity)
+        {
+            string phase = RecoveryPhase(activity);
+            // The just-confirmed result can also be the active interval.
+            // Keep distinct history even when two rests have the same wording.
+            if (phase == displayedNotice && _savedOutcome is { } saved
+                && saved.Reservation.Plan.ActivityId == activity.Reservation.Plan.ActivityId
+                && saved.Phase == activity.Phase) return;
+            _body.Add(NativeTheme.Body(phase));
+        }
+
         if (_savedOutcome is { } savedOutcome && (_busy || _screen is null))
         {
             var saved = NativeTheme.Body(Text("Last saved recovery result") + "\n" + RecoveryPhase(savedOutcome)
@@ -333,7 +350,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 else
                 {
                     _body.Add(NativeTheme.Body(Text("Live wounds changed during recovery. Review cancellation of the original activity before saving live condition. Cancellation does not heal or remove the new damage.")));
-                    _body.Add(NativeTheme.Body(RecoveryPhase(active)));
+                    AddActivityPhase(active);
                     if (active.Phase is Sr5RecoveryPhase.Reserved or Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
                     {
                         if (active.Phase is Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled)
@@ -357,7 +374,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if ((active is null || !available) && screen.State.Calendar.Count > 0)
                     _body.Add(NativeTheme.Body(Format("Saved weeks: {0}. Choose a time within those weeks that doesn’t overlap another rest.", screen.State.Calendar.Count)));
                 foreach (var a in screen.State.Activities.Where(a => a != completed).TakeLast(completed is null ? 4 : 3))
-                    _body.Add(NativeTheme.Body(RecoveryPhase(a)));
+                    AddActivityPhase(a);
                 bool needsWeek = active is null && screen.State.Calendar.Count == 0;
                 if (needsWeek) AddPrerequisites(screen);
                 if (available)
@@ -681,15 +698,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var pending = _screen.Pending;
         _checkedReservation = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
-        Sr5RecoveryCommand? attemptedReservation = null;
-        if (action == Sr5RecoveryAction.Reserve)
+        Sr5RecoveryCommand? attemptedCommand = null;
+        if (action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Roll)
         {
             if (!recover && _review?.SessionReview is not null)
-                attemptedReservation = _review.Review.Command with { ExplicitlyConfirmed = true };
+                attemptedCommand = _review.Review.Command with { ExplicitlyConfirmed = true };
             else if (recover && _screen.Session is null && pending?.SessionReview is not null)
                 // Keep the original check available on a journal-only screen.
                 // A full screen still refreshes current wounds and ammunition.
-                attemptedReservation = pending.Command;
+                attemptedCommand = pending.Command;
         }
         var attempt = new RecoveryAttempt(_screen.Entry, action);
         _recoveryAttempt = attempt;
@@ -728,7 +745,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
             _notice = RecoveryAttemptNotice(unavailable: false);
             await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen,
-                attemptedReservation: result is { Pending: false } ? null : attemptedReservation);
+                attemptedCommand: result is { Pending: false } ? null : attemptedCommand);
             // A completed lookup is feedback, never proof of absence. Bind it only
             // to the same retained request on the current, reloaded screen.
             if (Current(generation) && recover && result is { Pending: true }

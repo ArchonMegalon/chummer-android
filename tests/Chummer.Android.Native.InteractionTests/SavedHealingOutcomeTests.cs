@@ -1858,6 +1858,17 @@ internal static partial class AfterRunAuthorityHarness
                             _ => "sr5-healing-complete"
                         })),
                         "Live Reserve/Start/Roll must submit once, verify one leased read and plan once outside that lease at the same revision.");
+                    string expectedPhase = action switch
+                    {
+                        Sr5RecoveryAction.Reserve => "Time reserved.",
+                        Sr5RecoveryAction.Start => "Recovery started.",
+                        _ => "Saved roll:"
+                    };
+                    void RequireSinglePhase() =>
+                        Require(IssuedElements(page).OfType<Label>().Count(label =>
+                            label.IsVisible && label.Text?.StartsWith(expectedPhase, StringComparison.Ordinal) == true) == 1,
+                            $"Show the current {action} result once, preserving the interval and next action.");
+                    RequireSinglePhase();
                     int acknowledgements = 0;
                     Require(await runtime.Coordinator.ConfirmNaturalRecoveryAsync(review, () => true, CancellationToken.None,
                         readbackAccepted: _ => acknowledgements++) is null
@@ -1868,6 +1879,7 @@ internal static partial class AfterRunAuthorityHarness
                     await Tap("sr5-healing-reload");
                     Require(probe.SessionReads == sessions + 1 && reader.Reads == plans + 1 && probe.Submits == submits + 1,
                         "A later reload must not reuse the prepared readback at the same revision.");
+                    RequireSinglePhase();
                     probe.Session = matched with { Blocker = "Changed live admission" };
                     Require(await runtime.Coordinator.PreviewNaturalRecoveryAsync(Issued(), pending.Command.Request with
                         { OperationId = Guid.NewGuid() }, () => true, CancellationToken.None) is null
@@ -1966,17 +1978,20 @@ internal static partial class AfterRunAuthorityHarness
                             $"A {fault} display failure must preserve the matched {action} receipt and readback.");
                     }
 
-                    if (action == Sr5RecoveryAction.Reserve)
+                    if (action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Roll)
                     {
+                        bool checkingRoll = action == Sr5RecoveryAction.Roll;
+                        string checkLabel = checkingRoll ? "Check roll result" : "Check reservation";
+                        string nextAction = checkingRoll ? "sr5-healing-complete" : "sr5-healing-start";
                         await Open(pending);
                         Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
                             CancellationToken.None, pending.Command with { ReviewDigest = hash }) is null,
-                            "A different reservation must not borrow this original check.");
+                            "A different request must not borrow this original check.");
                         journal.ClearResolved(pending);
                         await Tap("sr5-healing-reload");
                         var retryReview = await runtime.Coordinator.PreviewNaturalRecoveryAsync(Issued(),
                             pending.Command.Request, () => true, CancellationToken.None)
-                            ?? throw new Exception("Missing reservation preview.");
+                            ?? throw new Exception("Missing original recovery preview.");
                         reviewField.SetValue(page, retryReview);
                         IssuedPageLifecycle(page, "Refresh");
                         probe.RecoveryResult = null;
@@ -1985,10 +2000,11 @@ internal static partial class AfterRunAuthorityHarness
                         await Tap("sr5-healing-confirm");
                         RequireRetained(pending);
                         Require(Issued().Session is null && pending.SameOriginal(Issued().Pending)
-                            && Buttons().Any(b => b.AutomationId == "sr5-healing-recover" && b.Text == "Check reservation")
+                            && Buttons().Any(b => b.AutomationId == "sr5-healing-recover" && b.Text == checkLabel)
+                            && !Buttons().Any(b => b.AutomationId is "sr5-healing-roll" or "sr5-healing-confirm" or "sr5-healing-complete")
                             && probe.SessionReads == sessions && reader.Reads == plans && probe.Reads == history
                             && probe.Submits == submits + 1 && probe.Recoveries == recoveries + 1,
-                            "Unconfirmed Reserve needs an immediate original lookup without any optional load or repeat.");
+                            $"Unconfirmed {action} needs an immediate original lookup without any optional load or repeat.");
                         submits = probe.Submits;
                         using (var allowOptional = new ManualResetEventSlim())
                         {
@@ -2011,7 +2027,9 @@ internal static partial class AfterRunAuthorityHarness
                                 RequireRetained(pending);
                                 Require(Issued().Session is null && pending.SameOriginal(Issued().Pending)
                                     && Buttons().Any(b => b.AutomationId == "sr5-healing-recover")
-                                    && Copy().Contains(checkedCopy, StringComparison.Ordinal)
+                                    && Copy().Contains(checkingRoll ? "Do not roll again." : checkedCopy, StringComparison.Ordinal)
+                                    && (!checkingRoll || !Buttons().Any(b => b.AutomationId is "sr5-healing-dismiss-reservation"
+                                        or "sr5-healing-roll" or "sr5-healing-confirm" or "sr5-healing-complete"))
                                     && probe.Reads == history && reader.Reads == plans && probe.SessionReads == sessions
                                     && probe.Submits == submits && probe.Recoveries == recoveries + 2
                                     && owners.ActiveLeases == 0,
@@ -2033,8 +2051,9 @@ internal static partial class AfterRunAuthorityHarness
                         await Tap("sr5-healing-recover");
                         Require(journal.Read(entry.Owner, runtime.Id) is null && probe.Submits == submits
                             && probe.Recoveries == recoveries + 3 && probe.SessionReads == sessions + 1
-                            && reader.Reads == plans + 1 && Buttons().Any(b => b.AutomationId == "sr5-healing-start"),
-                            "Only fresh readback of the checked original may offer Start.");
+                            && reader.Reads == plans + 1 && Buttons().Any(b => b.AutomationId == nextAction),
+                            $"Only fresh readback of the checked original may offer {nextAction}.");
+                        RequireSinglePhase();
                     }
 
                     var failures = new[] { "live", "canonical", "revision", "blocked", "throw", "cancel", "stale", "replacement", "receipt" }
