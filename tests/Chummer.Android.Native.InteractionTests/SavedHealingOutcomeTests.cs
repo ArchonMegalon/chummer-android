@@ -290,6 +290,47 @@ internal static partial class AfterRunAuthorityHarness
                         Check(outcome is null, "A pending rest was exposed as a final recovery outcome.");
                     return activity;
                 }
+                void CheckStartJournalRoundTrip(NativeRecoveryReview issued, CharacterWorkspaceId workspace)
+                {
+                    var owner = account.Owner.Capture();
+                    var command = issued.Review.Command with { ExplicitlyConfirmed = true };
+                    var pending = new Sr5NaturalRecoveryPending(command,
+                        CharacterSr5NaturalRecoveryTransaction.Digest(command), owner.Owner.IsLocalSingleUser)
+                    { OriginalReview = issued.Review, SessionReview = issued.SessionReview };
+                    Check(issued.Screen.Entry.Owner == owner && command.Request.Action == Sr5RecoveryAction.Start
+                        && issued.SessionReview is not null && pending.IsValid && pending.Matches(owner, workspace),
+                        "The actual Start review did not supply a complete, valid owner-bound pending request.");
+
+                    // Copy only the already-issued authority; never dispatch it or touch the runtime journal.
+                    string probeDirectory = Path.Combine(directory, "start-review-journal-probe");
+                    new Sr5NaturalRecoveryJournal(probeDirectory).Create(pending);
+                    string path = Directory.GetFiles(probeDirectory).Single();
+                    byte[] originalBytes = File.ReadAllBytes(path);
+                    var reopened = new Sr5NaturalRecoveryJournal(probeDirectory);
+                    var restored = reopened.Read(owner, workspace);
+                    Check(restored is { IsValid: true, OriginalReview: not null, SessionReview: not null }
+                        && pending.SameOriginal(restored) && restored.CommandDigest == pending.CommandDigest
+                        && restored.Command.OwnerId == owner.Owner.NormalizedValue
+                        && restored.Command.Request.WorkspaceId == workspace && restored.Matches(owner, workspace),
+                        "A fresh journal did not restore the full original Start review, session review and digest.");
+                    var otherOwner = new OwnerContextStamp(ContactsOwnerB, Guid.NewGuid().ToString("N"), 1);
+                    var otherWorkspace = new CharacterWorkspaceId(Guid.NewGuid().ToString("D"));
+                    Check(!restored!.Matches(otherOwner, workspace) && !restored.Matches(owner, otherWorkspace)
+                        && reopened.Read(otherOwner, workspace) is null && reopened.Read(owner, otherWorkspace) is null,
+                        "The retained Start request crossed its owner or workspace binding.");
+                    Check(File.ReadAllBytes(path).SequenceEqual(originalBytes),
+                        "Reading the saved Start request changed its original bytes.");
+
+                    // A damaged saved copy must fail closed and remain available for diagnosis.
+                    byte[] truncatedBytes = originalBytes[..^1];
+                    File.WriteAllBytes(path, truncatedBytes);
+                    bool rejected = false;
+                    try { reopened.Read(owner, workspace); }
+                    catch (JsonException) { rejected = true; }
+                    Check(rejected && File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(truncatedBytes)
+                        && Directory.GetFiles(probeDirectory).Length == 1,
+                        "A truncated Start request was accepted, removed or rewritten instead of being retained.");
+                }
                 async Task<Sr5RecoveryActivity> ReviewAndConfirmAsync(NativeRewardRuntime runtime,
                     Sr5NaturalRecoveryPage page, string buttonId, string reviewCopy, Sr5RecoveryPhase phase, int stun, long revision)
                 {
@@ -297,6 +338,13 @@ internal static partial class AfterRunAuthorityHarness
                     await TapAsync(page, buttonId);
                     Check(Buttons(page).Any(b => b.AutomationId == "sr5-healing-confirm")
                         && Copy(page).Contains(reviewCopy, StringComparison.Ordinal), "The page did not issue the explicit action review.");
+                    if (buttonId == "sr5-healing-start")
+                    {
+                        var issued = typeof(Sr5NaturalRecoveryPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(page) as NativeRecoveryReview;
+                        Check(issued is not null, "The page lost its actual issued Start review.");
+                        CheckStartJournalRoundTrip(issued!, runtime.Id);
+                    }
                     Check(await SavedAsync(runtime) == before, "Review changed saved damage, recovery history or the operation count.");
                     // A ledger-only action must leave the saved character selected. A full
                     // overview refresh after the calendar edit used to lose this runner.
