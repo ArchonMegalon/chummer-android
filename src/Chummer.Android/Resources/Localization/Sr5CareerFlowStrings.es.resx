@@ -92,6 +92,9 @@
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>Se omiten {0} habilidad(es) porque su autoridad exacta no puede reproducirse de forma segura.</value></data>
   <data name="Review advancement" xml:space="preserve"><value>Revisar la mejora</value></data>
   <data name="No exact active-skill quote is available." xml:space="preserve"><value>No hay ninguna cotización exacta de habilidad activa disponible.</value></data>
+  <data name="{0} · {1} · rating {2} · blocked" xml:space="preserve"><value>{0} · {1} · nivel {2} · no disponible</value></data>
+  <data name="Current {0} · maximum {1}" xml:space="preserve"><value>Actual {0} · máximo {1}</value></data>
+  <data name="Cost {0} Karma · available {1}" xml:space="preserve"><value>Coste de Karma {0} · disponible {1}</value></data>
   <data name="Current {0} · after {1} · maximum {2}" xml:space="preserve"><value>Actual {0} · después {1} · máximo {2}</value></data>
   <data name="This public action is available only to a created SR5 runner." xml:space="preserve"><value>Esta acción pública solo está disponible para un runner SR5 creado.</value></data>
   <data name="This runner changed. Reopen advancement." xml:space="preserve"><value>Este runner cambió. Vuelve a abrir la mejora.</value></data>
@@ -202,7 +205,6 @@
   <data name="Saved knowledge skill" xml:space="preserve"><value>Habilidad de conocimiento guardada</value></data>
   <data name="{0} knowledge skill quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>Se omitieron {0} cotización(es) de habilidad de conocimiento y {1} recibo(s) porque no se pudo reproducir la autoridad exacta.</value></data>
   <data name="{0} · {1} · {2} → {3} · {4} Karma" xml:space="preserve"><value>{0} · {1} · {2} → {3} · {4} Karma</value></data>
-  <data name="{0} · {1} · {2} → {3} · blocked" xml:space="preserve"><value>{0} · {1} · {2} → {3} · bloqueado</value></data>
   <data name="No exact knowledge skill quote is available." xml:space="preserve"><value>No hay ninguna cotización exacta de habilidad de conocimiento disponible.</value></data>
   <data name="This runner changed. Reopen knowledge skill advancement." xml:space="preserve"><value>Este runner cambió. Vuelve a abrir la mejora de habilidad de conocimiento.</value></data>
   <data name="No exact knowledge skill projection is available." xml:space="preserve"><value>No hay ninguna proyección exacta de habilidad de conocimiento disponible.</value></data>
@@ -5233,6 +5235,7 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Equipped: {0}" xml:space="preserve"><value>Equipado: {0}</value></data>
   <data name="Unequipped: {0}" xml:space="preserve"><value>Sin equipar: {0}</value></data>
   <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preajuste {1} de {2}</value></data>
+  <data name="Saved loadout preset" xml:space="preserve"><value>Preajuste de equipo guardado</value></data>
   <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Preajuste de equipo guardado: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Copia {1} de {2}</value>
@@ -5625,4 +5628,7 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Reserve {0:g} hour. {1} saved damage, {2} dice. No currency cost." xml:space="preserve"><value>Reservar {0:g} hora. {1} de daño guardado, {2} dados. Sin coste monetario.</value></data>
   <data name="Reload saved runner" xml:space="preserve"><value>Volver a cargar el personaje guardado</value></data>
   <data name="Reload to check the last run. This won’t add rewards." xml:space="preserve"><value>Vuelve a cargar para revisar la última misión. No se añadirán recompensas.</value></data>
+  <data name="Loading current local play…" xml:space="preserve"><value>Cargando la partida local…</value></data>
+  <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>No se pudieron cargar las opciones de recuperación. Elige Recargar recuperación guardada para continuar.</value></data>
+  <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Elige Recargar recuperación guardada para comprobar el resultado original. No repitas la acción.</value></data>
 </root>

@@ -5,6 +5,20 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
+// A blocked quote can still have a real price, but it never describes a purchase.
+internal readonly record struct KnowledgeSkillPreview(int? Cost, int? NextRating, int? RemainingKarma)
+{
+    internal static KnowledgeSkillPreview From(CharacterCareerKnowledgeSkillAdvanceQuote quote)
+    {
+        if (quote.KarmaCost < 0)
+            return default;
+        if (!quote.CanAdvance)
+            return new(quote.Blocker == CharacterCareerKnowledgeSkillAdvanceBlocker.InsufficientKarma
+                ? quote.KarmaCost : null, null, null);
+        return new(quote.KarmaCost, quote.TotalBaseRating + 1, quote.AvailableKarma - quote.KarmaCost);
+    }
+}
+
 /// <summary>
 /// A reviewed SR5 knowledge skill advancement. The draft retains the exact typed
 /// Core quote and plan; Android never rebuilds costs or legality itself.

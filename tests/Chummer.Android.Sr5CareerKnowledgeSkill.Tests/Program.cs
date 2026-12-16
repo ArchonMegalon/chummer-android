@@ -19,6 +19,7 @@ internal static class KnowledgeSkillAuthorityHarness
     {
         (string Name, Action Test)[] tests =
         [
+            (nameof(PreviewShowsOnlyPossiblePurchases), PreviewShowsOnlyPossiblePurchases),
             (nameof(DraftKeepsKnowledgeIdentityAndAllCasDimensions), DraftKeepsKnowledgeIdentityAndAllCasDimensions),
             (nameof(ActionKindNumericIdentityIsStable), ActionKindNumericIdentityIsStable),
             (nameof(NativeLanguageCannotCreateReviewedDraft), NativeLanguageCannotCreateReviewedDraft),
@@ -67,6 +68,26 @@ internal static class KnowledgeSkillAuthorityHarness
         Check(JsonSerializer.Deserialize<Sr5CareerActionKind>(payload)
                 == Sr5CareerActionKind.KnowledgeSkillAdvance,
             "Knowledge numeric JSON did not round-trip.");
+    }
+
+    private static void PreviewShowsOnlyPossiblePurchases()
+    {
+        var capped = Quote(true, rating: 12, karmaPoints: 11);
+        Check(capped.Blocker == CharacterCareerKnowledgeSkillAdvanceBlocker.AtMaximum && capped.KarmaCost == -1,
+            "The capped fixture must exercise the Core no-price value.");
+        Check(KnowledgeSkillPreview.From(capped) == new KnowledgeSkillPreview(null, null, null),
+            "A capped skill has no price or possible next rating.");
+        var native = Quote(true, skillType: "Language", nativeLanguage: true);
+        Check(KnowledgeSkillPreview.From(native) == new KnowledgeSkillPreview(null, null, null),
+            "A native language cannot be offered as a Karma purchase.");
+        var shortfall = Quote(true, availableKarma: 3);
+        Check(shortfall.Blocker == CharacterCareerKnowledgeSkillAdvanceBlocker.InsufficientKarma
+            && KnowledgeSkillPreview.From(shortfall) == new KnowledgeSkillPreview(4, null, null),
+            "Show the required cost without inventing a negative remaining balance.");
+        Check(KnowledgeSkillPreview.From(Quote(true, availableKarma: 4)) == new KnowledgeSkillPreview(4, 4, 0),
+            "An exact spend must show the successor rating and zero remaining Karma.");
+        Check(KnowledgeSkillPreview.From(Quote(true, improvementCost: 0)) == new KnowledgeSkillPreview(0, 4, 50),
+            "An affordable zero-cost improvement must remain visible.");
     }
 
     private static void DraftKeepsKnowledgeIdentityAndAllCasDimensions()
@@ -707,7 +728,8 @@ internal static class KnowledgeSkillAuthorityHarness
         int rating = 3,
         int karmaPoints = 2,
         int availableKarma = 50,
-        string rawCharacterState = "runner-before")
+        string rawCharacterState = "runner-before",
+        int improvementCost = 1)
     {
         CharacterCareerKnowledgeSkillAdvanceInput input = new(
             new CharacterCareerKnowledgeSkillIdentity(SkillId, sourceBacked ? SourceId : null),
@@ -727,7 +749,7 @@ internal static class KnowledgeSkillAuthorityHarness
             AvailableKarma: availableKarma,
             new CharacterCareerKnowledgeSkillAdvanceSettings(
                 KarmaNewKnowledgeSkill: 2,
-                KarmaImproveKnowledgeSkill: 1),
+                KarmaImproveKnowledgeSkill: improvementCost),
             Array.Empty<CharacterCareerKnowledgeSkillKarmaModifier>(),
             RawCharacterState: rawCharacterState,
             RawSourceState: sourceBacked ? "source-backed-skill" : "custom-skill",

@@ -249,20 +249,22 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
     protected override void Refresh() => RefreshEnabledState();
 
     private static string KnowledgeSkillLabel(CharacterCareerKnowledgeSkillAdvanceQuote skill)
-        => skill.KarmaCost >= 0
+    {
+        var preview = KnowledgeSkillPreview.From(skill);
+        return preview.NextRating is int next && preview.Cost is int cost
             ? Format(
                 "{0} · {1} · {2} → {3} · {4} Karma",
                 skill.Name,
                 skill.SkillType,
                 skill.TotalBaseRating.ToString(CultureInfo.InvariantCulture),
-                (skill.TotalBaseRating + 1).ToString(CultureInfo.InvariantCulture),
-                skill.KarmaCost.ToString(CultureInfo.InvariantCulture))
+                next.ToString(CultureInfo.InvariantCulture),
+                cost.ToString(CultureInfo.InvariantCulture))
             : Format(
-                "{0} · {1} · {2} → {3} · blocked",
+                "{0} · {1} · rating {2} · blocked",
                 skill.Name,
                 skill.SkillType,
-                skill.TotalBaseRating.ToString(CultureInfo.InvariantCulture),
-                (skill.TotalBaseRating + 1).ToString(CultureInfo.InvariantCulture));
+                skill.TotalBaseRating.ToString(CultureInfo.InvariantCulture));
+    }
 
     private void SelectMode()
     {
@@ -311,20 +313,27 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         _mode.IsEnabled = revisionMatches && _checkpoint is null;
         _customName.IsEnabled = _customCategory.IsEnabled = _quoteCustom.IsEnabled = revisionMatches && _checkpoint is null;
         _skills.IsEnabled = revisionMatches && _checkpoint is null && _choices.Count > 0;
-        _rating.Text = _selected is null
-            ? Text("No exact knowledge skill quote is available.")
-            : Format(
-                "Current {0} · after {1} · maximum {2}",
-                _selected.TotalBaseRating.ToString(CultureInfo.InvariantCulture),
-                (_selected.TotalBaseRating + 1).ToString(CultureInfo.InvariantCulture),
-                _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture));
-        _cost.Text = _selected is null
-            ? string.Empty
-            : Format(
-                "Cost {0} Karma · available {1} · after {2}",
-                _selected.KarmaCost.ToString(CultureInfo.InvariantCulture),
-                _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture),
-                (_selected.AvailableKarma - Math.Max(0, _selected.KarmaCost)).ToString(CultureInfo.InvariantCulture));
+        if (_selected is null)
+        {
+            _rating.Text = Text("No exact knowledge skill quote is available.");
+            _cost.Text = string.Empty;
+        }
+        else
+        {
+            var preview = KnowledgeSkillPreview.From(_selected);
+            string current = _selected.TotalBaseRating.ToString(CultureInfo.InvariantCulture);
+            string maximum = _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture);
+            string available = _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture);
+            _rating.Text = preview.NextRating is int next
+                ? Format("Current {0} · after {1} · maximum {2}", current, next.ToString(CultureInfo.InvariantCulture), maximum)
+                : Format("Current {0} · maximum {1}", current, maximum);
+            _cost.Text = preview.Cost is not int cost
+                ? Format("{0} Karma available", available)
+                : preview.RemainingKarma is int remaining
+                    ? Format("Cost {0} Karma · available {1} · after {2}",
+                        cost.ToString(CultureInfo.InvariantCulture), available, remaining.ToString(CultureInfo.InvariantCulture))
+                    : Format("Cost {0} Karma · available {1}", cost.ToString(CultureInfo.InvariantCulture), available);
+        }
         _blocker.Text = !sr5
             ? Text("This action is available only to a created SR5 runner.")
             : !revisionMatches
