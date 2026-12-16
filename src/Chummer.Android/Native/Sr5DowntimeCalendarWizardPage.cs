@@ -439,7 +439,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _binding.Text = string.Empty;
         NativeTheme.BindColor(_binding, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Text);
         PopulateWeeks(_load.Editor!);
-        if (loadTrainingPlans) LoadTrainingPlans();
+        if (loadTrainingPlans) await LoadTrainingPlansAsync(cancellationToken);
         if (readOnly)
         {
             // Recheck after the await: another page may have retained an action.

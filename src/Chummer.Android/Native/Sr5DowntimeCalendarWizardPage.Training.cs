@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Presentation.Overview;
 using Microsoft.Maui.Storage;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
@@ -111,30 +112,85 @@ public partial class Sr5DowntimeCalendarWizardPage
         return button;
     }
 
-    private void LoadTrainingPlans()
+    private void ShowTrainingPlans(IReadOnlyList<Sr5DowntimeTrainingPlan> plans)
+    {
+        _trainingReview = plans.SingleOrDefault(p => p.Phase == Sr5TrainingPlanPhase.Review);
+        _trainingPlans = plans;
+        _trainingError = null;
+        _trainingAuthorityStale = false;
+        _trainingLoaded = true;
+    }
+
+    private Task<(Sr5DowntimeTrainingStore Store, IReadOnlyList<Sr5DowntimeTrainingPlan> Plans)> ReadTrainingPlansAsync(
+        string owner, string workspace, CancellationToken cancellationToken)
+    {
+        var existing = _trainingStore;
+        return RunJournalAsync(() =>
+        {
+            var store = existing ?? Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
+            return (store, store.Read(owner, workspace));
+        }, cancellationToken);
+    }
+
+    private async Task LoadTrainingPlansAsync(CancellationToken cancellationToken)
     {
         _trainingLoaded = false;
         _trainingReview = null;
         _trainingPlans = [];
         _trainingError = null;
+        RequireCurrentEntry(cancellationToken);
+        var owner = _entryOwner!.Value.Owner.NormalizedValue;
+        var workspace = _entryWorkspaceId!;
+        long appearance = CaptureAppearanceGeneration();
+        var context = Coordinator.State;
         try
         {
-            RequireCurrentEntry(CancellationToken.None);
-            _trainingStore ??= Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
-            _trainingPlans = _trainingStore.Read(_entryOwner!.Value.Owner.NormalizedValue, _entryWorkspaceId!);
-            _trainingReview = _trainingPlans.SingleOrDefault(p => p.Phase == Sr5TrainingPlanPhase.Review);
-            _trainingLoaded = true;
-            _trainingAuthorityStale = false;
+            var loaded = await ReadTrainingPlansAsync(owner, workspace, cancellationToken);
+            _trainingStore = loaded.Store;
+            ShowTrainingPlans(loaded.Plans);
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        catch (Exception error) when (error is not OutOfMemoryException && !cancellationToken.IsCancellationRequested
+            && IsCurrentAppearanceGeneration(appearance) && EntryIsCurrent() && Coordinator.IsWizardRecoveryContextCurrent(context))
         {
-            _trainingError = Text("Your saved training plans could not be loaded.");
+            TrainingReadUnavailable(bindingChanged: !CurrentBindingMatches());
         }
+    }
+
+    private async Task<bool> UpdateTrainingPlansAsync(
+        Func<Sr5DowntimeTrainingStore, string, Sr5CareerWizardBinding, Sr5DowntimeTrainingPlan> change)
+    {
+        if (!CurrentBindingMatches() || !_trainingLoaded || _trainingReading || _loading
+            || _journal is not null || _outcomeUnknown || _trainingStore is not { } store) return false;
+        var binding = _load!.Binding!;
+        var owner = _entryOwner!.Value.Owner.NormalizedValue;
+        var context = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        // Keep the original owner, runner and reviewed input for the whole disk operation.
+        // Once admitted, a write must finish its readback even if the page closes.
+        var plans = await RunJournalAsync(() =>
+        {
+            if (!IsCurrentAppearanceGeneration(appearance) || !Coordinator.IsWizardRecoveryContextCurrent(context))
+                throw new InvalidOperationException("Training selection changed.");
+            var saved = change(store, owner, binding);
+            var observed = store.Read(owner, binding.WorkspaceId);
+            if (!observed.Any(plan => plan.OperationId == saved.OperationId && plan.Digest == saved.Digest))
+                throw new IOException("Training operation changed during readback.");
+            return observed;
+        });
+        if (!CurrentBindingMatches() || _load?.Binding != binding)
+        {
+            TrainingReadUnavailable(bindingChanged: true);
+            return false;
+        }
+        ShowTrainingPlans(plans);
+        return true;
     }
 
     private async Task RetryTrainingReadAsync()
     {
-        if (_journal is not null) return;
+        // A stale runner can still ask why reload is blocked. CanRetryReadAsync
+        // rejects the retained calendar action before any plan read or write.
+        if (_journal is not null && !_trainingAuthorityStale) return;
         long appearance = CaptureAppearanceGeneration();
         if (_trainingReading || _pendingTrainingButton is not null || _loading
             || !EntryIsCurrent() || !IsCurrentAppearanceGeneration(appearance)
@@ -185,20 +241,16 @@ public partial class Sr5DowntimeCalendarWizardPage
                 TrainingReadUnavailable(bindingChanged: false);
                 return;
             }
-            var store = _trainingStore ??= Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
-            // Read only: a previous write may already have committed under its original identity.
-            // Never review, confirm, cancel, or recover calendar actions from this retry.
-            var plans = await Task.Run(() => store.Read(owner, workspace));
+            // A previous write may have landed. Retry only the original owner's read.
+            var loaded = await ReadTrainingPlansAsync(owner, workspace, CancellationToken.None);
             if (!EntryIsStillCurrent()) return;
             if (!BindingIsStillCurrent())
             {
                 TrainingReadUnavailable(bindingChanged: true);
                 return;
             }
-            _trainingPlans = plans;
-            _trainingReview = plans.SingleOrDefault(p => p.Phase == Sr5TrainingPlanPhase.Review);
-            _trainingLoaded = true;
-            _trainingError = null;
+            _trainingStore = loaded.Store;
+            ShowTrainingPlans(loaded.Plans);
             _trainingStatus.Text = Text("Training plans loaded.");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -272,9 +324,8 @@ public partial class Sr5DowntimeCalendarWizardPage
             return;
         }
         if (!await RequireFreshTrainingBindingAsync(_trainingReviewButton, "Checking training plan…")) return;
-        _trainingReview = _trainingStore!.Review(_entryOwner!.Value.Owner.NormalizedValue, _load!.Binding!,
-            (Sr5TrainingSubject)subject, goal, start, end, authority);
-        LoadTrainingPlans();
+        if (!await UpdateTrainingPlansAsync((store, owner, binding) =>
+            store.Review(owner, binding, (Sr5TrainingSubject)subject, goal, start, end, authority))) return;
         _trainingStatus.Text = Text("Review the complete plan. Confirm saves it; Cancel discards this review without scheduling training.");
     }
 
@@ -288,20 +339,19 @@ public partial class Sr5DowntimeCalendarWizardPage
             return;
         }
         if (!await RequireFreshTrainingBindingAsync(_trainingSave, "Saving training plan…")) return;
-        _trainingStore!.Confirm(review, _entryOwner!.Value.Owner.NormalizedValue, _load!.Binding!);
-        LoadTrainingPlans();
+        if (!await UpdateTrainingPlansAsync((store, owner, binding) => store.Confirm(review, owner, binding))) return;
         _trainingStatus.Text = Text("Training plan saved on this device. Karma, ratings and game time are unchanged.");
         _trainingGoal.Text = _trainingStart.Text = _trainingEnd.Text = _trainingAuthority.Text = string.Empty;
     }
 
-    private Task CancelTrainingAsync()
+    private async Task CancelTrainingAsync()
     {
         RequireCurrentEntry(CancellationToken.None);
-        if (_trainingReview is not { } review || !_trainingLoaded) return Task.CompletedTask;
-        _trainingStore!.Cancel(review, _entryOwner!.Value.Owner.NormalizedValue, _entryWorkspaceId!);
-        LoadTrainingPlans();
+        if (_trainingReview is not { } review || !_trainingLoaded || _pendingTrainingButton is not null) return;
+        _pendingTrainingButton = _trainingCancel;
+        RefreshTrainingState();
+        if (!await UpdateTrainingPlansAsync((store, owner, binding) => store.Cancel(review, owner, binding.WorkspaceId))) return;
         _trainingStatus.Text = Text("Training review cancelled. No training was scheduled.");
-        return Task.CompletedTask;
     }
 
     private static string TrainingText(Sr5DowntimeTrainingPlan plan) =>
@@ -342,7 +392,8 @@ public partial class Sr5DowntimeCalendarWizardPage
         bool current = entry && !_loading && !_loadFailed && _load is { IsReady: true } && CurrentBindingMatches();
         if (entry && !_loading && !_trainingAuthorityStale && _load is { IsReady: true } && !CurrentBindingMatches())
             TrainingReadUnavailable(bindingChanged: true);
-        _trainingCard.IsVisible = entry && _journal is null && (_trainingAuthorityStale || _load is { IsReady: true });
+        _trainingCard.IsVisible = entry && !_loading
+            && (_trainingAuthorityStale || (_journal is null && _load is { IsReady: true }));
         bool ready = current && !_trainingAuthorityStale && _trainingLoaded && !_outcomeUnknown && _journal is null;
         bool busy = _trainingReading || _pendingTrainingButton is not null;
         bool canAct = ready && !busy;

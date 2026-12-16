@@ -101,35 +101,37 @@
   <data name="Priority.Priority" xml:space="preserve"><value>Priorität</value></data>
   <data name="Priority.Preview.AssignmentTitle" xml:space="preserve"><value>{0}. {1}</value></data>
   <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Fünf geordnete Zuweisungen</value></data>
-  <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Die halveattributepoints-Anpassung für Herkunft/Metatyp ist noch erforderlich. Attribute bleiben deaktiviert.</value></data>
-  <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Core hat die Anpassung für Herkunft/Metatyp aufgelöst; nach der Bestätigung kann der Attribut-Assistent geöffnet werden.</value></data>
+  <data name="Priority.Preview.AttributePoints" xml:space="preserve"><value>Attributspunkte</value></data>
+  <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Schließe die Herkunftsanpassung ab, um Attribute freizuschalten.</value></data>
+  <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Nach der Bestätigung kannst du deine Attribute verteilen.</value></data>
+  <data name="Priority.Preview.BaseAttributePoints" xml:space="preserve"><value>Vor der Herkunftsanpassung</value></data>
   <data name="Priority.Preview.BackToBuild" xml:space="preserve"><value>Zurück zum Build</value></data>
   <data name="Priority.Preview.Binding" xml:space="preserve"><value>Revision {0} · gespeichert {1} · Vorschau {2}</value></data>
   <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Zuweisungsentwurf bestätigen</value></data>
-  <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Entwurf der Erschaffungsmethode bestätigt und autoritativer Zustand neu geladen.</value></data>
+  <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Zuweisungen bestätigt.</value></data>
   <data name="Priority.Preview.SavedReopenRequired" xml:space="preserve"><value>Entwurf gespeichert. Der aktuelle Zustand konnte nicht neu geladen werden. Öffne den Charakter erneut, bevor du fortfährst.</value></data>
   <data name="Priority.Preview.ContentRevision" xml:space="preserve"><value>Inhaltsrevision</value></data>
   <data name="Priority.Preview.DocumentChanged" xml:space="preserve"><value>Charakterdokument geändert</value></data>
   <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Ausdrückliche Prüfung</value></data>
-  <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Die Bestätigung ist eine eigene ausdrückliche Aktion, die an diesen exakten Vorschau-Digest gebunden ist.</value></data>
+  <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Bestätige, um diese Zuweisungen zu speichern.</value></data>
   <data name="Priority.Preview.GrantedQuality" xml:space="preserve"><value>Gewährter Vor- oder Nachteil · {0}</value></data>
   <data name="Priority.Preview.GrantPlan" xml:space="preserve"><value>Vergabeplan</value></data>
   <data name="Priority.Preview.GrantPlanSummary" xml:space="preserve"><value>{0} aktive Fertigkeiten · {1} Fertigkeitsgruppen</value></data>
   <data name="Priority.Preview.GrantSlot" xml:space="preserve"><value>Platz {0} · {1} · Stufe {2} · {3}</value></data>
   <data name="Priority.Preview.GrantSourceAnchor" xml:space="preserve"><value>Vergabe-Quellenanker · {0}</value></data>
-  <data name="Priority.Preview.HalveAttributePoints" xml:space="preserve"><value>Core wendet halveattributepoints auf die rohen Attributspunkte an.</value></data>
+  <data name="Priority.Preview.HalveAttributePoints" xml:space="preserve"><value>Deine Herkunft halbiert die normalen Attributspunkte.</value></data>
   <data name="Priority.Preview.HeritageSelection" xml:space="preserve"><value>Herkunftsauswahl</value></data>
   <data name="Priority.Preview.KarmaCost" xml:space="preserve"><value>Karmakosten</value></data>
   <data name="Priority.Preview.KarmaRemaining" xml:space="preserve"><value>Verbleibendes Erschaffungskarma</value></data>
   <data name="Priority.Preview.KeepAttributePoints" xml:space="preserve"><value>Core behält die rohen normalen Attributspunkte bei.</value></data>
-  <data name="Priority.Preview.NoExplicitConfirmation" xml:space="preserve"><value>Die Instanz hat keine ausdrückliche Bestätigung angefordert.</value></data>
+  <data name="Priority.Preview.NoExplicitConfirmation" xml:space="preserve"><value>Für diese Zuweisungen ist keine Bestätigung nötig.</value></data>
   <data name="Priority.Preview.PageTitle" xml:space="preserve"><value>Zuweisungen prüfen</value></data>
   <data name="Priority.Preview.PreviousRevision" xml:space="preserve"><value>Vorherige Revision</value></data>
   <data name="Priority.Preview.PriorityDraft" xml:space="preserve"><value>Prioritätsentwurf</value></data>
-  <data name="Priority.Preview.Receipt" xml:space="preserve"><value>Atomarer Entwurfsbeleg</value></data>
-  <data name="Priority.Preview.ReceiptAttributesClosed" xml:space="preserve"><value>Die regelautoritative Attribut-Voraussetzung bleibt geschlossen.</value></data>
-  <data name="Priority.Preview.ReceiptAttributesDisabled" xml:space="preserve"><value>Attribute bleiben deaktiviert: Die halveattributepoints-Anpassung für Herkunft/Metatyp ist erforderlich.</value></data>
-  <data name="Priority.Preview.ReceiptAttributesReady" xml:space="preserve"><value>Core-Voraussetzung erfüllt: Der eigene Attribut-Assistent kann geöffnet werden.</value></data>
+  <data name="Priority.Preview.Receipt" xml:space="preserve"><value>Gespeicherte Zuweisungen</value></data>
+  <data name="Priority.Preview.ReceiptAttributesClosed" xml:space="preserve"><value>Attribute sind noch nicht verfügbar.</value></data>
+  <data name="Priority.Preview.ReceiptAttributesDisabled" xml:space="preserve"><value>Schließe die Herkunftsanpassung ab, um Attribute freizuschalten.</value></data>
+  <data name="Priority.Preview.ReceiptAttributesReady" xml:space="preserve"><value>Fahre fort, um deine Attribute zu verteilen.</value></data>
   <data name="Priority.Preview.SavedRevision" xml:space="preserve"><value>Gespeicherte Revision</value></data>
   <data name="Priority.Preview.SumToTenDraft" xml:space="preserve"><value>Sum-to-Ten-Entwurf</value></data>
   <data name="Priority.Preview.SumToTenValue" xml:space="preserve"><value>Sum-to-Ten-Wert</value></data>

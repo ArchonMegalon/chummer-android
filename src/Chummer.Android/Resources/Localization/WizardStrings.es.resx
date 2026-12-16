@@ -101,35 +101,37 @@
   <data name="Priority.Priority" xml:space="preserve"><value>Prioridad</value></data>
   <data name="Priority.Preview.AssignmentTitle" xml:space="preserve"><value>{0}. {1}</value></data>
   <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Cinco asignaciones ordenadas</value></data>
-  <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Aún se requiere el ajuste halveattributepoints de herencia/metatipo. Los atributos siguen desactivados.</value></data>
-  <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Core resolvió el ajuste de herencia/metatipo; el asistente específico de atributos estará disponible después de confirmar.</value></data>
+  <data name="Priority.Preview.AttributePoints" xml:space="preserve"><value>Puntos de atributos</value></data>
+  <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Completa el ajuste de herencia para desbloquear los atributos.</value></data>
+  <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Después de confirmar, elige tus atributos.</value></data>
+  <data name="Priority.Preview.BaseAttributePoints" xml:space="preserve"><value>Antes del ajuste de herencia</value></data>
   <data name="Priority.Preview.BackToBuild" xml:space="preserve"><value>Volver a creación</value></data>
   <data name="Priority.Preview.Binding" xml:space="preserve"><value>Revisión {0} · guardada {1} · vista previa {2}</value></data>
   <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Confirmar borrador de asignaciones</value></data>
-  <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Se confirmó el borrador del método de creación y se recargó el estado autoritativo.</value></data>
+  <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Asignaciones confirmadas.</value></data>
   <data name="Priority.Preview.SavedReopenRequired" xml:space="preserve"><value>Borrador guardado. No se pudo recargar el estado actual. Vuelve a abrir el personaje antes de continuar.</value></data>
   <data name="Priority.Preview.ContentRevision" xml:space="preserve"><value>Revisión de contenido</value></data>
   <data name="Priority.Preview.DocumentChanged" xml:space="preserve"><value>Documento del personaje modificado</value></data>
   <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Revisión explícita</value></data>
-  <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>La confirmación es una acción explícita separada, vinculada al resumen exacto de esta vista previa.</value></data>
+  <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Confirma para guardar estas asignaciones.</value></data>
   <data name="Priority.Preview.GrantedQuality" xml:space="preserve"><value>Cualidad concedida · {0}</value></data>
   <data name="Priority.Preview.GrantPlan" xml:space="preserve"><value>Plan de concesión</value></data>
   <data name="Priority.Preview.GrantPlanSummary" xml:space="preserve"><value>{0} habilidades activas · {1} grupos de habilidades</value></data>
   <data name="Priority.Preview.GrantSlot" xml:space="preserve"><value>Espacio {0} · {1} · nivel {2} · {3}</value></data>
   <data name="Priority.Preview.GrantSourceAnchor" xml:space="preserve"><value>Anclaje de fuente de concesión · {0}</value></data>
-  <data name="Priority.Preview.HalveAttributePoints" xml:space="preserve"><value>Core aplica halveattributepoints a la concesión bruta de atributos.</value></data>
+  <data name="Priority.Preview.HalveAttributePoints" xml:space="preserve"><value>Tu herencia reduce a la mitad los puntos de atributos normales.</value></data>
   <data name="Priority.Preview.HeritageSelection" xml:space="preserve"><value>Selección de herencia</value></data>
   <data name="Priority.Preview.KarmaCost" xml:space="preserve"><value>Coste de Karma</value></data>
   <data name="Priority.Preview.KarmaRemaining" xml:space="preserve"><value>Karma de creación restante</value></data>
   <data name="Priority.Preview.KeepAttributePoints" xml:space="preserve"><value>Core conserva la concesión bruta de atributos normales.</value></data>
-  <data name="Priority.Preview.NoExplicitConfirmation" xml:space="preserve"><value>La autoridad no solicitó confirmación explícita.</value></data>
+  <data name="Priority.Preview.NoExplicitConfirmation" xml:space="preserve"><value>No hace falta confirmar estas asignaciones.</value></data>
   <data name="Priority.Preview.PageTitle" xml:space="preserve"><value>Revisar asignaciones</value></data>
   <data name="Priority.Preview.PreviousRevision" xml:space="preserve"><value>Revisión anterior</value></data>
   <data name="Priority.Preview.PriorityDraft" xml:space="preserve"><value>Borrador de prioridad</value></data>
-  <data name="Priority.Preview.Receipt" xml:space="preserve"><value>Recibo atómico del borrador</value></data>
-  <data name="Priority.Preview.ReceiptAttributesClosed" xml:space="preserve"><value>El requisito autoritativo de reglas para atributos sigue cerrado.</value></data>
-  <data name="Priority.Preview.ReceiptAttributesDisabled" xml:space="preserve"><value>Los atributos siguen desactivados: se requiere el ajuste halveattributepoints de herencia/metatipo.</value></data>
-  <data name="Priority.Preview.ReceiptAttributesReady" xml:space="preserve"><value>Requisito de Core completado: se puede abrir el asistente específico de atributos.</value></data>
+  <data name="Priority.Preview.Receipt" xml:space="preserve"><value>Asignaciones guardadas</value></data>
+  <data name="Priority.Preview.ReceiptAttributesClosed" xml:space="preserve"><value>Los atributos aún no están disponibles.</value></data>
+  <data name="Priority.Preview.ReceiptAttributesDisabled" xml:space="preserve"><value>Completa el ajuste de herencia para desbloquear los atributos.</value></data>
+  <data name="Priority.Preview.ReceiptAttributesReady" xml:space="preserve"><value>Continúa para elegir tus atributos.</value></data>
   <data name="Priority.Preview.SavedRevision" xml:space="preserve"><value>Revisión guardada</value></data>
   <data name="Priority.Preview.SumToTenDraft" xml:space="preserve"><value>Borrador Sum-to-Ten</value></data>
   <data name="Priority.Preview.SumToTenValue" xml:space="preserve"><value>Valor Sum-to-Ten</value></data>

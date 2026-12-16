@@ -233,7 +233,11 @@ internal static partial class AfterRunAuthorityHarness
             await runtime.LoadRunnerAsync();
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             var original = store.Get(runtime.Id).Value!;
-            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            using var backend = new TrainingRetryBackend
+            {
+                Storage = new FileSr5CareerCommandJournalBackend(runtime.StateDirectory, Sr5CareerCommandJournalDomain.DowntimeTraining)
+            };
+            var plans = new Sr5DowntimeTrainingStore(backend);
             var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue;
             var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
             typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore",
@@ -262,8 +266,11 @@ internal static partial class AfterRunAuthorityHarness
             };
             try
             {
-                IssuedPageLifecycle(page, "OnAppearing");
-                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                await backend.RequireOffUiAsync(async () =>
+                {
+                    IssuedPageLifecycle(page, "OnAppearing");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }, "First training open", minimumReads: 1, expectedWrites: 0);
                 goal.Text = "Practice Body";
                 Require(goal.MaxLength == 256 && Find<Entry>("authority").MaxLength == 1024,
                     "Training descriptive text limits must remain bounded.");
@@ -294,14 +301,14 @@ internal static partial class AfterRunAuthorityHarness
                     && Find<Label>("status").Text == Sr5CareerFlowStrings.Text("Enter a goal, scheduling authority and valid game dates, with the end after the start."),
                     "Invalid dates should give immediate feedback before loading the runner.");
                 Find<Entry>("end").Text = "2080-04-12";
-                await Click(review);
+                await backend.RequireOffUiAsync(() => Click(review), "Review", minimumReads: 2, expectedWrites: 1);
                 var pending = plans.Read(owner, runtime.Id.Value).Single();
                 Require(pending.Goal == "Practice Body" && pending.Phase == Sr5TrainingPlanPhase.Review && !progress.IsRunning,
                     "The review must bind the inputs from the original tap.");
                 Require(pending.StartsOn == new DateOnly(2080, 4, 5) && pending.EndsBefore == new DateOnly(2080, 4, 12)
                     && Find<Label>("preview").IsVisible && save.IsVisible,
                     "Corrected full dates must open the real training preview with exactly the chosen range.");
-                await Click(save);
+                await backend.RequireOffUiAsync(() => Click(save), "Confirm", minimumReads: 2, expectedWrites: 1);
                 var saved = plans.Read(owner, runtime.Id.Value).Single();
                 Require(saved.OperationId == pending.OperationId && saved.Goal == pending.Goal && saved.Phase == Sr5TrainingPlanPhase.Planned
                     && busyLabels.SequenceEqual(new[] { Sr5CareerFlowStrings.Text("Checking training plan…"), Sr5CareerFlowStrings.Text("Saving training plan…") })
@@ -358,12 +365,16 @@ internal static partial class AfterRunAuthorityHarness
                 await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
                 await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
             }
-            void FailRead()
+            async Task FailRead()
             {
                 backend.FailReads = true;
-                typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlans", flags)!.Invoke(page, null);
-                RefreshCalendar(page);
-                backend.FailReads = false;
+                try
+                {
+                    await (Task)typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlansAsync", flags)!
+                        .Invoke(page, new object[] { CancellationToken.None })!;
+                    RefreshCalendar(page);
+                }
+                finally { backend.FailReads = false; }
             }
             async Task<Task> BeginPausedRetry()
             {
@@ -414,22 +425,25 @@ internal static partial class AfterRunAuthorityHarness
                     "Training retry replaced calendar state.");
                 AssertInputs();
                 backend.LoseNextWriteResponse = true;
-                await Click(Find<Button>("save"));
+                await backend.RequireOffUiAsync(() => Click(Find<Button>("save")), "Lost confirmation response",
+                    minimumReads: 1, expectedWrites: 1);
                 var saved = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single();
                 string savedPayload = backend.Payload;
                 Require(saved.OperationId == review.OperationId && saved.Phase == Sr5TrainingPlanPhase.Planned
                     && backend.Writes == writes + 1 && retry.IsEnabled && !Find<Button>("save").IsEnabled,
                     "The lost-response fixture must have committed exactly one original confirmation.");
                 writes = backend.Writes;
-                await Click(retry);
+                await backend.RequireOffUiAsync(() => Click(retry), "Read-only confirmation recovery",
+                    minimumReads: 1, expectedWrites: 0);
                 Require(plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == saved
+                    && saved.OperationId == review.OperationId
                     && backend.Payload == savedPayload && backend.Writes == writes
                     && Find<Label>("saved").Text.Contains(saved.Goal, StringComparison.Ordinal)
                     && !Find<Button>("save").IsVisible,
                     "Read recovery replayed confirmation or lost the committed plan.");
                 AssertInputs();
                 backend.Payload = "{broken training ledger";
-                FailRead();
+                await FailRead();
                 await Click(retry);
                 Require(retry.IsEnabled && backend.Payload == "{broken training ledger" && backend.Writes == writes
                     && !Find<Label>("preview").IsVisible && !Find<Label>("saved").Text.Contains(saved.Goal, StringComparison.Ordinal),
@@ -439,7 +453,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single() == saved,
                     "Restoring the original ledger must restore the same saved plan.");
 
-                FailRead();
+                await FailRead();
                 reading = await BeginPausedRetry();
                 IssuedPageLifecycle(page, "OnDisappearing");
                 IssuedPageLifecycle(page, "OnAppearing");
@@ -450,7 +464,7 @@ internal static partial class AfterRunAuthorityHarness
                 await Click(retry);
                 AssertInputs();
 
-                FailRead();
+                await FailRead();
                 reading = await BeginPausedRetry();
                 try
                 {
@@ -476,12 +490,45 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class TrainingRetryBackend : ISr5CareerCommandJournalBackend, IDisposable
     {
+        internal ISr5CareerCommandJournalBackend? Storage { get; init; }
         internal string Payload = string.Empty;
         internal int Reads, Writes;
         internal bool FailReads, LoseNextWriteResponse;
+        private SynchronizationContext? _observedUiContext;
+        private int _uiThreadId, _observedReads, _observedWrites, _uiReads, _uiWrites;
         private bool _pause;
         private readonly ManualResetEventSlim _release = new(true);
         internal TaskCompletionSource ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal async Task RequireOffUiAsync(Func<Task> action, string operation, int minimumReads, int expectedWrites)
+        {
+            var uiContext = SynchronizationContext.Current
+                ?? throw new InvalidOperationException("Training I/O must be observed from the issued page UI context.");
+            _uiThreadId = Environment.CurrentManagedThreadId;
+            _observedReads = _observedWrites = _uiReads = _uiWrites = 0;
+            Volatile.Write(ref _observedUiContext, uiContext);
+            try { await action(); }
+            finally { Volatile.Write(ref _observedUiContext, null); }
+            Require(_observedReads >= minimumReads && _observedWrites == expectedWrites,
+                $"{operation} must exercise training storage: reads={_observedReads}, writes={_observedWrites}.");
+            Require(_uiReads == 0 && _uiWrites == 0,
+                $"{operation} performed training I/O on the UI: reads={_uiReads}, writes={_uiWrites}.");
+        }
+        private void ObserveIo(bool write)
+        {
+            if (Volatile.Read(ref _observedUiContext) is not { } uiContext) return;
+            bool onUi = ReferenceEquals(SynchronizationContext.Current, uiContext)
+                || Environment.CurrentManagedThreadId == _uiThreadId;
+            if (write)
+            {
+                Interlocked.Increment(ref _observedWrites);
+                if (onUi) Interlocked.Increment(ref _uiWrites);
+            }
+            else
+            {
+                Interlocked.Increment(ref _observedReads);
+                if (onUi) Interlocked.Increment(ref _uiReads);
+            }
+        }
         internal void PauseNextRead()
         {
             ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -491,6 +538,7 @@ internal static partial class AfterRunAuthorityHarness
         internal void ReleaseRead() { _pause = false; _release.Set(); }
         public string Read()
         {
+            ObserveIo(write: false);
             Interlocked.Increment(ref Reads);
             if (FailReads) throw new IOException("PRIVATE read failure");
             if (_pause)
@@ -498,12 +546,14 @@ internal static partial class AfterRunAuthorityHarness
                 ReadStarted.TrySetResult();
                 if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Fixture read was not released.");
             }
-            return Payload;
+            return Storage?.Read() ?? Payload;
         }
         public void Write(string payload)
         {
-            ++Writes;
-            Payload = payload;
+            ObserveIo(write: true);
+            Interlocked.Increment(ref Writes);
+            if (Storage is null) Payload = payload;
+            else Storage.Write(payload);
             if (!LoseNextWriteResponse) return;
             LoseNextWriteResponse = false;
             throw new IOException("PRIVATE committed write response lost");
