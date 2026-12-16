@@ -1159,6 +1159,10 @@ internal static partial class AfterRunAuthorityHarness
                 var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
                 var probe = (CommittedHealingResponseLossProbe)(object)bridge;
                 probe.Inner = realBridge;
+                var settledBridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
+                var settled = (CommittedHealingResponseLossProbe)(object)settledBridge;
+                settled.Inner = realBridge;
+                settled.ReturnReceipt = true;
                 var page = new Sr5NaturalRecoveryPage(first.Coordinator);
                 var navigation = new NavigationPage(page);
                 try
@@ -1168,17 +1172,53 @@ internal static partial class AfterRunAuthorityHarness
                     var starts = ((NativeRecoveryScreen)screenField.GetValue(page)!).State.Calendar.Single().Start;
                     IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = starts.UtcDateTime.Date;
                     IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = starts.UtcDateTime.TimeOfDay;
+                    bridgeField.SetValue(first.Coordinator, settledBridge);
+                    async Task ConfirmHistoryAsync(Sr5RecoveryAction action, int count)
+                    {
+                        int reads = settled.LiveReads;
+                        await TapAsync(page, "sr5-healing-confirm");
+                        Check(settled.Submits == count && settled.Recoveries == 0
+                            && settled.ReceiptReads == count && settled.LiveReads == reads + 1
+                            && settled.Committed?.Intent.Command.Request.Action == action
+                            && journal.Read(account.Owner.Capture(), id) is null,
+                            $"{action} must check the durable receipt and fresh live state without another recovery transaction.");
+                    }
                     await TapAsync(page, "sr5-healing-plan-Stun");
-                    await TapAsync(page, "sr5-healing-confirm");
+                    await ConfirmHistoryAsync(Sr5RecoveryAction.Reserve, 1);
                     await TapAsync(page, "sr5-healing-start");
-                    await TapAsync(page, "sr5-healing-confirm");
+                    await ConfirmHistoryAsync(Sr5RecoveryAction.Start, 2);
                     var started = Receipts(first).Last().Operation.Activity;
                     var finish = started.Reservation.Plan.CompletesAtUtc;
                     IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = finish.UtcDateTime.Date;
                     IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = finish.UtcDateTime.TimeOfDay;
                     await TapAsync(page, "sr5-healing-roll");
-                    await TapAsync(page, "sr5-healing-confirm");
+                    await ConfirmHistoryAsync(Sr5RecoveryAction.Roll, 3);
+                    bridgeField.SetValue(first.Coordinator, realBridge);
                     earlierRoll = Receipts(first).Last();
+                    // A receipt for an earlier action must not substitute for the Roll,
+                    // even though all three actions have the same runner revision.
+                    var originalOwner = account.Owner.Capture();
+                    string reservedDigest = SessionPlayEncoding.Digest(Receipts(first).First());
+                    bool rejected = await Task.Run(() =>
+                    {
+                        Chummer.Application.Owners.IOwnerContextLeaseAccessor access = account.Owner;
+                        if (!access.TryAcquire(originalOwner, out var lease) || lease is null)
+                            throw new Exception("Test recovery owner is unavailable.");
+                        using (lease)
+                        {
+                            try
+                            {
+                                realBridge.ReadAcknowledged(originalOwner, lease, id.Value,
+                                    earlierRoll.Intent.Command.Request.OperationId, reservedDigest);
+                                return false;
+                            }
+                            catch (InvalidOperationException ex) when (ex.Message == "The saved recovery receipt changed.")
+                            {
+                                return true;
+                            }
+                        }
+                    });
+                    Check(rejected, "Readback accepted the Reserve receipt instead of the Roll.");
                     rolled = earlierRoll.Operation.Activity;
                     rolledSave = await SnapshotAsync(first);
                     Check(rolled.Phase == Sr5RecoveryPhase.Rolled && CharacterSr5NaturalRecoveryTransaction.ValidActivity(rolled)
@@ -1361,6 +1401,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool OriginalUnavailable { get; set; } = true;
+        internal bool ReturnReceipt { get; set; }
+        internal int ReceiptReads { get; private set; }
         internal int LiveReads { get; private set; }
         internal int HistoryReads { get; private set; }
         internal int OptionalReads => LiveReads + HistoryReads;
@@ -1371,6 +1413,7 @@ internal static partial class AfterRunAuthorityHarness
         internal int Recoveries { get; private set; }
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadAcknowledged)) { ReceiptReads++; LiveReads++; }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read)) LiveReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome)) HistoryReads++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Recover))
@@ -1388,6 +1431,7 @@ internal static partial class AfterRunAuthorityHarness
                 Submits++;
                 var result = (SessionApiResult<SessionNaturalRecoveryReceipt>)method.Invoke(Inner, args)!;
                 Committed = result.Failure is null ? result.Payload : null;
+                if (ReturnReceipt) return result;
                 throw new IOException("Complete committed, but its response was lost.");
             }
             return method!.Invoke(Inner, args);

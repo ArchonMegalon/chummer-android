@@ -248,6 +248,7 @@ public sealed partial class RunnerSessionCoordinator
         await Task.Run(() => WithRecoveryOwner(entry, true, lease => { token.ThrowIfCancellationRequested(); if (!current()) return false; _naturalRecoveryJournal!.Create(pending); return true; }), token);
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested)
             return new(entry, new(Sr5RecoveryOutcome.Unknown), true);
+        SessionNaturalRecoveryReceipt? acknowledged = null;
         try
         {
             await Task.Run(() =>
@@ -258,10 +259,11 @@ public sealed partial class RunnerSessionCoordinator
                     return current() && pending.SameOriginal(_naturalRecoveryJournal!.Read(entry.Owner, entry.Runner.WorkspaceId));
                 }
                 if (pending.SessionReview is { } sessionReview)
-                    WithRecoveryOwner(entry, true, lease =>
+                    acknowledged = WithRecoveryOwner<SessionNaturalRecoveryReceipt?>(entry, true, lease =>
                     {
-                        if (Admit(lease)) _sessionRecovery!.Execute(entry.Owner, lease, sessionReview, token);
-                        return true;
+                        if (!Admit(lease)) return null;
+                        var result = _sessionRecovery!.Execute(entry.Owner, lease, sessionReview, token);
+                        return ConfirmedHistoryReceipt(entry, pending, result);
                     });
                 else
                     // The production canonical service acquires the only lease, with Native admission inside it.
@@ -271,7 +273,7 @@ public sealed partial class RunnerSessionCoordinator
             });
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        return await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged, readbackAccepted);
+        return await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged, readbackAccepted, acknowledged);
     }, token);
 
     internal Task<NativeRecoveryResolution?> RecoverNaturalRecoveryAsync(NativeRecoveryScreen screen,
@@ -323,9 +325,37 @@ public sealed partial class RunnerSessionCoordinator
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }, token);
 
+    // Execute already reconciles the original intent in Core. Only its settled
+    // history-only receipts can skip a second recovery transaction. A lost
+    // response, a new revision or an explicit check always uses Recover.
+    private static SessionNaturalRecoveryReceipt? ConfirmedHistoryReceipt(CareerSocialEntry entry,
+        Sr5NaturalRecoveryPending pending, SessionApiResult<SessionNaturalRecoveryReceipt>? result)
+    {
+        if (result is not { IsImplemented: true, Failure: null, Payload: { } response }
+            || pending.SessionReview is not { } review
+            || pending.Command.WorkspaceRevision != entry.Runner.SavedRevision
+            || pending.Command.Request.Action is not (Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Start or Sr5RecoveryAction.Roll))
+            return null;
+
+        // Freeze the response before the next UI callback. Validate the copy
+        // using the same rules as the session ledger and the retained request.
+        var receipt = System.Text.Json.JsonSerializer.Deserialize<SessionNaturalRecoveryReceipt>(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(response, SessionPlayEncoding.Json), SessionPlayEncoding.Json);
+        if (receipt is null || receipt.Intent.Command != pending.Command
+            || receipt.Operation.Command != pending.Command || receipt.Operation.CommandDigest != pending.CommandDigest
+            || receipt.Operation.RecordedRevision != entry.Runner.SavedRevision
+            || receipt.Operation.Activity.Phase == Sr5RecoveryPhase.RollUnresolved
+            || receipt.Operation.Activity.Quote.ActivityId != pending.Command.Request.ActivityId
+            || !Tx.ValidActivity(receipt.Operation.Activity)
+            || SessionPlayEncoding.Digest(receipt.Intent.Review) != SessionPlayEncoding.Digest(review)) return null;
+        SessionNaturalRecoveryRules.ValidateReview(review, entry.Owner.Owner, entry.Runner.WorkspaceId.Value);
+        SessionNaturalRecoveryRules.ValidateReceipt(receipt, receipt.Intent);
+        return receipt;
+    }
+
     private async Task<NativeRecoveryResolution> ResolveNaturalRecoveryAsync(CareerSocialEntry entry,
         Sr5NaturalRecoveryPending pending, Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged,
-        Action<NativeRecoveryResolution>? readbackAccepted)
+        Action<NativeRecoveryResolution>? readbackAccepted, SessionNaturalRecoveryReceipt? acknowledged = null)
     {
         var unknown = new NativeRecoveryResolution(entry, new(Sr5RecoveryOutcome.Unknown), true);
         SessionNaturalRecoveryReceipt? liveReceipt = null;
@@ -352,7 +382,12 @@ public sealed partial class RunnerSessionCoordinator
                     return WithRecoveryOwner(entry, false, lease =>
                     {
                         if (!Admit(lease)) return new Sr5RecoveryResult(Sr5RecoveryOutcome.Conflict);
-                        var original = _sessionRecovery?.Recover(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Command.Request.OperationId);
+                        if (acknowledged is not null && RecoverySelectionCurrent(entry, true))
+                    {
+                        liveReceipt = acknowledged;
+                        return new Sr5RecoveryResult(Sr5RecoveryOutcome.Recovered, acknowledged.Operation);
+                    }
+                    var original = _sessionRecovery?.Recover(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Command.Request.OperationId);
                         if (original?.Failure is not null || original?.Payload is not { } receipt
                             || SessionPlayEncoding.Digest(receipt.Intent.Review) != SessionPlayEncoding.Digest(pending.SessionReview)
                             || receipt.Intent.Command != pending.Command) return new Sr5RecoveryResult(Sr5RecoveryOutcome.Unknown);
@@ -407,7 +442,10 @@ public sealed partial class RunnerSessionCoordinator
                     // 5485 Cancel preserves the exact reviewed live damage and acknowledges unchanged canonical wounds.
                     var expectedLive = pending.Command.Request.Action == Sr5RecoveryAction.Cancel
                         ? pending.SessionReview.Condition.Current : liveReceipt.Condition;
-                    var readback = ReadRecoverySession(fresh, lease);
+                    var readback = acknowledged is not null && ReferenceEquals(liveReceipt, acknowledged)
+                        ? _sessionRecovery!.ReadAcknowledged(fresh.Owner, lease, fresh.Runner.WorkspaceId.Value,
+                            pending.Command.Request.OperationId, SessionPlayEncoding.Digest(acknowledged))
+                        : ReadRecoverySession(fresh, lease);
                     if (!RecoveryReadbackMatches(fresh, readback, liveReceipt.Condition, expectedLive)) return false;
                     verifiedReadback = readback;
                 }
