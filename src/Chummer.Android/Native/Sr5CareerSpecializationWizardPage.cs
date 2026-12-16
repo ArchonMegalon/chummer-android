@@ -26,6 +26,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private readonly VerticalStackLayout _receiptStep;
     private readonly ActivityIndicator _loading;
     private CharacterCareerSpecializationCatalog? _catalog;
+    private string[] _skillNames = [];
     private CharacterCareerSpecializationCommand? _preview;
     private SpecializationNativeOutcome? _outcome;
     private Sr5CareerSpecializationCheckpoint? _legacy;
@@ -68,7 +69,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _currentSpecializations = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _currentSpecializations.AutomationId = "sr5-career-specialization-current";
         _choiceStep.Add(_currentSpecializations);
-        _choiceStep.Add(_options); _choiceStep.Add(_custom);
+        var configure = new VerticalStackLayout { AutomationId = Sr5CareerWizardRoutes.SpecializationConfigure, Spacing = 14 };
+        configure.Add(_options); configure.Add(_custom);
+        _choiceStep.Add(configure);
         body.Add(_choiceStep);
         _review = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _review.AutomationId = "sr5-career-specialization-review-status";
@@ -173,7 +176,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             if (!IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent
                 || catalog is not null && !_authority.IsCatalogCurrent(catalog)) return;
             _catalog = catalog;
-            _skills.ItemsSource = catalog?.Skills.Select(x => $"{x.SkillName} · {x.TotalBaseRating}").ToArray() ?? [];
+            _skillNames = catalog is null ? [] : SkillNames(catalog.Skills);
+            _skills.ItemsSource = catalog?.Skills.Select((x, i) => $"{_skillNames[i]} · {x.TotalBaseRating}").ToArray() ?? [];
             _skills.SelectedIndex = catalog?.Skills.Count > 0 ? 0 : -1;
             SelectSkill();
             _status.Text = catalog is null ? Text("Choices could not be loaded. Reopen this runner to try again.")
@@ -184,6 +188,55 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }
     }
+    private static string SkillName(string name, string category, CharacterCareerSkillKind kind)
+    {
+        string detail = !string.IsNullOrWhiteSpace(category) ? category
+            : kind == CharacterCareerSkillKind.Active ? Text("Active skill") : Text("Knowledge or language");
+        return $"{name} · {detail}";
+    }
+
+    private static string[] SkillNames(IReadOnlyList<CharacterCareerSkillSpecializationInput> skills)
+    {
+        var labels = skills.Select(skill => skill.SkillName).ToArray();
+        foreach (var names in Enumerable.Range(0, skills.Count)
+                     .GroupBy(i => skills[i].SkillName, StringComparer.OrdinalIgnoreCase))
+        {
+            if (names.Count() == 1 && skills[names.First()].Identity.Kind == CharacterCareerSkillKind.Active) continue;
+            foreach (int i in names)
+            {
+                var skill = skills[i];
+                labels[i] = SkillName(skill.SkillName, skill.SkillCategory, skill.Identity.Kind);
+            }
+
+            // Keep the catalog order and use the saved identity only to number identical entries.
+            foreach (var same in names.GroupBy(i => labels[i], StringComparer.OrdinalIgnoreCase))
+            {
+                if (same.Count() == 1) continue;
+                int ordinal = 0;
+                foreach (int i in same.OrderBy(i => skills[i].Identity.SkillId))
+                    labels[i] += $" (#{++ordinal})";
+            }
+        }
+        return labels;
+    }
+
+    private string ReviewedSkill(CharacterCareerSkillSpecializationQuote quote)
+    {
+        if (_catalog is { } catalog)
+        {
+            for (int i = 0; i < catalog.Skills.Count; i++)
+            {
+                var skill = catalog.Skills[i];
+                if (skill.Identity == quote.Identity && skill.SkillName == quote.SkillName
+                    && skill.SkillCategory == quote.SkillCategory)
+                    return _skillNames[i];
+            }
+        }
+        // A recovered receipt may be shown before a new catalog has been loaded.
+        return quote.Identity.Kind == CharacterCareerSkillKind.Active ? quote.SkillName
+            : SkillName(quote.SkillName, quote.SkillCategory, quote.Identity.Kind);
+    }
+
     private CharacterCareerSkillSpecializationInput? Selected => _catalog is not null
         && _skills.SelectedIndex >= 0 && _skills.SelectedIndex < _catalog.Skills.Count ? _catalog.Skills[_skills.SelectedIndex] : null;
     private bool Custom => Selected is { } skill && _options.SelectedIndex == skill.AvailableOptions.Count;
@@ -205,6 +258,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private void ClearCatalog()
     {
         _catalog = null;
+        _skillNames = [];
         _preview = null;
         _skills.ItemsSource = null;
         _options.ItemsSource = null;
@@ -268,10 +322,10 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         if (preview is null) { _status.Text = Text("This purchase is unavailable or the runner changed. Reload the choices."); return; }
         var q = preview.Quote;
         _review.Text = Format("{0}: {1}\nKarma cost: {2}\nRunner Karma: {3} → {4}\nSpecializations: {5} → {6}",
-            q.SkillName, q.Selection.Name, q.KarmaCost.ToString(CultureInfo.InvariantCulture), q.AvailableKarma,
+            ReviewedSkill(q), q.Selection.Name, q.KarmaCost.ToString(CultureInfo.InvariantCulture), q.AvailableKarma,
             q.AvailableKarma - q.KarmaCost, q.ExistingSpecializationCount, q.ExistingSpecializationCount + 1)
             + (q.WillBreakSkillGroup ? "\n" + Text("This purchase breaks the skill group.") : "");
-        _status.Text = Text("Review this cost, then confirm once to save the purchase.");
+        _status.Text = Text("Confirm and save before closing the app. Otherwise, review the cost again next time.");
     }
     private async Task ConfirmAsync(Func<bool> current, CancellationToken token)
     {
@@ -336,9 +390,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
                 : outcome.Authority!.Outcome == CharacterCareerSpecializationOutcome.NeverApplied
                     ? Text("Specialization purchase canceled.") : Text("Specialization purchase rejected.");
             _review.Text = applied
-                ? Format("{0}: {1}\nKarma spent: {2} (charged once)", quote.SkillName, quote.Selection.Name,
+                ? Format("{0}: {1}\nKarma spent: {2} (charged once)", ReviewedSkill(quote), quote.Selection.Name,
                     quote.KarmaCost.ToString(CultureInfo.InvariantCulture))
-                : Format("{0}: {1}\nNo specialization added. No Karma spent.", quote.SkillName, quote.Selection.Name);
+                : Format("{0}: {1}\nNo specialization added. No Karma spent.", ReviewedSkill(quote), quote.Selection.Name);
         }
         else
         {
