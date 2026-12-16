@@ -9,6 +9,10 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static VerticalStackLayout ColdRecoveryBody(CreationCompletionRecoveryPage page)
+        => page.Content is ScrollView { Content: VerticalStackLayout body }
+            ? body : throw new InvalidOperationException("The saved-result page has no scrollable recovery controls.");
+
     private static async Task RunCreationCompletionColdAsync(string contentRoot, string scenario)
     {
         string[] allowed = ["cold-draft-commit", "cold-career-commit", "cold-draft-unknown", "cold-career-unknown",
@@ -183,7 +187,7 @@ internal static partial class AfterRunAuthorityHarness
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => typeof(CreationCompletionRecoveryPage)
                             .GetMethod("OnAppearing", BindingFlags.Instance | BindingFlags.NonPublic,
                                 binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(recovery, null)));
-                        var body = (VerticalStackLayout)recovery.Content!;
+                        var body = ColdRecoveryBody(recovery);
                         Require(body.Children.OfType<Label>().Single().Text == CreationCompletionPage.Copy("Unknown",
                             "The save result needs checking. Do not submit another completion.")
                             && body.Children.OfType<Button>().Single().Text == CreationCompletionPage.Copy("CheckResult", "Check saved result"),
@@ -276,7 +280,7 @@ internal static partial class AfterRunAuthorityHarness
                                     .GetMethod("OnAppearing", BindingFlags.Instance | BindingFlags.NonPublic,
                                         binder: null, types: Type.EmptyTypes, modifiers: null)!.Invoke(actualPage, null)));
                             await ui.DrainDispatchedAsyncVoidAsync();
-                            var button = ((VerticalStackLayout)actualPage.Content!).Children.OfType<Button>().Single();
+                            var button = ColdRecoveryBody(actualPage).Children.OfType<Button>().Single();
                             Require(button.IsEnabled, "Actual cold recovery control is unavailable.");
                             await ClickCompletionControlAsync(ui, button);
                             Require(root.Navigation.NavigationStack.Count == 1
@@ -304,6 +308,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(freshProbe!.DraftApplyCalls == 0 && freshProbe.ApplyCalls == 0 && freshFinalizer!.ConfirmCalls == 0,
                     "Cold recovery replayed a paid/character mutation.");
                 Require(freshOwner.ActiveLeases == 0, "Recovery leaked an owner lease.");
+                Console.WriteLine("PASS actual Core/MAUI save-status recovery: " + scenario);
             }
             finally
             {
@@ -336,7 +341,7 @@ internal static partial class AfterRunAuthorityHarness
         try
         {
             await stale.Entered.Task.WaitAsync(timeout);
-            var body = (VerticalStackLayout)page.Content!;
+            var body = ColdRecoveryBody(page);
             Require(!body.Children.OfType<Button>().Single().IsEnabled, "Paused lookup did not disable recovery.");
             disappearing.Invoke(page, null);
             // The first BeginAsyncVoid already tracks the in-flight callback. A
@@ -348,8 +353,8 @@ internal static partial class AfterRunAuthorityHarness
             stale.Release.Set();
             await current.Entered.Task.WaitAsync(timeout);
             Require(!body.Children.OfType<Button>().Single().IsEnabled
-                && body.Children.OfType<Label>().Single().Text == CreationCompletionPage.Copy("Unknown",
-                    "The save result needs checking. Do not submit another completion."),
+                && body.Children.OfType<Label>().Single(label => label.AutomationId != "creation-completion-cold-loading-status").Text
+                    == CreationCompletionPage.Copy("Unknown", "We haven’t confirmed whether your last changes were saved. Check save status to find out."),
                 "Stale completion rendered a receipt before the current generation checked.");
             Require(retainedBytes.SequenceEqual(File.ReadAllBytes(journalFile)),
                 "Stale generation changed retained command custody.");
