@@ -1240,7 +1240,25 @@ public sealed class BuildPage : NativePageBase
         // A refused action must be visible before the long creation dashboard,
         // not several screens below it. Keep the exact existing state/notice.
         AddFeedback();
-        if (Coordinator.State.Profile is not null && Coordinator.HasColdCompletionCustody())
+        // A live save is excluded from cold recovery. Keep its exact status
+        // reachable even when this device cannot start new suggestions.
+        if (Coordinator.State.Profile is not null
+            && Coordinator.TryGetPendingCreationCompletion(out var draft, out var career, out var key))
+        {
+            long saveGeneration = _dossierRenderGeneration;
+            var recovery = NativeTheme.PrimaryButton(CreationCompletionPage.Copy("CheckResult", "Check save status"));
+            recovery.AutomationId = "creation-completion-pending-open";
+            recovery.Clicked += async (_, _) =>
+            {
+                if (saveGeneration != _dossierRenderGeneration || !ReferenceEquals(Shell.Current?.CurrentPage, this)
+                    || !Coordinator.TryGetPendingCreationCompletion(out var currentDraft, out var currentCareer, out var currentKey)
+                    || !ReferenceEquals(currentDraft, draft) || !ReferenceEquals(currentCareer, career) || currentKey != key) return;
+                await Navigation.PushAsync(new CreationCompletionPage(Coordinator)
+                    { Title = CreationCompletionPage.Copy("SaveStatus.Title", "Save status") });
+            };
+            _body.Add(recovery);
+        }
+        else if (Coordinator.State.Profile is not null && Coordinator.HasColdCompletionCustody())
         {
             _body.Add(NativeTheme.Body(CreationCompletionPage.Copy("SaveStatus.Help",
                 "Check whether your last changes were saved, then reopen your saved runner or draft."), NativeTheme.Muted));
@@ -2166,6 +2184,7 @@ public sealed class BuildPage : NativePageBase
     private void AddCreationCompletionEntry()
     {
         var displayed = Coordinator.State;
+        if (!Coordinator.Account.IsLinked || Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)) return;
         long generation = _dossierRenderGeneration;
         bool supported = CreationCompletionPage.Supports(displayed);
         _body.Add(CreationNavigationRow(
@@ -2173,7 +2192,7 @@ public sealed class BuildPage : NativePageBase
             supported ? CreationCompletionPage.Copy("Entry", "Optional help with unused points and starter choices. Review before applying, or continue manually.")
                 : CreationCompletionPage.Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps."),
             () => supported && generation == _dossierRenderGeneration && IsCurrentCreationDashboardPage()
-                && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
+                && Coordinator.Account.IsLinked && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
                     ? Navigation.PushAsync(new CreationCompletionPage(Coordinator)) : Task.CompletedTask,
             enabled: supported, automationId: "creation-completion-open"));
     }

@@ -102,7 +102,9 @@ internal static partial class AfterRunAuthorityHarness
             var owners = new ControlledLinkedOwner();
             CompletionServiceProbe? service = null;
             DraftReopenReaderProbe? reader = null;
+            var account = CreationPageAccount.For(AndroidAccountLinkStatus.Linked);
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                accountService: account,
                 creationCompletion: true, creationFinalization: true, creationPrerequisite: true,
                 creationAttributes: true, creationSkills: true, productionCreationOverview: true,
                 completionReaderDecorator: actual => reader = new(actual),
@@ -389,9 +391,15 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "draft-page-recovery")
                     {
                         IssuedPageLifecycle(page, "OnDisappearing");
+                        ((CreationPageAccount)(object)account).Status = AndroidAccountLinkStatus.Unlinked;
                         await root.Navigation.PopAsync(false);
-                        page = new CreationCompletionPage(coordinator);
-                        await root.Navigation.PushAsync(page, false);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        IssuedPageLifecycle(root, "Refresh");
+                        Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                            "A pending save exposed new suggestions on an unlinked device.");
+                        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-pending-open"));
+                        page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+                        IssuedPageLifecycle(root, "OnDisappearing");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                         Require(ReferenceEquals(draft, DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview")),
                             "Page replacement regenerated a pending operation instead of retaining the issued review.");

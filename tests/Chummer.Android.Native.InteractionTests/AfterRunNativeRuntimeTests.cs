@@ -1432,6 +1432,26 @@ internal static partial class AfterRunAuthorityHarness
             "Native refresh/recovery changed the persisted character or reward ledger.");
     }
 
+    public class CreationPageAccount : StrictPageProxy
+    {
+        private AndroidAccountLinkSnapshot _snapshot = new(AndroidAccountLinkStatus.Unlinked, "Test device");
+        public AndroidAccountLinkStatus Status
+        {
+            get => _snapshot.Status;
+            set => _snapshot = _snapshot with { Status = value };
+        }
+
+        public static IAndroidAccountLinkService For(AndroidAccountLinkStatus status)
+        {
+            var service = DispatchProxy.Create<IAndroidAccountLinkService, CreationPageAccount>();
+            ((CreationPageAccount)(object)service).Status = status;
+            return service;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+            => method?.Name == "get_Snapshot" ? _snapshot : base.Invoke(method, args);
+    }
+
     private sealed class NativeRewardRuntime : IAsyncDisposable
     {
         private readonly Dictionary<string, string?> _environment = new();
@@ -1703,7 +1723,7 @@ internal static partial class AfterRunAuthorityHarness
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>()) : null!, null!, Shell,
                     _provider.GetRequiredService<IShellSurfaceResolver>(),
                     _provider.GetRequiredService<ICommandAvailabilityEvaluator>(),
-                    outputDocuments!, linkedCharacters!, outputSystem!, accountService ?? StrictPageProxy.Create<IAndroidAccountLinkService>(),
+                    outputDocuments!, linkedCharacters!, outputSystem!, accountService ?? CreationPageAccount.For(AndroidAccountLinkStatus.Unlinked),
                     new CharacterRosterFavoritePresenter(new FileCharacterRosterFavoriteStore(StateDirectory)),
                     new ApplicationDeleteConfirmationPresenter(new FileApplicationDeleteConfirmationStore(StateDirectory, new Version(0, 1))),
                     creationResourcesPresenter: resourcesDecorator?.Invoke(new CharacterCreationResourcesInteractionPresenter(
