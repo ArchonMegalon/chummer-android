@@ -99,7 +99,10 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
         var next = Coordinator.CaptureNaturalRecoveryEntry();
         // This binding survives disappearance; _context belongs only to the current load.
-        if (BindCampaignTime(next)) _notice = null;
+        // A manual reload replaces the previous phase with fresh history.
+        // Leave unresolved action prompts and read failures in place.
+        if (BindCampaignTime(next) || (_recoveryAttempt is null && _savedOutcome is { } previousOutcome
+            && _notice == RecoveryPhase(previousOutcome))) _notice = null;
         _review = null; _transferReview = null; _context = next ?? _recoveryAttempt?.Entry;
         _busy = true; _screen = null; _savedOutcome = ConfirmedRecoveryOutcome(); Refresh();
         try
