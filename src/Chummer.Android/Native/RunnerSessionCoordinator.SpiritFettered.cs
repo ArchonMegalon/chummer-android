@@ -60,8 +60,8 @@ public sealed partial class RunnerSessionCoordinator
             try { await SyncShellAsync(budget.Token); }
             catch (Exception error) when (error is not OutOfMemoryException) { return false; }
             if (!MutationCurrent() || !IsSpiritFetteredSaveCurrent(binding)) return false;
-            _durableSaveNotice = new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner };
-            _notice = PhoneStrings.Get("SpiritFetteredSaved", "Fettered/Pet state saved.");
+            ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner },
+                PhoneStrings.Get("SpiritFetteredSaved", "Fettered/Pet state saved."));
             NotifyChanged();
             return true;
         }, token);

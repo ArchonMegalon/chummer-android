@@ -433,7 +433,173 @@ internal static partial class AfterRunAuthorityHarness
             }
         });
         await ui.RunAsync(async () => await WrongLoadoutOwner10819(contentRoot, ui));
+        await ui.RunAsync(async () => await DuplicateLoadoutNames10819(contentRoot, ui));
         ui.AssertHealthy();
+    }
+
+    private static async Task DuplicateLoadoutNames10819(string contentRoot, IssuedPageUiContext ui)
+    {
+        using var gear = new LoadoutGear10819();
+        await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear, retainedRuleSources: true);
+        gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
+        await runtime.Coordinator.InitializeAsync();
+        await runtime.LoadRunnerAsync(LoadoutRunnerXml10819.Replace("<gears/>", """
+            <gears><gear><guid>1b446ed5-a640-b523-aa8d-8eb276a0dca2</guid>
+            <sourceid>c49a893a-d445-4aac-bec0-c8501cba4c2c</sourceid><name>Medkit Supplies</name>
+            <source>SR5</source><page>449</page><category>Survival Gear</category><rating>0</rating>
+            <qty>3</qty><equipped>True</equipped><extra/><location/><notes/></gear>
+            <gear><guid>b804c113-330c-4de7-8d5e-53aa9d92d108</guid>
+            <sourceid>c49a893a-d445-4aac-bec0-c8501cba4c2c</sourceid><name>Flashlight</name>
+            <source>SR5</source><page>449</page><category>Survival Gear</category><rating>0</rating>
+            <qty>1</qty><equipped>True</equipped><extra/><location/><notes/></gear></gears>
+            """, StringComparison.Ordinal));
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        var (page, navigation, parent) = await LoadoutPage10819(runtime, ui);
+        var priorCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            Picker Picker() => IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "loadouts2510-presets");
+            object[] Options() => Picker().ItemsSource!.Cast<object>().ToArray();
+            string Label(object option) => (string)option.GetType().GetProperty("Label")!.GetValue(option)!;
+            CharacterCareerLoadoutPreset Preset(object option)
+                => (CharacterCareerLoadoutPreset)option.GetType().GetProperty("Preset")!.GetValue(option)!;
+            Entry Name() => IssuedElements(page).OfType<Entry>().Single(e => e.AutomationId == "loadouts2510-name");
+            void Select(Guid id) => Picker().SelectedIndex = Array.FindIndex(Options(), o => Preset(o).Id == id);
+            async Task<Guid> Save(string name)
+            {
+                await ReviewLoadout10819(page, ui, name);
+                await ClickLoadout10819(ui, LoadoutButton10819(page, "confirm"));
+                Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded,
+                    "SETUP: real duplicate preset save failed.");
+                return gear.LastCommand!.Loadout!.Selection.PresetId;
+            }
+            async Task Reload()
+            {
+                await (Task)typeof(Sr5BeforeRunLoadoutsPage).GetMethod("ReloadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, null)!;
+                LoadoutRefresh10819(page);
+            }
+
+            Guid first = await Save("Run");
+            Guid selected = await Save("Run");
+            Guid unique = await Save("Travel");
+            Require(Preset(Options().Single(o => Preset(o).Id == first)).Items
+                .SequenceEqual(Preset(Options().Single(o => Preset(o).Id == selected)).Items),
+                "SETUP: the two same-name presets must have identical equipment.");
+
+            // Save a third case-insensitive name match with a different real equipment state.
+            IssuedPageLifecycle(page, "OnDisappearing");
+            var (equipmentPage, equipmentNavigation, equipmentParent) = await LoadoutPage10819(runtime, ui, ownedGear: true);
+            try
+            {
+                // Flashlight comes first alphabetically and stays equipped in all three presets.
+                var items = IssuedElements(equipmentPage).OfType<Picker>().Single(p => p.AutomationId == "gear1946-chooser");
+                var medkit = Guid.Parse("1b446ed5-a640-b523-aa8d-8eb276a0dca2");
+                int selectedItem = Array.FindIndex(items.ItemsSource!.Cast<object>().ToArray(), option =>
+                    ((CharacterGearEquipmentState)option.GetType().GetProperty("Node")!.GetValue(option)!).Identity.GearPath.Last() == medkit);
+                Require(selectedItem >= 0, "SETUP: the medkit must appear in owned gear.");
+                items.SelectedIndex = selectedItem;
+                Button EquipmentButton(string suffix) => IssuedElements(equipmentPage).OfType<Button>()
+                    .Single(b => b.AutomationId == "gear1946-" + suffix);
+                await ClickLoadout10819(ui, EquipmentButton("review-no"));
+                await ClickLoadout10819(ui, EquipmentButton("confirm"));
+                Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded,
+                    "SETUP: real equipment change failed.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(equipmentPage, "OnDisappearing");
+                GC.KeepAlive(equipmentNavigation); GC.KeepAlive(equipmentParent);
+            }
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Guid different = await Save("RUN");
+            var identicalIds = new[] { first, selected }.OrderBy(id => id).ToArray();
+            int writes = gear.Commits;
+            foreach (var (culture, equipped, unequipped, ordinal) in new[]
+            {
+                ("en-US", "Equipped: Medkit Supplies", "Unequipped: Medkit Supplies", "Preset {0} of 2"),
+                ("de-DE", "Ausgerüstet: Medkit Supplies", "Nicht ausgerüstet: Medkit Supplies", "Preset {0} von 2"),
+                ("es-ES", "Equipado: Medkit Supplies", "Sin equipar: Medkit Supplies", "Preajuste {0} de 2")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                LoadoutRefresh10819(page);
+                Require(Picker().ItemDisplayBinding is Binding { Path: "Label" },
+                    "The real native picker must display the disambiguated label.");
+                var labels = Options().ToDictionary(o => Preset(o).Id, Label);
+                Require(labels.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 4,
+                    culture + ": all duplicate presets must be distinguishable before choosing an action.");
+                for (int copy = 0; copy < identicalIds.Length; copy++)
+                    Require(labels[identicalIds[copy]] == "Run · " + equipped + " · " + string.Format(ordinal, copy + 1),
+                        culture + ": identical contents need an ID-ordered, localized ordinal.");
+                Require(labels[different] == "RUN · " + unequipped && labels[unique] == "Travel",
+                    culture + ": equipment cues must distinguish case-insensitive names and leave unique names unchanged.");
+                Require(Options().All(o => !Label(o).Contains(Preset(o).Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+                    "Picker labels must not expose raw preset IDs.");
+                Select(unique);
+                Require(Name().Text == "Travel" && Label(Options()[Picker().SelectedIndex]) == "Travel",
+                    "A unique preset must keep its exact visible and editable name.");
+                Select(selected);
+                Require(Name().Text == "Run" && LoadoutField10819<Guid?>(page, "_selected") == selected
+                    && SemanticProperties.GetDescription(Picker())?.Contains(labels[selected], StringComparison.Ordinal) == true
+                    && IssuedElements(page).OfType<Label>().Any(l => l.Text == labels[selected])
+                    && Picker().FontAutoScalingEnabled && Picker().MinimumHeightRequest >= 48,
+                    culture + ": selection, unchanged edit text and accessible summary must identify the same preset.");
+                var previousOrder = Options().Select(o => Preset(o).Id).ToArray();
+                gear.ReversePresets = !gear.ReversePresets;
+                await Reload();
+                Require(Options().Select(o => Preset(o).Id).SequenceEqual(previousOrder.Reverse())
+                    && Options().All(o => Label(o) == labels[Preset(o).Id])
+                    && Preset(Options()[Picker().SelectedIndex]).Id == selected && Name().Text == "Run",
+                    "A reordered read must preserve every label and the original selected ID, not its old index.");
+            }
+
+            // Restore service ordering before Core preview comparison; selection still follows the ID.
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            gear.ReversePresets = false;
+            await Reload();
+            string selectedLabel = Label(Options().Single(o => Preset(o).Id == selected));
+            foreach (var (button, action) in new[]
+            {
+                ("rename", CharacterCareerLoadoutAction.Rename),
+                ("delete", CharacterCareerLoadoutAction.Delete),
+                ("apply", CharacterCareerLoadoutAction.Apply)
+            })
+            {
+                if (action == CharacterCareerLoadoutAction.Rename) Name().Text = "Changed name";
+                await ClickLoadout10819(ui, LoadoutButton10819(page, button));
+                var review = LoadoutField10819<object>(page, "_review");
+                var plan = ((CharacterCareerLoadoutReview)review.GetType().GetProperty("Review")!.GetValue(review)!).Plan!;
+                Require(plan.Selection.PresetId == selected && plan.Selection.Action == action && gear.Commits == writes
+                    && LoadoutVisible10819(page, "confirm") && LoadoutFeedback10819(page).Contains(selectedLabel, StringComparison.Ordinal),
+                    "Review must name and target the actual selected duplicate, without submitting it.");
+                if (action == CharacterCareerLoadoutAction.Rename)
+                    Require(plan.Selection.Name == "Changed name" && plan.AfterPresets.Single(p => p.Id == selected).Name == "Changed name"
+                        && plan.AfterPresets.Single(p => p.Id == first).Name == "Run",
+                        "Rename must use actual edit text and leave the other same-name preset alone.");
+                if (action == CharacterCareerLoadoutAction.Delete)
+                    Require(plan.AfterPresets.All(p => p.Id != selected) && plan.AfterPresets.Any(p => p.Id == first),
+                        "Delete must remove only the selected stable ID.");
+                if (action == CharacterCareerLoadoutAction.Apply)
+                {
+                    Require(plan.Changes.Count == 1 && plan.Changes[0].Equipped,
+                        "Apply must use the selected saved equipment state.");
+                    await ClickLoadout10819(ui, LoadoutButton10819(page, "confirm"));
+                    Require(gear.Commits == writes + 1 && gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded
+                        && gear.LastCommand!.Loadout!.Selection.PresetId == selected,
+                        "Confirmation must commit the selected duplicate's ID through the real service.");
+                }
+                else await ClickLoadout10819(ui, LoadoutButton10819(page, "cancel"));
+            }
+            Console.WriteLine("PASS duplicate loadout names: real saves, identical/different equipment, localized labels, reordered refresh, unchanged names and selected-ID review/commit.");
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = priorCulture;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            GC.KeepAlive(navigation); GC.KeepAlive(parent);
+        }
     }
 
     private static async Task WrongLoadoutOwner10819(string contentRoot, IssuedPageUiContext ui)
@@ -576,7 +742,7 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCareerGearEquipmentCommand? LastCommand;
         public CharacterCareerGearEquipmentResult? LastResult;
         public string LastRead = "";
-        public bool HideLookup, LoseCommitReply, FailNextRead, ReverseNodes;
+        public bool HideLookup, LoseCommitReply, FailNextRead, ReverseNodes, ReversePresets;
         private LoadoutReadGate10819? _next;
         private LoadoutReadGate10819? _nextPreview, _nextCommit, _nextLookup;
         public LoadoutReadGate10819 HoldNextPreview() => Hold(ref _nextPreview);
@@ -615,6 +781,8 @@ internal static partial class AfterRunAuthorityHarness
                 gate.Entered.TrySetResult();
                 if (!gate.Release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Held test read was not released.");
             }
+            if (ReversePresets && result.Catalog?.Loadouts is { } loadouts)
+                result = result with { Catalog = result.Catalog with { Loadouts = loadouts with { Presets = loadouts.Presets.Reverse().ToArray() } } };
             return ReverseNodes && result.Catalog is { } catalog
                 ? result with { Catalog = catalog with { Nodes = catalog.Nodes.Reverse().ToArray() } } : result;
         }
