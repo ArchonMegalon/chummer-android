@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Resources;
 using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
@@ -331,7 +332,8 @@ internal static partial class AfterRunAuthorityHarness
                     FinalizationThreadProbe? finalizationReader = null;
                     ThrowingCompletionCashService? throwingCash = null;
                     ManualLoadoutServiceProbe? loadoutService = null;
-                    await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                    var account = CreationPageAccount.For(AndroidAccountLinkStatus.Linked);
+                    await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account,
                         creationCompletion: true, creationFinalization: true, creationPrerequisite: true,
                         productionCreationOverview: true,
                         completionReaderDecorator: actual => completionReader = new(actual, ui),
@@ -420,6 +422,26 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Button open = CompletionPageControl<Button>(root, "creation-completion-open");
                     Require(open.IsEnabled, "SETUP: the unfinished Priority runner has no completion entry.");
+                    if (scenario == "cancel")
+                    {
+                        var link = (CreationPageAccount)(object)account;
+                        int beforeOpen = root.Navigation.NavigationStack.Count;
+                        link.Status = AndroidAccountLinkStatus.Unlinked;
+                        await ClickCompletionControlAsync(ui, open);
+                        Require(root.Navigation.NavigationStack.Count == beforeOpen && ReferenceEquals(Shell.Current?.CurrentPage, root),
+                            "A stale Starter suggestions button must not open after unlinking.");
+                        foreach (var status in new[] { AndroidAccountLinkStatus.Unlinked, AndroidAccountLinkStatus.Pending,
+                            AndroidAccountLinkStatus.Loading, AndroidAccountLinkStatus.Error })
+                        {
+                            link.Status = status;
+                            IssuedPageLifecycle(root, "Refresh");
+                            Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                                "Only a linked device may display Starter suggestions.");
+                        }
+                        link.Status = AndroidAccountLinkStatus.Linked;
+                        IssuedPageLifecycle(root, "Refresh");
+                        open = CompletionPageControl<Button>(root, "creation-completion-open");
+                    }
                     var dashboardControls = MinimalVisible(root).ToList();
                     foreach (var manual in dashboardControls.OfType<Button>().Where(x =>
                         x.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true

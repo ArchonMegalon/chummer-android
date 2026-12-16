@@ -236,14 +236,33 @@ internal static partial class AfterRunAuthorityHarness
                         var app = new ReviewRouteApplication();
                         Application.Current = app;
                         var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
-                        var root = new ContentPage();
+                        ContentPage root = scenario == "cold-draft-commit" ? new BuildPage(cold.Coordinator) : new ContentPage();
+                        if (root is BuildPage build)
+                        {
+                            var scroll = (IScrollViewController)(ScrollView)build.Content!;
+                            scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+                        }
                         var shell = new Shell();
                         shell.Items.Add(new ShellContent { Content = root });
                         window.Page = shell;
                         if (scenario is "cold-draft-commit" or "cold-career-commit" or "cold-page-generation")
                         {
-                            var actualPage = new CreationCompletionRecoveryPage(cold.Coordinator);
-                            await root.Navigation.PushAsync(actualPage);
+                            CreationCompletionRecoveryPage actualPage;
+                            if (root is BuildPage dashboard)
+                            {
+                                await ui.DrainDispatchedAsyncVoidAsync();
+                                IssuedPageLifecycle(dashboard, "Refresh");
+                                Require(!cold.Coordinator.Account.IsLinked &&
+                                    !MinimalVisible(dashboard).Any(x => x.AutomationId == "creation-completion-open"),
+                                    "Cold recovery must not offer new suggestions to an unlinked device.");
+                                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(dashboard, "creation-completion-cold-open"));
+                                actualPage = (CreationCompletionRecoveryPage)root.Navigation.NavigationStack.Last();
+                            }
+                            else
+                            {
+                                actualPage = new CreationCompletionRecoveryPage(cold.Coordinator);
+                                await root.Navigation.PushAsync(actualPage);
+                            }
                             // PushAsync dispatches the first real appearance. Join it
                             // before arranging the controlled disappear/reappear case.
                             await ui.DrainDispatchedAsyncVoidAsync();

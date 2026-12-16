@@ -136,6 +136,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _display = Coordinator.State;
             return;
         }
+        if (!Coordinator.Account.IsLinked) { _busy = false; return; }
         long appearance = CaptureAppearanceGeneration();
         var original = Coordinator.State;
         var display = original;
@@ -378,6 +379,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _body.Add(NativeTheme.Body(Copy("Unknown", "We haven’t confirmed whether your last changes were saved. Check save status to find out.")));
             AddAction(_footer, Copy("CheckResult", "Check save status"), "creation-completion-cold-open",
                 () => Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator)), appearance, render);
+            return;
+        }
+        if (!Coordinator.Account.IsLinked)
+        {
+            _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review.")));
             return;
         }
         if (_busy && _analysis is not null) AddReadProgress();
@@ -859,7 +865,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private async Task BuildAsync(bool useAi, VehiclePreferenceReview? vehicleReview = null,
         CharacterCreationVehicleRequirements? vehicleRequirements = null)
     {
-        if (_busy || _confirming || useAi && !CanStartHostedRequest() || !InputsCurrent() || _inputs is not { } inputs
+        if (_busy || _confirming || !Coordinator.Account.IsLinked || useAi && !CanStartHostedRequest() || !InputsCurrent() || _inputs is not { } inputs
             || _display?.DisplayOwnerContext is not { } owner
             || !useAi && CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null) return;
         if (useAi && !PrimarySkillPreferenceCurrent(inputs))

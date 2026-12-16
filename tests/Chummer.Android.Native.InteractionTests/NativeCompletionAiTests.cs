@@ -229,21 +229,12 @@ internal static partial class AfterRunAuthorityHarness
                 await ui.DrainDispatchedAsyncVoidAsync();
                 IssuedPageLifecycle(root, "OnDisappearing");
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
-                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
-                var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
-                IssuedPageLifecycle(root, "OnDisappearing");
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-completion-ai-preview"));
-                var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-                var blockers = (IReadOnlyList<string>)typeof(CreationCompletionPage).GetField("_blockers", flags)!.GetValue(page)!;
-                Require(blockers.Contains("completion.android.link-required")
-                    && typeof(CreationCompletionPage).GetField("_proposal", flags)!.GetValue(page) is null
-                    && page.PreviewObservations.Count == 0 && account.CompletionRequests == 0,
-                    "Visible AI action on an unlinked account ran deterministic suggestions or issued advice.");
-                Require(CompletionPageControl<Button>(page, "creation-completion-preview").IsEnabled,
-                    "An AI refusal removed the separate manual preview action.");
+                Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open")
+                    && MinimalVisible(root).OfType<Button>().Any(x => x.AutomationId == "creation-stage-method")
+                    && account.CompletionRequests == 0,
+                    "An unlinked runner needs manual creation without a Starter suggestions entry or a remote request.");
                 AssertCompletionFilesUnchanged(runtime, files);
-                IssuedPageLifecycle(page, "OnDisappearing");
+                IssuedPageLifecycle(root, "OnDisappearing");
             }
             finally { Application.Current = previousApp; }
         });
