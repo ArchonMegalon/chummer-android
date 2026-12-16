@@ -1466,6 +1466,11 @@ internal static partial class AfterRunAuthorityHarness
                         ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>()
                     : null;
                 Presenter = new CharacterOverviewPresenter(Client, shellPresenter: Shell,
+                    // MauiProgram resolves the presenter through DI. The fallback
+                    // catalog has no Combat condition monitor to restore.
+                    shellCatalogResolver: realNaturalRecovery
+                        ? _provider.GetRequiredService<Chummer.Contracts.Rulesets.IRulesetShellCatalogResolver>()
+                        : null,
                     characterSourceDataResolver: _provider.GetRequiredService<ICharacterSourceDataResolver>(),
                     workspaceOverviewLoader: _provider.GetRequiredService<IWorkspaceOverviewLoader>(),
                     commandDispatcher: bootstrapCommandDispatcher,

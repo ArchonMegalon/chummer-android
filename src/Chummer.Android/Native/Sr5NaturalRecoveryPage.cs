@@ -690,6 +690,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
+    // ExecuteAsync publishes the accepted receipt and renders the finished
+    // screen itself. Do not queue a second redraw for that same selection.
+    // Account or runner changes must still retire the old view immediately.
+    protected override bool TryDeferCoordinatorRefresh()
+        => _busy && _recoveryAttempt is { } attempt
+            && Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry);
+
     private Task ConfirmAsync() => ExecuteAsync(recover: false);
     private Task RecoverAsync() => ExecuteAsync(recover: true);
     private async Task ExecuteAsync(bool recover)
@@ -744,7 +751,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 return;
             }
             _notice = RecoveryAttemptNotice(unavailable: false);
-            await ReloadAsync(generation, token, preparedScreen: result?.PreparedScreen,
+            // The outer finally renders after the original request has been
+            // reconciled. Keep progress and the verified receipt visible until then.
+            await ReloadAsync(generation, token, refreshWhenComplete: false, preparedScreen: result?.PreparedScreen,
                 attemptedCommand: result is { Pending: false } ? null : attemptedCommand);
             // A completed lookup is feedback, never proof of absence. Bind it only
             // to the same retained request on the current, reloaded screen.
