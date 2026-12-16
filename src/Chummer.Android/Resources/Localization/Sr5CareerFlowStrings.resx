@@ -4844,6 +4844,8 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Was the armor change saved?" xml:space="preserve"><value>Was the armor change saved?</value></data>
   <data name="Check armor change" xml:space="preserve"><value>Check armor change</value></data>
   <data name="Was {0} equipped?" xml:space="preserve"><value>Was {0} equipped?</value></data>
+  <data name="Saved · Equipped" xml:space="preserve"><value>Saved · Equipped</value></data>
+  <data name="Saved · Unequipped" xml:space="preserve"><value>Saved · Unequipped</value></data>
   <data name="Was {0} unequipped?" xml:space="preserve"><value>Was {0} unequipped?</value></data>
   <data name="Preset saved. Nuyen and Karma are unchanged." xml:space="preserve"><value>Preset saved. Nuyen and Karma are unchanged.</value></data>
   <data name="Modular cyberlimb" xml:space="preserve"><value>Modular cyberlimb</value></data>

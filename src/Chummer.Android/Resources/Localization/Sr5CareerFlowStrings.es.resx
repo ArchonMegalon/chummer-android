@@ -4845,6 +4845,8 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Was the armor change saved?" xml:space="preserve"><value>¿Se guardó el cambio de armadura?</value></data>
   <data name="Check armor change" xml:space="preserve"><value>Comprobar el cambio de armadura</value></data>
   <data name="Was {0} equipped?" xml:space="preserve"><value>¿Se equipó {0}?</value></data>
+  <data name="Saved · Equipped" xml:space="preserve"><value>Guardado · Equipado</value></data>
+  <data name="Saved · Unequipped" xml:space="preserve"><value>Guardado · Sin equipar</value></data>
   <data name="Was {0} unequipped?" xml:space="preserve"><value>¿Se desequipó {0}?</value></data>
   <data name="Preset saved. Nuyen and Karma are unchanged." xml:space="preserve"><value>Preajuste de equipo guardado. Los nuyen y el karma no han cambiado.</value></data>
   <data name="Modular cyberlimb" xml:space="preserve"><value>Cibermiembro modular</value></data>

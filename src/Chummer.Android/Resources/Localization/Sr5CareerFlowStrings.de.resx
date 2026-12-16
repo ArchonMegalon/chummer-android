@@ -4846,6 +4846,8 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Was the armor change saved?" xml:space="preserve"><value>Wurde die Rüstungsänderung gespeichert?</value></data>
   <data name="Check armor change" xml:space="preserve"><value>Rüstungsänderung prüfen</value></data>
   <data name="Was {0} equipped?" xml:space="preserve"><value>Wurde {0} ausgerüstet?</value></data>
+  <data name="Saved · Equipped" xml:space="preserve"><value>Gespeichert · Ausgerüstet</value></data>
+  <data name="Saved · Unequipped" xml:space="preserve"><value>Gespeichert · Nicht ausgerüstet</value></data>
   <data name="Was {0} unequipped?" xml:space="preserve"><value>Wurde {0} abgelegt?</value></data>
   <data name="Preset saved. Nuyen and Karma are unchanged." xml:space="preserve"><value>Ausrüstungsvorlage gespeichert. Nuyen und Karma bleiben unverändert.</value></data>
   <data name="Modular cyberlimb" xml:space="preserve"><value>Modulare Cybergliedmaße</value></data>

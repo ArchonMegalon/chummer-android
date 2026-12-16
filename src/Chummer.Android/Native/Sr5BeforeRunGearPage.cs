@@ -73,7 +73,8 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         _frame = frame;
         _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         _review = review;
-        _selectedIdentity = review?.Before?.Identity ?? frame.Retained?.Command.Before?.Identity;
+        _selectedIdentity = review?.Before?.Identity ?? frame.Retained?.Command.Before?.Identity
+            ?? (showArmor ? null : frame.LastSavedEquipment);
         _showArmor = showArmor;
         Title = showArmor ? Sr5CareerFlowStrings.Text("Armor") : "Before run · owned gear";
         AutomationId = showArmor ? "sr5-before-run-armor-list" : "sr5-before-run-gear1946";
@@ -211,7 +212,16 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
             return;
         }
         var selected = options[_selected].Node;
-        _body.Add(NativeTheme.Body($"Currently equipped: {(selected.Equipped ? "Yes" : "No")}"));
+        if (!_loading && !_reloadFailed && _message is null && _frame.LastSavedEquipment is { } saved
+            && CharacterGearEquipmentRules.IdentityEquals(saved, selected.Identity))
+        {
+            var status = NativeTheme.Body(Sr5CareerFlowStrings.Text(selected.Equipped
+                ? "Saved · Equipped" : "Saved · Unequipped"));
+            status.AutomationId = "gear1946-saved-result";
+            _body.Add(status);
+        }
+        else
+            _body.Add(NativeTheme.Body($"Currently equipped: {(selected.Equipped ? "Yes" : "No")}"));
         if (!selected.CanChangeEquip)
             _body.Add(NativeTheme.Body("Included gear and gear loaded into a weapon cannot be equipped or unequipped here."));
         AddButton("Review equipping", "gear1946-review-yes",
@@ -266,6 +276,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 && Coordinator.IsBeforeRunGearCurrent(next))
             {
                 _frame = next;
+                if (!_showArmor) _selectedIdentity ??= next.LastSavedEquipment;
                 if (_selectedIdentity is not null)
                     _selected = next.Catalog?.Nodes.ToList().FindIndex(node =>
                         CharacterGearEquipmentRules.IdentityEquals(node.Identity, _selectedIdentity)) ?? -1;

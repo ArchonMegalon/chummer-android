@@ -1514,6 +1514,7 @@ internal static partial class AfterRunAuthorityHarness
             bool careerGearPurchases = false, bool beforeRunGear = false, bool runContacts = false,
             bool careerAugmentationPurchases = false,
             ISr5SessionRecoveryBridge? sessionRecovery = null, IPreferences? preferenceStore = null,
+            IAndroidPdfShareService? pdfShare = null,
             Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null,
             bool realNaturalRecovery = false,
             Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null)
@@ -1747,6 +1748,7 @@ internal static partial class AfterRunAuthorityHarness
                     naturalRecovery: realNaturalRecovery ? _provider.GetRequiredService<ICharacterSr5NaturalRecoveryService>() : null,
                     naturalRecoveryJournal: realNaturalRecovery ? _provider.GetRequiredService<Sr5NaturalRecoveryJournal>() : null,
                     sessionRecovery: realNaturalRecovery ? _provider.GetRequiredService<ISr5SessionRecoveryBridge>() : sessionRecovery,
+                    pdfShareService: pdfShare,
                     damageJournalOwnerAccessor: damageJournalAccessorDecorator is null
                         ? _provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()
                         : damageJournalAccessorDecorator(_provider.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>()),
