@@ -162,12 +162,16 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             _body.Add(recovery);
             return;
         }
+        var options = CreateOptions(catalog);
         if (_review is { } review)
         {
             _body.Add(SectionHeading("Review preset changes"));
             if (review.Review.Plan is { } plan)
             {
-                _body.Add(PresetSummary("Preset change", $"{plan.Selection.Action}: {plan.Selection.Name ?? plan.BeforePresets.FirstOrDefault(p => p.Id == plan.Selection.PresetId)?.Name}\n{plan.Changes.Count} equipment changes. All listed changes will be saved together."));
+                if (plan.Selection.Action == CharacterCareerLoadoutAction.Rename
+                    && options.FirstOrDefault(p => p.Preset.Id == plan.Selection.PresetId) is { } renamed)
+                    _body.Add(PresetSummary("Selected preset", renamed.Label));
+                _body.Add(PresetSummary("Preset change", $"{plan.Selection.Action}: {plan.Selection.Name ?? options.FirstOrDefault(p => p.Preset.Id == plan.Selection.PresetId)?.Label}\n{plan.Changes.Count} equipment changes. All listed changes will be saved together."));
                 AddReviewBlockers(review.Review.Blockers);
                 AddLines(plan.Changes.Select(c => $"{c.Before.DisplayPath}: {(c.Before.Item.Equipped == true ? "equipped" : "unequipped")} → {(c.Equipped ? "equipped" : "unequipped")}").ToArray());
             }
@@ -191,32 +195,33 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             _body.Add(actions);
             return;
         }
-        var presets = catalog.Presets.ToArray();
-        int selectedIndex = Array.FindIndex(presets, p => p.Id == _selected);
+        int selectedIndex = Array.FindIndex(options, p => p.Preset.Id == _selected);
         if (selectedIndex < 0) _selected = null;
         var selection = new VerticalStackLayout { Spacing = 8 };
         selection.Add(SectionHeading("Choose a preset"));
         selection.Add(NativeTheme.FieldLabel("Saved loadout preset"));
         var picker = new Picker { Title = "Saved loadout presets", AutomationId = "loadouts2510-presets",
-            ItemsSource = presets, ItemDisplayBinding = new Binding(nameof(CharacterCareerLoadoutPreset.Name)),
+            ItemsSource = options, ItemDisplayBinding = new Binding(nameof(PresetOption.Label)),
             SelectedIndex = selectedIndex, IsEnabled = !_working,
             FontSize = 16, FontAutoScalingEnabled = true, MinimumHeightRequest = 52 };
         picker.SetAppThemeColor(Picker.BackgroundColorProperty, NativeTheme.Surface, NativeTheme.DarkSurface);
         picker.SetAppThemeColor(Picker.TextColorProperty, NativeTheme.Text, NativeTheme.DarkText);
         picker.SetAppThemeColor(Picker.TitleColorProperty, NativeTheme.Muted, NativeTheme.DarkMuted);
-        SemanticProperties.SetDescription(picker, "Saved loadout preset");
+        SemanticProperties.SetDescription(picker, selectedIndex >= 0
+            ? Sr5CareerFlowStrings.Format("Saved loadout preset: {0}", options[selectedIndex].Label)
+            : Sr5CareerFlowStrings.Text("Saved loadout preset"));
         SemanticProperties.SetHint(picker, "Selecting a preset fills its name. Review an action before confirming any change.");
         long controlVersion = _version;
         picker.SelectedIndexChanged += (_, _) =>
         {
             if (_working || controlVersion != _version || !Current() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
-            _selected = picker.SelectedIndex >= 0 ? presets[picker.SelectedIndex].Id : null;
-            _name = picker.SelectedIndex >= 0 ? presets[picker.SelectedIndex].Name : "";
+            _selected = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Id : null;
+            _name = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Name : "";
             _offset = 0; Interlocked.Increment(ref _version); Refresh();
         };
         selection.Add(picker);
         _body.Add(selection);
-        _body.Add(PresetSummary("Selected preset", selectedIndex >= 0 ? presets[selectedIndex].Name : "No preset selected"));
+        _body.Add(PresetSummary("Selected preset", selectedIndex >= 0 ? options[selectedIndex].Label : "No preset selected"));
         var nameField = new VerticalStackLayout { Spacing = 4 };
         nameField.Add(NativeTheme.FieldLabel("Loadout preset name"));
         var name = NativeTheme.TextField("loadouts2510-name", _name, "Preset name (1–80 characters)");
@@ -247,6 +252,53 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         _body.Add(SectionHeading($"Current inventory ({catalog.Inventory.Count})"));
         AddLines(catalog.Inventory.Select(n => $"{n.DisplayPath}: {(n.Item.Equipped is null ? "equipment changes unavailable" : n.Item.Equipped.Value ? "equipped" : "unequipped")}{(n.Limitation is null ? "" : ". " + n.Limitation)}").ToArray());
     }
+    private sealed record PresetOption(CharacterCareerLoadoutPreset Preset, string Label);
+
+    private static PresetOption[] CreateOptions(CharacterCareerLoadoutCatalog catalog)
+    {
+        var options = catalog.Presets.Select(preset => new PresetOption(preset, preset.Name)).ToArray();
+        Dictionary<string, string>? paths = null;
+        foreach (var names in options.Select((option, index) => (option, index))
+            .GroupBy(item => item.option.Preset.Name.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (names.Count() < 2) continue;
+            paths ??= catalog.Inventory.ToDictionary(node => node.Item.Identity, node => node.DisplayPath, StringComparer.Ordinal);
+            // Prefer a difference between the presets over a shared equipped item.
+            var differences = names.SelectMany(item => item.option.Preset.Items)
+                .Where(item => item.Equipped.HasValue)
+                .GroupBy(item => item.Identity, StringComparer.Ordinal)
+                .Where(group => group.Any(i => i.Equipped == true) && group.Any(i => i.Equipped == false))
+                .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var cues in names.Select(item => (item.option, item.index, Cue: EquipmentCue(item.option.Preset, paths, differences)))
+                .GroupBy(item => item.Cue, StringComparer.OrdinalIgnoreCase))
+            {
+                // Stable IDs order indistinguishable cues, never the incoming catalog order.
+                var copies = cues.OrderBy(item => item.option.Preset.Id).ToArray();
+                for (int copy = 0; copy < copies.Length; copy++)
+                {
+                    var (option, index, cue) = copies[copy];
+                    string label = cue.Length == 0 ? option.Label : $"{option.Label} · {cue}";
+                    if (copies.Length > 1)
+                        label = Sr5CareerFlowStrings.Format("{0} · Preset {1} of {2}", label, copy + 1, copies.Length);
+                    options[index] = option with { Label = label };
+                }
+            }
+        }
+        return options;
+
+        static string EquipmentCue(CharacterCareerLoadoutPreset preset,
+            IReadOnlyDictionary<string, string> displayPaths, HashSet<string> differences)
+        {
+            var equipment = preset.Items.Where(item => item.Equipped.HasValue)
+                .Select(item => (item.Equipped, Path: displayPaths.GetValueOrDefault(item.Identity), Differs: differences.Contains(item.Identity)))
+                .Where(item => !string.IsNullOrWhiteSpace(item.Path))
+                .OrderByDescending(item => item.Differs).ThenByDescending(item => item.Equipped)
+                .ThenBy(item => item.Path, StringComparer.Ordinal).FirstOrDefault();
+            return equipment.Path is null ? "" : Sr5CareerFlowStrings.Format(
+                equipment.Equipped == true ? "Equipped: {0}" : "Unequipped: {0}", equipment.Path);
+        }
+    }
+
     private void AddLines(IReadOnlyList<string> lines)
     {
         var group = new VerticalStackLayout { Spacing = 8 };

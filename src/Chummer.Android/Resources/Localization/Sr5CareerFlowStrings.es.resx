@@ -645,6 +645,7 @@ Vista previa: {3}…</value></data>
   <data name="Condition tracks" xml:space="preserve"><value>Pistas de condición</value></data>
   <data name="Confirm and save exact damage" xml:space="preserve"><value>Confirmar y guardar el daño exacto</value></data>
   <data name="Confirmation unavailable" xml:space="preserve"><value>Confirmación no disponible</value></data>
+  <data name="This damage change was not saved. Review it before confirming." xml:space="preserve"><value>El cambio de daño no se guardó. Revísalo antes de confirmar.</value></data>
   <data name="Core proved no mutation after restart. Confirm the exact review again." xml:space="preserve"><value>Core demostró que no hubo mutación tras reiniciar. Confirma de nuevo la revisión exacta.</value></data>
   <data name="Damage outcome unknown" xml:space="preserve"><value>Resultado del daño desconocido</value></data>
   <data name="Damage saved" xml:space="preserve"><value>Daño guardado</value></data>
@@ -2748,7 +2749,7 @@ Estado: {6}
   <data name="Review a whole stack and its supported contents, then confirm removal." xml:space="preserve"><value>Revisa una pila completa y su contenido compatible y confirma la retirada.</value></data>
   <data name="Review cost" xml:space="preserve"><value>Revisar coste</value></data>
   <data name="Review remains pending" xml:space="preserve"><value>La revisión sigue pendiente</value></data>
-  <data name="Review this cost, then confirm once to save the purchase." xml:space="preserve"><value>Revisa este coste y confirma una sola vez para guardar la compra.</value></data>
+  <data name="Confirm and save before closing the app. Otherwise, review the cost again next time." xml:space="preserve"><value>Confirma y guarda antes de cerrar la aplicación. De lo contrario, tendrás que revisar el coste la próxima vez.</value></data>
   <data name="Save could not be verified here. Return to the runner to review or recover the save before trying again." xml:space="preserve"><value>No se pudo verificar el guardado aquí. Vuelve al runner para revisar o recuperar el guardado antes de intentarlo de nuevo.</value></data>
   <data name="Save runner and reload" xml:space="preserve"><value>Guardar runner y recargar</value></data>
   <data name="Saving runner…" xml:space="preserve"><value>Guardando runner…</value></data>
@@ -5229,6 +5230,10 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Use {0} dose(s). Stock: {1} → {2}. No Nuyen purchase." xml:space="preserve">
     <value>Consumir {0} dosis. Existencias: {1} → {2}. Sin coste en nuyen.</value>
   </data>
+  <data name="Equipped: {0}" xml:space="preserve"><value>Equipado: {0}</value></data>
+  <data name="Unequipped: {0}" xml:space="preserve"><value>Sin equipar: {0}</value></data>
+  <data name="{0} · Preset {1} of {2}" xml:space="preserve"><value>{0} · Preajuste {1} de {2}</value></data>
+  <data name="Saved loadout preset: {0}" xml:space="preserve"><value>Preajuste de equipo guardado: {0}</value></data>
   <data name="{0} · Copy {1} of {2}" xml:space="preserve">
     <value>{0} · Copia {1} de {2}</value>
   </data>
@@ -5445,7 +5450,9 @@ Configuración {3}</value>
   <data name="Checking the earlier saved autosoft result…" xml:space="preserve"><value>Comprobando el resultado de autosoft guardado anteriormente…</value></data>
   <data name="Reviewing saved RCC autosoft applicability…" xml:space="preserve"><value>Revisando la compatibilidad del autosoft guardado en la RCC…</value></data>
   <data name="Saving the mount change…" xml:space="preserve"><value>Guardando el cambio de anclaje…</value></data>
-  <data name="Check the saved mount in equipment before making another change." xml:space="preserve"><value>Comprueba el anclaje guardado en el equipo antes de hacer otro cambio.</value></data>
+  <data name="The mount change was rejected. Reopen the runner and review the mount again." xml:space="preserve"><value>Se rechazó el cambio. Vuelve a abrir el personaje y revisa el anclaje.</value></data>
+  <data name="We couldn't confirm the change. Check the mount in your equipment before making another change." xml:space="preserve"><value>No se pudo confirmar el cambio. Revisa el anclaje en tu equipo antes de hacer otro cambio.</value></data>
+  <data name="Back to cyberware" xml:space="preserve"><value>Volver al ciberware</value></data>
   <data name="Review the runner's saved wounds. Changing damage requires a separate review and confirmation." xml:space="preserve">
     <value>Aquí puedes consultar las heridas guardadas del runner. Los cambios de daño se revisan y confirman en un paso aparte.</value>
   </data>
