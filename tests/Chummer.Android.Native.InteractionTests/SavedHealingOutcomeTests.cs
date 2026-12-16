@@ -2826,9 +2826,9 @@ internal static partial class AfterRunAuthorityHarness
                 && !Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
                 && !Copy().Contains("check again later", StringComparison.Ordinal)
                 && probe.Recoveries == priorRecoveries + 1 && probe.AbsenceChecks == 0
-                && probe.Reads == reads + 1 && probe.SessionReads == sessionReads + 1 && reader.Reads == planningReads + 1
+                && probe.Reads == reads && probe.SessionReads == sessionReads + 1 && reader.Reads == planningReads + 1
                 && File.ReadAllText(journalPath) == originalJournal,
-                "A completed unresolved user check must show distinct feedback and the proof choice, using only the existing lookup and reload reads.");
+                "A completed unresolved user check must show distinct feedback and the proof choice, reloading live state and planning once without reading unrelated history.");
             RequireRetained(pending);
 
             foreach (string language in new[] { "de", "es" })
@@ -3168,7 +3168,7 @@ internal static partial class AfterRunAuthorityHarness
             var pending = journal.Read(entry.Owner, runtime.Id) ?? throw new Exception("The confirmed request was not retained.");
             string journalPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "recovery-reload-feedback"), "*.json").Single();
             string originalJournal = File.ReadAllText(journalPath);
-            Require(reader.Submits == 1 && probe.Reads == reads + 1
+            Require(reader.Submits == 1 && probe.Reads == reads
                 && Copy().Contains("You asked to reserve a healing interval.", StringComparison.Ordinal)
                 && Copy().Contains(retry, StringComparison.Ordinal)
                 && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
@@ -3181,7 +3181,7 @@ internal static partial class AfterRunAuthorityHarness
             RequireReadOnly();
             reads = probe.Reads;
             await Tap("sr5-healing-reload");
-            Require(reader.Submits == 1 && probe.Reads == reads + 1 && File.ReadAllText(journalPath) == originalJournal
+            Require(reader.Submits == 1 && probe.Reads == reads && File.ReadAllText(journalPath) == originalJournal
                 && Copy().Contains(retry, StringComparison.Ordinal),
                 "Reload must preserve the original pending bytes and guidance without resubmitting.");
 
@@ -3238,7 +3238,7 @@ internal static partial class AfterRunAuthorityHarness
                 SetResolution(unconfirmed);
                 reads = probe.Reads;
                 await Tap("sr5-healing-reload");
-                Require(probe.Reads == reads + 1 && Copy().Contains(retry, StringComparison.Ordinal)
+                Require(probe.Reads == reads && Copy().Contains(retry, StringComparison.Ordinal)
                     && !Copy().Contains("Time reserved.", StringComparison.Ordinal)
                     && !Copy().Contains("The original action was not applied.", StringComparison.Ordinal)
                     && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),

@@ -115,26 +115,17 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 ? await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => Current(generation), token,
                     attemptedCommand, openingPage) : null;
             if (!Current(generation) || token.IsCancellationRequested) return;
-            if (entry is not null && retainedCheck is null)
+            // An in-flight action can only show its own verified result. An older
+            // history entry cannot settle it, even when the latest result is unknown.
+            if (entry is not null && retainedCheck is null && _recoveryAttempt is null)
             {
-                // Display the validated original receipt while current rules and
-                // planning availability load. This result grants no action authority.
                 Sr5RecoveryActivity? savedOutcome = null;
-                // A completed readback for this exact entry already supplies the
-                // accepted display; looking up older history would be discarded.
-                bool accepted = _savedOutcome is not null && _recoveryAttempt?.Resolution?.Entry == entry;
-                if (!accepted)
-                {
-                    try { savedOutcome = await Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => Current(generation), token); }
-                    catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
-                }
+                try { savedOutcome = await Coordinator.LoadSavedNaturalRecoveryOutcomeAsync(entry, () => Current(generation), token); }
+                catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
                 if (!Current(generation)) return;
-                // A previous receipt is not evidence that the latest request succeeded.
-                // Keep only the coordinator's accepted result during its reload.
                 _savedOutcome = _recoveryAttempt is null ? savedOutcome : ConfirmedRecoveryOutcome();
-                // The loading view is unchanged when there is no prior receipt.
-                // A saved result must still appear before planning finishes.
-                if (!accepted && _savedOutcome is not null) Refresh();
+                // Show saved history while the current plan loads on a fresh page.
+                if (_savedOutcome is not null) Refresh();
             }
             // Only the just-completed resolution may hand off its prepared screen.
             // Later reloads and every subsequent action still admit fresh reads.
