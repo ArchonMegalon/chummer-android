@@ -9,9 +9,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         var expected = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
         {
-            "de" => ("Vorschläge verwerfen", "Übernehmen und weiter bearbeiten", "Übernehmen und Karriere starten"),
+            "de" => ("Vorschläge verwerfen", "Startvorschläge übernehmen", "Übernehmen und Karriere starten"),
             "es" => ("Descartar sugerencias", "Aplicar y seguir editando", "Aplicar y entrar en Carrera"),
-            _ => ("Discard suggestions", "Apply and keep editing", "Apply and enter Career")
+            _ => ("Discard suggestions", "Apply starter suggestions", "Apply and enter Career")
         };
         Require(CompletionPageControl<Button>(page, "creation-completion-cancel").Text == expected.Item1
             && CompletionPageControl<Button>(page, "creation-completion-apply-draft").Text == expected.Item2
