@@ -30,9 +30,6 @@ public sealed class CareerActiveSkillAdvancePage : NativePageBase
         };
         body.Add(NativeTheme.Eyebrow("Career runner"));
         body.Add(NativeTheme.Title("Advance an active skill"));
-        body.Add(NativeTheme.Body(
-            "Choose one saved Chummer5 skill. Cost, maximum rating, Karma balance, rule digest and undo identity are revalidated atomically when you confirm.",
-            NativeTheme.Muted));
 
         body.Add(NativeTheme.FieldLabel("Active skill"));
         _skills = NativeTheme.WithColors(new Picker

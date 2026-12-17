@@ -73,14 +73,15 @@ public sealed class CreationFoundationPage : NativePageBase
             + $"snapshot {ShortDigest(state.FoundationSnapshotDigest)}",
             NativeTheme.Muted);
         binding.AutomationId = "creation-foundation-binding";
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(binding);
 
-        AddBudget(state.LifeModuleBudget);
+        if (!state.LifeModuleBudget.IsExact || state.LifeModuleBudget.Remaining != 0 || state.LifeModuleBudget.Blockers.Count > 0)
+            AddBudget(state.LifeModuleBudget);
         AddPendingDraft(state.PendingDraft);
         if (state.AuthorityBlockers.Count > 0)
         {
             AddBlockerCard(
-                "Authority blockers",
+                PhoneStrings.Get("BeforeContinue", "Before you continue"),
                 state.AuthorityBlockers,
                 "creation-foundation-authority-blockers");
         }
@@ -96,14 +97,12 @@ public sealed class CreationFoundationPage : NativePageBase
     {
         VerticalStackLayout card = new() { Spacing = 7 };
         card.Add(NativeTheme.Eyebrow(budget.Label));
-        card.Add(NativeTheme.Metric("Total", FormatBudget(budget.Total, budget.Unit)));
-        card.Add(NativeTheme.Metric("Used", FormatBudget(budget.Used, budget.Unit)));
-        card.Add(NativeTheme.Metric("Remaining", FormatBudget(budget.Remaining, budget.Unit)));
+        card.Add(NativeTheme.Metric(PhoneStrings.Get("BudgetLeft", "Remaining"), FormatBudget(budget.Remaining, budget.Unit)));
         Label exact = NativeTheme.Body(
-            budget.IsExact ? "Exact authoritative budget" : "Budget is not exact",
+            PhoneStrings.Get("BudgetEstimate", "Estimated budget. Check the costs before continuing."),
             budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger);
         exact.AutomationId = "creation-foundation-budget-exactness";
-        card.Add(exact);
+        if (!budget.IsExact) card.Add(exact);
         foreach (string blocker in budget.Blockers)
         {
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
@@ -118,17 +117,17 @@ public sealed class CreationFoundationPage : NativePageBase
         if (draft is null)
             return;
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow("Pending Foundation draft"));
-        card.Add(NativeTheme.Metric("Draft revision", draft.DraftRevision.ToString(CultureInfo.InvariantCulture)));
+        card.Add(NativeTheme.Eyebrow("Draft choices"));
         card.Add(NativeTheme.Metric("Metatype", draft.RequestedMetatype));
         card.Add(NativeTheme.Metric("Nationality", draft.Selection.ModuleId));
         if (!string.IsNullOrWhiteSpace(draft.Selection.VersionId))
             card.Add(NativeTheme.Metric("Version", draft.Selection.VersionId));
         Label compilation = NativeTheme.Body($"Compilation status: {draft.CompilationStatus}", NativeTheme.Muted);
         compilation.AutomationId = "creation-foundation-pending-compilation-status";
-        card.Add(compilation);
+        if (NativeTheme.TechnicalDetailsEnabled) card.Add(compilation);
         Label effects = NativeTheme.Body(
-            $"CharacterEffectsApplied = {draft.CharacterEffectsApplied.ToString().ToLowerInvariant()}",
+            draft.CharacterEffectsApplied ? PhoneStrings.Get("DraftApplied", "Already applied to your runner")
+                : PhoneStrings.Get("DraftOnly", "Draft only. Your runner hasn’t changed."),
             draft.CharacterEffectsApplied ? NativeTheme.Danger : NativeTheme.Muted);
         effects.AutomationId = "creation-foundation-pending-character-effects-applied";
         card.Add(effects);
@@ -142,18 +141,18 @@ public sealed class CreationFoundationPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow("Metatype"));
         if (state.MetatypeOptions.Count == 0)
         {
-            _body.Add(NativeTheme.Body("No metatype options were projected.", NativeTheme.Danger));
+            _body.Add(NativeTheme.Body("No metatypes are available.", NativeTheme.Danger));
             return;
         }
 
         CharacterCreationLegalOption? selected = _phoneDraft.ResolveConfirmedMetatype(state);
         string detail = selected is null
-            ? $"{state.MetatypeOptions.Count} authoritative options"
+            ? $"{state.MetatypeOptions.Count} options"
             : JoinDetails(
-                $"Selected · ID {selected.OptionId}",
+                "Selected",
                 FormatCosts(selected.Costs),
                 FormatSource(selected.SourceId, selected.SourcePage, null),
-                selected.SourceAnchorIds.Count == 0
+                !NativeTheme.TechnicalDetailsEnabled || selected.SourceAnchorIds.Count == 0
                     ? null
                     : $"Anchors {string.Join(" · ", selected.SourceAnchorIds)}");
         _body.Add(NativeTheme.NavigationRow(

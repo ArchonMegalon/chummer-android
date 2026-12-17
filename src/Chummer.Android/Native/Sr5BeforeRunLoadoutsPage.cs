@@ -23,7 +23,7 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
     {
         _frame = frame;
         _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
-        Title = "Before run · loadout presets";
+        Title = WizardStrings.Get("RunPrep.Loadouts.PageTitle", "Before run · loadout presets");
         AutomationId = "sr5-before-run-loadouts2510";
         Content = new ScrollView { Content = _body };
     }
@@ -81,12 +81,12 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        var title = NativeTheme.Title("Loadout presets");
+        var title = NativeTheme.Title(WizardStrings.Get("RunPrep.Loadouts.Title", "Loadout presets"));
         SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level1);
         _body.Add(new VerticalStackLayout
         {
             Spacing = 8,
-            Children = { title, NativeTheme.Body("Save the equipment state of this runner. Select a preset, review every change, then confirm. Nuyen and Karma stay unchanged.") }
+            Children = { title, NativeTheme.Body(WizardStrings.Get("RunPrep.Loadouts.Intro", "Save this runner’s equipment as a preset, or review and confirm a saved preset. Nuyen and Karma stay unchanged.")) }
         });
         if (!Coordinator.IsBeforeRunLoadoutIdentityCurrent(_frame))
         {

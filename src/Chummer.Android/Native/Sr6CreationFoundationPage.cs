@@ -149,7 +149,7 @@ internal sealed partial class Sr6CreationFoundationPage : NativePageBase
         _body.Add(NativeTheme.Title(Title));
         // The overview has its own concise draft/finalization explanation.
         // Do not push the actual balances and next actions below a duplicate scope wall.
-        if (!_summaryMode) _body.Add(NativeTheme.Body(Sr6CreationCopy.Text("Scope"), NativeTheme.Muted));
+        if (!_summaryMode && _state?.Selection is null) _body.Add(NativeTheme.Body(Sr6CreationCopy.Text("Scope"), NativeTheme.Muted));
         _status = NativeTheme.Body(string.Join("\n", _blockers.Select(Sr6CreationCopy.Blocker)), NativeTheme.Danger);
         _status.AutomationId = "sr6-foundation-status";
         if (!_summaryMode || _blockers.Count > 0) _body.Add(_status);
@@ -161,8 +161,7 @@ internal sealed partial class Sr6CreationFoundationPage : NativePageBase
             return;
         }
         bool Current() => !_busy && render == _render && IsCurrentAppearanceGeneration(appearance) && Ready;
-        _body.Add(NativeTheme.Body(state.BuildMethod + " · " + CreationKarmaCopy.Binding(
-            state.Binding.ContentRevision, state.Binding.SavedRevision), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(state.BuildMethod, NativeTheme.Muted));
         if (_summaryMode) { BuildDraftSummary(state, Current); return; }
         _selection ??= state.PointBuyLimits is not null
             ? new("", "", []) { PointBuy = new(0, 0, 0, 0) }

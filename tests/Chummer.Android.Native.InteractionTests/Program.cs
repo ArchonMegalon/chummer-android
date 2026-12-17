@@ -652,6 +652,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunLifeModuleDashboardGuidanceAsync(args[1], args.Length == 3 ? args[2] : null);
             return;
         }
+        if (args is ["--local-adoption-startup", var startupContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunLocalAdoptionRecoveryDisplayAsync(startupContentRoot);
+            return;
+        }
+
         if (args.Length == 2 && args[0] == "--local-runner-adoption-content-root")
         {
             await AfterRunAuthorityHarness.RunLocalRunnerAdoptionAsync(args[1]);
@@ -4918,6 +4924,37 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         return Task.CompletedTask;
     }
 
+    private static void AssertCreationStageDetailBalances(
+        Func<decimal, bool, string> detail,
+        string keyPrefix,
+        (string Locale, string Choose, string Resume)[] actions)
+    {
+        var originalUi = System.Globalization.CultureInfo.CurrentUICulture;
+        var originalFormats = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            foreach (var (locale, choose, resume) in actions)
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
+                foreach (bool saved in new[] { false, true })
+                foreach (decimal remaining in new[] { 0m, 5m, -1m, 0.001m, -0.001m })
+                {
+                    string expected = remaining == 0
+                        ? saved ? resume : choose
+                        : PhoneStrings.Format(keyPrefix + (saved ? "Resume" : "Choose"), "MISSING", remaining);
+                    Require(detail(remaining, saved) == expected && expected != "MISSING",
+                        $"{keyPrefix}: {locale}, saved={saved}, remaining={remaining} must hide only exact zero and retain nonzero balances.");
+                }
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = originalUi;
+            System.Globalization.CultureInfo.CurrentCulture = originalFormats;
+        }
+    }
+
     private static Task AttributesReceiptMustMatchCommittedWorkspaceBeforeActivationAsync()
     {
         AttributesFixture fixture = NewAttributesFixture();
@@ -4961,6 +4998,17 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             CreationKarmaBudget = fixture.Preview.CreationKarmaBudget,
             SnapshotDigest = CanonicalDigest('9')
         };
+        AssertCreationStageDetailBalances((remaining, saved) => BuildPage.AttributeStageDetail(fixture.State with
+        {
+            PendingDraft = saved ? draft : null,
+            NormalPointBudget = fixture.State.NormalPointBudget with { Remaining = remaining }
+        }), "CreationAttributes",
+        [
+            ("en-GB", "Allocate attributes", "Review saved attributes"),
+            ("de-AT", "Attribute verteilen", "Gespeicherte Attribute prüfen"),
+            ("es-MX", "Asigna atributos", "Revisa los atributos guardados"),
+            ("fr-FR", "Allocate attributes", "Review saved attributes")
+        ]);
         CharacterCreationAttributesReceipt receipt = new(
             fixture.State.Binding.WorkspaceId,
             PreviousContentRevision: 5,
@@ -5396,6 +5444,17 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         {
             SnapshotDigest = CharacterCreationSkillsDigest.Compute(committedState with { SnapshotDigest = string.Empty })
         };
+        AssertCreationStageDetailBalances((remaining, saved) => BuildPage.SkillsStageDetail(fixture.State with
+        {
+            PendingDraft = saved ? draft : null,
+            ActiveSkillPointBudget = fixture.State.ActiveSkillPointBudget with { Remaining = remaining }
+        }), "CreationSkills",
+        [
+            ("en-GB", "Choose skills", "Review saved skills"),
+            ("de-AT", "Fertigkeiten wählen", "Gespeicherte Fertigkeiten prüfen"),
+            ("es-MX", "Elige habilidades", "Revisa las habilidades guardadas"),
+            ("fr-FR", "Choose skills", "Review saved skills")
+        ]);
         CharacterCreationSkillsReceipt receipt = new(
             CharacterCreationSkillsSchemas.ReceiptV1,
             binding.WorkspaceId,
@@ -5990,7 +6049,8 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                                 Require(label.Text == value && label.LineBreakMode == LineBreakMode.CharacterWrap,
                                     $"Resources {id} lost its full text or character wrapping.");
                             }
-                            Button[] options = body.Children.OfType<Border>()
+                            Button[] options = body.Children.OfType<VerticalStackLayout>()
+                                .SelectMany(layout => layout.Children.OfType<Border>())
                                 .Select(border => border.Content).OfType<Grid>()
                                 .SelectMany(grid => grid.Children.OfType<Button>())
                                 .Where(button => button.AutomationId?.StartsWith(

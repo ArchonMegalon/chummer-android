@@ -739,7 +739,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _body.Add(NativeTheme.FieldLabel(title));
         _body.Add(picker);
         _body.Add(NativeTheme.Body(Copy("MagicChoiceHelp",
-            "This visible selection is a suggestion. You can change it before previewing. Saved magic choices stay unchanged."), NativeTheme.Muted));
+            "You can change this suggestion before previewing. Saved magic choices stay unchanged."), NativeTheme.Muted));
     }
 
     private void InvalidateProposal()
@@ -1492,7 +1492,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (_draftReview is { } draft && Coordinator.IsCreationCompletionDraftReviewCurrent(draft))
         {
             _body.Add(NativeTheme.Body(Copy("Draft.Help",
-                "Save these suggestions to this runner. You can keep editing in Creation."), NativeTheme.Muted));
+                "Apply these suggestions and keep editing in Creation."), NativeTheme.Muted));
             AddAction(_footer, Copy("Draft.Apply", "Apply starter suggestions"), "creation-completion-apply-draft",
                 () => ApplyDraftAsync(recoveryOnly: false), appearance, render, !_busy && !_confirming, first: true);
             return;

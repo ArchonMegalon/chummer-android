@@ -8,7 +8,7 @@
   <data name="Advance attribute" xml:space="preserve"><value>Attribut steigern</value></data>
   <data name="SR5 Career · 1 of 3" xml:space="preserve"><value>SR5-Karriere · 1 von 3</value></data>
   <data name="Choose an attribute" xml:space="preserve"><value>Attribut wählen</value></data>
-  <data name="Only exact attributes projected from this saved SR5 revision are shown. Core owns identity, natural maximum, special-attribute eligibility, Burned Edge repair, Karma cost and expense semantics." xml:space="preserve"><value>Angezeigt werden nur exakte Attribute aus dieser gespeicherten SR5-Revision. Core besitzt Identität, natürliches Maximum, Eignung für Spezialattribute, Burned-Edge-Reparatur sowie Karma-Kosten und Ausgabesemantik.</value></data>
+  <data name="Only exact attributes projected from this saved SR5 revision are shown. Core owns identity, natural maximum, special-attribute eligibility, Burned Edge repair, Karma cost and expense semantics." xml:space="preserve"><value>Wähle ein Attribut, um seinen nächsten Wert und die Karmakosten zu prüfen.</value></data>
   <data name="Attribute" xml:space="preserve"><value>Attribut</value></data>
   <data name="Saved attribute" xml:space="preserve"><value>Gespeichertes Attribut</value></data>
   <data name="{0} attribute quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} Attributangebot(e) und {1} Beleg(e) wurden ausgelassen, weil die exakte Instanz nicht reproduziert werden konnte.</value></data>
@@ -86,7 +86,7 @@
   <data name="The SR5 Active Skill route requires the current exact runner revision." xml:space="preserve"><value>Die SR5-Route für aktive Fertigkeiten erfordert die aktuelle exakte Runner-Revision.</value></data>
   <data name="Advance skill" xml:space="preserve"><value>Fertigkeit steigern</value></data>
   <data name="Choose an active skill" xml:space="preserve"><value>Aktive Fertigkeit wählen</value></data>
-  <data name="Only exact saved skills from this created SR5 revision are shown. Core owns source resolution, rating limits, Karma cost and expense undo semantics." xml:space="preserve"><value>Angezeigt werden nur exakt gespeicherte Fertigkeiten dieser erschaffenen SR5-Revision. Core besitzt Quellenauflösung, Stufengrenzen, Karma-Kosten und die Semantik des Rückgängigmachens von Ausgaben.</value></data>
+  <data name="Only exact saved skills from this created SR5 revision are shown. Core owns source resolution, rating limits, Karma cost and expense undo semantics." xml:space="preserve"><value>Wähle eine Fertigkeit, um ihre nächste Stufe und die Karmakosten zu prüfen.</value></data>
   <data name="Active skill" xml:space="preserve"><value>Aktive Fertigkeit</value></data>
   <data name="Saved active skill" xml:space="preserve"><value>Gespeicherte aktive Fertigkeit</value></data>
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>{0} Fertigkeit(en) werden ausgelassen, weil ihre exakte Instanz nicht sicher reproduziert werden kann.</value></data>
@@ -696,7 +696,7 @@ Vorschau: {3}…</value></data>
     <value>Benutzerdefinierte Droge entwerfen</value>
   </data>
   <data name="Name the recipe, choose one exact grade and exactly one Foundation, then add bounded Blocks or Enhancers. Core calculates every effect and saves one unstolen free initial dose." xml:space="preserve">
-    <value>Benenne das Rezept, wähle eine exakte Qualität und genau eine Grundlage und füge dann begrenzte Blöcke oder Verstärker hinzu. Core berechnet alle Effekte und speichert eine nicht gestohlene kostenlose Erstdosis.</value>
+    <value>Benenne das Rezept, wähle eine Qualität und eine Grundlage und füge Blöcke oder Verstärker hinzu. Prüfe die Effekte, bevor du eine kostenlose, nicht gestohlene Erstdosis speicherst.</value>
   </data>
   <data name="Rules" xml:space="preserve">
     <value>Regeln</value>
@@ -952,7 +952,7 @@ Vorschau: {3}…</value></data>
   <data name="The receipt-bound vehicle purchase was undone in one saved revision." xml:space="preserve"><value>Der beleggebundene Fahrzeugkauf wurde in einer gespeicherten Revision rückgängig gemacht.</value></data>
   <data name="A new vehicle workshop draft is bound to the current saved runner revision." xml:space="preserve"><value>Ein neuer Fahrzeugwerkstattentwurf ist an die aktuelle gespeicherte Runner-Revision gebunden.</value></data>
   <data name="The vehicle purchase outcome is not provable from the current receipt and runner revision." xml:space="preserve"><value>Das Ergebnis des Fahrzeugkaufs ist mit dem aktuellen Beleg und der Runner-Revision nicht beweisbar.</value></data>
-  <data name="Choose one exact source chassis, compose modifications and weapon mounts, review Core's cost and legality, then confirm one atomic saved purchase." xml:space="preserve"><value>Wähle ein exaktes Quellenchassis, stelle Modifikationen und Waffenhalterungen zusammen, prüfe Kosten und Legalität aus Core und bestätige dann einen atomar gespeicherten Kauf.</value></data>
+  <data name="Choose one exact source chassis, compose modifications and weapon mounts, review Core's cost and legality, then confirm one atomic saved purchase." xml:space="preserve"><value>Wähle ein Fahrgestell und füge Modifikationen und Waffenhalterungen hinzu. Prüfe vor dem Kauf Kosten und Legalität.</value></data>
   <data name="Weapon mounts" xml:space="preserve"><value>Waffenhalterungen</value></data>
   <data name="Compose exact weapon mounts" xml:space="preserve"><value>Exakte Waffenhalterungen zusammenstellen</value></data>
   <data name="{0} weapon mounts · {1} complete" xml:space="preserve"><value>{0} Waffenhalterungen · {1} vollständig</value></data>
@@ -1604,7 +1604,7 @@ SL-Entscheidung: {1}</value></data>
   <data name="No Nuyen entries have been recorded for this runner." xml:space="preserve"><value>Für diesen Runner gibt es noch keine Nuyen-Einträge.</value></data>
   <data name="Training purchases" xml:space="preserve"><value>Trainingskäufe</value></data>
   <data name="Training purchase" xml:space="preserve"><value>Trainingskauf</value></data>
-  <data name="Read original attribute training purchases. Checking changes nothing." xml:space="preserve"><value>Ursprüngliche Käufe für Attributstraining ansehen. Die Prüfung ändert nichts.</value></data>
+  <data name="Read original attribute training purchases. Checking changes nothing." xml:space="preserve"><value>Sieh dir bisherige Attributtrainingskäufe an, ohne deinen Runner zu ändern.</value></data>
   <data name="The runner or account changed. Reopen Training purchases from Career." xml:space="preserve"><value>Runner oder Konto wurde gewechselt. Trainingskäufe erneut über Karriere öffnen.</value></data>
   <data name="Loading training purchases…" xml:space="preserve"><value>Trainingskäufe werden geladen…</value></data>
   <data name="Training purchases are temporarily unavailable. Keep the original plan and try loading again." xml:space="preserve"><value>Trainingskäufe sind vorübergehend nicht verfügbar. Den ursprünglichen Plan behalten und erneut laden.</value></data>
@@ -2719,7 +2719,7 @@ Status: {6}
   <data name="Choose a saved whole stack, enter a percentage, and review the sale." xml:space="preserve"><value>Wähle einen gespeicherten vollständigen Stapel, gib einen Prozentsatz ein und prüfe den Verkauf.</value></data>
   <data name="Choose a skill and specialization, then review the Karma cost before confirming." xml:space="preserve"><value>Wähle eine Fertigkeit und Spezialisierung und prüfe die Karmakosten vor der Bestätigung.</value></data>
   <data name="Choose a skill to view its current specializations." xml:space="preserve"><value>Wähle eine Fertigkeit, um ihre aktuellen Spezialisierungen anzuzeigen.</value></data>
-  <data name="Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged." xml:space="preserve"><value>Wähle eine Aktion. Prüfe ihre Optionen sowie anfallende Kosten oder Verkaufserlöse vor der Bestätigung. Das Entfernen von Ausrüstung lässt Nuyen und Ausgabenverlauf unverändert.</value></data>
+  <data name="Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged." xml:space="preserve"><value>Prüfe Kosten oder Verkaufserlös vor der Bestätigung. Das Entfernen von Ausrüstung ändert weder Nuyen noch die Ausgabenhistorie.</value></data>
   <data name="Chummer will cancel only if it can safely prevent the original purchase from being submitted. Otherwise its saved result will be checked." xml:space="preserve"><value>Chummer bricht nur ab, wenn es das Absenden des ursprünglichen Kaufs sicher verhindern kann. Andernfalls wird das gespeicherte Ergebnis geprüft.</value></data>
   <data name="Current specializations" xml:space="preserve"><value>Aktuelle Spezialisierungen</value></data>
   <data name="Current specializations could not be loaded. Reopen this runner to try again." xml:space="preserve"><value>Die aktuellen Spezialisierungen konnten nicht geladen werden. Öffne diesen Runner erneut, um es noch einmal zu versuchen.</value></data>
@@ -5632,4 +5632,7 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Loading current local play…" xml:space="preserve"><value>Lokales Spiel wird geladen…</value></data>
   <data name="Recovery options could not be loaded. Choose Reload saved recovery to continue." xml:space="preserve"><value>Genesungsoptionen konnten nicht geladen werden. Wähle Gespeicherte Genesung neu laden, um fortzufahren.</value></data>
   <data name="Choose Reload saved recovery to check the original result. Do not repeat the action." xml:space="preserve"><value>Wähle Gespeicherte Genesung neu laden, um das ursprüngliche Ergebnis zu prüfen. Wiederhole die Aktion nicht.</value></data>
+  <data name="{0}: {1} → {2} · {3} Karma" xml:space="preserve">
+    <value>{0}: {1} → {2} · {3} Karma</value>
+  </data>
 </root>

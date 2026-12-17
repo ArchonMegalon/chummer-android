@@ -19,6 +19,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunLocalRunnerAdoptionAsync(string contentRoot)
     {
+        await RunLocalAdoptionRecoveryDisplayAsync(contentRoot);
         await RunOpeningStoryAfterLocalAdoptionAsync(contentRoot);
         await RunLocalAdoptionMetadataReviewAsync(contentRoot);
         await RunLocalAdoptionFrozenRulesUnsupportedAsync(contentRoot);
@@ -132,11 +133,41 @@ internal static partial class AfterRunAuthorityHarness
                 Require(core.Confirm(owners.Capture(), review.Core, true).Outcome == WorkspaceLocalAdoptionOutcome.Applied,
                     "Partial placement fixture failed to commit its actual Core claim.");
                 readings.AdoptLocalEdition(journal.Owner, id.Value, edition.Digest, () => true, default);
+                // A real Core claim with mismatched private-book evidence remains
+                // blocked and is distinguishable from an unreadable journal.
+                string journalPath = Path.Combine(directory, journal.Operation.ToString("N") + ".json");
+                byte[] originalJournal = File.ReadAllBytes(journalPath);
+                File.WriteAllBytes(journalPath,
+                    JsonSerializer.SerializeToUtf8Bytes(journal with { ReadingDigest = new string('0', 64) }));
+                Require(await runtime.LocalAdoption!.RecoverPendingStateAsync(owners.Capture())
+                    == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+                    && !await runtime.LocalAdoption.RecoverPendingAsync(owners.Capture()),
+                    "An unfinished claimed move lost its pending evidence or passed the recovery gate.");
+                await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+                Require(runtime.Coordinator.HasPendingLocalRunnerAdoption
+                    && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+                    && !runtime.Coordinator.CanAdoptLocalRunner && !runtime.Coordinator.CanExportPortableRunner,
+                    "A real unfinished move was not actionable and blocked before roster/export admission.");
+                owners.Set(ContactsOwnerB);
+                Require(runtime.Coordinator.HasPendingLocalRunnerAdoption
+                    && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable,
+                    "The old owner's unfinished move was presented as evidence for another owner.");
+                owners.Set(ContactsOwnerA);
+                Require(runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable,
+                    "A-B-A revived old transfer evidence without a fresh recovery read.");
+                await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+                Require(runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer,
+                    "A fresh owner-bound read did not restore real unfinished-move evidence.");
+                // Restore only the test's deliberately changed journal bytes.
+                File.WriteAllBytes(journalPath, originalJournal);
                 var cold = new AndroidLocalRunnerAdoptionService(runtime.StateDirectory, store, owners, origin,
                     new(runtime.StateDirectory), new(runtime.StateDirectory), new(runtime.StateDirectory), new(runtime.StateDirectory),
                     runtime.Services.GetRequiredService<ICharacterFileQueries>());
                 Require(await cold.RecoverPendingAsync(owners.Capture()), "Cold partial book placement did not recover.");
                 await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+                Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+                    && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None,
+                    "A recovered move retained the transfer indicator.");
                 Require(runtime.Coordinator.State.OpenWorkspaces.Any(item => item.Id == id),
                     $"Recovered runner missing from refreshed roster: core={store.Get(ContactsOwnerA, id).Success}; "
                     + $"overview={runtime.Coordinator.State.OpenWorkspaces.Count}; shell={runtime.Shell.State.OpenWorkspaces.Count}; "
@@ -190,6 +221,101 @@ internal static partial class AfterRunAuthorityHarness
             Console.WriteLine("PASS native local runner adoption " + (partial ? "cold partial recovery" : "explicit coordinator handoff")
                 + ": same identity/history, owner ABA, full chapter, illustration, EPUB, timeline and completion inputs");
         }
+    }
+
+    internal static async Task RunLocalAdoptionRecoveryDisplayAsync(string contentRoot)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(OwnerScope.LocalSingleUser);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, localRunnerAdoption: true);
+        await runtime.LoadRunnerAsync();
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var id = runtime.Id;
+        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var before = store.Get(id).Value!;
+        Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None,
+            "Ordinary local startup invented a transfer.");
+        owners.Set(ContactsOwnerA);
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None
+            && runtime.Coordinator.Notice != PhoneStrings.Get("LocalRunnerAdoptionRecovered", "Runner transfer finished. Your runners are ready."),
+            "Account startup without a journal claimed a transfer had finished.");
+        RequireLocalAdoptionReadOnly(runtime, store, id, before);
+
+        string directory = Path.Combine(runtime.StateDirectory, "local-runner-book-adoptions",
+            OriginAdoptionFiles.Digest(ContactsOwnerA.NormalizedValue));
+        Directory.CreateDirectory(directory);
+        string unreadable = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(unreadable, "{");
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        Require(runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable
+            && !runtime.Coordinator.CanAdoptLocalRunner && !runtime.Coordinator.CanExportPortableRunner,
+            "Unreadable recovery evidence must remain actionable and fail closed without claiming an unfinished move.");
+        Require(runtime.Coordinator.Notice != PhoneStrings.Get("LocalRunnerAdoptionPending",
+            "Runner transfer is not finished. Your original data is kept. Retry to finish the same transfer."),
+            "A failed journal read displayed a confirmed unfinished-transfer notice.");
+        Require(File.ReadAllText(unreadable) == "{"
+            && JsonSerializer.Serialize(store.Get(id).Value) == JsonSerializer.Serialize(before)
+            && !store.Get(ContactsOwnerA, id).Success,
+            "Failed recovery discarded the unreadable journal or claimed/changed the local runner.");
+
+        owners.Set(ContactsOwnerB);
+        Require(runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable,
+            "An owner switch cleared the unresolved recovery gate without a fresh read.");
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None,
+            "A clean owner's completed recovery retained another owner's failed-read indicator.");
+        owners.Set(ContactsOwnerA);
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        owners.AfterRead = () => throw new InvalidOperationException("Owner capture unavailable in fixture.");
+        try
+        {
+            var recovery = (Task<bool>)typeof(RunnerSessionCoordinator)
+                .GetMethod("RecoverLocalRunnerAdoptionsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(runtime.Coordinator, [CancellationToken.None])!;
+            Require(!await recovery && runtime.Coordinator.HasPendingLocalRunnerAdoption
+                && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable,
+                "Failed owner capture revived transfer evidence or cleared the recovery gate.");
+        }
+        finally { owners.AfterRead = null; }
+        using (var canceled = new CancellationTokenSource())
+        {
+            canceled.Cancel();
+            await RequireLocalAdoptionCanceledAsync(runtime.Coordinator.RetryLocalRunnerAdoptionsAsync(canceled.Token));
+        }
+        Require(File.ReadAllText(unreadable) == "{" && runtime.Coordinator.HasPendingLocalRunnerAdoption,
+            "Canceled recovery removed evidence or admitted the blocked startup.");
+        File.Delete(unreadable); // Only this test's malformed fixture; production never deletes recovery evidence.
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None
+            && runtime.Coordinator.Notice != PhoneStrings.Get("LocalRunnerAdoptionRecovered", "Runner transfer finished. Your runners are ready."),
+            "A successful reread retained stale failure or claimed a never-established transfer finished.");
+
+        Task staleRecovery;
+        lock (LocalAdoptionServiceGate(runtime))
+        {
+            staleRecovery = runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+            Require(!staleRecovery.IsCompleted, "Recovery did not reach its asynchronous owner-bound read.");
+            owners.Set(ContactsOwnerB);
+            owners.Set(ContactsOwnerA);
+        }
+        await staleRecovery.WaitAsync(TimeSpan.FromSeconds(10));
+        Require(runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.Unavailable
+            && !runtime.Coordinator.CanAdoptLocalRunner,
+            "An owner change during recovery admitted stale startup or invented transfer evidence.");
+        await runtime.Coordinator.RetryLocalRunnerAdoptionsAsync();
+        Require(!runtime.Coordinator.HasPendingLocalRunnerAdoption
+            && runtime.Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.None,
+            "A clean fresh recovery did not retire the stale owner result.");
+        RequireLocalAdoptionReadOnly(runtime, store, id, before);
+        Console.WriteLine("PASS local adoption recovery display: no-evidence/read-failure distinction, real owner epochs, retry and unchanged local runner");
     }
 
     private static async Task RunOpeningStoryAfterLocalAdoptionAsync(string contentRoot)

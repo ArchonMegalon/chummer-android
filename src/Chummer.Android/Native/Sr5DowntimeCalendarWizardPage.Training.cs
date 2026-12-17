@@ -29,8 +29,8 @@ public partial class Sr5DowntimeCalendarWizardPage
     {
         var section = new VerticalStackLayout { Spacing = 12, AutomationId = "sr5-downtime-training" };
         section.Add(NativeTheme.Title(Text("Training plans")));
-        section.Add(NativeTheme.Body(Text(
-            "Schedule training manually using dates agreed with your GM or a sourced rule. This records a planned date range only; it does not advance game time, spend Karma or grant a rating. Plans are saved on this device for this runner and account; they are not included in character export or sync."), NativeTheme.Muted));
+        section.Add(NativeTheme.Body(WizardStrings.Get("Downtime.Training.Intro",
+            "Enter dates agreed with your GM or based on a rule reference. Planning does not advance game time, spend Karma or raise ratings. Plans stay on this device for this runner and account, outside exports and sync."), NativeTheme.Muted));
         section.Add(NativeTheme.Body(Text(Sr5DowntimeTrainingPlan.CompletionBlocker), NativeTheme.Muted));
         _trainingSummary = NativeTheme.Body(string.Empty);
         _trainingSummary.AutomationId = "sr5-training-saved";

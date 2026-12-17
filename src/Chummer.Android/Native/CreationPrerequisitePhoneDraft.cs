@@ -173,8 +173,21 @@ internal sealed class CreationPrerequisitePhoneDraft
         _assignments[categoryId] = selectedRank;
         if (changed)
             ClearCategorySelections(categoryId);
+        if (categoryId == CharacterCreationPriorityCategoryIds.Talent
+            && SoleMundane(matches[0].Projection) is { } mundane)
+            TrySelectTalent(state, overview, mundane.SelectionId);
         return true;
     }
+
+    // Use the active rules projection. An amended E can still offer real choices.
+    internal static CharacterCreationPriorityTalentOptionProjection? SoleMundane(
+        CharacterCreationPriorityOptionProjection? rank)
+        => rank is { CategoryId: CharacterCreationPriorityCategoryIds.Talent, Rank: "E" }
+            && rank.TalentOptions.Where(option => option.IsEnabled).Take(2).ToArray() is
+                [{ Blockers.Count: 0, Magic: null, Resonance: null, Depth: null,
+                    ActiveSkillGrant: null, SkillGroupGrant: null } only]
+            && only.Value.Equals(CharacterCreationMagicResonanceKinds.Mundane, StringComparison.OrdinalIgnoreCase)
+            ? only : null;
 
     // Unassign only this local category, allowing a complete table to be
     // rebalanced without losing unrelated choices. Core admission is unchanged.

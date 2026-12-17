@@ -11,6 +11,7 @@ public sealed partial class CreationGearPage
     private readonly Dictionary<string, int> _newLoadout = new(StringComparer.Ordinal);
     private string _loadoutKind = CharacterCreationLoadoutKinds.Weapon;
     private string _loadoutFilter = string.Empty;
+    private string? _loadoutCategory;
     private int _loadoutOffset;
     private VerticalStackLayout _loadoutBody = new();
     private CharacterCreationLoadoutPreparedPreview? _loadoutPrepared;
@@ -31,6 +32,24 @@ public sealed partial class CreationGearPage
         => blockers.Contains(CharacterCreationResourcesBlockers.InsufficientNuyen)
             ? LoadoutCopy("CorrectionInsufficientFunds", "Not enough funds. Remove a selection or choose something cheaper.")
             : LoadoutCopy("Changed", "These choices could not be reviewed. Reopen this runner to refresh.");
+
+    private void InitializeLoadoutSelections()
+    {
+        if (_loadoutState is not { } state || _loadoutSnapshot == state.Inputs.SnapshotDigest) return;
+        _newLoadout.Clear();
+        if (state.Correction is not null)
+            foreach (var row in state.Inputs.OriginalSelections.Weapons.Select(row => (row.OptionId, row.Quantity))
+                .Concat(state.Inputs.OriginalSelections.Armor.Select(row => (row.OptionId, row.Quantity))))
+                _newLoadout.Add(row.OptionId, row.Quantity);
+        _loadoutCategory = null;
+        _loadoutOffset = 0;
+        _loadoutSnapshot = state.Inputs.SnapshotDigest;
+        if (!_loadoutSubmitted && _loadoutPrepared is { } expired)
+        {
+            Coordinator.CancelCreationLoadout(expired);
+            _loadoutPrepared = null;
+        }
+    }
 
     private void AddLoadout()
     {
@@ -53,21 +72,7 @@ public sealed partial class CreationGearPage
             body.Add(NativeTheme.Body(LoadoutCopy("Unavailable", "Weapon and armor choices are unavailable. Reopen this runner to refresh."), NativeTheme.Muted));
             return;
         }
-        if (_loadoutSnapshot != state.Inputs.SnapshotDigest)
-        {
-            _newLoadout.Clear();
-            if (state.Correction is not null)
-                foreach (var row in state.Inputs.OriginalSelections.Weapons.Select(row => (row.OptionId, row.Quantity))
-                    .Concat(state.Inputs.OriginalSelections.Armor.Select(row => (row.OptionId, row.Quantity))))
-                    _newLoadout.Add(row.OptionId, row.Quantity);
-            _loadoutOffset = 0;
-            _loadoutSnapshot = state.Inputs.SnapshotDigest;
-            if (!_loadoutSubmitted && _loadoutPrepared is { } expired)
-            {
-                Coordinator.CancelCreationLoadout(expired);
-                _loadoutPrepared = null;
-            }
-        }
+        InitializeLoadoutSelections();
         if (_loadoutFeedback is not null)
         {
             var feedback = NativeTheme.Body(_loadoutFeedback, NativeTheme.Muted);
@@ -176,6 +181,8 @@ public sealed partial class CreationGearPage
         {
             if (!Current() || type.SelectedIndex < 0) return;
             _loadoutKind = type.SelectedIndex == 0 ? CharacterCreationLoadoutKinds.Weapon : CharacterCreationLoadoutKinds.Armor;
+            _loadoutFilter = string.Empty;
+            _loadoutCategory = null;
             _loadoutOffset = 0;
             Refresh();
         };
@@ -186,6 +193,7 @@ public sealed partial class CreationGearPage
         {
             if (!Current()) return;
             _loadoutFilter = search.Text?.Trim() ?? string.Empty;
+            _loadoutCategory = null;
             _loadoutOffset = 0;
             search.Unfocus();
             Refresh();
@@ -205,10 +213,65 @@ public sealed partial class CreationGearPage
         bool armorSelected = state.Correction is null && state.Inputs.OriginalSelections.Armor.Count > 0
             || options.Any(row => row.Kind == CharacterCreationLoadoutKinds.Armor && _newLoadout.ContainsKey(row.OptionId));
         var available = options.Where(row => row.Kind == _loadoutKind && !retainedIds.Contains(row.OptionId)
-            && (row.Kind != CharacterCreationLoadoutKinds.Armor || !armorSelected)
-            && (row.Name.Contains(_loadoutFilter, StringComparison.OrdinalIgnoreCase)
-                || row.Category.Contains(_loadoutFilter, StringComparison.OrdinalIgnoreCase)))
+            && (row.Kind != CharacterCreationLoadoutKinds.Armor || !armorSelected))
             .OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(row => row.OptionId, StringComparer.Ordinal).ToArray();
+        if (_loadoutFilter.Length == 0)
+        {
+            var categories = available.GroupBy(row => row.Category, StringComparer.Ordinal)
+                .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
+            if (_loadoutCategory is not null && !categories.Any(group => group.Key == _loadoutCategory))
+            { _loadoutCategory = null; _loadoutOffset = 0; }
+            if (categories.Length > 1)
+            {
+                if (_loadoutCategory is null)
+                {
+                    body.Add(NativeTheme.Body(LoadoutCopy("ChooseCategory", "Choose a category"), NativeTheme.Muted));
+                    foreach (var category in categories)
+                    {
+                        var name = string.IsNullOrWhiteSpace(category.Key) ? LoadoutCopy("OtherCategory", "Other") : category.Key;
+                        var choose = NativeTheme.SecondaryButton($"{name} · {category.Count()}");
+                        choose.AutomationId = "creation-loadout-category-" + Token(category.Key);
+                        choose.Clicked += (_, _) =>
+                        {
+                            if (!Current()) return;
+                            _loadoutCategory = category.Key;
+                            _loadoutOffset = 0;
+                            Refresh();
+                        };
+                        body.Add(choose);
+                    }
+                    return;
+                }
+                var back = NativeTheme.SecondaryButton(LoadoutCopy("BackToCategories", "Back to categories"));
+                back.AutomationId = "creation-loadout-back-categories";
+                back.Clicked += (_, _) =>
+                {
+                    if (!Current()) return;
+                    _loadoutCategory = null;
+                    _loadoutOffset = 0;
+                    Refresh();
+                };
+                body.Add(back);
+                available = available.Where(row => row.Category == _loadoutCategory).ToArray();
+            }
+            if (available.Length > 0)
+                body.Add(NativeTheme.Title(string.IsNullOrWhiteSpace(available[0].Category)
+                    ? LoadoutCopy("OtherCategory", "Other") : available[0].Category, 16));
+        }
+        else
+            available = available.Where(row => row.Name.Contains(_loadoutFilter, StringComparison.OrdinalIgnoreCase)
+                || row.Category.Contains(_loadoutFilter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var count = NativeTheme.Body(string.Format(LoadoutCopy("ItemCount", "Items: {0}"), available.Length), NativeTheme.Muted);
+        count.AutomationId = "creation-loadout-count";
+        body.Add(count);
+        if (available.Length == 0)
+        {
+            var empty = NativeTheme.Body(LoadoutCopy("NoResults", "No weapons or armor match this selection."), NativeTheme.Muted);
+            empty.AutomationId = "creation-loadout-empty";
+            body.Add(empty);
+            return;
+        }
         foreach (var option in available.Skip(_loadoutOffset).Take(CatalogPageSize))
         {
             var add = NativeTheme.SecondaryButton($"{option.Name} · {Nuyen(option.UnitCost)} +");

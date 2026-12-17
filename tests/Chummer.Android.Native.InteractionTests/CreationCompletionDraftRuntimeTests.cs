@@ -740,6 +740,12 @@ internal static partial class AfterRunAuthorityHarness
         await editorAlerts.PreflightAsync();
         await ui.DrainDispatchedAsyncVoidAsync();
         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+        var slider = MinimalVisible(editor).OfType<Slider>().Single(row =>
+            row.AutomationId == "creation-resources-karma-slider");
+        slider.Value = option.KarmaInvestment;
+        await ui.DrainDispatchedAsyncVoidAsync();
+        Require(slider.Value == option.KarmaInvestment, "The selected conversion does not match the Core option.");
+        AssertCompletionFilesUnchanged(runtime, beforeFiles);
         var choose = MinimalVisible(editor).OfType<Button>().Single(row =>
             row.AutomationId == "creation-resources-option-karma-" + option.KarmaInvestment);
         Require(choose.IsEnabled, "The real Resources route disabled an affordable conversion.");

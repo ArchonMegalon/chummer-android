@@ -517,6 +517,13 @@ public sealed class CreationPrerequisitePage : NativePageBase
                             "base points {0}",
                             selected.BaseNormalAttributePoints?.ToString(CultureInfo.InvariantCulture))
                         : null);
+            var automatic = CreationPrerequisitePhoneDraft.SoleMundane(selected);
+            bool showMundane = automatic is not null
+                && _draft.SelectedTalent(state, Coordinator.State)?.SelectionId == automatic.SelectionId;
+            if (showMundane)
+                detail = JoinDetails(
+                    WizardStrings.Format("Priority.Categories.Rank", "{0}. Rank {1}", index + 1, selected!.Rank),
+                    MagicCatalogStrings.TalentName(automatic!.Name));
             _body.Add(ChoiceNavigationRow(
                 state, render, appearance, label, detail,
                 () => new CreationPriorityCategoryPage(Coordinator, _draft, state, category),
@@ -554,7 +561,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
                     _technicalDetails.Add(selectionId);
                 }
             }
-            else if (string.Equals(
+            else if (!showMundane && string.Equals(
                          category,
                          CharacterCreationPriorityCategoryIds.Talent,
                          StringComparison.Ordinal))

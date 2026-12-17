@@ -24,6 +24,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+                await VerifyAugmentationFirstAsync(ui, contentRoot);
                 foreach (string scenario in new[] { "purchase-reopen", "owner-aba" })
                 {
                     var owners = new ControlledLinkedOwner();
@@ -83,7 +84,8 @@ internal static partial class AfterRunAuthorityHarness
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
                         Require(store.Get(runtime.Id).Value!.ContentRevision == saved.ContentRevision,
                             "A repeated callback charged the same selection twice.");
-                        await ClickCompletionControlAsync(ui, Button("creation-augmentation-load"));
+                        Require(!MinimalVisible(page).Any(view => view.AutomationId == "creation-augmentation-load"),
+                            "A confirmed purchase must reload the implant catalog automatically.");
                         await ContinueAugmentationPurchasesAsync(ui, runtime, owners, page, window, saved);
                         await VerifyAugmentationLockedLanguagesAsync(ui, runtime, skillsProbe!, window);
                     }
@@ -94,6 +96,57 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { CultureInfo.CurrentUICulture = priorCulture; }
         });
+    }
+
+    private static async Task VerifyAugmentationFirstAsync(IssuedPageUiContext ui, string contentRoot)
+    {
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            creationFinalization: true, productionCreationOverview: true);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeGear: true);
+        await HydrateFinalizationOwnerAsync(runtime, owners, before);
+        var page = new CreationGearPage(runtime.Coordinator,
+            new CharacterCreationGearInteractionPresenter(
+                runtime.Services.GetRequiredService<ICharacterCreationGearService>(),
+                runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationGearService>()), runtime.Presenter);
+        var navigation = new NavigationPage(page);
+        var window = new Window(navigation);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var views = MinimalVisible(page).ToArray();
+        var entry = CompletionPageControl<Button>(page, "creation-gear-augmentations");
+        Require(entry.IsEnabled && Array.IndexOf(views, entry) < Array.FindIndex(views, x => x.AutomationId == "creation-loadout-type"),
+            "Augmentations must open before choosing any weapons or ordinary gear.");
+        await ClickCompletionControlAsync(ui, entry);
+        var ware = navigation.Navigation.NavigationStack.Last() as CreationAugmentationPage
+            ?? throw new InvalidOperationException("Choose augmentations did not open the implant catalog.");
+        Require(MinimalVisible(ware).Any(x => x.AutomationId == "creation-augmentation-loading")
+            && !MinimalVisible(ware).Any(x => x.AutomationId == "creation-augmentation-load"),
+            "Catalog startup should show progress without a redundant manual load button.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(ware, "OnAppearing")));
+        Require(AugmentationPageState(ware).Catalog.Entries.Count > 0
+            && MinimalVisible(ware).Any(x => x.AutomationId == "creation-augmentation-search"),
+            "Cyberware was not available at first entry.");
+        var search = CompletionPageControl<Entry>(ware, "creation-augmentation-search");
+        search.Text = "no such implant 123456";
+        ((IEntryController)search).SendCompleted();
+        Require(MinimalVisible(ware).Any(x => x.AutomationId == "creation-augmentation-empty"),
+            "A search with no results must explain the empty list.");
+        var kind = CompletionPageControl<Picker>(ware, "creation-augmentation-kind");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => kind.SelectedIndex = 1));
+        await ui.DrainDispatchedAsyncVoidAsync();
+        ((IEntryController)search).SendCompleted();
+        Require(CompletionPageControl<Picker>(ware, "creation-augmentation-kind").SelectedIndex == 1
+            && string.IsNullOrEmpty(CompletionPageControl<Entry>(ware, "creation-augmentation-search").Text)
+            && MinimalVisible(ware).OfType<Button>().Any(b => b.IsEnabled
+                && b.AutomationId?.StartsWith("creation-augmentation-option-", StringComparison.Ordinal) == true),
+            "Switching to Bioware should open its catalog and clear the previous search.");
+        RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+        IssuedPageLifecycle(ware, "OnDisappearing");
+        IssuedPageLifecycle(page, "OnDisappearing");
+        GC.KeepAlive(window);
+        Console.WriteLine("PASS empty equipment: open Augmentations before weapons with no save");
     }
 
     private static async Task VerifyAugmentationLockedLanguagesAsync(IssuedPageUiContext ui,
@@ -145,15 +198,18 @@ internal static partial class AfterRunAuthorityHarness
             var native = MinimalVisible(Card()!).OfType<Button>().Single(button => button.Text == action);
             Require(!native.IsEnabled, "Augmentation-locked language still offered " + action + ".");
             // Attempt activation through the native controller before flushing any pending save.
-            await ClickCompletionControlAsync(ui, native);
+            ((IButtonController)native).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync();
         }
         Require(await page.FlushAutosaveAsync() && probe.PreviewCalls == previews && probe.ConfirmCalls == confirms
             && JsonSerializer.Serialize(new { draft.Skills, draft.Groups }) == choices,
             "Locked language callbacks changed choices or dispatched an autosave.");
         RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
-        var continueButton = CompletionPageControl<Button>(page, "creation-skills-continue");
-        Require(continueButton.IsEnabled, "The augmentation language lock disabled Continue.");
-        await ClickCompletionControlAsync(ui, continueButton);
+        var nextAction = page.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+        var command = nextAction.Command ?? throw new InvalidOperationException("Missing Skills Continue command.");
+        Require(command.CanExecute(nextAction.CommandParameter), "The augmentation language lock disabled Continue.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => command.Execute(nextAction.CommandParameter)));
+        await ui.DrainDispatchedAsyncVoidAsync();
         Require(navigation.Navigation.NavigationStack.Last() is CreationQualitiesPage
             && probe.PreviewCalls == previews && probe.ConfirmCalls == confirms,
             "Locked Skills Continue failed to navigate without another mutation.");
@@ -217,7 +273,8 @@ internal static partial class AfterRunAuthorityHarness
         await ClickCompletionControlAsync(ui, confirm);
         Require(store.Get(runtime.Id).Value!.ContentRevision == second.ContentRevision,
             "A repeated second-purchase callback charged twice.");
-        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-augmentation-load"));
+        Require(!MinimalVisible(page).Any(view => view.AutomationId == "creation-augmentation-load"),
+            "A confirmed purchase must reload the implant catalog automatically.");
         var twice = AugmentationPageState(page);
         Require(twice.RemainingNuyen == loaded.RemainingNuyen - secondDraft.Lines[1].Quote.ChargedCost,
             "The second purchase did not reduce shared funds exactly once.");

@@ -24,7 +24,6 @@ internal enum NativePortableExportStage
 internal sealed record NativeSavedRestoreAvailability(
     OwnerContextStamp? Owner, WorkspaceSessionState Selection, bool? HasPending)
 {
-    internal bool? HasPendingSync { get; init; }
     internal IReadOnlyList<AndroidRuleEnvironmentTransferJournal.PendingRestore> SavedImports { get; init; } = [];
 
 }
@@ -191,12 +190,6 @@ public sealed partial class RunnerSessionCoordinator
         {
             ct.ThrowIfCancellationRequested();
             if (!IsSavedRestoreAvailabilityCurrent(captured)) return captured;
-            // Outbound custody exists independently of inbound imports/restores.
-            // Missing/unreadable evidence remains actionable unknown, not absence.
-            bool? outbound = owner.Owner.IsLocalSingleUser ? false
-                : await Task.Run(() => _continuationRoaming?.ReadPendingSync(owner), ct);
-            if (!IsSavedRestoreAvailabilityCurrent(captured)) return captured;
-            captured = captured with { HasPendingSync = outbound };
             if (_ruleEnvironmentJournal is null || _ruleEnvironments is null) return captured;
             // A missing/unreadable disk record is not absence when the original
             // uncertain operation is still retained in this session.
@@ -278,7 +271,7 @@ public sealed partial class RunnerSessionCoordinator
                 || State.Session.OwnerContext != owner || _shellPresenter.State.OwnerContext != owner)
                 return PhoneStrings.Get("HomePortableExportOwner", "Return to this runner's original local mode or account, then open its saved runner. Export cannot use another owner's data.");
             if (State.WorkspaceId is null)
-                return PhoneStrings.Get("HomePortableExportOpenRunner", "Open a saved runner to export its frozen rules.");
+                return PhoneStrings.Get("HomePortableExportOpenRunner", "Open a saved runner to export it with its rules.");
             if (State.DisplayOwnerContext != owner || State.Session.ActiveWorkspaceId != State.WorkspaceId
                 || State.ActiveWorkspace is null || _shellPresenter.State.ActiveWorkspaceId != State.WorkspaceId)
                 return PhoneStrings.Get("HomePortableExportSelection", "The saved runner selection is not ready. Check the current runner and its local mode or account before opening the saved runner again. Keep any unsaved changes.");
@@ -956,7 +949,7 @@ public sealed partial class RunnerSessionCoordinator
                 : result.Outcome == WorkspaceContinuationRestoreOutcome.Recovered
                 ? !resumeOriginal
                     ? PhoneStrings.Get("SavedImportReadOnlyVerified", "Saved copy verified. Acknowledge this verified import below to clear it from the pending list. This check changed no saved data or import records. Your runner keeps its latest saves.")
-                    : PhoneStrings.Get("SavedImportVerified", "This original import is verified. Use Refresh local runners on Home if the runner is missing, then open it to continue with its latest saves. Your current runner and draft are unchanged.")
+                    : PhoneStrings.Get("SavedImportVerified", "This original import is verified. Use More runner actions → Refresh device list if the runner is missing, then open it to continue with its latest saves. Your current runner and draft are unchanged.")
                 : result.Outcome == WorkspaceContinuationRestoreOutcome.RecoveryProofMissing ? SavedImportMissingProofMessage(result)
                 : result.Receipt is not null
                     ? PhoneStrings.Get("SavedImportRetirementPending", "The original saved import was verified, but local recovery could not finish. Keep this device’s data and check this same import again in the original local mode or account. Do not import the file again.")
@@ -999,7 +992,7 @@ public sealed partial class RunnerSessionCoordinator
             : null;
         if (detail is null)
             return PhoneStrings.Get("SavedImportProofMissing", "No matching save receipt was found for this import on this device. This does not prove that the runner was not saved. Keep this device’s data and the original file, and check this same import again later. Do not import the file again.");
-        return detail + " " + PhoneStrings.Get("SavedImportPreserveAndContinue", "Use Refresh local runners on Home and continue with any existing runner's latest save. Keep this device's data, this unresolved import record, and the original file for support; do not import it again. To start separately, save any current work, then choose New runner on Home. This does not resolve or replace the original import.");
+        return detail + " " + PhoneStrings.Get("SavedImportPreserveAndContinue", "Use More runner actions → Refresh device list and continue with any existing runner's latest save. Keep this device's data, this unresolved import record, and the original file for support; do not import it again. To start separately, save any current work, then choose New runner on Home. This does not resolve or replace the original import.");
     }
 
     public async Task CheckSavedPortableImportsAsync(CancellationToken ct = default)

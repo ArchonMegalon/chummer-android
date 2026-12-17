@@ -45,14 +45,13 @@
   <data name="SettingsSupportedLanguages" xml:space="preserve"><value>Idiomas disponibles: Deutsch, English, Español</value></data>
   <data name="SettingsGooglePlay" xml:space="preserve"><value>Google Play</value></data>
   <data name="SettingsUpdatesPlayManaged" xml:space="preserve"><value>Google Play gestiona las actualizaciones y el acceso a las versiones preliminares, no Chummer.</value></data>
-  <data name="RosterMetadata" xml:space="preserve"><value>Metadatos de la lista</value></data>
+  <data name="RosterMetadata" xml:space="preserve"><value>Favoritos y runners recientes</value></data>
   <data name="OpenNow" xml:space="preserve"><value>Abiertos ahora</value></data>
   <data name="RunnerFallback" xml:space="preserve"><value>Runner</value></data>
   <data name="HomeOnlineRunners" xml:space="preserve"><value>Runners en línea</value></data>
   <data name="HomeLinkAccount" xml:space="preserve"><value>Vincula tu cuenta</value></data>
   <data name="HomeOpenAccountRunners" xml:space="preserve"><value>Abre runners guardados en tu cuenta de Chummer.</value></data>
   <data name="LinkAccount" xml:space="preserve"><value>Vincular cuenta</value></data>
-  <data name="LoadOnlineRunners" xml:space="preserve"><value>Cargar runners en línea</value></data>
   <data name="OnlineRunnersEmpty" xml:space="preserve"><value>Esta cuenta aún no tiene espacios de trabajo de runners guardados.</value></data>
   <data name="CancelLoadingAccountData" xml:space="preserve"><value>Cargando… Cancelar</value></data>
   <data name="AccountDataAlreadyLoading" xml:space="preserve"><value>Los datos de la cuenta ya se están cargando.</value></data>
@@ -208,11 +207,11 @@
   <data name="AfterRunRewardRefreshRequired" xml:space="preserve"><value>Vuelve a cargar la recompensa guardada para ver qué recibió tu personaje.</value></data>
   <data name="AfterRunRewardRunnerChanged" xml:space="preserve"><value>El runner seleccionado ha cambiado. Vuelve a abrir Después de la misión para el runner guardado actual.</value></data>
   <data name="AfterRunRewardJournalUnavailable" xml:space="preserve"><value>Una operación de Carrera pendiente o un registro ilegible impide crear otra recompensa. Resuelve primero esa operación; no se ha borrado nada.</value></data>
-  <data name="AfterRunEntryDetail" xml:space="preserve"><value>Registra recompensas locales o revisa una liquidación autorizada de misión. Resuelve primero cualquier operación pendiente.</value></data>
+  <data name="AfterRunEntryDetail" xml:space="preserve"><value>Registra recompensas o liquida la misión. Resuelve antes los cambios pendientes.</value></data>
   <data name="AfterRunGovernedEntryTitle" xml:space="preserve"><value>Resultado registrado de la misión</value></data>
   <data name="AfterRunGovernedEntryDetail" xml:space="preserve"><value>Avanzado: revisa una propuesta de misión existente o introduce sus identificadores y aprobaciones exactos. Las operaciones pendientes tienen prioridad; no se vuelven a otorgar recompensas.</value></data>
   <data name="ReputationWizardTitle" xml:space="preserve"><value>Carrera · Reputación</value></data>
-  <data name="ReputationWizardIntro" xml:space="preserve"><value>Registra cambios manuales de reputación o revisa la quema de reputación callejera. Core calcula los totales; nada se guarda sin tu confirmación.</value></data>
+  <data name="ReputationWizardIntro" xml:space="preserve"><value>Ajusta tu reputación o gasta prestigio. Revisa los totales antes de confirmar.</value></data>
   <data name="ReputationWizardScope" xml:space="preserve"><value>Asistente local experimental: aún no verificado en un dispositivo Android. No modifica la reputación astral ni salvaje. No constituye aprobación del DJ ni liquidación de una misión.</value></data>
   <data name="ReputationWizardInputHelp" xml:space="preserve"><value>Introduce cambios con signo, como +1 o -1. Deja un campo vacío para conservar su valor manual. Los totales calculados se muestran por separado.</value></data>
   <data name="ReputationWizardStreetCred" xml:space="preserve"><value>Cambio de reputación callejera</value></data>
@@ -303,8 +302,8 @@ Todavía no se ha guardado ningún cambio.</value></data>
   <data name="DeleteRunnerChanged" xml:space="preserve"><value>El runner o la cuenta han cambiado. Abre la lista de runners e inténtalo de nuevo.</value></data>
   <data name="DeleteRunnerDone" xml:space="preserve"><value>Runner eliminado de este dispositivo. Se conservan las copias en línea.</value></data>
   <data name="DeleteRunnerRefresh" xml:space="preserve"><value>Runner eliminado de este dispositivo. Vuelve a abrir la lista para actualizarla.</value></data>
-  <data name="LocalRunnerAdoptionTitle" xml:space="preserve"><value>Runners en este dispositivo</value></data>
-  <data name="LocalRunnerAdoptionIntro" xml:space="preserve"><value>Elige un runner creado aquí antes de vincular tu cuenta. Sus decisiones guardadas y su libro se conservan juntos. Este paso no sube nada.</value></data>
+  <data name="LocalRunnerAdoptionTitle" xml:space="preserve"><value>Pasar un runner sin vincular a mi cuenta</value></data>
+  <data name="LocalRunnerAdoptionIntro" xml:space="preserve"><value>Elige un runner para moverlo con su libro. Podrás revisarlo antes. No se subirá nada.</value></data>
   <data name="LocalRunnerAdoptionEmpty" xml:space="preserve"><value>No hay runners sin vincular en este dispositivo.</value></data>
   <data name="LocalRunnerAdoptionWorking" xml:space="preserve"><value>Transfiriendo tu runner y su libro…</value></data>
   <data name="LocalRunnerAdoptionAccountChanged" xml:space="preserve"><value>Abre primero tu cuenta y vuelve a esta lista.</value></data>
@@ -314,11 +313,11 @@ Todavía no se ha guardado ningún cambio.</value></data>
   <data name="LocalRunnerAdoptionFrozenRulesUnsupported" xml:space="preserve"><value>Este runner se queda en el dispositivo porque sus reglas guardadas pertenecen al perfil local. El runner y su libro se conservan sin cambios.
 
 En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la enmienda original y sincroniza el runner con este teléfono.</value></data>
-  <data name="LocalRunnerAdoptionUnavailable" xml:space="preserve"><value>Este runner no puede transferirse de forma segura ahora. No se ha cambiado nada.</value></data>
-  <data name="LocalRunnerAdoptionPending" xml:space="preserve"><value>La transferencia del runner no ha terminado. Se conservan tus datos originales. Reintenta para finalizar la misma transferencia.</value></data>
-  <data name="LocalRunnerAdoptionRecovered" xml:space="preserve"><value>Transferencia terminada. Tus runners están listos.</value></data>
+  <data name="LocalRunnerAdoptionUnavailable" xml:space="preserve"><value>Volver a cargar runners</value></data>
+  <data name="LocalRunnerAdoptionPending" xml:space="preserve"><value>Se conserva el runner original. Continúa el traslado a tu cuenta.</value></data>
+  <data name="LocalRunnerAdoptionRecovered" xml:space="preserve"><value>Tus runners están listos.</value></data>
   <data name="LocalRunnerAdoptionComplete" xml:space="preserve"><value>Runner y libro transferidos a esta cuenta en este dispositivo.</value></data>
-  <data name="LocalRunnerAdoptionRetry" xml:space="preserve"><value>Finalizar transferencia</value></data>
+  <data name="LocalRunnerAdoptionRetry" xml:space="preserve"><value>Continuar el traslado del runner</value></data>
   <data name="StoriesPrivateDetail" xml:space="preserve"><value>Lee los capítulos e ilustraciones del origen de tu runner. Puedes guardar los capítulos terminados como libro.</value></data>
   <data name="StoriesChooseRunnerDetail" xml:space="preserve"><value>Abre un runner de módulos de vida de SR5 para leer su libro de origen. El libro permanece con ese runner.</value></data>
   <data name="StoriesChooseRunner" xml:space="preserve"><value>Elegir un runner</value></data>
@@ -346,8 +345,12 @@ En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la en
   <data name="CreationPrioritiesResume" xml:space="preserve"><value>Revisa tus elecciones guardadas de {0}.</value></data>
   <data name="CreationAttributesChoose" xml:space="preserve"><value>Asigna atributos · quedan {0:0.##} puntos normales</value></data>
   <data name="CreationAttributesResume" xml:space="preserve"><value>Revisa los atributos guardados · quedan {0:0.##} puntos normales</value></data>
+  <data name="CreationAttributesChooseAction" xml:space="preserve"><value>Asigna atributos</value></data>
+  <data name="CreationAttributesResumeAction" xml:space="preserve"><value>Revisa los atributos guardados</value></data>
   <data name="CreationSkillsChoose" xml:space="preserve"><value>Elige habilidades · quedan {0:0.##} puntos de habilidades activas</value></data>
   <data name="CreationSkillsResume" xml:space="preserve"><value>Revisa las habilidades guardadas · quedan {0:0.##} puntos de habilidades activas</value></data>
+  <data name="CreationSkillsChooseAction" xml:space="preserve"><value>Elige habilidades</value></data>
+  <data name="CreationSkillsResumeAction" xml:space="preserve"><value>Revisa las habilidades guardadas</value></data>
   <data name="CreationQualitiesChoose" xml:space="preserve"><value>Elige cualidades · {0:0.##} Karma positivo / {1:0.##} negativo disponible</value></data>
   <data name="CreationQualitiesResume" xml:space="preserve"><value>Revisa las cualidades guardadas · quedan {0:0.##} de Karma de creación</value></data>
   <data name="CreationMagicResume" xml:space="preserve"><value>Revisa las elecciones guardadas de {0}.</value></data>
@@ -448,7 +451,6 @@ En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la en
   <data name="CreationSkillsSearch" xml:space="preserve"><value>Buscar habilidades y grupos</value></data>
   <data name="CheckSavedRestore" xml:space="preserve"><value>Comprobar restauración anterior</value></data>
   <data name="CheckingSavedRestore" xml:space="preserve"><value>Comprobando restauración anterior…</value></data>
-  <data name="HomeRestoreLoading" xml:space="preserve"><value>Buscando importaciones o restauraciones sin terminar…</value></data>
   <data name="HomeRestoreDetail" xml:space="preserve"><value>Comprueba si terminó una importación o restauración anterior. Esto no volverá a importar al runner.</value></data>
   <data name="HomeRestoreUnavailable" xml:space="preserve"><value>No se pudieron comprobar las importaciones o restauraciones sin terminar. Tus datos guardados no han cambiado.</value></data>
   <data name="HomeRestoreReload" xml:space="preserve"><value>Recargar estado de restauración</value></data>
@@ -471,15 +473,8 @@ En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la en
   <data name="SyncSavedLocal" xml:space="preserve"><value>Guardado en este dispositivo.</value></data>
   <data name="SyncSavedOnline" xml:space="preserve"><value>Guardado en este dispositivo. Guardado en línea confirmado en tu cuenta.</value></data>
   <data name="SyncSavedConflict" xml:space="preserve"><value>Guardado en este dispositivo. La copia en línea entra en conflicto con este runner. Conserva ambas copias y revisa el runner en línea.</value></data>
-  <data name="SyncSavedPending" xml:space="preserve"><value>Guardado en este dispositivo. La última carga aún no está confirmada. Cuando tengas conexión, abre este runner con la cuenta original y elige «Comprobar si se guardó la última carga».</value></data>
-  <data name="SyncSavedUnavailable" xml:space="preserve"><value>Guardado en este dispositivo. No se pudo confirmar el guardado en línea. Conserva tu runner local y comprueba si se guardó la última carga cuando tengas conexión.</value></data>
-  <data name="CheckPendingSync" xml:space="preserve"><value>Comprobar si se guardó la última carga</value></data>
-  <data name="CheckingPendingSync" xml:space="preserve"><value>Comprobando si se guardó la última carga…</value></data>
-  <data name="HomePendingSyncDetail" xml:space="preserve"><value>¿Se guardó la última carga del runner abierto en tu cuenta? Cuando tengas conexión, compruébalo aquí con la cuenta y el runner originales. Esta comprobación no lo volverá a cargar.</value></data>
-  <data name="PendingSyncOpenRunner" xml:space="preserve"><value>Vincula la cuenta original y abre el runner cuya sincronización está pendiente. Después, vuelve a comprobarla.</value></data>
-  <data name="PendingSyncVerified" xml:space="preserve"><value>La última carga se guardó en línea. Este runner está sincronizado con tu cuenta.</value></data>
-  <data name="PendingSyncConflict" xml:space="preserve"><value>La copia en línea entra en conflicto con este runner. Conserva ambas copias y revisa el runner en línea antes de volver a sincronizar.</value></data>
-  <data name="PendingSyncUnavailable" xml:space="preserve"><value>El guardado en línea de este runner no está confirmado. Conserva tus datos locales. Cuando tengas conexión, abre este runner con la cuenta original y vuelve a comprobar si se guardó la última carga. Puede que los cambios más recientes aún necesiten Guardar.</value></data>
+  <data name="SyncSavedPending" xml:space="preserve"><value>Guardado en este dispositivo. Falta la confirmación en línea.</value></data>
+  <data name="SyncSavedUnavailable" xml:space="preserve"><value>Guardado en este dispositivo. Falta la confirmación en línea.</value></data>
   <data name="AccountUnlinkingDevice" xml:space="preserve"><value>Desvinculando este dispositivo…</value></data>
   <data name="AccountLinking" xml:space="preserve"><value>Vinculando tu cuenta…</value></data>
   <data name="AccountCheckingApproval" xml:space="preserve"><value>Comprobando tu autorización en el navegador. Espera un momento.</value></data>
@@ -547,7 +542,7 @@ En Windows, abre un runner creado con tu cuenta vinculada. Revisa y aplica la en
   <data name="HomeImportRecoveryMixed" xml:space="preserve"><value>Las comprobaciones de recuperación han terminado. Algunas importaciones se guardaron; otras operaciones conservaron el runner actual. Abre los runners locales desde Inicio para ver sus últimos datos guardados.</value></data>
   <data name="HomeImportRecoveryKept" xml:space="preserve"><value>Las comprobaciones de recuperación han terminado. Se conservó el runner actual; no se aplicó ningún reemplazo entrante.</value></data>
   <data name="HomePortableImport" xml:space="preserve">
-    <value>Importar runner portátil (.chummer-runner)</value>
+    <value>Importar runner con reglas</value>
   </data>
   <data name="HomePortableImportReviewing" xml:space="preserve">
     <value>Selecciona un archivo de runner portátil…</value>
@@ -704,7 +699,7 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
     <value>Abrir XML de personaje (.chum5)</value>
   </data>
   <data name="HomePortableExport" xml:space="preserve">
-    <value>Exportar runner portátil con reglas fijadas</value>
+    <value>Exportar runner con reglas</value>
   </data>
   <data name="HomePortableExportPreparing" xml:space="preserve">
     <value>Preparando la exportación…</value>
@@ -740,16 +735,16 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
     <value>Hay otra acción en curso. Termínala antes de exportar un runner portátil.</value>
   </data>
   <data name="HomePortableExportOpenRunner" xml:space="preserve">
-    <value>Abre un runner guardado para exportar sus reglas fijadas.</value>
+    <value>Abre un runner guardado para exportarlo con sus reglas.</value>
   </data>
   <data name="HomePortableExportSaveRunner" xml:space="preserve">
-    <value>Guarda el runner actual o resuelve sus problemas pendientes antes de exportar sus reglas fijadas. Abre el runner actual para continuar.</value>
+    <value>Guarda el runner y resuelve los conflictos antes de exportar.</value>
   </data>
   <data name="HomePortableExportRetry" xml:space="preserve">
     <value>Volver a intentar la exportación portátil</value>
   </data>
   <data name="HomeRefreshLocalRunners" xml:space="preserve">
-    <value>Actualizar runners locales</value>
+    <value>Actualizar lista del dispositivo</value>
   </data>
   <data name="HomeRefreshUnsavedRunner" xml:space="preserve">
     <value>Guarda los cambios de este personaje y vuelve a actualizar la lista.</value>
@@ -761,7 +756,7 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
     <value>Se ha cancelado la actualización. Puedes volver a actualizar la lista de personajes.</value>
   </data>
   <data name="HomeRefreshFailed" xml:space="preserve">
-    <value>No se ha podido actualizar la lista de personajes. Vuelve a pulsar el botón de actualización.</value>
+    <value>No se pudo cargar la lista de runners. Inténtalo de nuevo.</value>
   </data>
   <data name="HomeRefreshLocalRunnersProgress" xml:space="preserve">
     <value>Actualizando runners locales…</value>
@@ -792,7 +787,7 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
   <data name="SavedImportSelection" xml:space="preserve"><value>{0} · Guardado en este dispositivo sin confirmar</value></data>
   <data name="SavedImportReference" xml:space="preserve"><value>Referencia de importación: {0}</value></data>
   <data name="SavedImportLegacy" xml:space="preserve"><value>Una importación anterior no tiene una referencia exacta a la revisión guardada. Conserva los datos de este dispositivo y el archivo original para soporte. No lo importes de nuevo.</value></data>
-  <data name="SavedImportVerified" xml:space="preserve"><value>Esta importación original está verificada. Si falta el personaje, usa Actualizar runners locales en Inicio y después ábrelo para continuar con su último guardado. El personaje y el borrador actuales no han cambiado.</value></data>
+  <data name="SavedImportVerified" xml:space="preserve"><value>Esta importación original está verificada. Si falta el personaje, usa Más opciones de runner → Actualizar lista del dispositivo y después ábrelo para continuar con su último guardado. El personaje y el borrador actuales no han cambiado.</value></data>
   <data name="SavedImportRetirementPending" xml:space="preserve"><value>La importación original guardada se verificó, pero la recuperación local no pudo terminar. Conserva los datos del dispositivo y comprueba esta misma importación con el modo local o la cuenta original. No importes el archivo de nuevo.</value></data>
   <data name="SavedImportUnavailable" xml:space="preserve"><value>No se puede verificar esta importación guardada exacta. Conserva los datos del dispositivo y vuelve al modo local o la cuenta original para comprobarla. Si sigue sin poder verificarse, conserva el archivo original para soporte. No lo importes de nuevo.</value></data>
   <data name="HomeOnlineRunnerRange" xml:space="preserve"><value>Runners del {0} al {1} de {2}</value></data>
@@ -816,37 +811,37 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
   <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>Ha cambiado el personaje o la cuenta. Vuelve atrás y abre Estilos de vida para comprobar los cambios guardados.</value></data>
   <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>No se pudo comprobar el resultado. Comprueba el cambio original antes de realizar otro cambio.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Vincula la cuenta original antes de comprobar si se guardó la última carga.</value></data>
-  <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>Se interrumpió una carga anterior. Abre el runner original con la cuenta original y elige «Comprobar si se guardó la última carga». Conserva los cambios más recientes en este dispositivo; no crees otra copia en línea.</value></data>
+  <data name="RoamingSyncEarlierUpload" xml:space="preserve"><value>Abre el runner original con la cuenta original. Chummer comprueba la subida automáticamente.</value></data>
   <data name="RoamingSyncRecoveryUnreadable" xml:space="preserve"><value>No se pudo comprobar la última carga. Conserva los datos guardados en este dispositivo y vuelve a comprobarla con la cuenta original.</value></data>
   <data name="RoamingSyncPreparing" xml:space="preserve"><value>Preparando el runner guardado y sus reglas para sincronizarlos (1 de 4).</value></data>
   <data name="RoamingSyncNoOriginalUpload" xml:space="preserve"><value>No se pudo verificar una carga anterior de este runner. Abre el runner cuya carga se interrumpió y vuelve a comprobarla con la cuenta original.</value></data>
   <data name="RoamingSyncRestorePending" xml:space="preserve"><value>Comprueba la restauración guardada con la cuenta original antes de sincronizar. Conserva el runner en este dispositivo; no repitas la restauración.</value></data>
   <data name="RoamingSyncSavedRunnerUnavailable" xml:space="preserve"><value>El runner guardado completo y sus reglas no están disponibles. Vuelve a abrir el runner en este dispositivo antes de sincronizar.</value></data>
-  <data name="RoamingSyncSavedRunnerChanged" xml:space="preserve"><value>El runner guardado ha cambiado. Comprueba desde el runner actual si se guardó la última carga.</value></data>
+  <data name="RoamingSyncSavedRunnerChanged" xml:space="preserve"><value>Vuelve a abrir el runner para comprobar el último guardado.</value></data>
   <data name="RoamingSyncCheckingDevice" xml:space="preserve"><value>Comprobando el runner guardado en este dispositivo (2 de 4).</value></data>
   <data name="RoamingSyncStorageUnverified" xml:space="preserve"><value>No se pudo verificar el runner guardado en este dispositivo. Consérvalo y vuelve a abrirlo antes de sincronizar.</value></data>
   <data name="RoamingSyncCheckingBranch" xml:space="preserve"><value>Comprobando la versión guardada del runner (3 de 4).</value></data>
   <data name="RoamingSyncBranchConflict" xml:space="preserve"><value>El runner guardado ya no coincide con su versión original. Revisa la copia en línea; se conservan tus datos en este dispositivo.</value></data>
   <data name="RoamingSyncCheckingOnline" xml:space="preserve"><value>Comprobando si se guardó la última carga en tu cuenta (4 de 4). Tu runner local permanece en este dispositivo.</value></data>
   <data name="RoamingSyncOriginalBranchUnverified" xml:space="preserve"><value>No se pudo vincular la carga anterior con la versión guardada de este runner. Conserva ambas copias y revisa el runner original.</value></data>
-  <data name="RoamingSyncNotSent" xml:space="preserve"><value>La carga no se ha confirmado en línea. Conserva los datos guardados en este dispositivo. Cuando tengas conexión, elige Sincronizar runner guardado para continuar la sincronización.</value></data>
+  <data name="RoamingSyncNotSent" xml:space="preserve"><value>Solo se guardó en este dispositivo. Cuando tengas conexión, selecciona «Sincronizar runner guardado».</value></data>
   <data name="RoamingSyncEarlierUploadRefused" xml:space="preserve"><value>La carga anterior no se guardó en línea. Se conservan tus cambios en este dispositivo; revisa la copia en línea antes de volver a sincronizar.</value></data>
-  <data name="RoamingSyncEarlierUploadUnresolved" xml:space="preserve"><value>Aún no se ha confirmado si se guardó la carga anterior en línea. Conserva tu runner local y vuelve a comprobarlo con la cuenta original; no lo cargues de nuevo ni crees otra copia.</value></data>
+  <data name="RoamingSyncEarlierUploadUnresolved" xml:space="preserve"><value>Guardado en línea sin confirmar. Conserva la copia local y no vuelvas a subirla.</value></data>
   <data name="RoamingSyncProofConflict" xml:space="preserve"><value>Las confirmaciones guardadas de la carga no coinciden. Conserva el runner y sus datos de recuperación en este dispositivo.</value></data>
-  <data name="RoamingSyncChangedDuringCheck" xml:space="preserve"><value>Se comprobó la carga anterior, pero este runner cambió durante la comprobación. Conserva tus cambios y vuelve a comprobar si se guardó la última carga.</value></data>
+  <data name="RoamingSyncChangedDuringCheck" xml:space="preserve"><value>El runner cambió durante la comprobación. Conserva la copia local y vuelve a abrirla.</value></data>
   <data name="RoamingSyncCurrentOnlineUnavailable" xml:space="preserve"><value>La carga anterior se guardó en línea, pero no se pudo comprobar la copia actual en línea. Se conservan tus cambios locales; vuelve a comprobarla cuando tengas conexión.</value></data>
   <data name="RoamingSyncDuplicateOnline" xml:space="preserve"><value>Más de una copia en línea tiene la identidad de este runner. Revisa las copias de tu cuenta antes de sincronizar.</value></data>
   <data name="RoamingSyncOnlineIdentityMissing" xml:space="preserve"><value>No se pudo identificar por completo la copia en línea para sincronizarla. Actualízala y revísala antes de sincronizar.</value></data>
   <data name="RoamingSyncOnlineChanged" xml:space="preserve"><value>El runner en línea cambió o se eliminó y reemplazó. Conserva tu runner local y revisa la copia en línea antes de sincronizar.</value></data>
   <data name="RoamingSyncNewerEditsLocal" xml:space="preserve"><value>La carga anterior se guardó en línea. Tus cambios más recientes siguen solo en este dispositivo. Elige Sincronizar runner guardado cuando tengas conexión para sincronizarlos.</value></data>
   <data name="RoamingSyncOriginalUnverified" xml:space="preserve"><value>Aún no se ha confirmado si se guardó la última carga en línea. Conserva el runner local y vuelve a comprobarlo con la cuenta original.</value></data>
-  <data name="RoamingSyncLocalChanged" xml:space="preserve"><value>El runner de este dispositivo cambió durante la sincronización. Conserva la copia local y vuelve a comprobar si se guardó la última carga.</value></data>
+  <data name="RoamingSyncLocalChanged" xml:space="preserve"><value>El runner cambió durante la sincronización. Conserva la copia local y vuelve a abrirla.</value></data>
   <data name="RoamingSyncNoConfirmedBase" xml:space="preserve"><value>Los runners en línea y local son distintos y no se pudo verificar su versión guardada común. Revisa el runner en línea antes de sincronizar.</value></data>
   <data name="RoamingSyncMissingOnline" xml:space="preserve"><value>Este runner se guardó antes en línea, pero esa copia falta. Revisa su historial en la cuenta antes de sincronizar; no se volverá a crear automáticamente.</value></data>
-  <data name="RoamingSyncUploadInterrupted" xml:space="preserve"><value>La carga se interrumpió antes de poder confirmar el resultado. Abre este runner con la cuenta original y elige «Comprobar si se guardó la última carga». Esta comprobación no lo volverá a cargar.</value></data>
+  <data name="RoamingSyncUploadInterrupted" xml:space="preserve"><value>Guardado en este dispositivo. Chummer comprobará la subida cuando vuelvas a abrir el runner.</value></data>
   <data name="RoamingSyncChangedBeforeUpload" xml:space="preserve"><value>El runner en línea cambió antes de la carga. Tus cambios están guardados en este dispositivo; revisa la copia en línea antes de volver a sincronizar.</value></data>
   <data name="RoamingSyncUploadUnconfirmed" xml:space="preserve"><value>No se ha confirmado si se guardó la última carga en línea. Conserva el runner local y vuelve a comprobarlo con la cuenta original.</value></data>
-  <data name="RoamingSyncCheckUnavailable" xml:space="preserve"><value>No se pudo confirmar si se guardó la última carga en línea. Conserva los datos guardados en este dispositivo. Cuando tengas conexión, abre el runner original con la cuenta original y vuelve a comprobarlo. No repitas la restauración ni crees otra carga.</value></data>
+  <data name="RoamingSyncCheckUnavailable" xml:space="preserve"><value>Guardado en línea sin confirmar. Conserva la copia local. No repitas la restauración ni la subida.</value></data>
   <data name="HomePortableSavedOpening" xml:space="preserve">
     <value>Guardado en este dispositivo. Todavía se está abriendo con sus reglas fijadas.</value>
   </data>
@@ -958,13 +953,13 @@ Si el resultado de un guardado no está claro, vuelve a cargar y comprueba la ac
   <data name="HomePortableFileExported" xml:space="preserve"><value>Se ha exportado el archivo del runner con el personaje, la configuración y las reglas fijadas. Guarda el archivo en privado.</value></data>
   <data name="HomePortableFileNotExported" xml:space="preserve"><value>Exportación cancelada. No se ha creado ningún archivo.</value></data>
   <data name="HomeSavedRunnerOpenFailed" xml:space="preserve">
-    <value>No se pudo abrir este runner guardado. Actualiza los runners locales y vuelve a tocar el runner.</value>
+    <value>No se pudo abrir el runner. En «Más opciones de runner», actualiza la lista del dispositivo e inténtalo de nuevo.</value>
   </data>
   <data name="HomeSavedRunnerBusy" xml:space="preserve">
     <value>Hay otra acción en curso. Espera a que termine y vuelve a tocar el runner.</value>
   </data>
   <data name="HomeSavedRunnerChanged" xml:space="preserve">
-    <value>Los runners guardados han cambiado. Actualiza los runners locales y vuelve a tocar el runner.</value>
+    <value>La lista de runners ha cambiado. En «Más opciones de runner», actualiza la lista del dispositivo e inténtalo de nuevo.</value>
   </data>
   <data name="ArmorEquipmentTitle" xml:space="preserve"><value>Equipo de armadura</value></data>
   <data name="ArmorEquipmentSelected" xml:space="preserve"><value>Armadura elegida</value></data>
@@ -1270,7 +1265,7 @@ Esto puede tardar un poco. No vuelvas a importar el archivo.</value></data>
   <data name="SavedImportStageIdentityMismatch" xml:space="preserve"><value>El registro archivado no coincide con la identidad, las revisiones o la revisión original de esta importación. La recuperación no puede usarlo para reemplazar tu runner.</value></data>
   <data name="SavedImportStageConflict" xml:space="preserve"><value>No se puede asociar con seguridad la importación archivada a un destino sin cambios. Conserva el runner existente y el registro de importación original.</value></data>
   <data name="SavedImportStageRulesUnavailable" xml:space="preserve"><value>No se pueden validar las reglas conservadas o los datos archivados exactos de la importación original. La recuperación no puede sustituirlos por las reglas actuales ni crear un comprobante de guardado.</value></data>
-  <data name="SavedImportPreserveAndContinue" xml:space="preserve"><value>Actualiza los runners locales en Inicio y continúa con el último guardado de un runner existente. Conserva los datos del dispositivo, este registro pendiente y el archivo original para soporte; no lo importes otra vez. Para empezar por separado, guarda tu trabajo actual y elige Nuevo runner en Inicio. Esto no resuelve ni reemplaza la importación original.</value></data>
+  <data name="SavedImportPreserveAndContinue" xml:space="preserve"><value>Actualiza la lista en «Más opciones de runner» y continúa con el último guardado de un runner existente. Conserva los datos del dispositivo, este registro pendiente y el archivo original para soporte; no lo importes otra vez. Para empezar por separado, guarda tu trabajo actual y elige Nuevo runner en Inicio. Esto no resuelve ni reemplaza la importación original.</value></data>
   <data name="SavedImportStageRetained" xml:space="preserve"><value>Se conservan datos archivados de esta importación original, pero aún no hay un comprobante de guardado coincidente. Toda continuación debe validar la revisión original y el propietario actual. Una continuación anterior nunca se repite automáticamente.</value></data>
   <data name="SavedGearSyncHint" xml:space="preserve">
     <value>Guardado en este dispositivo. Cuando tengas conexión, abre Runners y elige Sincronizar runner guardado para enviar estos cambios a Windows mediante tu cuenta vinculada. Primero se comprueba cualquier carga anterior sin confirmar. No repitas el cambio de equipo.</value>
@@ -1359,9 +1354,6 @@ Esto puede tardar un poco. No vuelvas a importar el archivo.</value></data>
   <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>No se pudo abrir la lista de runners. Pulsa de nuevo «Abrir lista de runners».</value></data>
   <data name="SyncSavedRunner" xml:space="preserve">
     <value>Sincronizar runner guardado</value>
-  </data>
-  <data name="HomeSyncSavedRunnerDetail" xml:space="preserve">
-    <value>Envía los cambios guardados y las reglas originales de este runner a tu cuenta. Los runners grandes pueden tardar más. Si se interrumpió una transferencia, se continúa o se comprueba esa transferencia original.</value>
   </data>
   <data name="SyncSavedRunnerProgress" xml:space="preserve">
     <value>Sincronizando el runner guardado y sus reglas originales… Conserva esta copia hasta que se confirme el guardado en línea.</value>
@@ -1600,4 +1592,330 @@ Configuración {3}</value>
   <data name="CollectionToggleBound" xml:space="preserve"><value>Vinculado</value></data>
   <data name="CareerMagicOwnedBenefits" xml:space="preserve"><value>Beneficios ya adquiridos</value></data>
   <data name="CareerMagicRetainedEffect" xml:space="preserve"><value>{0} se mantiene en {1}.</value></data>
+  <data name="HomeHideTools" xml:space="preserve"><value>Mostrar menos</value></data>
+  <data name="FavoriteNeedsRunner" xml:space="preserve"><value>Abre un runner para gestionar los favoritos.</value></data>
+  <data name="TableAfterRun" xml:space="preserve"><value>Registra recompensas y liquida la misión.</value></data>
+  <data name="FavoriteSort" xml:space="preserve"><value>Ordenar favoritos</value></data>
+  <data name="TableNeedsCareer" xml:space="preserve"><value>Abre un runner de SR5 en Carrera para usar la mesa.</value></data>
+  <data name="PlayUnavailable" xml:space="preserve"><value>El juego no está disponible aquí</value></data>
+  <data name="HomeExportJson" xml:space="preserve"><value>Exportar datos del runner (JSON)</value></data>
+  <data name="TableSaveRunner" xml:space="preserve"><value>Guarda el runner para continuar.</value></data>
+  <data name="TableBeforeRun" xml:space="preserve"><value>Prepara el equipo, revisa heridas y consulta contactos.</value></data>
+  <data name="SettingsSummary" xml:space="preserve"><value>Idioma, seguridad y diagnóstico</value></data>
+  <data name="RecentSort" xml:space="preserve"><value>Ordenar runners recientes</value></data>
+  <data name="HomeOnlineRetry" xml:space="preserve"><value>Volver a cargar runners en línea</value></data>
+  <data name="RemoveRecent" xml:space="preserve"><value>Quitar de recientes</value></data>
+  <data name="TableDowntime" xml:space="preserve"><value>Planifica, edita o elimina eventos del calendario.</value></data>
+  <data name="KeepRunner" xml:space="preserve"><value>Quitar un runner de una lista conserva el personaje guardado.</value></data>
+  <data name="RemoveFavorite" xml:space="preserve"><value>Quitar de favoritos</value></data>
+  <data name="FavoriteRecent" xml:space="preserve"><value>Al quitar un favorito, pasa al inicio de Recientes.</value></data>
+  <data name="TableReopenRunner" xml:space="preserve"><value>Vuelve a abrir el runner guardado para continuar.</value></data>
+  <data name="HomeRunnerTools" xml:space="preserve"><value>Más opciones de runner</value></data>
+  <data name="FavoriteRunner" xml:space="preserve"><value>Favorito</value></data>
+  <data name="BeforeContinue" xml:space="preserve"><value>Antes de continuar</value></data>
+  <data name="BudgetLeft" xml:space="preserve"><value>Disponible</value></data>
+  <data name="DraftApplied" xml:space="preserve"><value>Ya se aplicó al runner</value></data>
+  <data name="TrainingApplied" xml:space="preserve"><value>Entrenamiento guardado.</value></data>
+  <data name="DraftOnly" xml:space="preserve"><value>Solo es un borrador. Tu runner no ha cambiado.</value></data>
+  <data name="BudgetEstimate" xml:space="preserve"><value>Presupuesto estimado. Revisa los costes antes de continuar.</value></data>
+  <data name="EditorUXVehicleWeapons" xml:space="preserve">
+    <value>Armas del vehículo</value>
+  </data>
+  <data name="EditorUXVehicleControlHeading" xml:space="preserve">
+    <value>Control del arma</value>
+  </data>
+  <data name="EditorUXVehicleControlHelp" xml:space="preserve">
+    <value>Elige un arma del vehículo para cambiar cómo se controla.</value>
+  </data>
+  <data name="EditorUXVehicleWeaponHeading" xml:space="preserve">
+    <value>Arma del vehículo</value>
+  </data>
+  <data name="EditorUXVehicleControlTitle" xml:space="preserve">
+    <value>Método de control</value>
+  </data>
+  <data name="EditorUXWeaponControlHelp" xml:space="preserve">
+    <value>Elige cómo se controla esta arma.</value>
+  </data>
+  <data name="EditorUXSaveVehicleControl" xml:space="preserve">
+    <value>Guardar método de control</value>
+  </data>
+  <data name="EditorUXControlDogBrain" xml:space="preserve">
+    <value>Piloto automático (Dog Brain)</value>
+  </data>
+  <data name="EditorUXControlGunneryDevice" xml:space="preserve">
+    <value>Dispositivo de control de artillería</value>
+  </data>
+  <data name="EditorUXControlRemote" xml:space="preserve">
+    <value>Control remoto</value>
+  </data>
+  <data name="EditorUXControlManual" xml:space="preserve">
+    <value>Control manual</value>
+  </data>
+  <data name="EditorUXControlSkill" xml:space="preserve">
+    <value>Habilidad</value>
+  </data>
+  <data name="EditorUXMountedControl" xml:space="preserve">
+    <value>Montada · {0}</value>
+  </data>
+  <data name="EditorUXControlChoiceRequired" xml:space="preserve">
+    <value>Elige otro método de control</value>
+  </data>
+  <data name="EditorUXControlChoiceHelp" xml:space="preserve">
+    <value>Elige otro método de control de la lista.</value>
+  </data>
+  <data name="EditorUXActions" xml:space="preserve">
+    <value>Acciones</value>
+  </data>
+  <data name="EditorUXFindAction" xml:space="preserve">
+    <value>Buscar una acción</value>
+  </data>
+  <data name="EditorUXOneAction" xml:space="preserve">
+    <value>1 acción</value>
+  </data>
+  <data name="EditorUXActionCount" xml:space="preserve">
+    <value>{0} acciones</value>
+  </data>
+  <data name="EditorUXNoActions" xml:space="preserve">
+    <value>Aquí no hay acciones disponibles.</value>
+  </data>
+  <data name="EditorUXNoActionMatches" xml:space="preserve">
+    <value>No hay acciones coincidentes. Prueba un nombre más corto o borra la búsqueda para ver todas las acciones.</value>
+  </data>
+  <data name="EditorUXQualityLevelTitle" xml:space="preserve">
+    <value>Nivel de cualidad</value>
+  </data>
+  <data name="EditorUXCareerQuality" xml:space="preserve">
+    <value>Cualidad en juego</value>
+  </data>
+  <data name="EditorUXCreationQuality" xml:space="preserve">
+    <value>Cualidad de creación</value>
+  </data>
+  <data name="EditorUXQuality" xml:space="preserve">
+    <value>Cualidad</value>
+  </data>
+  <data name="EditorUXQualityRange" xml:space="preserve">
+    <value>Nivel actual: {0}. Rango disponible: 1–{1}.</value>
+  </data>
+  <data name="EditorUXLevel" xml:space="preserve">
+    <value>Nivel</value>
+  </data>
+  <data name="EditorUXSaveQualityLevel" xml:space="preserve">
+    <value>Guardar nivel</value>
+  </data>
+  <data name="EditorUXQualityRangeError" xml:space="preserve">
+    <value>Introduce un nivel entre 1 y {0}.</value>
+  </data>
+  <data name="EditorUXQualityIncreaseTitle" xml:space="preserve">
+    <value>¿Aumentar el nivel de cualidad?</value>
+  </data>
+  <data name="EditorUXPositiveQualityType" xml:space="preserve">
+    <value>positiva</value>
+  </data>
+  <data name="EditorUXNegativeQualityType" xml:space="preserve">
+    <value>negativa</value>
+  </data>
+  <data name="EditorUXQualityIncreasePrompt" xml:space="preserve">
+    <value>¿Añadir {0} nivel(es) a esta cualidad {1}? Este cambio no cuesta Karma ni Nuyen.</value>
+  </data>
+  <data name="EditorUXIncrease" xml:space="preserve">
+    <value>Aumentar</value>
+  </data>
+  <data name="EditorUXCyberwareCommerceTitle" xml:space="preserve">
+    <value>Mejorar o vender ciberimplantes</value>
+  </data>
+  <data name="EditorUXCyberwareQuoteHelp" xml:space="preserve">
+    <value>Revisa el precio y el cambio del hueco de Esencia antes de confirmar una mejora o venta.</value>
+  </data>
+  <data name="EditorUXCyberwareUpgradeInput" xml:space="preserve">
+    <value>Elige un grado e introduce un nivel y un porcentaje de reembolso válidos.</value>
+  </data>
+  <data name="EditorUXCyberwareSaleInput" xml:space="preserve">
+    <value>Introduce un porcentaje de venta válido (0.00–9999.99).</value>
+  </data>
+  <data name="EditorUXUpgrade" xml:space="preserve">
+    <value>Mejorar</value>
+  </data>
+  <data name="EditorUXSell" xml:space="preserve">
+    <value>Vender</value>
+  </data>
+  <data name="EditorUXCommerceQuoteAvailable" xml:space="preserve">
+    <value>{0}: presupuesto disponible.</value>
+  </data>
+  <data name="EditorUXStolen" xml:space="preserve">
+    <value>Robado</value>
+  </data>
+  <data name="EditorUXSaveItemDetails" xml:space="preserve">
+    <value>Guardar cambios</value>
+  </data>
+  <data name="EditorUXArmorFlagsTitle" xml:space="preserve">
+    <value>Detalles de armadura</value>
+  </data>
+  <data name="EditorUXSelectedArmor" xml:space="preserve">
+    <value>Armadura seleccionada</value>
+  </data>
+  <data name="EditorUXStolenAndBlackMarket" xml:space="preserve">
+    <value>Robado y mercado negro</value>
+  </data>
+  <data name="EditorUXArmorFlagHelp" xml:space="preserve">
+    <value>Elige la armadura, modificación o equipo cuyo estado de robo o descuento quieres cambiar.</value>
+  </data>
+  <data name="EditorUXArmorItem" xml:space="preserve">
+    <value>Objeto de armadura</value>
+  </data>
+  <data name="EditorUXSelectedItem" xml:space="preserve">
+    <value>Objeto seleccionado</value>
+  </data>
+  <data name="EditorUXChooseArmorItem" xml:space="preserve">
+    <value>Elige un objeto de armadura antes de guardar.</value>
+  </data>
+  <data name="EditorUXArmorItemRequired" xml:space="preserve">
+    <value>Se requiere un objeto de armadura</value>
+  </data>
+  <data name="EditorUXGearStolenTitle" xml:space="preserve">
+    <value>Equipo robado</value>
+  </data>
+  <data name="EditorUXSelectedGear" xml:space="preserve">
+    <value>Equipo seleccionado</value>
+  </data>
+  <data name="EditorUXGearStolenHelp" xml:space="preserve">
+    <value>Elige el equipo cuyo estado de robo quieres cambiar.</value>
+  </data>
+  <data name="EditorUXGearItem" xml:space="preserve">
+    <value>Objeto de equipo</value>
+  </data>
+  <data name="EditorUXChooseGearItem" xml:space="preserve">
+    <value>Elige un objeto de equipo antes de guardar.</value>
+  </data>
+  <data name="EditorUXWeaponStolenTitle" xml:space="preserve">
+    <value>Arma robada</value>
+  </data>
+  <data name="EditorUXCreationWeapons" xml:space="preserve">
+    <value>Armas de creación</value>
+  </data>
+  <data name="EditorUXWeaponStolenHelp" xml:space="preserve">
+    <value>Elige un arma, accesorio o equipo asociado. Marcarlo como robado cambia los costes de creación sin gastar ni reembolsar Nuyen o Karma.</value>
+  </data>
+  <data name="EditorUXWeaponItem" xml:space="preserve">
+    <value>Objeto de arma</value>
+  </data>
+  <data name="EditorUXChooseWeaponItem" xml:space="preserve">
+    <value>Elige un arma, accesorio o equipo asociado antes de guardar.</value>
+  </data>
+  <data name="EditorUXCritterPowerLimitTitle" xml:space="preserve">
+    <value>Límite de poderes de criatura</value>
+  </data>
+  <data name="EditorUXCritterCountHelp" xml:space="preserve">
+    <value>Elige si este poder cuenta para tu límite de poderes de criatura.</value>
+  </data>
+  <data name="EditorUXCountsTowardsPowerLimit" xml:space="preserve">
+    <value>Cuenta para el límite de poderes</value>
+  </data>
+  <data name="EditorUXSavePowerLimit" xml:space="preserve">
+    <value>Guardar cambios</value>
+  </data>
+  <data name="EditorUXImprovementGroupHelp" xml:space="preserve">
+    <value>Pon nombre al nuevo grupo. Se permiten espacios y nombres duplicados; el nombre se guarda tal como se introduce.</value>
+  </data>
+  <data name="EditorUXImprovementGroupSummary" xml:space="preserve">
+    <value>{0} grupos guardados · 0 Karma · 0 Nuyen</value>
+  </data>
+  <data name="EditorUXTraditionSpiritHelp" xml:space="preserve">
+    <value>Elige un espíritu para cada categoría de hechizos. La lista incluye tu contenido personalizado y las restricciones actuales de espíritus.</value>
+  </data>
+  <data name="EditorUXNoSpirit" xml:space="preserve">
+    <value>Ninguno</value>
+  </data>
+  <data name="EditorUXSpiritChoiceHelp" xml:space="preserve">
+    <value>Elige un espíritu disponible de la lista.</value>
+  </data>
+  <data name="EditorUXRookQuestionHint" xml:space="preserve">
+    <value>Pregunta por este paso, los presupuestos restantes o las opciones disponibles…</value>
+  </data>
+  <data name="EditorUXAskRook" xml:space="preserve">
+    <value>Preguntar a Rook</value>
+  </data>
+  <data name="EditorUXFollowUpQuestion" xml:space="preserve">
+    <value>Pregunta de seguimiento</value>
+  </data>
+  <data name="EditorUXRookCompanion" xml:space="preserve">
+    <value>Ayuda para crear el personaje</value>
+  </data>
+  <data name="EditorUXRookLocalHelp" xml:space="preserve">
+    <value>Rook responde localmente usando solo los datos actuales de creación de tu personaje. No puede cambiarlo ni ejecutar sugerencias.</value>
+  </data>
+  <data name="EditorUXRookUnavailable" xml:space="preserve">
+    <value>Los datos actuales del personaje no están disponibles. Vuelve a la creación del personaje y abre Rook de nuevo para preguntar.</value>
+  </data>
+  <data name="EditorUXRookCurrentCharacter" xml:space="preserve">
+    <value>Las respuestas usan los datos actuales de tu personaje.</value>
+  </data>
+  <data name="EditorUXRookFirstQuestion" xml:space="preserve">
+    <value>Pregunta por el paso actual, los presupuestos restantes, los obstáculos o los siguientes pasos disponibles.</value>
+  </data>
+  <data name="EditorUXRookYou" xml:space="preserve">
+    <value>Tú</value>
+  </data>
+  <data name="EditorUXRookLocalAuthor" xml:space="preserve">
+    <value>Rook · local</value>
+  </data>
+  <data name="EditorUXRookEarlierAnswer" xml:space="preserve">
+    <value>{0} · versión anterior del personaje</value>
+  </data>
+  <data name="EditorUXRookStaleHelp" xml:space="preserve">
+    <value>Tu personaje ha cambiado desde esta respuesta. Pregunta de nuevo para obtener información actualizada.</value>
+  </data>
+  <data name="EditorUXOK" xml:space="preserve">
+    <value>Aceptar</value>
+  </data>
+  <data name="EditorUXCancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="EditorUXCareerCyberware" xml:space="preserve">
+    <value>Ciberimplantes en juego</value>
+  </data>
+  <data name="EditorUXCyberwareGrade" xml:space="preserve">
+    <value>Grado</value>
+  </data>
+  <data name="EditorUXUpgradeGrade" xml:space="preserve">
+    <value>Nuevo grado</value>
+  </data>
+  <data name="EditorUXUpgradeRating" xml:space="preserve">
+    <value>Nuevo nivel</value>
+  </data>
+  <data name="EditorUXRefundPercent" xml:space="preserve">
+    <value>Porcentaje de reembolso / venta (0.00–9999.99)</value>
+  </data>
+  <data name="EditorUXFreeUpgrade" xml:space="preserve">
+    <value>Mejora gratuita</value>
+  </data>
+  <data name="EditorUXUpgradeCyberware" xml:space="preserve">
+    <value>Mejorar ciberimplantes</value>
+  </data>
+  <data name="EditorUXSellCyberware" xml:space="preserve">
+    <value>Vender ciberimplantes</value>
+  </data>
+  <data name="EditorUXInvalidCyberwareUpgrade" xml:space="preserve">
+    <value>Revisa los datos de la mejora</value>
+  </data>
+  <data name="EditorUXCyberwareUpgradeUnavailable" xml:space="preserve">
+    <value>Mejora no disponible</value>
+  </data>
+  <data name="EditorUXConfirmCyberwareUpgrade" xml:space="preserve">
+    <value>¿Mejorar los ciberimplantes?</value>
+  </data>
+  <data name="EditorUXInvalidCyberwareSale" xml:space="preserve">
+    <value>Revisa el porcentaje de venta</value>
+  </data>
+  <data name="EditorUXCyberwareSaleUnavailable" xml:space="preserve">
+    <value>Venta no disponible</value>
+  </data>
+  <data name="EditorUXConfirmCyberwareSale" xml:space="preserve">
+    <value>¿Vender los ciberimplantes?</value>
+  </data>
+  <data name="EditorUXCyberwareUpgradeQuote" xml:space="preserve">
+    <value>Grado: {0}. Nivel: {1}. Cambio de Nuyen: {2}. Cambio del hueco de Esencia: {3}. ¿Continuar?</value>
+  </data>
+  <data name="EditorUXCyberwareSaleQuote" xml:space="preserve">
+    <value>¿Eliminar estos ciberimplantes de forma permanente y recibir {0} Nuyen?</value>
+  </data>
 </root>

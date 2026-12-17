@@ -345,7 +345,7 @@ internal static partial class AfterRunAuthorityHarness
         string? pending = fixture.Sync.GetRecoveryMessage(fixture.Stamp);
         Require(pending?.Contains("original runner", StringComparison.Ordinal) == true
             && pending.Contains("original account", StringComparison.Ordinal)
-            && pending.Contains("Check whether the last upload was saved", StringComparison.Ordinal),
+            && pending.Contains("automatically", StringComparison.Ordinal),
             "Account-level recovery hid a durable upload belonging to another runner.");
         await fixture.Account.LinkAsync("notice-pending-B", "notice-pending-B");
         Require(fixture.Sync.GetRecoveryMessage(fixture.Account.Owner.Capture()) is null,

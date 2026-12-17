@@ -25,9 +25,9 @@ public static class PhoneStrings
 
     internal static string SavedRunnerOnlineUnconfirmed(bool? pending) => pending switch
     {
-        true => Get("SyncSavedPending", "Saved on this device. The last upload is not yet confirmed. When connected, open this runner with the original account and choose “Check whether the last upload was saved”."),
+        true => Get("SyncSavedPending", "Saved on this device. Online save not yet confirmed."),
         false => Get("SyncSavedNeedsSave", "Saved on this device. Online saving is not confirmed. When connected, open this runner with the original account and choose Sync saved runner in Runners. Do not repeat the change."),
-        _ => Get("SyncSavedUnavailable", "Saved on this device. Online saving could not be confirmed. Keep your local runner and check whether the last upload was saved when connected.")
+        _ => Get("SyncSavedUnavailable", "Saved on this device. Online save not yet confirmed.")
     };
 
     // Only the platform's category name crosses this copy boundary, never exception text.

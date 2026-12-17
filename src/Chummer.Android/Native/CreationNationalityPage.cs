@@ -7,7 +7,7 @@ namespace Chummer.Android.Native;
 
 /// <summary>
 /// Phone-only deep navigation over exact Foundation-owned Nationality module identities. A row
-/// opens either its authoritative versions or an explicit non-writing selection preview.
+/// opens either its versions or an explicit non-writing selection preview.
 /// </summary>
 public sealed class CreationNationalityPage : NativePageBase
 {
@@ -40,7 +40,7 @@ public sealed class CreationNationalityPage : NativePageBase
             || load.State is not { } state)
         {
             AddBlockers(
-                "Nationality authority unavailable",
+                "Nationality unavailable",
                 load.Blockers.Count > 0 ? load.Blockers : [load.Outcome]);
             return;
         }
@@ -49,7 +49,7 @@ public sealed class CreationNationalityPage : NativePageBase
         {
             AddBlockers(
                 "Nationality selection is stale",
-                ["The Foundation workspace, revision, or digest changed. Return and reload before selecting."]);
+                ["Your runner changed. Go back and reopen this step."]);
             return;
         }
 
@@ -67,18 +67,18 @@ public sealed class CreationNationalityPage : NativePageBase
             + $"snapshot {CreationNationalityViewText.ShortDigest(state.FoundationSnapshotDigest)}",
             NativeTheme.Muted);
         binding.AutomationId = "creation-nationality-binding";
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(binding);
         AddBudget(state.LifeModuleBudget);
         if (state.AuthorityBlockers.Count > 0)
-            AddBlockers("Authority blockers", state.AuthorityBlockers);
+            AddBlockers(PhoneStrings.Get("BeforeContinue", "Before you continue"), state.AuthorityBlockers);
 
         if (state.NationalityOptions.Count == 0)
         {
-            AddBlockers("No candidates", ["No Nationality modules were projected by the authority."]);
+            AddBlockers("No candidates", ["No nationality options are available for this runner."]);
             return;
         }
 
-        _body.Add(NativeTheme.Eyebrow("Authoritative modules"));
+        _body.Add(NativeTheme.Eyebrow("Nationality"));
         foreach (LifeModuleLegalOptionDto module in state.NationalityOptions)
         {
             bool selected = string.Equals(
@@ -101,10 +101,9 @@ public sealed class CreationNationalityPage : NativePageBase
                 .ToArray();
             string detail = CreationNationalityViewText.JoinDetails(
                 selected ? "Current draft selection" : null,
-                $"ID {module.ModuleId}",
-                module.Versions.Count == 0
+                    module.Versions.Count == 0
                     ? null
-                    : $"{module.Versions.Count.ToString(CultureInfo.InvariantCulture)} authoritative versions",
+                    : $"{module.Versions.Count.ToString(CultureInfo.InvariantCulture)} versions",
                 selectedVersion is null ? null : $"Version {selectedVersion.VersionId}",
                 module.KarmaIsExact
                     ? CreationNationalityViewText.FormatKarma(module.KarmaCost)
@@ -113,8 +112,7 @@ public sealed class CreationNationalityPage : NativePageBase
                     module.Source,
                     module.Page,
                     module.PageReference),
-                CreationNationalityViewText.FormatAnchors(module.SourceAnchorIds),
-                module.IsEnabled
+                    module.IsEnabled
                     ? null
                     : evaluationCandidate
                         ? "Catalog disabled · requires selected-metatype evaluation in Core Preview"
@@ -146,15 +144,11 @@ public sealed class CreationNationalityPage : NativePageBase
 
     private void AddBudget(CharacterCreationBudgetState budget)
     {
+        if (budget.IsExact && budget.Remaining == 0 && budget.Blockers.Count == 0) return;
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow("Current authoritative budget"));
-        card.Add(NativeTheme.Metric("Budget ID", budget.BudgetId));
-        card.Add(NativeTheme.Metric("Total", CreationNationalityViewText.FormatBudget(budget.Total, budget.Unit)));
-        card.Add(NativeTheme.Metric("Used", CreationNationalityViewText.FormatBudget(budget.Used, budget.Unit)));
-        card.Add(NativeTheme.Metric("Remaining", CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
-        card.Add(NativeTheme.Body(
-            budget.IsExact ? "Exact" : "Not exact",
-            budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger));
+        card.Add(NativeTheme.Eyebrow(budget.Label));
+        card.Add(NativeTheme.Metric(PhoneStrings.Get("BudgetLeft", "Remaining"), CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
+        if (!budget.IsExact) card.Add(NativeTheme.Body(PhoneStrings.Get("BudgetEstimate", "Estimated budget. Check the costs before continuing."), NativeTheme.Danger));
         foreach (string blocker in budget.Blockers)
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         Border border = NativeTheme.Card(card);
@@ -211,7 +205,7 @@ public sealed class CreationNationalityVersionPage : NativePageBase
             || load.State is not { } state
             || !_draft.Matches(state))
         {
-            AddBlocker("The Foundation authority changed. Return and reload the Nationality list.");
+            AddBlocker("Your choices changed. Return and reload the Nationality list.");
             return;
         }
 
@@ -269,8 +263,7 @@ public sealed class CreationNationalityVersionPage : NativePageBase
                     version.Source,
                     version.Page,
                     version.PageReference),
-                CreationNationalityViewText.FormatAnchors(version.SourceAnchorIds),
-                version.IsEnabled
+                    version.IsEnabled
                     ? null
                     : evaluationCandidate
                         ? "Catalog disabled · requires selected-metatype evaluation in Core Preview"
@@ -294,15 +287,11 @@ public sealed class CreationNationalityVersionPage : NativePageBase
 
     private void AddBudget(CharacterCreationBudgetState budget)
     {
+        if (budget.IsExact && budget.Remaining == 0 && budget.Blockers.Count == 0) return;
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow("Current authoritative budget"));
-        card.Add(NativeTheme.Metric("Budget ID", budget.BudgetId));
-        card.Add(NativeTheme.Metric(
-            "Remaining",
-            CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
-        card.Add(NativeTheme.Body(
-            budget.IsExact ? "Exact" : "Not exact",
-            budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger));
+        card.Add(NativeTheme.Eyebrow(budget.Label));
+        card.Add(NativeTheme.Metric(PhoneStrings.Get("BudgetLeft", "Remaining"), CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
+        if (!budget.IsExact) card.Add(NativeTheme.Body(PhoneStrings.Get("BudgetEstimate", "Estimated budget. Check the costs before continuing."), NativeTheme.Danger));
         foreach (string blocker in budget.Blockers)
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         Border border = NativeTheme.Card(card);

@@ -148,7 +148,13 @@ class CreationGearSourceContractTests(unittest.TestCase):
         page = source(PAGE)
         presenter = source(PRESENTER)
         self.assertIn("interface ICharacterCreationGearInteractionPresenter", presenter)
-        for call in ("_gear.Load(", "_gear.Prepare(", "ConfirmCreationGearPurchaseAsync(_gear, _original, _prepared)"):
+        loader = source(ROOT / "src/Chummer.Android/Native/RunnerSessionCoordinator.cs")
+        self.assertIn("var load = gear.Load(original)", loader)
+        for call in (
+            "Coordinator.LoadCreationGearForDisplayAsync(_gear, original, cancellationToken)",
+            "gear.Prepare(original, reviewBasket)",
+            "ConfirmCreationGearPurchaseAsync(_gear, _original, prepared)",
+        ):
             self.assertIn(call, page)
         self.assertNotIn("XDocument", page)
         self.assertNotIn("XElement", page)
@@ -214,7 +220,10 @@ class CreationGearSourceContractTests(unittest.TestCase):
         self.assertIn("ExplicitlyConfirmed: true", coordinator)
         self.assertIn("CreationGearPhoneAuthority.PreparedMatches", page)
         self.assertIn("CreationGearPhoneAuthority.ReceiptMatches", page)
-        self.assertIn("CreationGearPhoneAuthority.RefreshedStateMatches", page)
+        after_gear = coordinator.split("PrepareCreationAfterGearPageAsync(", 1)[1].split(
+            "PrepareSavedCreationGearNextPageAsync(", 1
+        )[0]
+        self.assertIn("CreationGearPhoneAuthority.RefreshedStateMatches(prepared, receipt, state)", after_gear)
         self.assertIn("await bound.LoadBeforeShellSyncAsync(owner, workspaceId, ct)", coordinator)
         self.assertEqual(1, coordinator.count("await SyncShellAsync(ct)"))
         self.assertNotIn("await _overview.LoadAsync(", page)
@@ -278,12 +287,18 @@ class CreationGearSourceContractTests(unittest.TestCase):
         presenter = source(PRESENTER)
         coordinator = source(ROOT / "src/Chummer.Android/Native/RunnerSessionCoordinator.CreationPurchases.cs")
         preview = page.split("public sealed class CreationGearPreviewPage", 1)[1]
-        self.assertIn("Task.Run(() => Coordinator.ReadCreationAuthority(_original", preview)
+        read = preview.split("private sealed class BudgetRead", 1)[1].split("public CreationGearPreviewPage(", 1)[0]
+        self.assertIn("new BudgetRead(Coordinator, _gear, _original, _prepared, _reviewState, _reviewBasket)", preview)
+        self.assertLess(read.index("Completion = Task.Run("), read.index("coordinator.ReadCreationAuthority(original"))
         render = preview.split("protected override void Refresh()", 1)[1].split("private async Task ConfirmAsync()", 1)[0]
         self.assertNotIn("_gear.Load(", render)
-        self.assertIn("!_submitted && _ready", render)
+        self.assertIn("!_submitted && !_loading && _ready && currentAuthority", render)
         self.assertIn("Coordinator.CanDisplayCreationPurchase(_original)", render)
-        self.assertLess(preview.index("_receipt = receipt"), preview.index("result.RefreshedState is not"))
+        self.assertLess(preview.index("_receipt = receipt;"), preview.index("await ContinueToNextAsync(appearance);"))
+        self.assertIn(
+            "Coordinator.PrepareCreationAfterGearPageAsync(_gear,_original,prepared,_receipt!,lifetime.Token)",
+            "".join(preview.split()),
+        )
         self.assertIn("_preparedOwners.TryGetValue(prepared", presenter)
         self.assertIn("overview.DisplayOwnerContext != admitted.Stamp", presenter)
         self.assertIn("result.Outcome, prepared, receipt, null", presenter)

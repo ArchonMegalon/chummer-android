@@ -284,4 +284,17 @@
   <data name="Priority.Preview.Loading" xml:space="preserve">
     <value>Preparando la revisión de asignaciones…</value>
   </data>
+
+  <!-- Run preparation, settlement and downtime guidance. -->
+  <data name="RunPrep.Gear.Title" xml:space="preserve"><value>Equipo en propiedad</value></data>
+  <data name="RunPrep.Gear.Intro" xml:space="preserve"><value>Elige el equipo que usarás y revisa los cambios antes de guardar. Los nuyen, el Karma y los gastos no cambian.</value></data>
+  <data name="RunPrep.Loadouts.PageTitle" xml:space="preserve"><value>Antes de la misión · Configuraciones de equipo</value></data>
+  <data name="RunPrep.Loadouts.Title" xml:space="preserve"><value>Configuraciones de equipo</value></data>
+  <data name="RunPrep.Loadouts.Intro" xml:space="preserve"><value>Guarda el equipo de este personaje como configuración, o revisa y confirma una configuración guardada. Los nuyen y el Karma no cambian.</value></data>
+  <data name="RunPrep.WeaponSwap.Title" xml:space="preserve"><value>Intercambiar armas montadas en propiedad</value></data>
+  <data name="RunPrep.WeaponSwap.Intro" xml:space="preserve"><value>Elige un soporte y un arma del inventario. Ambas armas conservan sus accesorios y ajustes. Los nuyen, el Karma y los gastos no cambian.</value></data>
+  <data name="AfterRun.Choose.Intro" xml:space="preserve"><value>Elige una misión completada y registrada. El archivo de tu personaje por sí solo no acredita una misión.</value></data>
+  <data name="AfterRun.Settlement.Intro" xml:space="preserve"><value>Elige una recompensa guardada y registra las consecuencias y las reglas de campaña. Revisa todos los cambios antes de confirmar; las recompensas no se abonan dos veces.</value></data>
+  <data name="AfterRun.PlayChanges.Intro" xml:space="preserve"><value>Registra los disparos y las recargas en Play. Compara la munición y las heridas guardadas con las actuales de Play y confirma para guardarlas juntas. Las existencias de munición no cambian. Después, vuelve a Después de la misión para las recompensas y consecuencias.</value></data>
+  <data name="Downtime.Training.Intro" xml:space="preserve"><value>Introduce fechas acordadas con tu director de juego o basadas en una referencia de reglas. Planificar no avanza el tiempo de juego, gasta Karma ni aumenta valores. Los planes permanecen en este dispositivo para este personaje y cuenta, sin exportarse ni sincronizarse.</value></data>
 </root>

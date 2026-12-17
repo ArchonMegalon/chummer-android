@@ -284,4 +284,17 @@
   <data name="Priority.Preview.Loading" xml:space="preserve">
     <value>Preparing assignment review…</value>
   </data>
+
+  <!-- Run preparation, settlement and downtime guidance. -->
+  <data name="RunPrep.Gear.Title" xml:space="preserve"><value>Owned gear</value></data>
+  <data name="RunPrep.Gear.Intro" xml:space="preserve"><value>Choose gear to equip, then review before saving. Nuyen, Karma and expenses stay unchanged.</value></data>
+  <data name="RunPrep.Loadouts.PageTitle" xml:space="preserve"><value>Before run · loadout presets</value></data>
+  <data name="RunPrep.Loadouts.Title" xml:space="preserve"><value>Loadout presets</value></data>
+  <data name="RunPrep.Loadouts.Intro" xml:space="preserve"><value>Save this runner’s equipment as a preset, or review and confirm a saved preset. Nuyen and Karma stay unchanged.</value></data>
+  <data name="RunPrep.WeaponSwap.Title" xml:space="preserve"><value>Swap owned mounted weapons</value></data>
+  <data name="RunPrep.WeaponSwap.Intro" xml:space="preserve"><value>Choose a mount and an inventory weapon. Both weapons keep accessories and settings. Nuyen, Karma and expenses stay unchanged.</value></data>
+  <data name="AfterRun.Choose.Intro" xml:space="preserve"><value>Choose a recorded completed run. Your runner file alone is not a run record.</value></data>
+  <data name="AfterRun.Settlement.Intro" xml:space="preserve"><value>Choose a saved reward and record consequences and policy. Review all changes before confirming; rewards cannot be credited twice.</value></data>
+  <data name="AfterRun.PlayChanges.Intro" xml:space="preserve"><value>Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.</value></data>
+  <data name="Downtime.Training.Intro" xml:space="preserve"><value>Enter dates agreed with your GM or based on a rule reference. Planning does not advance game time, spend Karma or raise ratings. Plans stay on this device for this runner and account, outside exports and sync.</value></data>
 </root>

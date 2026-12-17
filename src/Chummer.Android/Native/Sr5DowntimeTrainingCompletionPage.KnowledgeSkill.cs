@@ -186,11 +186,9 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             var d = link.Checkpoint.Draft; var q = d.Quote;
             detail = $"\n{q.Name} · {q.SkillType + (d.LearningIntent is null ? " · advancement" : " · learning")}: {q.TotalBaseRating} → {q.TotalBaseRating + 1}"
                 + $"\nKarma cost: {q.KarmaCost}; saved Karma: {q.AvailableKarma}; remaining Karma: {d.Plan.SavedCharacterKarma}"
-                + $"\nCompletion game date: {link.CompletedOn:yyyy-MM-dd}\nGM decision: {link.GmDecision}"
-                + $"\nSaved target: {q.Identity.SkillId:D}\nFrozen revision: {link.Binding.WorkspaceRevision}"
-                + $"\nRules: {q.RuleDigest}\nSources: {link.Binding.SourceDigest}";
-            if (link.Receipt is { } receipt)
-                detail += $"\nOriginal saved receipt: {receipt.ExpenseId:D}\nSaved character revision: {d.ExpectedContentRevision + 1}";
+                + $"\nCompletion game date: {link.CompletedOn:yyyy-MM-dd}\nGM decision: {link.GmDecision}";
+            if (link.Receipt is not null)
+                detail += "\n" + PhoneStrings.Get("TrainingApplied", "Training saved.");
         }
         RefreshNamed(link?.Binding, link is not null, link?.Receipt is not null, _knowledgeEditor is not null, detail);
     }

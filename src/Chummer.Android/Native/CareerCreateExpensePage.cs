@@ -20,9 +20,6 @@ public sealed class CareerCreateExpenseMenuPage : NativePageBase
         };
         body.Add(NativeTheme.Eyebrow("Career runner"));
         body.Add(NativeTheme.Title("Create expense"));
-        body.Add(NativeTheme.Body(
-            "Choose the exact CharacterCareer operation before editing so exchange labels and signs remain source-exact.",
-            NativeTheme.Muted));
         AddOperation(body, "Karma gained", "career-create-expense-karma-gained",
             CharacterCareerCreateExpenseOperation.KarmaGained);
         AddOperation(body, "Karma spent", "career-create-expense-karma-spent",

@@ -73,7 +73,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         _frame = frame;
         _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         _review = review;
-        Title = "Before run · mounted weapons";
+        Title = WizardStrings.Get("RunPrep.WeaponSwap.Title", "Swap owned mounted weapons");
         AutomationId = "sr5-before-run-weapon-swap10858";
         Content = new ScrollView { Content = _body };
     }
@@ -94,8 +94,8 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Title("Swap owned mounted weapons"));
-        _body.Add(NativeTheme.Body("Choose an installed mount and a weapon in your inventory. Both weapons keep their accessories and saved settings. Nuyen, Karma and expenses stay the same."));
+        _body.Add(NativeTheme.Title(WizardStrings.Get("RunPrep.WeaponSwap.Title", "Swap owned mounted weapons")));
+        _body.Add(NativeTheme.Body(WizardStrings.Get("RunPrep.WeaponSwap.Intro", "Choose a mount and an inventory weapon. Both weapons keep accessories and settings. Nuyen, Karma and expenses stay unchanged.")));
         if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
         {
             InvalidateReview();

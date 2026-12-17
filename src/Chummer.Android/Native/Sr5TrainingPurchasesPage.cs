@@ -127,8 +127,8 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
             {
                 var quote = plan.AttributeAdvancement!.Checkpoint.Draft.Quote;
                 _body.Add(NativeTheme.NavigationRow(plan.Goal,
-                    Format("{0}: {1} → {2} · {3} Karma\nTraining plan: {4}", quote.DisplayName,
-                        quote.EffectiveValue, quote.TargetValue, quote.KarmaCost, plan.OperationId.ToString("D")),
+                    Format("{0}: {1} → {2} · {3} Karma", quote.DisplayName,
+                        quote.EffectiveValue, quote.TargetValue, quote.KarmaCost),
                     () => OpenAsync(plan, appearance), automationId: "sr5-training-purchase-" + plan.OperationId.ToString("D")));
             }
         }

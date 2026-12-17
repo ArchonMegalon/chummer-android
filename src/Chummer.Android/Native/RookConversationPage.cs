@@ -12,8 +12,8 @@ public sealed class RookConversationPage : NativePageBase
     private readonly Editor _question = NativeTheme.TextArea(
         "rook-question",
         string.Empty,
-        "Ask about this step, your budgets, blockers, or legal options…");
-    private readonly Button _send = NativeTheme.PrimaryButton("Ask Rook");
+        PhoneStrings.Get("EditorUXRookQuestionHint", "Ask about this step, remaining budgets or available choices…"));
+    private readonly Button _send = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXAskRook", "Ask Rook"));
 
     public RookConversationPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
@@ -35,7 +35,7 @@ public sealed class RookConversationPage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             Children =
             {
-                NativeTheme.FieldLabel("Follow-up question"),
+                NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXFollowUpQuestion", "Follow-up question")),
                 _question,
                 _send
             }
@@ -65,11 +65,10 @@ public sealed class RookConversationPage : NativePageBase
         _question.TextChanged -= QuestionTextChanged;
         _question.TextChanged += QuestionTextChanged;
 
-        _messages.Add(NativeTheme.Eyebrow("Build companion"));
-        _messages.Add(NativeTheme.Title("Ask Rook", 25));
+        _messages.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXRookCompanion", "Character creation help")));
+        _messages.Add(NativeTheme.Title(PhoneStrings.Get("EditorUXAskRook", "Ask Rook"), 25));
         Label fallback = NativeTheme.Body(
-            "Local grounded fallback is active. Rook answers only from the current wizard snapshot. "
-            + "It cannot apply changes or execute suggestions.",
+            PhoneStrings.Get("EditorUXRookLocalHelp", "Rook answers locally using only your current character creation details. It cannot change your character or carry out suggestions."),
             NativeTheme.Muted);
         fallback.AutomationId = "rook-local-grounded-fallback";
         _messages.Add(NativeTheme.Card(fallback));
@@ -77,13 +76,14 @@ public sealed class RookConversationPage : NativePageBase
         if (!hasCurrentBinding)
         {
             _messages.Add(NativeTheme.Body(
-                "A current revision-bound wizard snapshot is unavailable. Rook is fail-closed.",
+                PhoneStrings.Get("EditorUXRookUnavailable", "Current character details are unavailable. Return to character creation and reopen Rook to ask a question."),
                 NativeTheme.Danger));
             return;
         }
 
+        CharacterCreationWizardSnapshot currentSnapshot = snapshot!;
         Label currentBinding = NativeTheme.Body(
-            $"Revision {snapshot!.WorkspaceRevision} · snapshot {ShortDigest(snapshot.SnapshotDigest)}",
+            PhoneStrings.Get("EditorUXRookCurrentCharacter", "Answers use your current character details."),
             NativeTheme.Muted);
         currentBinding.AutomationId = "rook-current-binding";
         _messages.Add(currentBinding);
@@ -92,32 +92,30 @@ public sealed class RookConversationPage : NativePageBase
         if (thread.Messages.Count == 0)
         {
             _messages.Add(NativeTheme.Body(
-                "Ask any follow-up. I can report the active stage, exact projected budgets, blockers, "
-                + "and legal next stages.",
+                PhoneStrings.Get("EditorUXRookFirstQuestion", "Ask about your current step, remaining budgets, anything blocking progress or available next steps."),
                 NativeTheme.Muted));
             return;
         }
 
-        _messages.Add(NativeTheme.Body($"Workspace thread {thread.ThreadId}", NativeTheme.Muted));
         for (int index = 0; index < thread.Messages.Count; index++)
         {
             RookConversationMessage message = thread.Messages[index];
-            bool stale = message.IsStale(snapshot.WorkspaceRevision, snapshot.SnapshotDigest);
+            bool stale = message.IsStale(currentSnapshot.WorkspaceRevision, currentSnapshot.SnapshotDigest);
             VerticalStackLayout card = new() { Spacing = 7 };
             string author = string.Equals(message.Role, RookConversationRoles.User, StringComparison.Ordinal)
-                ? "You"
-                : "Rook · local grounded fallback";
+                ? PhoneStrings.Get("EditorUXRookYou", "You")
+                : PhoneStrings.Get("EditorUXRookLocalAuthor", "Rook · local");
             Label binding = NativeTheme.Eyebrow(
                 stale
-                    ? $"{author} · stale"
-                    : $"{author} · revision {message.WorkspaceRevision}");
+                    ? PhoneStrings.Format("EditorUXRookEarlierAnswer", "{0} · earlier character version", author)
+                    : author);
             binding.AutomationId = $"rook-message-binding-{index}";
             card.Add(binding);
             card.Add(NativeTheme.Body(message.Text, stale ? NativeTheme.Muted : NativeTheme.Text));
             if (stale)
             {
                 card.Add(NativeTheme.Body(
-                    "This answer belongs to an older runner revision. Ask again for current facts.",
+                    PhoneStrings.Get("EditorUXRookStaleHelp", "Your character has changed since this answer. Ask again for current information."),
                     NativeTheme.Danger));
             }
             _messages.Add(NativeTheme.Card(card));
@@ -125,11 +123,13 @@ public sealed class RookConversationPage : NativePageBase
     }
 
     private void QuestionTextChanged(object? sender, TextChangedEventArgs args)
-        => _send.IsEnabled = Coordinator.State.CreationWizard is not null
+    {
+        CharacterCreationWizardSnapshot? snapshot = Coordinator.State.CreationWizard;
+        _send.IsEnabled = snapshot is not null
+            && Coordinator.State.WorkspaceId is { } workspaceId
+            && string.Equals(snapshot.WorkspaceId, workspaceId.Value, StringComparison.Ordinal)
+            && snapshot.WorkspaceRevision == Coordinator.State.ContentRevision
             && !string.IsNullOrWhiteSpace(args.NewTextValue);
+    }
 
-    private static string ShortDigest(string digest)
-        => string.IsNullOrWhiteSpace(digest)
-            ? "unavailable"
-            : digest[..Math.Min(12, digest.Length)];
 }

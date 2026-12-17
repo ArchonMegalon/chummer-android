@@ -41,7 +41,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
             + $"preview {ShortDigest(_prepared.PreviewDigest)}",
             NativeTheme.Muted);
         binding.AutomationId = "creation-foundation-preview-binding";
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(binding);
 
         AddSelection();
         AddBudget();
@@ -88,7 +88,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
     private void AddBudget()
     {
         VerticalStackLayout card = new() { Spacing = 8 };
-        card.Add(NativeTheme.Eyebrow("Exact budget change"));
+        card.Add(NativeTheme.Eyebrow("Budget change"));
         AddBudgetState(card, "Before", _prepared.LifeModuleBudgetBefore);
         AddBudgetState(card, "After", _prepared.LifeModuleBudgetAfter);
         Border border = NativeTheme.Card(card);
@@ -105,9 +105,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
         card.Add(NativeTheme.Metric("Total", FormatBudget(budget.Total, budget.Unit)));
         card.Add(NativeTheme.Metric("Used", FormatBudget(budget.Used, budget.Unit)));
         card.Add(NativeTheme.Metric("Remaining", FormatBudget(budget.Remaining, budget.Unit)));
-        card.Add(NativeTheme.Body(
-            budget.IsExact ? "Exact" : "Not exact",
-            budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger));
+        if (!budget.IsExact) card.Add(NativeTheme.Body(PhoneStrings.Get("BudgetEstimate", "Estimated budget. Check the costs before continuing."), NativeTheme.Danger));
         foreach (string blocker in budget.Blockers)
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
     }
@@ -123,7 +121,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
             card.Add(NativeTheme.Body(
                 $"{requirement.Label} · {(requirement.IsMet ? "met" : requirement.DisableReasonKey ?? "not met")}",
                 requirement.IsMet ? NativeTheme.Muted : NativeTheme.Danger));
-            if (requirement.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && requirement.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", requirement.SourceAnchorIds), NativeTheme.Muted));
         }
         Border border = NativeTheme.Card(card);
@@ -153,7 +151,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow("Typed diff"));
         if (_prepared.Diff.Count == 0)
         {
-            Label empty = NativeTheme.Body("The authority projected no diff entries.", NativeTheme.Danger);
+            Label empty = NativeTheme.Body("No changes to review.", NativeTheme.Danger);
             empty.AutomationId = "creation-foundation-preview-diff-empty";
             _body.Add(empty);
             return;
@@ -170,11 +168,11 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
             card.Add(NativeTheme.Metric(
                 "Character document",
                 diff.AppliesToCharacterDocument ? "applies" : "does not apply"));
-            card.Add(NativeTheme.Metric("Authoritative", diff.IsAuthoritative.ToString()));
+            if (!diff.IsAuthoritative) card.Add(NativeTheme.Body("Estimate only", NativeTheme.Muted));
             card.Add(NativeTheme.Metric("Can apply", diff.CanApply.ToString()));
             foreach (string blocker in diff.Blockers)
                 card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
-            if (diff.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && diff.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", diff.SourceAnchorIds), NativeTheme.Muted));
             Border border = NativeTheme.Card(card, new Thickness(14));
             border.AutomationId = $"creation-foundation-preview-diff-{Token(diff.DiffId)}";
@@ -187,7 +185,8 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
         bool effectsApplied = _confirmation?.Receipt?.CharacterEffectsApplied
                               ?? _prepared.CharacterEffectsApplied;
         Label effects = NativeTheme.Body(
-            $"CharacterEffectsApplied = {effectsApplied.ToString().ToLowerInvariant()}",
+            effectsApplied ? PhoneStrings.Get("DraftApplied", "Already applied to your runner")
+                : PhoneStrings.Get("DraftOnly", "Draft only. Your runner hasn’t changed."),
             effectsApplied ? NativeTheme.Danger : NativeTheme.Muted);
         effects.AutomationId = "creation-foundation-character-effects-applied";
         _body.Add(effects);
@@ -200,7 +199,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
                 : $"Compilation status: {confirmedCompilationStatus}",
             NativeTheme.Muted);
         compilation.AutomationId = "creation-foundation-compilation-status";
-        _body.Add(compilation);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(compilation);
     }
 
     private void AddBlockers()
@@ -231,7 +230,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
             StringComparison.Ordinal);
         if (alreadyConfirmed)
         {
-            Label confirmed = NativeTheme.Body("Foundation draft confirmed and authoritative state reloaded.");
+            Label confirmed = NativeTheme.Body("Draft confirmed.");
             confirmed.AutomationId = "creation-foundation-confirmed";
             _body.Add(NativeTheme.Card(confirmed));
             return;
@@ -258,7 +257,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
         Label explicitConfirmation = NativeTheme.Body(
             _prepared.RequiresExplicitConfirmation
                 ? "Confirmation is a separate explicit action."
-                : "The authority did not request explicit confirmation.",
+                : "No confirmation is needed.",
             NativeTheme.Muted);
         explicitConfirmation.AutomationId = "creation-foundation-explicit-confirmation";
         _body.Add(explicitConfirmation);
@@ -286,7 +285,7 @@ public sealed class CreationFoundationPreviewPage : NativePageBase
         receiptCard.Add(NativeTheme.Metric("Draft digest", ShortDigest(receipt.DraftDigest)));
         Border border = NativeTheme.Card(receiptCard);
         border.AutomationId = "creation-foundation-confirm-receipt";
-        _body.Add(border);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(border);
 
         Button save = NativeTheme.SecondaryButton(_savedAfterConfirmation ? "Runner saved" : "Save runner");
         save.AutomationId = "creation-foundation-save";

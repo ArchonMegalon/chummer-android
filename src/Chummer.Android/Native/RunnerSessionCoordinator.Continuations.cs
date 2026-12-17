@@ -71,7 +71,10 @@ public sealed partial class RunnerSessionCoordinator
             ? _continuationRoaming?.GetDisplayProgressMessage(owner, workspaceId, operation) : null;
 
     private void OnContinuationSyncProgressChanged(object? sender, EventArgs e) => NotifyChanged();
-    private sealed record ContinuationCatalog(OwnerContextStamp Owner, IReadOnlyList<AndroidWorkspaceContinuationItem> Items);
+    private sealed record ContinuationCatalog(OwnerContextStamp Owner, IReadOnlyList<AndroidWorkspaceContinuationItem> Items)
+    {
+        internal long LoadedAt { get; } = Environment.TickCount64;
+    }
     private ContinuationCatalog? _continuationCatalog;
     private long _continuationCatalogGeneration;
     private readonly SemaphoreSlim _linkedDataRefreshGate = new(1, 1);
@@ -79,25 +82,41 @@ public sealed partial class RunnerSessionCoordinator
     public bool OnlineRunnersLoaded => Volatile.Read(ref _continuationCatalog) is { } catalog
         && IsContinuationOwnerCurrent(catalog.Owner);
 
+    internal OwnerContextStamp? LinkedRosterOwner
+        => _account.Snapshot.IsLinked && TryCaptureWorkspaceOwner(out var captured)
+            && captured is { IsValid: true } owner && !owner.Owner.IsLocalSingleUser ? owner : null;
+
+    // A recent signed list (including an empty one) also satisfies a tab switch.
+    internal bool NeedsOnlineRoster(OwnerContextStamp owner)
+        => Volatile.Read(ref _continuationCatalog) is not { } current
+            || current.Owner != owner || Environment.TickCount64 - current.LoadedAt >= 60_000;
+
+    internal Task LoadOnlineRosterAsync(OwnerContextStamp owner, CancellationToken ct)
+        => RunAccountCatalogRefreshAsync(TimeSpan.FromSeconds(30), false, ct, owner);
+
     public Task RefreshOnlineRunnersAsync(CancellationToken cancellationToken = default)
         => RunAccountCatalogRefreshAsync(TimeSpan.FromSeconds(30), includeCampaigns: false, cancellationToken);
 
     private Task RefreshLinkedDataWithBudgetAsync(TimeSpan timeout, CancellationToken ct)
         => RunAccountCatalogRefreshAsync(timeout, includeCampaigns: true, ct);
 
-    private async Task RunAccountCatalogRefreshAsync(TimeSpan timeout, bool includeCampaigns, CancellationToken ct)
+    private async Task RunAccountCatalogRefreshAsync(TimeSpan timeout, bool includeCampaigns, CancellationToken ct,
+        OwnerContextStamp? automaticOwner = null)
     {
         using var budget = new CancellationTokenSource(timeout);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token, budget.Token);
-        if (!await _linkedDataRefreshGate.WaitAsync(0, cancellation.Token))
+        if (automaticOwner is not null)
+            await _linkedDataRefreshGate.WaitAsync(cancellation.Token);
+        else if (!await _linkedDataRefreshGate.WaitAsync(0, cancellation.Token))
             throw new InvalidOperationException(PhoneStrings.Get("AccountDataAlreadyLoading", "Account data is already loading."));
         try
         {
+            if (automaticOwner is { } expected && (LinkedRosterOwner != expected || !NeedsOnlineRoster(expected))) return;
             // SecureStorage/Keystore and signed-response processing can execute
             // synchronously before their first await. Keep the whole chain, not
             // only the runner-list step, off the Android UI context. This is one
             // total budget, not a fresh allowance for each chained request.
-            await Task.Run(() => RefreshContinuationCatalogAsync(cancellation.Token, includeCampaigns), cancellation.Token);
+            await Task.Run(() => RefreshContinuationCatalogAsync(cancellation.Token, includeCampaigns, automaticOwner), cancellation.Token);
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested && !ct.IsCancellationRequested
             && !_lifetime.IsCancellationRequested)
@@ -138,13 +157,15 @@ public sealed partial class RunnerSessionCoordinator
         if (_initialized && !IsWorkspaceOwnerInitialized()) _workspaceOwnerInitializationPending = true;
     }
 
-    private async Task RefreshContinuationCatalogAsync(CancellationToken ct, bool includeCampaigns)
+    private async Task RefreshContinuationCatalogAsync(CancellationToken ct, bool includeCampaigns,
+        OwnerContextStamp? automaticOwner = null)
     {
         if (_account is AndroidAccountLinkService linkedAccount)
             await linkedAccount.InitializeForAuthenticatedRequestAsync(ct);
         else
             await _account.InitializeAsync(ct);
         ct.ThrowIfCancellationRequested();
+        if (automaticOwner is { } expected && LinkedRosterOwner != expected) return;
         long generation = Interlocked.Increment(ref _continuationCatalogGeneration);
         if (!_account.Snapshot.IsLinked || _account is not IAndroidWorkspaceContinuationTransport transport
             || !TryCaptureWorkspaceOwner(out OwnerContextStamp? captured) || captured is not { IsValid: true } original)
@@ -156,6 +177,7 @@ public sealed partial class RunnerSessionCoordinator
             NotifyChanged();
             return;
         }
+        if (automaticOwner is not null && automaticOwner != original) return;
         // Core carrier validation may cover many bounded snapshots. Keep JSON,
         // history and digest work off the Android synchronization context.
         string? selectedGroupId = includeCampaigns

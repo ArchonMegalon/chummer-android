@@ -13,6 +13,7 @@ namespace Chummer.Android.Native;
 internal sealed record NativeLocalRunnerCandidate(OwnerContextStamp Owner, CharacterWorkspaceId WorkspaceId, string Name);
 
 internal enum NativeLocalRunnerAdoptionAvailability { ReviewRequired, FrozenRulesUnsupported, Unavailable, Suppressed }
+internal enum NativeLocalRunnerAdoptionRecoveryState { None, PendingTransfer, Unavailable }
 internal sealed record NativeLocalRunnerAdoptionCheck(NativeLocalRunnerAdoptionAvailability Availability,
     NativeLocalRunnerAdoptionReview? Review = null);
 
@@ -172,17 +173,21 @@ public sealed class AndroidLocalRunnerAdoptionService(
         }, ct);
 
     /// <summary>Call before publishing the account roster or opening its runners.</summary>
-    internal Task<bool> RecoverPendingAsync(OwnerContextStamp owner, CancellationToken ct = default)
+    internal async Task<bool> RecoverPendingAsync(OwnerContextStamp owner, CancellationToken ct = default)
+        => await RecoverPendingStateAsync(owner, ct) == NativeLocalRunnerAdoptionRecoveryState.None;
+
+    internal Task<NativeLocalRunnerAdoptionRecoveryState> RecoverPendingStateAsync(OwnerContextStamp owner,
+        CancellationToken ct = default)
         => Task.Run(() =>
         {
             lock (_gate)
             {
-                if (owner.Owner.UsesLocalSingleUserValue) return true;
+                if (owner.Owner.UsesLocalSingleUserValue) return NativeLocalRunnerAdoptionRecoveryState.None;
                 string directory = OwnerDirectory(owner.Owner.NormalizedValue);
                 string[] paths;
                 using (var lease = Acquire(owner))
                 {
-                    if (!Directory.Exists(directory)) return true;
+                    if (!Directory.Exists(directory)) return NativeLocalRunnerAdoptionRecoveryState.None;
                     paths = Directory.EnumerateFiles(directory, "*.json").Take(MaximumJournals + 1).ToArray();
                     if (paths.Length > MaximumJournals) throw new InvalidDataException("Too many pending runner adoptions.");
                 }
@@ -212,7 +217,7 @@ public sealed class AndroidLocalRunnerAdoptionService(
                         continue;
                     }
                     if (result.Outcome is not (WorkspaceLocalAdoptionOutcome.Applied or WorkspaceLocalAdoptionOutcome.Recovered))
-                        return false;
+                        return RecoveryStateFor(result, owner, new CharacterWorkspaceId(journal.Workspace), journal.Operation);
                 }
                 foreach (var journal in unclaimed)
                 {
@@ -229,11 +234,20 @@ public sealed class AndroidLocalRunnerAdoptionService(
                         && claimed.WorkspaceId == id && claimed.OperationId != journal.Operation
                         && paths.Contains(Path.Combine(directory, claimed.OperationId.ToString("N") + ".json"), StringComparer.Ordinal))
                         continue;
-                    return false;
+                    return NativeLocalRunnerAdoptionRecoveryState.Unavailable;
                 }
-                return true;
+                return NativeLocalRunnerAdoptionRecoveryState.None;
             }
         }, ct);
+
+    // An intention or a failed read alone is not evidence that a transfer committed.
+    internal static NativeLocalRunnerAdoptionRecoveryState RecoveryStateFor(WorkspaceLocalAdoptionResult result,
+        OwnerContextStamp owner, CharacterWorkspaceId workspace, Guid operation)
+        => result.Outcome == WorkspaceLocalAdoptionOutcome.RecoveryRequired && result.Receipt is { } receipt
+            && receipt.OwnerId == owner.Owner.NormalizedValue && receipt.WorkspaceId == workspace
+            && receipt.OperationId == operation
+                ? NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+                : NativeLocalRunnerAdoptionRecoveryState.Unavailable;
 
     private WorkspaceLocalAdoptionResult Finish(OwnerContextStamp owner, LocalRunnerBookAdoptionJournal journal)
     {

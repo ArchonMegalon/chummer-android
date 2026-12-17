@@ -161,7 +161,7 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
         account.Clear();
         account.Add(NativeTheme.Eyebrow(PhoneStrings.Get("Account", "Account")));
         account.Add(NativeTheme.Title(snapshot.Label, 21));
-        if (!string.IsNullOrWhiteSpace(snapshot.Detail))
+        if (!snapshot.IsLinked && !string.IsNullOrWhiteSpace(snapshot.Detail))
         {
             account.Add(NativeTheme.Body(snapshot.Detail, NativeTheme.Muted));
         }
@@ -215,9 +215,7 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
         app.Add(NativeTheme.Eyebrow(PhoneStrings.Get("App", "App")));
         app.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("ApplicationSettings", "Settings"),
-            PhoneStrings.Get(
-                "SettingsPhoneOnlyDetail",
-                "Only options that change how Chummer behaves on this phone appear here."),
+            PhoneStrings.Get("SettingsSummary", "Language, safety and diagnostics"),
             () => Navigation.PushAsync(new ApplicationSettingsPage(Coordinator)),
             automationId: "more-application-settings"));
         Button updates = NativeTheme.SecondaryButton(

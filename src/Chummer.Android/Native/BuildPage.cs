@@ -1978,7 +1978,7 @@ public sealed class BuildPage : NativePageBase
             ? CreationAllocationStrings.Format("LifeDashboard.Budget",
                 "Confirmed modules and metatype: {0} / {1} Karma · remaining before final allocations: {2}",
                 budget!.Used, budget.Total, budget.Remaining)
-            : CreationAllocationStrings.Get("LifeDashboard.Unavailable", "The current Life Modules authority is unavailable. Reopen this runner; no balance or completion is inferred."),
+            : CreationAllocationStrings.Get("LifeDashboard.Unavailable", "Reopen your runner to load Life Modules."),
             exact ? NativeTheme.Muted : NativeTheme.Danger);
         values.AutomationId = "creation-life-module-budget-values";
         card.Add(values);
@@ -4178,15 +4178,29 @@ public sealed class BuildPage : NativePageBase
               + (state.BaseNormalAttributePoints?.ToString(CultureInfo.InvariantCulture) ?? "not selected")
               + " · Heritage/metatype halveattributepoints adjustment required · Attributes remain disabled";
 
-    private static string AttributeStageDetail(CharacterCreationAttributesState state)
-        => state.PendingDraft is null
+    internal static string AttributeStageDetail(CharacterCreationAttributesState state)
+    {
+        if (state.NormalPointBudget.Remaining == 0)
+            return state.PendingDraft is null
+                ? PhoneStrings.Get("CreationAttributesChooseAction", "Allocate attributes")
+                : PhoneStrings.Get("CreationAttributesResumeAction", "Review saved attributes");
+
+        return state.PendingDraft is null
             ? PhoneStrings.Format("CreationAttributesChoose", "Allocate attributes · {0:0.##} normal points left", state.NormalPointBudget.Remaining)
             : PhoneStrings.Format("CreationAttributesResume", "Review saved attributes · {0:0.##} normal points left", state.NormalPointBudget.Remaining);
+    }
 
-    private static string SkillsStageDetail(CharacterCreationSkillsState state)
-        => state.PendingDraft is null
+    internal static string SkillsStageDetail(CharacterCreationSkillsState state)
+    {
+        if (state.ActiveSkillPointBudget.Remaining == 0)
+            return state.PendingDraft is null
+                ? PhoneStrings.Get("CreationSkillsChooseAction", "Choose skills")
+                : PhoneStrings.Get("CreationSkillsResumeAction", "Review saved skills");
+
+        return state.PendingDraft is null
             ? PhoneStrings.Format("CreationSkillsChoose", "Choose skills · {0:0.##} active skill points left", state.ActiveSkillPointBudget.Remaining)
             : PhoneStrings.Format("CreationSkillsResume", "Review saved skills · {0:0.##} active skill points left", state.ActiveSkillPointBudget.Remaining);
+    }
 
     internal static string QualitiesStageDetail(CharacterCreationQualitiesState state)
     {
@@ -4645,7 +4659,7 @@ public sealed class BuildPage : NativePageBase
                 automationId: "build-career-specialization-editor"));
             _body.Add(NativeTheme.NavigationRow(
                 "Settle completed run",
-                PhoneStrings.Get("AfterRunEntryDetail", "Record local rewards or review a governed run settlement. Resolve any pending transaction first."),
+                PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
                 async () =>
                 {
                     Sr5AfterRunSettlementCoordinator authority = new(

@@ -145,7 +145,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _afterRunEntryBlocker = canOpenAfterRun ? null : afterRunBlocker;
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("After the run"),
-            PhoneStrings.Get("AfterRunEntryDetail", "Record local rewards or review a governed run settlement. Resolve any pending transaction first."),
+            PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
             () => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run"));

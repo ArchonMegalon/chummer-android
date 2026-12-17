@@ -24,13 +24,13 @@ public sealed class VehicleWeaponFiringModeListPage : NativePageBase
         }
 
         string vehicleToken = editor.VehicleId.ToString("N");
-        Title = "Vehicle weapons";
+        Title = PhoneStrings.Get("EditorUXVehicleWeapons", "Vehicle weapons");
         AutomationId = $"vehicle-weapon-firing-mode-list-{vehicleToken}";
         var body = new VerticalStackLayout { Padding = new Thickness(20, 18, 20, 40), Spacing = 12 };
-        body.Add(NativeTheme.Eyebrow("Create + Career Vehicle Weapon firing mode"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXVehicleControlHeading", "Weapon control")));
         body.Add(NativeTheme.Title(editor.VehicleDisplayName));
         body.Add(NativeTheme.Body(
-            "Choose a vehicle weapon to change its control mode.",
+            PhoneStrings.Get("EditorUXVehicleControlHelp", "Choose a vehicle weapon to change its control mode."),
             NativeTheme.Muted));
         foreach (CharacterVehicleWeaponFiringModeState weapon in editor.Weapons)
         {
@@ -38,7 +38,7 @@ public sealed class VehicleWeaponFiringModeListPage : NativePageBase
             Border row = NativeTheme.NavigationRow(
                 weapon.DisplayName,
                 weapon.Identity.MountId.HasValue
-                    ? $"Mounted · {LabelFor(weapon.FiringMode)}"
+                    ? PhoneStrings.Format("EditorUXMountedControl", "Mounted · {0}", LabelFor(weapon.FiringMode))
                     : LabelFor(weapon.FiringMode),
                 () => Navigation.PushAsync(new VehicleWeaponFiringModePage(Coordinator, editor, weapon)),
                 automationId: $"vehicle-weapon-firing-mode-open-{token}");
@@ -65,11 +65,11 @@ public sealed class VehicleWeaponFiringModeListPage : NativePageBase
 
     internal static string LabelFor(CharacterVehicleWeaponFiringMode mode) => mode switch
     {
-        CharacterVehicleWeaponFiringMode.DogBrain => "Dog Brain",
-        CharacterVehicleWeaponFiringMode.GunneryCommandDevice => "Gunnery Command Device",
-        CharacterVehicleWeaponFiringMode.RemoteOperated => "Remote Operated",
-        CharacterVehicleWeaponFiringMode.ManualOperation => "Manual Operation",
-        CharacterVehicleWeaponFiringMode.Skill => "Skill",
+        CharacterVehicleWeaponFiringMode.DogBrain => PhoneStrings.Get("EditorUXControlDogBrain", "Dog Brain"),
+        CharacterVehicleWeaponFiringMode.GunneryCommandDevice => PhoneStrings.Get("EditorUXControlGunneryDevice", "Gunnery Command Device"),
+        CharacterVehicleWeaponFiringMode.RemoteOperated => PhoneStrings.Get("EditorUXControlRemote", "Remote control"),
+        CharacterVehicleWeaponFiringMode.ManualOperation => PhoneStrings.Get("EditorUXControlManual", "Manual control"),
+        CharacterVehicleWeaponFiringMode.Skill => PhoneStrings.Get("EditorUXControlSkill", "Skill"),
         _ => throw new ArgumentOutOfRangeException(nameof(mode))
     };
 }
@@ -78,13 +78,13 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
 {
     private sealed record ModeOption(CharacterVehicleWeaponFiringMode Value, string Label);
 
-    private static readonly ModeOption[] Options =
+    private readonly ModeOption[] Options =
     [
-        new(CharacterVehicleWeaponFiringMode.DogBrain, "Dog Brain"),
-        new(CharacterVehicleWeaponFiringMode.GunneryCommandDevice, "Gunnery Command Device"),
-        new(CharacterVehicleWeaponFiringMode.RemoteOperated, "Remote Operated"),
-        new(CharacterVehicleWeaponFiringMode.ManualOperation, "Manual Operation"),
-        new(CharacterVehicleWeaponFiringMode.Skill, "Skill")
+        new(CharacterVehicleWeaponFiringMode.DogBrain, VehicleWeaponFiringModeListPage.LabelFor(CharacterVehicleWeaponFiringMode.DogBrain)),
+        new(CharacterVehicleWeaponFiringMode.GunneryCommandDevice, VehicleWeaponFiringModeListPage.LabelFor(CharacterVehicleWeaponFiringMode.GunneryCommandDevice)),
+        new(CharacterVehicleWeaponFiringMode.RemoteOperated, VehicleWeaponFiringModeListPage.LabelFor(CharacterVehicleWeaponFiringMode.RemoteOperated)),
+        new(CharacterVehicleWeaponFiringMode.ManualOperation, VehicleWeaponFiringModeListPage.LabelFor(CharacterVehicleWeaponFiringMode.ManualOperation)),
+        new(CharacterVehicleWeaponFiringMode.Skill, VehicleWeaponFiringModeListPage.LabelFor(CharacterVehicleWeaponFiringMode.Skill))
     ];
 
     private readonly VehicleWeaponFiringModeEditorState _editor;
@@ -110,18 +110,18 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
         }
 
         string token = VehicleWeaponFiringModeListPage.Token(weapon.Identity);
-        Title = "Firing mode";
+        Title = PhoneStrings.Get("EditorUXVehicleControlTitle", "Control method");
         AutomationId = $"vehicle-weapon-firing-mode-page-{token}";
         var body = new VerticalStackLayout { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
-        body.Add(NativeTheme.Eyebrow("Create + Career Vehicle Weapon"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXVehicleWeaponHeading", "Vehicle weapon")));
         body.Add(NativeTheme.Title(weapon.DisplayName));
         body.Add(NativeTheme.Body(
-            "Choose how this weapon is controlled.",
+            PhoneStrings.Get("EditorUXWeaponControlHelp", "Choose how this weapon is controlled."),
             NativeTheme.Muted));
-        body.Add(NativeTheme.FieldLabel("Firing mode"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXVehicleControlTitle", "Control method")));
         _mode = NativeTheme.WithColors(new Picker
         {
-            Title = "Firing mode",
+            Title = PhoneStrings.Get("EditorUXVehicleControlTitle", "Control method"),
             ItemsSource = Options,
             ItemDisplayBinding = new Binding(nameof(ModeOption.Label)),
             SelectedIndex = Array.FindIndex(Options, option => option.Value == weapon.FiringMode),
@@ -131,7 +131,7 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _mode.SelectedIndexChanged += (_, _) => RefreshEnabled();
         body.Add(_mode);
-        _save = NativeTheme.PrimaryButton("Save firing mode");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSaveVehicleControl", "Save control method"));
         _save.AutomationId = $"vehicle-weapon-firing-mode-save-{token}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
@@ -161,9 +161,9 @@ public sealed class VehicleWeaponFiringModePage : NativePageBase
                 _weapon, _weapon.Revision, requested))
         {
             await DisplayAlertAsync(
-                "Different valid mode required",
-                "Choose one of the five legacy firing modes and change the current value.",
-                "OK");
+                PhoneStrings.Get("EditorUXControlChoiceRequired", "Choose another control method"),
+                PhoneStrings.Get("EditorUXControlChoiceHelp", "Choose a different control method from the list."),
+                PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 
