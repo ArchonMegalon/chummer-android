@@ -142,19 +142,21 @@ internal static partial class AfterRunAuthorityHarness
                 .Select(button => button.AutomationId).SequenceEqual(eligible.Take(pageSize).Select(CatalogId)),
                 "Clearing the search lost eligible rows or restored unavailable rows.");
             // Exercise the same search and catalog button a player uses, without saving.
-            const string token = "gear-d1fca845-ae01-4b39-a176-1506da699e0e";
-            const string line = "creation-gear-basket-" + token;
-            search.Text = "Micro-Transceiver";
+            const string searchTerm = "Micro-Transceiver";
+            var transceiver = eligible.Single(item => item.Name == searchTerm);
+            string catalogId = CatalogId(transceiver);
+            string line = catalogId.Replace("creation-gear-catalog-", "creation-gear-basket-", StringComparison.Ordinal);
+            search.Text = searchTerm;
             await page.SearchRefresh;
             ((ISearchBarController)search).OnSearchButtonPressed();
             var add = MinimalVisible(page).OfType<Button>().Single(item =>
                 item.AutomationId?.StartsWith("creation-gear-catalog-gear-", StringComparison.Ordinal) == true);
-            Require(add.AutomationId == "creation-gear-catalog-" + token && add.IsEnabled,
+            Require(add.AutomationId == catalogId && add.IsEnabled,
                 "The Micro-Transceiver search must return the actual available catalog row.");
             string Marker() => MinimalVisible(page).OfType<Label>().Single(item =>
                 item.AutomationId == add.AutomationId + "-value").Text!;
             string initialDescription = SemanticProperties.GetDescription(add)!;
-            Require(Marker() == "+" && initialDescription.Contains("Micro-Transceiver"),
+            Require(Marker() == "+" && initialDescription.Contains(searchTerm),
                 "Unselected equipment needs an add affordance and its original accessible name.");
             void CheckLine(int expected)
             {
