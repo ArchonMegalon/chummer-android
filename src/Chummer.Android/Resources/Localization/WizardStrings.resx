@@ -35,25 +35,25 @@
   <data name="Priority.Actions.Preview" xml:space="preserve"><value>Preview assignments draft</value></data>
   <data name="Priority.Actions.Reset" xml:space="preserve"><value>Reset rank selections</value></data>
   <data name="Priority.Actions.Scope" xml:space="preserve"><value>Selection is local until the exact Core preview is explicitly confirmed. No character XML or legacy editor field is changed by this page.</value></data>
-  <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Raw grant only: Heritage/metatype halveattributepoints adjustment is still required.</value></data>
-  <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Core prerequisite complete</value></data>
-  <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Attributes remain disabled</value></data>
-  <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>Effective normal Attribute grant: {0}</value></data>
+  <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Waiting for the metatype adjustment.</value></data>
+  <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Ready</value></data>
+  <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Not ready yet</value></data>
+  <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>After metatype adjustment: {0}</value></data>
   <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Effective normal Attribute grant</value></data>
-  <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Core resolved Heritage/metatype adjustment; the dedicated phone Attributes page is the next stage.</value></data>
-  <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>The prerequisite authority has not enabled Attributes navigation.</value></data>
+  <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Allocate your points in Attributes.</value></data>
+  <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>Finish choosing your priorities first.</value></data>
   <data name="Priority.Attributes.Prerequisite" xml:space="preserve"><value>Attributes prerequisite</value></data>
-  <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Raw normal Attribute grant: {0}</value></data>
+  <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Base points: {0}</value></data>
   <data name="Priority.Attributes.RawGrantLabel" xml:space="preserve"><value>Raw normal Attribute grant</value></data>
   <data name="Priority.Attributes.SpecialPoints" xml:space="preserve"><value>Special Attribute points: {0}</value></data>
   <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Total special Attribute points</value></data>
   <data name="Priority.AuthorityBlocked" xml:space="preserve"><value>Creation prerequisite authority blocked</value></data>
   <data name="Priority.AuthorityUnavailable" xml:space="preserve"><value>Creation prerequisite authority unavailable</value></data>
   <data name="Priority.Binding" xml:space="preserve"><value>Revision {0} · saved {1} · snapshot {2} · authority {3}</value></data>
-  <data name="Priority.Categories.Heading" xml:space="preserve"><value>Five ordered categories</value></data>
+  <data name="Priority.Categories.Heading" xml:space="preserve"><value>Choose your priorities</value></data>
   <data name="Priority.Categories.Rank" xml:space="preserve"><value>{0}. Rank {1}</value></data>
-  <data name="Priority.Categories.RawGrantInline" xml:space="preserve"><value>raw grant {0}</value></data>
-  <data name="Priority.Categories.SelectRank" xml:space="preserve"><value>{0}. Select an authority-projected rank</value></data>
+  <data name="Priority.Categories.RawGrantInline" xml:space="preserve"><value>base points {0}</value></data>
+  <data name="Priority.Categories.SelectRank" xml:space="preserve"><value>{0}. Choose a rank</value></data>
   <data name="Priority.Category.attributes" xml:space="preserve"><value>Attributes</value></data>
   <data name="Priority.Category.heritage" xml:space="preserve"><value>Heritage</value></data>
   <data name="Priority.Category.resources" xml:space="preserve"><value>Resources</value></data>
@@ -83,8 +83,8 @@
   <data name="Priority.Draft.Revision" xml:space="preserve"><value>Draft revision</value></data>
   <data name="Priority.Eyebrow" xml:space="preserve"><value>Character creation</value></data>
   <data name="Priority.Heading" xml:space="preserve"><value>Priority / Sum-to-Ten</value></data>
-  <data name="Priority.Heritage.Choice" xml:space="preserve"><value>Heritage choice</value></data>
-  <data name="Priority.Heritage.Prompt" xml:space="preserve"><value>Select an exact Core-projected metatype or metavariant</value></data>
+  <data name="Priority.Heritage.Choice" xml:space="preserve"><value>Choose Heritage</value></data>
+  <data name="Priority.Heritage.Prompt" xml:space="preserve"><value>Choose a metatype or metavariant</value></data>
   <data name="Priority.HeritageKind.metatype" xml:space="preserve"><value>Metatype</value></data>
   <data name="Priority.HeritageKind.metavariant" xml:space="preserve"><value>Metavariant</value></data>
   <data name="Priority.Karma.BudgetId" xml:space="preserve"><value>Budget ID</value></data>
@@ -94,8 +94,8 @@
   <data name="Priority.Karma.Semantic" xml:space="preserve"><value>Global Creation Karma. Total {0}. Used {1}. Remaining {2}.</value></data>
   <data name="Priority.Method.Heading" xml:space="preserve"><value>Authoritative build method</value></data>
   <data name="Priority.Method.PriorityTable" xml:space="preserve"><value>Priority table</value></data>
-  <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Repeated ranks are allowed only when the authority projects an exact route to the target.</value></data>
-  <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Required profile multiset</value></data>
+  <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Ranks can repeat if you can still reach the target total.</value></data>
+  <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Required ranks</value></data>
   <data name="Priority.Method.SettingsProfile" xml:space="preserve"><value>Settings profile</value></data>
   <data name="Priority.PageTitle" xml:space="preserve"><value>Priorities</value></data>
   <data name="Priority.Priority" xml:space="preserve"><value>Priority</value></data>
@@ -142,10 +142,10 @@
   <data name="Priority.Source.PrioritiesXml" xml:space="preserve"><value>Priorities XML</value></data>
   <data name="Priority.Source.ProfileInputs" xml:space="preserve"><value>Profile inputs</value></data>
   <data name="Priority.SumToTen" xml:space="preserve"><value>Sum-to-Ten</value></data>
-  <data name="Priority.Talent.ActiveGrantProgress" xml:space="preserve"><value>Active-skill grant {0} / {1}</value></data>
-  <data name="Priority.Talent.Choice" xml:space="preserve"><value>Talent choice</value></data>
-  <data name="Priority.Talent.GroupGrantProgress" xml:space="preserve"><value>Skill-group grant {0} / {1}</value></data>
-  <data name="Priority.Talent.Prompt" xml:space="preserve"><value>Select an exact Core-projected Talent and complete any required grants</value></data>
+  <data name="Priority.Talent.ActiveGrantProgress" xml:space="preserve"><value>Active skills chosen {0} / {1}</value></data>
+  <data name="Priority.Talent.Choice" xml:space="preserve"><value>Choose Talent</value></data>
+  <data name="Priority.Talent.GroupGrantProgress" xml:space="preserve"><value>Skill groups chosen {0} / {1}</value></data>
+  <data name="Priority.Talent.Prompt" xml:space="preserve"><value>Choose a Talent and any required skills or skill groups</value></data>
 
   <data name="Career.Alert.AuthorityChangedMessage" xml:space="preserve"><value>Return to the Career wizard and load the current runner revision.</value></data>
   <data name="Career.Alert.AuthorityChangedTitle" xml:space="preserve"><value>Career authority changed</value></data>
