@@ -3,6 +3,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Rulesets;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Chummer.Android.Native;
 
@@ -39,6 +40,7 @@ public sealed partial class TabletBuildPage : NativePageBase
     private bool _departed;
     private long _originDossierRenderGeneration;
     private readonly Func<string, string, string, string, Task<bool>> _confirm;
+    private readonly Func<BuildPage> _creationPageFactory;
 
     public TabletBuildPage(RunnerSessionCoordinator coordinator) : this(coordinator, null)
     {
@@ -51,9 +53,15 @@ public sealed partial class TabletBuildPage : NativePageBase
         Func<Func<Task<bool>>, Task<bool>>? activeSkillDispatch = null,
         Func<ISr5CareerSkillGroupCheckpointAuthority, Sr5CareerSkillGroupCheckpointStore>? skillGroupStoreFactory = null,
         ISr5CareerCheckpointOwnerAuthority? skillGroupOwner = null,
-        Func<Func<Task<CharacterCareerSkillGroupAdvanceResult?>>, Task<CharacterCareerSkillGroupAdvanceResult?>>? skillGroupDispatch = null) : base(coordinator)
+        Func<Func<Task<CharacterCareerSkillGroupAdvanceResult?>>, Task<CharacterCareerSkillGroupAdvanceResult?>>? skillGroupDispatch = null,
+        Func<BuildPage>? creationPageFactory = null) : base(coordinator)
     {
         _confirm = confirm ?? ((title, message, accept, cancel) => DisplayAlertAsync(title, message, accept, cancel));
+        // Resolve the shared page with its registered creation presenters, including Resources/Gear.
+        _creationPageFactory = creationPageFactory ?? (() =>
+            (Handler?.MauiContext?.Services ?? IPlatformApplication.Current?.Services
+                ?? throw new InvalidOperationException("The creation workflow is unavailable."))
+            .GetRequiredService<BuildPage>());
         _activeSkillStoreFactory = activeSkillStoreFactory ?? Sr5CareerDraftCheckpointStore.CreateDefault;
         _activeSkillOwner = activeSkillOwner;
         _activeSkillDispatch = activeSkillDispatch ?? (action => Microsoft.Maui.Dispatching.DispatcherExtensions.DispatchAsync(Dispatcher, action));
@@ -168,6 +176,7 @@ public sealed partial class TabletBuildPage : NativePageBase
         string runner = Coordinator.State.Profile?.Alias ?? Coordinator.State.Profile?.Name ?? "Runner";
         _navigation.Add(NativeTheme.Eyebrow(runner));
         _navigation.Add(NativeTheme.Title("Build areas", 23));
+        AddCreationRoute(original, render);
         var originCopy = AndroidSurfaceStrings.Resolve(CultureInfo.CurrentUICulture.Name);
         string? originBlockedReason = Coordinator.StandaloneOriginDossierBlockReason(original);
         _navigation.Add(NativeTheme.NavigationRow(
@@ -232,6 +241,41 @@ public sealed partial class TabletBuildPage : NativePageBase
                     automationId: $"tablet-quick-{Token(action.ControlId)}"));
             }
         }
+    }
+
+    private static bool IsLoadedSr5CreationDraft(CharacterOverviewState state)
+        => state.Profile?.Created == false
+           && state.WorkspaceId is { } workspace
+           && state.ActiveWorkspace is { } active && active.Id == workspace
+           && string.Equals(active.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)
+           && string.Equals(state.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase);
+
+    private void AddCreationRoute(CharacterOverviewState original, long render)
+    {
+        if (!IsLoadedSr5CreationDraft(original)) return;
+        bool Current() => render == _originDossierRenderGeneration
+            && (ReferenceEquals(Shell.Current?.CurrentPage, this)
+                || ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+            && IsLoadedSr5CreationDraft(Coordinator.State)
+            && Coordinator.State.ConflictState is null
+            && IsCurrentView(original)
+            && Coordinator.IsCreationFinalizationDisplayCurrent(original);
+        _navigation.Add(NativeTheme.NavigationRow(
+            PhoneStrings.Get("RunnerCreate", "Create"),
+            BuildPageUiProjection.StageLabel(CharacterCreationWizardStepIds.Method, "Method") + " · "
+                + BuildPageUiProjection.StageLabel(CharacterCreationWizardStepIds.Qualities, "Qualities"),
+            () => RunAsync(async () =>
+            {
+                if (!Current()) return;
+                BuildPage destination = _creationPageFactory();
+                if (!Current()) return;
+                // Leave unapplied inspector input in its existing owner/workspace draft store.
+                // Returning after a creation edit uses the normal revision-conflict handling.
+                CaptureInspectorDraft();
+                await Navigation.PushAsync(destination);
+            }),
+            enabled: !Coordinator.IsBusy && original.Error is null && original.ConflictState is null,
+            automationId: "tablet-build-creation"));
     }
 
     private void BuildCollectionPane(WorkspaceCollectionEditorState? editor)
