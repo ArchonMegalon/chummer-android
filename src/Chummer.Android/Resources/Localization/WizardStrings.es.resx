@@ -35,25 +35,25 @@
   <data name="Priority.Actions.Preview" xml:space="preserve"><value>Previsualizar borrador de asignaciones</value></data>
   <data name="Priority.Actions.Reset" xml:space="preserve"><value>Restablecer rangos seleccionados</value></data>
   <data name="Priority.Actions.Scope" xml:space="preserve"><value>La selección permanece local hasta confirmar expresamente la vista previa exacta de Core. Esta página no cambia el XML del personaje ni ningún campo del editor anterior.</value></data>
-  <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Solo valor bruto: aún se requiere el ajuste halveattributepoints de herencia/metatipo.</value></data>
-  <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Requisito de Core completado</value></data>
-  <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Los atributos siguen desactivados</value></data>
-  <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>Concesión efectiva de atributos normales: {0}</value></data>
-  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Concesión efectiva de atributos normales</value></data>
-  <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Core resolvió el ajuste de herencia/metatipo; el asistente específico de atributos es la siguiente etapa.</value></data>
-  <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>La autoridad de requisitos aún no habilitó la navegación a atributos.</value></data>
+  <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Falta aplicar el ajuste de metatipo.</value></data>
+  <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Listo</value></data>
+  <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Pendiente</value></data>
+  <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>Tras el ajuste de metatipo: {0}</value></data>
+  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Tras el ajuste de herencia</value></data>
+  <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Reparte tus puntos en Atributos.</value></data>
+  <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>Elige primero tus prioridades.</value></data>
   <data name="Priority.Attributes.Prerequisite" xml:space="preserve"><value>Requisito de atributos</value></data>
-  <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Concesión bruta de atributos normales: {0}</value></data>
+  <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Puntos base: {0}</value></data>
   <data name="Priority.Attributes.RawGrantLabel" xml:space="preserve"><value>Concesión bruta de atributos normales</value></data>
   <data name="Priority.Attributes.SpecialPoints" xml:space="preserve"><value>Puntos de atributo especial: {0}</value></data>
-  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Total de puntos de atributo especial</value></data>
+  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Puntos de atributos especiales</value></data>
   <data name="Priority.AuthorityBlocked" xml:space="preserve"><value>Autoridad de requisitos de creación bloqueada</value></data>
   <data name="Priority.AuthorityUnavailable" xml:space="preserve"><value>Autoridad de requisitos de creación no disponible</value></data>
   <data name="Priority.Binding" xml:space="preserve"><value>Revisión {0} · guardada {1} · instantánea {2} · autoridad {3}</value></data>
-  <data name="Priority.Categories.Heading" xml:space="preserve"><value>Cinco categorías ordenadas</value></data>
+  <data name="Priority.Categories.Heading" xml:space="preserve"><value>Elige tus prioridades</value></data>
   <data name="Priority.Categories.Rank" xml:space="preserve"><value>{0}. Rango {1}</value></data>
-  <data name="Priority.Categories.RawGrantInline" xml:space="preserve"><value>concesión bruta {0}</value></data>
-  <data name="Priority.Categories.SelectRank" xml:space="preserve"><value>{0}. Selecciona un rango proyectado por la autoridad</value></data>
+  <data name="Priority.Categories.RawGrantInline" xml:space="preserve"><value>puntos base {0}</value></data>
+  <data name="Priority.Categories.SelectRank" xml:space="preserve"><value>{0}. Elige un rango</value></data>
   <data name="Priority.Category.attributes" xml:space="preserve"><value>Atributos</value></data>
   <data name="Priority.Category.heritage" xml:space="preserve"><value>Herencia</value></data>
   <data name="Priority.Category.resources" xml:space="preserve"><value>Recursos</value></data>
@@ -83,8 +83,8 @@
   <data name="Priority.Draft.Revision" xml:space="preserve"><value>Revisión del borrador</value></data>
   <data name="Priority.Eyebrow" xml:space="preserve"><value>Creación del personaje</value></data>
   <data name="Priority.Heading" xml:space="preserve"><value>Prioridad / Sum-to-Ten</value></data>
-  <data name="Priority.Heritage.Choice" xml:space="preserve"><value>Selección de herencia</value></data>
-  <data name="Priority.Heritage.Prompt" xml:space="preserve"><value>Selecciona un metatipo o una metavariación exactos proyectados por Core</value></data>
+  <data name="Priority.Heritage.Choice" xml:space="preserve"><value>Elegir herencia</value></data>
+  <data name="Priority.Heritage.Prompt" xml:space="preserve"><value>Elige un metatipo o una metavariante</value></data>
   <data name="Priority.HeritageKind.metatype" xml:space="preserve"><value>Metatipo</value></data>
   <data name="Priority.HeritageKind.metavariant" xml:space="preserve"><value>Metavariante</value></data>
   <data name="Priority.Karma.BudgetId" xml:space="preserve"><value>ID de presupuesto</value></data>
@@ -94,25 +94,26 @@
   <data name="Priority.Karma.Semantic" xml:space="preserve"><value>Karma global de creación. Total {0}. Usado {1}. Restante {2}.</value></data>
   <data name="Priority.Method.Heading" xml:space="preserve"><value>Método de creación autoritativo</value></data>
   <data name="Priority.Method.PriorityTable" xml:space="preserve"><value>Tabla de prioridades</value></data>
-  <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Los rangos repetidos solo están permitidos cuando la autoridad proyecta una ruta exacta al objetivo.</value></data>
-  <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Multiconjunto requerido del perfil</value></data>
+  <data name="Priority.LoadingChoices" xml:space="preserve"><value>Cargando opciones…</value></data>
+  <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Los rangos pueden repetirse si aún puedes alcanzar el total requerido.</value></data>
+  <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Rangos requeridos</value></data>
   <data name="Priority.Method.SettingsProfile" xml:space="preserve"><value>Perfil de configuración</value></data>
   <data name="Priority.PageTitle" xml:space="preserve"><value>Prioridades</value></data>
   <data name="Priority.Priority" xml:space="preserve"><value>Prioridad</value></data>
   <data name="Priority.Preview.AssignmentTitle" xml:space="preserve"><value>{0}. {1}</value></data>
-  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Cinco asignaciones ordenadas</value></data>
+  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Rangos asignados</value></data>
   <data name="Priority.Preview.AttributePoints" xml:space="preserve"><value>Puntos de atributos</value></data>
   <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Completa el ajuste de herencia para desbloquear los atributos.</value></data>
   <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Después de confirmar, elige tus atributos.</value></data>
   <data name="Priority.Preview.BaseAttributePoints" xml:space="preserve"><value>Antes del ajuste de herencia</value></data>
   <data name="Priority.Preview.BackToBuild" xml:space="preserve"><value>Volver a creación</value></data>
   <data name="Priority.Preview.Binding" xml:space="preserve"><value>Revisión {0} · guardada {1} · vista previa {2}</value></data>
-  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Confirmar borrador de asignaciones</value></data>
+  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Confirmar y guardar borrador</value></data>
   <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Asignaciones confirmadas.</value></data>
   <data name="Priority.Preview.SavedReopenRequired" xml:space="preserve"><value>Borrador guardado. No se pudo recargar el estado actual. Vuelve a abrir el personaje antes de continuar.</value></data>
   <data name="Priority.Preview.ContentRevision" xml:space="preserve"><value>Revisión de contenido</value></data>
   <data name="Priority.Preview.DocumentChanged" xml:space="preserve"><value>Documento del personaje modificado</value></data>
-  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Revisión explícita</value></data>
+  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Revisa tus elecciones</value></data>
   <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Confirma para guardar estas asignaciones.</value></data>
   <data name="Priority.Preview.GrantedQuality" xml:space="preserve"><value>Cualidad concedida · {0}</value></data>
   <data name="Priority.Preview.GrantPlan" xml:space="preserve"><value>Plan de concesión</value></data>
@@ -142,10 +143,10 @@
   <data name="Priority.Source.PrioritiesXml" xml:space="preserve"><value>XML de prioridades</value></data>
   <data name="Priority.Source.ProfileInputs" xml:space="preserve"><value>Entradas del perfil</value></data>
   <data name="Priority.SumToTen" xml:space="preserve"><value>Sum-to-Ten</value></data>
-  <data name="Priority.Talent.ActiveGrantProgress" xml:space="preserve"><value>Concesión de habilidad activa {0} / {1}</value></data>
-  <data name="Priority.Talent.Choice" xml:space="preserve"><value>Selección de talento</value></data>
-  <data name="Priority.Talent.GroupGrantProgress" xml:space="preserve"><value>Concesión de grupo de habilidades {0} / {1}</value></data>
-  <data name="Priority.Talent.Prompt" xml:space="preserve"><value>Selecciona un talento exacto proyectado por Core y completa las concesiones requeridas</value></data>
+  <data name="Priority.Talent.ActiveGrantProgress" xml:space="preserve"><value>Habilidades activas elegidas {0} / {1}</value></data>
+  <data name="Priority.Talent.Choice" xml:space="preserve"><value>Elegir talento</value></data>
+  <data name="Priority.Talent.GroupGrantProgress" xml:space="preserve"><value>Grupos de habilidades elegidos {0} / {1}</value></data>
+  <data name="Priority.Talent.Prompt" xml:space="preserve"><value>Elige un talento y las habilidades o grupos de habilidades requeridos</value></data>
 
   <data name="Career.Alert.AuthorityChangedMessage" xml:space="preserve"><value>Vuelve al asistente de carrera y carga la revisión actual del runner.</value></data>
   <data name="Career.Alert.AuthorityChangedTitle" xml:space="preserve"><value>La autoridad de carrera cambió</value></data>

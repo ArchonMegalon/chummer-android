@@ -434,7 +434,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
                 StringComparison.Ordinal))
         {
             card.Add(NativeTheme.Metric(
-                WizardStrings.Get("Priority.Method.RequiredProfile", "Required profile multiset"),
+                WizardStrings.Get("Priority.Method.RequiredProfile", "Required ranks"),
                 string.Join(" · ", state.Authority.PriorityArray)));
         }
         else
@@ -447,7 +447,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
             card.Add(NativeTheme.Body(
                 WizardStrings.Get(
                     "Priority.Method.RepeatedRanks",
-                    "Repeated ranks are allowed only when the authority projects an exact route to the target."),
+                    "Ranks can repeat if you can still reach the target total."),
                 NativeTheme.Muted));
         }
         Border border = NativeTheme.Card(card);
@@ -488,7 +488,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
     {
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
-        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Categories.Heading", "Five ordered categories")));
+        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Categories.Heading", "Choose your priorities")));
         for (int index = 0; index < CharacterCreationPriorityCategoryIds.Ordered.Count; index++)
         {
             string category = CharacterCreationPriorityCategoryIds.Ordered[index];
@@ -503,7 +503,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
             string detail = selected is null
                 ? WizardStrings.Format(
                     "Priority.Categories.SelectRank",
-                    "{0}. Select an authority-projected rank",
+                    "{0}. Choose a rank",
                     index + 1)
                 : JoinDetails(
                     WizardStrings.Format("Priority.Categories.Rank", "{0}. Rank {1}", index + 1, selected.Rank),
@@ -514,7 +514,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
                         StringComparison.Ordinal)
                         ? WizardStrings.Format(
                             "Priority.Categories.RawGrantInline",
-                            "raw grant {0}",
+                            "base points {0}",
                             selected.BaseNormalAttributePoints?.ToString(CultureInfo.InvariantCulture))
                         : null);
             _body.Add(ChoiceNavigationRow(
@@ -532,11 +532,11 @@ public sealed class CreationPrerequisitePage : NativePageBase
                     _draft.SelectedHeritage(state, Coordinator.State);
                 _body.Add(ChoiceNavigationRow(
                     state, render, appearance,
-                    WizardStrings.Get("Priority.Heritage.Choice", "Heritage choice"),
+                    WizardStrings.Get("Priority.Heritage.Choice", "Choose Heritage"),
                     selectedHeritage is null
                         ? WizardStrings.Get(
                             "Priority.Heritage.Prompt",
-                            "Select an exact Core-projected metatype or metavariant")
+                            "Choose a metatype or metavariant")
                         : JoinDetails(
                             MagicCatalogStrings.MetatypeName(selectedHeritage.MetatypeName),
                             selectedHeritage.MetavariantName),
@@ -568,11 +568,11 @@ public sealed class CreationPrerequisitePage : NativePageBase
                         _draft.TalentSkillGroupSelectionIds(state, Coordinator.State));
                 _body.Add(ChoiceNavigationRow(
                     state, render, appearance,
-                    WizardStrings.Get("Priority.Talent.Choice", "Talent choice"),
+                    WizardStrings.Get("Priority.Talent.Choice", "Choose Talent"),
                     selectedTalent is null
                         ? WizardStrings.Get(
                             "Priority.Talent.Prompt",
-                            "Select an exact Core-projected Talent and complete any required grants")
+                            "Choose a Talent and any required skills or skill groups")
                         : JoinDetails(
                             MagicCatalogStrings.TalentName(selectedTalent.Name),
                             selectedTalent.Value,
@@ -606,24 +606,24 @@ public sealed class CreationPrerequisitePage : NativePageBase
         string adjustmentReason = state.RequiresMetatypeAttributeAdjustment
             ? WizardStrings.Get(
                 "Priority.Attributes.AdjustmentRequired",
-                "Raw grant only: Heritage/metatype halveattributepoints adjustment is still required.")
+                "Waiting for the metatype adjustment.")
             : state.CanEnterAttributes
                 ? WizardStrings.Get(
                     "Priority.Attributes.NextStage",
-                    "Core resolved Heritage/metatype adjustment; the dedicated phone Attributes page is the next stage.")
+                    "Allocate your points in Attributes.")
                 : WizardStrings.Get(
                     "Priority.Attributes.NotEnabled",
-                    "The prerequisite authority has not enabled Attributes navigation.");
+                    "Finish choosing your priorities first.");
         string detail = JoinDetails(
             WizardStrings.Format(
                 "Priority.Attributes.RawGrant",
-                "Raw normal Attribute grant: {0}",
+                "Base points: {0}",
                 rawGrant?.ToString(CultureInfo.InvariantCulture)
                 ?? WizardStrings.Get("Common.NotSelected", "not selected")),
             state.EffectiveNormalAttributePoints is int effective
                 ? WizardStrings.Format(
                     "Priority.Attributes.EffectiveGrant",
-                    "Effective normal Attribute grant: {0}",
+                    "After metatype adjustment: {0}",
                     effective.ToString(CultureInfo.InvariantCulture))
                 : null,
             state.TotalSpecialAttributePoints is int special
@@ -634,8 +634,8 @@ public sealed class CreationPrerequisitePage : NativePageBase
                 : null,
             adjustmentReason,
             state.CanEnterAttributes
-                ? WizardStrings.Get("Priority.Attributes.Complete", "Core prerequisite complete")
-                : WizardStrings.Get("Priority.Attributes.Disabled", "Attributes remain disabled"));
+                ? WizardStrings.Get("Priority.Attributes.Complete", "Ready")
+                : WizardStrings.Get("Priority.Attributes.Disabled", "Not ready yet"));
         Border row = NativeTheme.NavigationRow(
             WizardStrings.PriorityCategory(
                 CharacterCreationPriorityCategoryIds.Attributes,
@@ -864,7 +864,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         {
             return WizardStrings.Format(
                 "Priority.Talent.ActiveGrantProgress",
-                "Active-skill grant {0} / {1}",
+                "Active skills chosen {0} / {1}",
                 _draft.TalentActiveSkillSelectionIds(state, Coordinator.State).Count.ToString(CultureInfo.InvariantCulture),
                 active.Quantity.ToString(CultureInfo.InvariantCulture));
         }
@@ -872,7 +872,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         {
             return WizardStrings.Format(
                 "Priority.Talent.GroupGrantProgress",
-                "Skill-group grant {0} / {1}",
+                "Skill groups chosen {0} / {1}",
                 _draft.TalentSkillGroupSelectionIds(state, Coordinator.State).Count.ToString(CultureInfo.InvariantCulture),
                 group.Quantity.ToString(CultureInfo.InvariantCulture));
         }

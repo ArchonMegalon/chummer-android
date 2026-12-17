@@ -27,19 +27,19 @@ Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("en-GB")) == "Career wizard",
+        CultureInfo.GetCultureInfo("en-GB")) == "Career",
     "en-GB must fall back to the neutral English resource");
 Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("de-AT")) == "Karriereassistent",
+        CultureInfo.GetCultureInfo("de-AT")) == "Karriere",
     "de-AT must fall back to the German satellite resource");
 Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("es-MX")) == "Asistente de carrera",
+        CultureInfo.GetCultureInfo("es-MX")) == "Carrera",
     "es-MX must fall back to the Spanish satellite resource");
 Assert(
     WizardStrings.Format(
@@ -65,6 +65,22 @@ Assert(
         "safe fallback",
         CultureInfo.GetCultureInfo("es-MX")) == "safe fallback",
     "missing resources must fail closed to the supplied copy");
+
+foreach (var (culture, prompt, points) in new[]
+{
+    ("en-GB", "2. Choose a rank", "base points 20"),
+    ("de-AT", "2. Wähle einen Rang", "Basispunkte 20"),
+    ("es-MX", "2. Elige un rango", "puntos base 20")
+})
+{
+    CultureInfo locale = CultureInfo.GetCultureInfo(culture);
+    Assert(
+        WizardStrings.Format(locale, "Priority.Categories.SelectRank", "fallback", 2) == prompt,
+        $"{culture} must show the numbered rank prompt");
+    Assert(
+        WizardStrings.Format(locale, "Priority.Categories.RawGrantInline", "fallback", 20) == points,
+        $"{culture} must distinguish base points from adjusted points");
+}
 
 CultureInfo original = CultureInfo.CurrentUICulture;
 try
