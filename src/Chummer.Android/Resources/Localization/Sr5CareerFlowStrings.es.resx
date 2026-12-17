@@ -5662,4 +5662,6 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Checking saved lifestyle changes…" xml:space="preserve"><value>Comprobando los cambios guardados en los estilos de vida…</value></data>
   <data name="Review the price before saving. Payments are separate." xml:space="preserve"><value>Revisa el precio antes de guardar. Los pagos se realizan por separado.</value></data>
   <data name="Add lifestyle" xml:space="preserve"><value>Añadir estilo de vida</value></data>
+  <data name="Checking saved contact selection…" xml:space="preserve"><value>Comprobando la selección de contactos guardada…</value></data>
+  <data name="Couldn’t confirm the contact selection. Check again before making changes." xml:space="preserve"><value>No se pudo confirmar la selección de contactos. Vuelve a comprobarla antes de hacer cambios.</value></data>
 </root>
