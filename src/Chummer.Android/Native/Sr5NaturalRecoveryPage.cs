@@ -118,8 +118,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             && _notice == RecoveryPhase(previousOutcome))) _notice = null;
         _review = null; _transferReview = null; _context = next ?? _recoveryAttempt?.Entry;
         _busy = true; _screen = null; _savedOutcome = ConfirmedRecoveryOutcome(); Refresh();
+        // Opening and manual refresh can wait for the calendar. A save that
+        // reloads its result already owns the timer for the entire action.
+        bool ownsProgress = _progress is null;
         try
         {
+            if (ownsProgress) StartRecoveryProgress(generation, token);
             var entry = next;
             // Check an interrupted recovery before loading optional details. Do not start
             // optional reads that could hide that choice or hold the gate behind it.
@@ -169,6 +173,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         { if (Current(generation)) RecoveryReloadUnavailable(); }
         finally
         {
+            if (ownsProgress && generation == _generation) StopRecoveryProgress();
             if (Current(generation))
             {
                 // Planning may have yielded while the accepted result changed.

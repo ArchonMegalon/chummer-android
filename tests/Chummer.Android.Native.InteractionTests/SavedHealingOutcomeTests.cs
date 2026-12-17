@@ -3154,7 +3154,9 @@ internal static partial class AfterRunAuthorityHarness
         journalField.SetValue(runtime.Coordinator, journal);
         probe.Session = new(false);
         probe.Saved = null;
-        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var clock = new DamageSaveFeedbackClock();
+        DamageSaveFeedbackTimer? reloadTimer = null;
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator, clock, () => reloadTimer = new DamageSaveFeedbackTimer());
         var navigation = new NavigationPage(page);
         const string retry = "Choose Reload saved recovery to check the original result. Do not repeat the action.";
         const string unavailable = "Recovery options could not be loaded. Choose Reload saved recovery to continue.";
@@ -3317,6 +3319,7 @@ internal static partial class AfterRunAuthorityHarness
                     if (!release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Recovery plan reload was not released.");
                 };
                 var reload = IssuedElements(page).OfType<Button>().Single(x => x.IsEnabled && x.AutomationId == "sr5-healing-reload");
+                var previousTimer = reloadTimer;
                 Task loading = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
                 try
                 {
@@ -3324,6 +3327,20 @@ internal static partial class AfterRunAuthorityHarness
                     Require(probe.Reads == historyReads
                         && IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome"),
                         "The accepted result must remain visible while planning loads without another history read.");
+                    var wait = reloadTimer ?? throw new Exception("Reload needs progress while planning is pending.");
+                    var status = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status");
+                    string? stage = status.Text;
+                    var calls = (reader.Reads, probe.SessionReads, probe.Reads, probe.Submits, probe.Recoveries);
+                    clock.Advance(4);
+                    wait.Fire();
+                    Require(wait.IsRunning && !ReferenceEquals(previousTimer, wait) && status.Text == stage,
+                        "Each reload needs its own clock and short waits must stay quiet.");
+                    clock.Advance(1);
+                    wait.Fire();
+                    Require(status.Text == $"{stage}\nStill working. 5 s elapsed."
+                        && ReferenceEquals(status, IssuedElements(page).Single(x => x.AutomationId == "sr5-healing-status"))
+                        && calls == (reader.Reads, probe.SessionReads, probe.Reads, probe.Submits, probe.Recoveries),
+                        "A slow reload must update the visible status without reloading or replacing the saved result.");
                     invalidate();
                 }
                 finally
@@ -3332,6 +3349,8 @@ internal static partial class AfterRunAuthorityHarness
                     try { await JoinIssuedPageAsync(loading); }
                     finally { reader.DuringRead = null; }
                 }
+                Require(reloadTimer is { IsRunning: false },
+                    "Reload must retire progress on success, failure, leaving the page or changing runners.");
                 Require(probe.Reads == historyReads && reader.Reads == planReads + 1,
                     "An interrupted fast reload must neither fetch history nor replay an action.");
             }
