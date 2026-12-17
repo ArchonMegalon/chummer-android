@@ -1,10 +1,62 @@
+using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Owners;
+using Chummer.Contracts.Workspaces;
 using Chummer.Contracts.Characters;
 
 internal static partial class Program
 {
     private static readonly CharacterCareerGearOperationKind[] GearKinds =
         [CharacterCareerGearOperationKind.Sale, CharacterCareerGearOperationKind.Remove];
+
+    private static Task DamagedGearSelectionAsync(CharacterCareerGearOperationKind kind)
+    {
+        var root = Directory.CreateTempSubdirectory("chummer-gear-selection-");
+        try
+        {
+            var owner = new OwnerContextStamp(OwnerScope.LocalSingleUser, "gear-selection", 1);
+            var workspace = new CharacterWorkspaceId("runner");
+            var binding = new CharacterCareerGearSaleBinding(owner.Owner.NormalizedValue, true, workspace,
+                12, 12, "source", "aux", "rules", "runtime", "incarnation", "slot");
+            var selection = new CareerGearSaleDraft(binding.OwnerId, true, workspace, binding.IncarnationId,
+                binding.SlotGeneration, Guid.NewGuid(), kind == CharacterCareerGearOperationKind.Sale ? "37.5" : "")
+                { OperationKind = kind };
+            string key = CareerGearSaleJournal.Identity(owner, workspace);
+            string suffix = kind == CharacterCareerGearOperationKind.Remove ? ".remove.json" : ".json";
+            string path = Path.Combine(root.CreateSubdirectory("drafts").FullName, key + suffix);
+            string digest = CharacterCareerGearSaleTransaction.Hash(JsonSerializer.Serialize(selection));
+            byte[] Envelope(string hash) => JsonSerializer.SerializeToUtf8Bytes(new { Version = 1, Draft = selection, Digest = hash });
+            var journal = new CareerGearSaleJournal(root.FullName);
+            File.WriteAllBytes(path, Envelope(digest));
+            Check(journal.ReadDraft(binding, kind) == selection, "valid gear selection reopens");
+            Check(journal.ReadDraft(binding with { SlotGeneration = "later" }, kind) is null,
+                "a replacement runner cannot inherit the selection");
+
+            string pending = Path.Combine(root.FullName, key + ".json");
+            File.WriteAllText(pending, "unresolved");
+            File.WriteAllText(pending + ".intent", "retained");
+            foreach (byte[] bytes in new[] { Envelope(new string('0', 64)), "{"u8.ToArray(), Array.Empty<byte>(), new byte[8193] })
+            {
+                File.WriteAllBytes(path, bytes);
+                Check(journal.ReadDraft(binding, kind) is null, "unverified selection starts empty");
+                var reopened = new CareerGearSaleJournal(root.FullName);
+                Check(reopened.ReadDraft(binding, kind) is null, "reopen remains possible");
+                Check(File.ReadAllBytes(path).SequenceEqual(bytes), "a read never replaces the draft");
+                Check(File.ReadAllText(pending) == "unresolved" && File.ReadAllText(pending + ".intent") == "retained",
+                    "neither pending copy is touched");
+                try
+                {
+                    reopened.Read(owner, workspace);
+                    throw new InvalidOperationException("Damaged pending work must still block a new operation.");
+                }
+                catch (JsonException) { }
+            }
+        }
+        finally { root.Delete(recursive: true); }
+        return Task.CompletedTask;
+    }
 
     private static string GearId(CharacterCareerGearOperationKind kind, string suffix) =>
         (kind == CharacterCareerGearOperationKind.Remove ? "sr5-career-gear-remove-" : "sr5-career-gear-sale-") + suffix;

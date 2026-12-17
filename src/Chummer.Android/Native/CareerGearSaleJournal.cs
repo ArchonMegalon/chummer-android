@@ -175,21 +175,27 @@ public sealed class CareerGearSaleJournal(string directory)
             try
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (stream.Length is <= 0 or > 8192) throw new InvalidDataException("Invalid Gear sale draft size.");
+                if (stream.Length is <= 0 or > 8192) return null;
                 bytes = new byte[(int)stream.Length]; stream.ReadExactly(bytes);
                 if (stream.ReadByte() != -1) throw new InvalidDataException("Gear sale draft changed.");
             }
             catch (FileNotFoundException) { return null; }
             catch (DirectoryNotFoundException) { return null; }
-            using var json = JsonDocument.Parse(bytes);
-            var value = json.RootElement.Deserialize<DraftEnvelope>(Json);
-            if (value is not { Version: 1, Draft.IsValid: true }
-                || value.Draft.OperationKind != kind
-                || value.Digest != CharacterCareerGearSaleTransaction.Hash(JsonSerializer.Serialize(value.Draft, Json))
-                || !SameShape(json.RootElement, JsonSerializer.SerializeToElement(value, Json)))
-                throw new InvalidDataException("Invalid Gear sale draft.");
-            // A reused workspace or continuation slot must never inherit the old runner's selection.
-            return value.Draft.Matches(binding) ? value.Draft : null;
+            // Only the optional selection can be discarded. Pending operations go through
+            // ReadCopies and must still block a new sale or removal if they cannot be verified.
+            try
+            {
+                using var json = JsonDocument.Parse(bytes);
+                var value = json.RootElement.Deserialize<DraftEnvelope>(Json);
+                if (value is not { Version: 1, Draft.IsValid: true }
+                    || value.Draft.OperationKind != kind
+                    || !value.Draft.Matches(binding)
+                    || value.Digest != CharacterCareerGearSaleTransaction.Hash(JsonSerializer.Serialize(value.Draft, Json))
+                    || !SameShape(json.RootElement, JsonSerializer.SerializeToElement(value, Json)))
+                    return null;
+                return value.Draft;
+            }
+            catch (JsonException) { return null; }
         }
     }
 
