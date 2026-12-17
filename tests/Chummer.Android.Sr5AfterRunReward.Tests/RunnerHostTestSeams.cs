@@ -15,6 +15,10 @@ internal sealed class PreferencesSr5CareerCheckpointOwnerAuthority : ISr5CareerC
     public Guid CurrentOwnerId => throw new NotSupportedException("Inject the explicit local test owner.");
 }
 
+// Only the surrounding navigation state is a test input. The reward host
+// still checks the runner, owner, selection generation and saved revision.
+internal sealed record CareerSocialEntry(OwnerContextStamp Owner, Sr5AfterRunRewardRunnerBinding Runner);
+
 internal sealed record RewardHostTestProfile(bool Created);
 internal sealed record RewardHostTestRules(string GameEdition);
 internal sealed record RewardHostTestSession(OwnerContextStamp? OwnerContext = null);
@@ -94,6 +98,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     internal Func<Task>? ShellSync;
     internal Func<CancellationToken, Task<Guid?>>? PreparedRunRewardId;
     internal Func<OwnerContextStamp?>? CurrentPersistenceOwner;
+    internal Func<CareerSocialEntry?>? CurrentCareerNavigation { get; set; }
+    private CareerSocialEntry? CaptureSr5CareerWizardNavigation() => CurrentCareerNavigation?.Invoke();
 
     internal RunnerSessionCoordinator(RewardHostPresenterProbe presenter,
         ICharacterAfterRunRewardService? service, Sr5AfterRunRewardCheckpointStore? store,

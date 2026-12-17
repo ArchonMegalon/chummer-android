@@ -45,6 +45,9 @@ public sealed class Sr5CareerReputationPhoneModel
     public IReadOnlyList<Sr5CareerReputationCheckpoint> SupersededHistory { get; private set; } = [];
     public bool IsBusy => _busy;
     public bool HasRetainedIntent => _intent is not null;
+    internal bool HasManualInput => !string.IsNullOrWhiteSpace(Draft.StreetCred)
+        || !string.IsNullOrWhiteSpace(Draft.Notoriety)
+        || !string.IsNullOrWhiteSpace(Draft.PublicAwareness);
     internal CharacterCareerReputationOperation? PendingOperation
         => HasCurrentSelection && Checkpoint?.IsTerminal != true ? _intent?.Request.Operation : null;
     public bool HasCurrentSelection => OwnsReloadableSelection();
@@ -95,6 +98,8 @@ public sealed class Sr5CareerReputationPhoneModel
     public async Task PreviewAsync(bool burnStreetCred = false, CultureInfo? culture = null, CancellationToken token = default)
     {
         if (!CanEdit || token.IsCancellationRequested) return;
+        // A burn has no manual adjustment. Recheck here if a queued tap outlives a draft edit.
+        if (burnStreetCred && HasManualInput) return;
         Review = null;
         if (!TryRequest(burnStreetCred, culture ?? CultureInfo.CurrentCulture, out var request))
         { Status = Sr5CareerReputationPhoneStatus.InvalidInput; return; }

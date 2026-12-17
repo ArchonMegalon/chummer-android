@@ -12,6 +12,7 @@ internal static partial class ReputationTests
     [
         ("NativeReputationActualEditorsPreviewAndConfirm", ViewConfirmation),
         ("NativeReputationActualBurnPreviewAndConfirm", ViewBurnConfirmation),
+        ("NativeReputationBurnPreservesManualDraft", ViewBurnPreservesManualDraft),
         ("NativeReputationRetryOriginalAfterUnwrittenPreparation", ViewRetryPreparation),
         ("NativeReputationReopenPendingBurnBeforeRetry", ViewPendingBurn),
         ("NativeReputationSupersededCloseShowsClosedResult", ViewSupersededClose),
@@ -56,6 +57,44 @@ internal static partial class ReputationTests
         await ui.Click("done");
         Equal(1, ui.Finishes);
         Equal(1, f.Core.Commits);
+    }
+
+    private static async Task ViewBurnPreservesManualDraft()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        var burn = ui.Find<Button>("burn");
+        var guidance = ui.Find<Label>("separate-burn");
+        var reason = ui.Find<Editor>("reason");
+        reason.Text = "Low profile";
+        foreach (var field in new[] { "street-cred", "notoriety", "awareness" })
+        {
+            Check(burn.IsEnabled && !guidance.IsVisible);
+            var entry = ui.Find<Entry>(field);
+            ui.Defer = true;
+            ui.Send("burn");
+            entry.Text = "+1";
+            Check(!burn.IsEnabled && guidance.IsVisible);
+            var draft = ui.Model.Draft;
+            await ui.Release();
+            Check(!ui.Model.CanConfirm && ui.Model.Review is null);
+            Equal(draft, ui.Model.Draft);
+            Equal("+1", entry.Text);
+            ui.Defer = false;
+            await ui.Click("preview");
+            Check(ui.Model.CanConfirm);
+            var manual = ui.Model.Review;
+            await ui.Model.PreviewAsync(burnStreetCred: true);
+            Check(ReferenceEquals(manual, ui.Model.Review) && ui.Model.CanConfirm);
+            entry.Text = "";
+            Check(!ui.Model.CanConfirm && burn.IsEnabled && !guidance.IsVisible);
+        }
+        await ui.Click("burn");
+        Check(ui.Model.CanConfirm);
+        Equal("Low profile", ui.Model.Review!.Preview.Command.Request.Reason);
+        Equal(2, ui.Model.Review.Preview.Quote.After.Inputs.BurntStreetCred);
+        Equal(0, f.Core.Commits);
+        Equal(0, f.Backend.Writes);
     }
 
     private static async Task ViewBurnConfirmation()
@@ -363,7 +402,8 @@ internal static partial class ReputationTests
             var keys = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!
                 .Cast<System.Collections.DictionaryEntry>().Select(pair => (string)pair.Key)
                 .Where(key => key.StartsWith("ReputationWizard", StringComparison.Ordinal)).ToArray();
-            Equal(41, keys.Length);
+            Equal(42, keys.Length);
+            Check(keys.Contains("ReputationWizardSeparateBurn"));
             Check(keys.Contains("ReputationWizardPendingBurn"));
             Check(keys.Contains("ReputationWizardPendingAdjustment"));
             foreach (string language in new[] { "en-GB", "de-AT", "es-MX" })
@@ -373,6 +413,9 @@ internal static partial class ReputationTests
                 var ui = await ReputationView.Create(f);
                 Equal(manager.GetString("ReputationWizardConfirm", CultureInfo.CurrentUICulture), ui.Find<Button>("confirm").Text);
                 ui.Find<Entry>("street-cred").Text = "1";
+                var guidance = ui.Find<Label>("separate-burn");
+                Check(guidance.IsVisible);
+                Equal(manager.GetString("ReputationWizardSeparateBurn", CultureInfo.CurrentUICulture), guidance.Text);
                 await ui.Click("preview");
                 Check(ui.Model.CanConfirm && !ui.Find<Label>("review").Text.Contains("{0}"));
             }

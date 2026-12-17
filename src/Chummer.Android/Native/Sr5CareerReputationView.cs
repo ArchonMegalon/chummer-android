@@ -13,7 +13,7 @@ public sealed class Sr5CareerReputationView : ContentView
     private readonly VerticalStackLayout _inputs;
     private readonly Entry _streetCred, _notoriety, _awareness;
     private readonly Editor _reason;
-    private readonly Label _status, _facts, _review, _receipt;
+    private readonly Label _status, _facts, _review, _receipt, _separateBurn;
     private readonly ActivityIndicator _working;
     private readonly Button _preview, _burn, _confirm, _recover, _retry, _close, _reload, _done, _resume, _older, _newer;
     private readonly Picker _history;
@@ -47,6 +47,9 @@ public sealed class Sr5CareerReputationView : ContentView
         _inputs.Add(NativeTheme.FieldLabel(T("Reason"))); SemanticProperties.SetDescription(_reason, T("Reason")); _inputs.Add(_reason);
         _reason.TextChanged += (_, _) => DraftChanged();
         _preview = AddButton(_inputs, "preview", "Preview", t => model.PreviewAsync(culture: CultureInfo.CurrentCulture, token: t));
+        _separateBurn = NativeTheme.Body(T("SeparateBurn"), NativeTheme.Muted);
+        _separateBurn.AutomationId = "sr5-reputation-separate-burn";
+        _inputs.Add(_separateBurn);
         _burn = AddButton(_inputs, "burn", "Burn", t => model.PreviewAsync(burnStreetCred: true, token: t));
         _review = NativeTheme.Body(""); _review.AutomationId = "sr5-reputation-review"; body.Add(_review);
         _confirm = AddButton(body, "confirm", "Confirm", model.ConfirmAsync);
@@ -141,7 +144,9 @@ public sealed class Sr5CareerReputationView : ContentView
             if (_reason.Text != draft?.Reason) _reason.Text = draft?.Reason ?? "";
             _streetCred.IsEnabled = _notoriety.IsEnabled = _awareness.IsEnabled = _reason.IsEnabled = edit;
             _preview.IsEnabled = edit;
-            _burn.IsEnabled = edit && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
+            bool burnAvailable = edit && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
+            _separateBurn.IsVisible = burnAvailable && _model.HasManualInput;
+            _burn.IsEnabled = burnAvailable && !_model.HasManualInput;
             _confirm.IsVisible = current && _model.CanConfirm;
             _review.IsVisible = _confirm.IsVisible || pending.HasValue;
             _confirm.IsEnabled = active && !busy && _model.CanConfirm;
