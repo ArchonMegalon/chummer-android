@@ -121,7 +121,7 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
             _body.Add(NativeTheme.Card(stale));
             return;
         }
-        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Eyebrow", "Explicit review")));
+        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Eyebrow", "Check your choices")));
         _body.Add(NativeTheme.Title(
             string.Equals(
                 _buildMethod,
@@ -277,7 +277,7 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
 
     private void AddAssignments()
     {
-        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Assignments", "Five ordered assignments")));
+        _body.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Preview.Assignments", "Assigned ranks")));
         for (int index = 0; index < _preview.Assignments.Count; index++)
         {
             CharacterCreationPriorityAssignment assignment = _preview.Assignments[index];
@@ -371,10 +371,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
                 WizardStrings.Get("Priority.Preview.BaseAttributePoints", "Before heritage adjustment"),
                 _preview.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "Effective normal Attribute grant"),
+            WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "After heritage adjustment"),
             _preview.EffectiveNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.TotalSpecialLabel", "Total special Attribute points"),
+            WizardStrings.Get("Priority.Attributes.TotalSpecialLabel", "Special attribute points"),
             _preview.TotalSpecialAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Body(
             _preview.RequiresMetatypeAttributeAdjustment
@@ -449,7 +449,7 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
                                 && Coordinator.IsCreationPrerequisitePreviewCurrent(_preview);
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
-        Button confirm = NativeTheme.PrimaryButton(WizardStrings.Get("Priority.Preview.Confirm", "Confirm assignments draft"));
+        Button confirm = NativeTheme.PrimaryButton(WizardStrings.Get("Priority.Preview.Confirm", "Confirm and save draft"));
         confirm.AutomationId = "creation-prerequisite-confirm";
         confirm.IsEnabled = exactLiveBinding
                             && _preview.RequiresExplicitConfirmation
@@ -544,10 +544,10 @@ public sealed class CreationPrerequisitePreviewPage : NativePageBase
                 WizardStrings.Get("Priority.Preview.BaseAttributePoints", "Before heritage adjustment"),
                 receipt.BaseNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "Effective normal Attribute grant"),
+            WizardStrings.Get("Priority.Attributes.EffectiveGrantLabel", "After heritage adjustment"),
             receipt.EffectiveNormalAttributePoints.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
-            WizardStrings.Get("Priority.Attributes.TotalSpecialLabel", "Total special Attribute points"),
+            WizardStrings.Get("Priority.Attributes.TotalSpecialLabel", "Special attribute points"),
             receipt.TotalSpecialAttributePoints.ToString(CultureInfo.InvariantCulture)));
         string documentChangedLabel = WizardStrings.Get(
             "Priority.Preview.DocumentChanged",

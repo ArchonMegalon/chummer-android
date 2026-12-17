@@ -39,14 +39,14 @@
   <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Ready</value></data>
   <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Not ready yet</value></data>
   <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>After metatype adjustment: {0}</value></data>
-  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Effective normal Attribute grant</value></data>
+  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>After heritage adjustment</value></data>
   <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Allocate your points in Attributes.</value></data>
   <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>Finish choosing your priorities first.</value></data>
   <data name="Priority.Attributes.Prerequisite" xml:space="preserve"><value>Attributes prerequisite</value></data>
   <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Base points: {0}</value></data>
   <data name="Priority.Attributes.RawGrantLabel" xml:space="preserve"><value>Raw normal Attribute grant</value></data>
   <data name="Priority.Attributes.SpecialPoints" xml:space="preserve"><value>Special Attribute points: {0}</value></data>
-  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Total special Attribute points</value></data>
+  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Special attribute points</value></data>
   <data name="Priority.AuthorityBlocked" xml:space="preserve"><value>Creation prerequisite authority blocked</value></data>
   <data name="Priority.AuthorityUnavailable" xml:space="preserve"><value>Creation prerequisite authority unavailable</value></data>
   <data name="Priority.Binding" xml:space="preserve"><value>Revision {0} · saved {1} · snapshot {2} · authority {3}</value></data>
@@ -94,25 +94,26 @@
   <data name="Priority.Karma.Semantic" xml:space="preserve"><value>Global Creation Karma. Total {0}. Used {1}. Remaining {2}.</value></data>
   <data name="Priority.Method.Heading" xml:space="preserve"><value>Authoritative build method</value></data>
   <data name="Priority.Method.PriorityTable" xml:space="preserve"><value>Priority table</value></data>
+  <data name="Priority.LoadingChoices" xml:space="preserve"><value>Loading choices…</value></data>
   <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Ranks can repeat if you can still reach the target total.</value></data>
   <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Required ranks</value></data>
   <data name="Priority.Method.SettingsProfile" xml:space="preserve"><value>Settings profile</value></data>
   <data name="Priority.PageTitle" xml:space="preserve"><value>Priorities</value></data>
   <data name="Priority.Priority" xml:space="preserve"><value>Priority</value></data>
   <data name="Priority.Preview.AssignmentTitle" xml:space="preserve"><value>{0}. {1}</value></data>
-  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Five ordered assignments</value></data>
+  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Assigned ranks</value></data>
   <data name="Priority.Preview.AttributePoints" xml:space="preserve"><value>Attribute points</value></data>
   <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Complete the heritage adjustment to unlock attributes.</value></data>
   <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>After confirmation, choose your attributes.</value></data>
   <data name="Priority.Preview.BaseAttributePoints" xml:space="preserve"><value>Before heritage adjustment</value></data>
   <data name="Priority.Preview.BackToBuild" xml:space="preserve"><value>Back to Build</value></data>
   <data name="Priority.Preview.Binding" xml:space="preserve"><value>Revision {0} · saved {1} · preview {2}</value></data>
-  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Confirm assignments draft</value></data>
+  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Confirm and save draft</value></data>
   <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Assignments confirmed.</value></data>
   <data name="Priority.Preview.SavedReopenRequired" xml:space="preserve"><value>Draft saved. The current state could not be reloaded. Reopen the character before continuing.</value></data>
   <data name="Priority.Preview.ContentRevision" xml:space="preserve"><value>Content revision</value></data>
   <data name="Priority.Preview.DocumentChanged" xml:space="preserve"><value>Character document changed</value></data>
-  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Explicit review</value></data>
+  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Check your choices</value></data>
   <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Confirm to save these assignments.</value></data>
   <data name="Priority.Preview.GrantedQuality" xml:space="preserve"><value>Granted quality · {0}</value></data>
   <data name="Priority.Preview.GrantPlan" xml:space="preserve"><value>Grant plan</value></data>

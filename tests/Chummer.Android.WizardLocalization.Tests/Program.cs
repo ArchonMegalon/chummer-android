@@ -27,19 +27,19 @@ Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("en-GB")) == "Career wizard",
+        CultureInfo.GetCultureInfo("en-GB")) == "Career",
     "en-GB must fall back to the neutral English resource");
 Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("de-AT")) == "Karriereassistent",
+        CultureInfo.GetCultureInfo("de-AT")) == "Karriere",
     "de-AT must fall back to the German satellite resource");
 Assert(
     WizardStrings.Get(
         "Career.Heading",
         "fallback",
-        CultureInfo.GetCultureInfo("es-MX")) == "Asistente de carrera",
+        CultureInfo.GetCultureInfo("es-MX")) == "Carrera",
     "es-MX must fall back to the Spanish satellite resource");
 Assert(
     WizardStrings.Format(

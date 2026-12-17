@@ -39,14 +39,14 @@
   <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Bereit</value></data>
   <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Noch offen</value></data>
   <data name="Priority.Attributes.EffectiveGrant" xml:space="preserve"><value>Nach Metatyp-Anpassung: {0}</value></data>
-  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Effektive normale Attributspunkte</value></data>
+  <data name="Priority.Attributes.EffectiveGrantLabel" xml:space="preserve"><value>Nach Anpassung durch die Herkunft</value></data>
   <data name="Priority.Attributes.NextStage" xml:space="preserve"><value>Verteile deine Punkte unter Attribute.</value></data>
   <data name="Priority.Attributes.NotEnabled" xml:space="preserve"><value>Wähle zuerst alle Prioritäten.</value></data>
   <data name="Priority.Attributes.Prerequisite" xml:space="preserve"><value>Attribut-Voraussetzung</value></data>
   <data name="Priority.Attributes.RawGrant" xml:space="preserve"><value>Basispunkte: {0}</value></data>
   <data name="Priority.Attributes.RawGrantLabel" xml:space="preserve"><value>Normale Attributspunkte (roh)</value></data>
   <data name="Priority.Attributes.SpecialPoints" xml:space="preserve"><value>Spezialattributspunkte: {0}</value></data>
-  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Spezialattributspunkte gesamt</value></data>
+  <data name="Priority.Attributes.TotalSpecialLabel" xml:space="preserve"><value>Punkte für Spezialattribute</value></data>
   <data name="Priority.AuthorityBlocked" xml:space="preserve"><value>Voraussetzungsinstanz für die Erschaffung blockiert</value></data>
   <data name="Priority.AuthorityUnavailable" xml:space="preserve"><value>Voraussetzungsinstanz für die Erschaffung nicht verfügbar</value></data>
   <data name="Priority.Binding" xml:space="preserve"><value>Revision {0} · gespeichert {1} · Snapshot {2} · Instanz {3}</value></data>
@@ -94,25 +94,26 @@
   <data name="Priority.Karma.Semantic" xml:space="preserve"><value>Globales Erschaffungskarma. Gesamt {0}. Verwendet {1}. Verbleibend {2}.</value></data>
   <data name="Priority.Method.Heading" xml:space="preserve"><value>Autoritative Erschaffungsmethode</value></data>
   <data name="Priority.Method.PriorityTable" xml:space="preserve"><value>Prioritätstabelle</value></data>
+  <data name="Priority.LoadingChoices" xml:space="preserve"><value>Auswahl wird geladen…</value></data>
   <data name="Priority.Method.RepeatedRanks" xml:space="preserve"><value>Ränge dürfen sich wiederholen, solange die Zielsumme erreichbar bleibt.</value></data>
   <data name="Priority.Method.RequiredProfile" xml:space="preserve"><value>Benötigte Ränge</value></data>
   <data name="Priority.Method.SettingsProfile" xml:space="preserve"><value>Einstellungsprofil</value></data>
   <data name="Priority.PageTitle" xml:space="preserve"><value>Prioritäten</value></data>
   <data name="Priority.Priority" xml:space="preserve"><value>Priorität</value></data>
   <data name="Priority.Preview.AssignmentTitle" xml:space="preserve"><value>{0}. {1}</value></data>
-  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Fünf geordnete Zuweisungen</value></data>
+  <data name="Priority.Preview.Assignments" xml:space="preserve"><value>Zugewiesene Ränge</value></data>
   <data name="Priority.Preview.AttributePoints" xml:space="preserve"><value>Attributspunkte</value></data>
   <data name="Priority.Preview.AttributesAdjustmentRequired" xml:space="preserve"><value>Schließe die Herkunftsanpassung ab, um Attribute freizuschalten.</value></data>
   <data name="Priority.Preview.AttributesReady" xml:space="preserve"><value>Nach der Bestätigung kannst du deine Attribute verteilen.</value></data>
   <data name="Priority.Preview.BaseAttributePoints" xml:space="preserve"><value>Vor der Herkunftsanpassung</value></data>
   <data name="Priority.Preview.BackToBuild" xml:space="preserve"><value>Zurück zum Build</value></data>
   <data name="Priority.Preview.Binding" xml:space="preserve"><value>Revision {0} · gespeichert {1} · Vorschau {2}</value></data>
-  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Zuweisungsentwurf bestätigen</value></data>
+  <data name="Priority.Preview.Confirm" xml:space="preserve"><value>Bestätigen und Entwurf speichern</value></data>
   <data name="Priority.Preview.Confirmed" xml:space="preserve"><value>Zuweisungen bestätigt.</value></data>
   <data name="Priority.Preview.SavedReopenRequired" xml:space="preserve"><value>Entwurf gespeichert. Der aktuelle Zustand konnte nicht neu geladen werden. Öffne den Charakter erneut, bevor du fortfährst.</value></data>
   <data name="Priority.Preview.ContentRevision" xml:space="preserve"><value>Inhaltsrevision</value></data>
   <data name="Priority.Preview.DocumentChanged" xml:space="preserve"><value>Charakterdokument geändert</value></data>
-  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Ausdrückliche Prüfung</value></data>
+  <data name="Priority.Preview.Eyebrow" xml:space="preserve"><value>Prüfe deine Auswahl</value></data>
   <data name="Priority.Preview.ExplicitConfirmation" xml:space="preserve"><value>Bestätige, um diese Zuweisungen zu speichern.</value></data>
   <data name="Priority.Preview.GrantedQuality" xml:space="preserve"><value>Gewährter Vor- oder Nachteil · {0}</value></data>
   <data name="Priority.Preview.GrantPlan" xml:space="preserve"><value>Vergabeplan</value></data>
