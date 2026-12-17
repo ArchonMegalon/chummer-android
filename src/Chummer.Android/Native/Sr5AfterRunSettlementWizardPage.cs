@@ -1078,6 +1078,7 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
     private readonly Chummer.Application.Owners.OwnerContextStamp? _savedOwner;
     private readonly Sr5AfterRunInjuriesView _injuries;
     private readonly Sr5AfterRunExpenseView _expense;
+    private CancellationTokenSource? _lifetime;
 
     internal Sr5AfterRunSettlementReceiptPage(
         RunnerSessionCoordinator coordinator,
@@ -1100,7 +1101,7 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _injuries = new(coordinator,
             () => _store.IsRecordedReceiptForCurrentRunner(_checkpoint)
                 && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
-            RunAsync, page => Navigation.PushAsync(page));
+            RunAsync, page => Navigation.PushAsync(page), pageLifetime: InjuryLifetime);
         Title = Text("Settlement receipt");
         AutomationId = Sr5CareerWizardRoutes.AfterRunReceipt;
         VerticalStackLayout body = Sr5AfterRunSettlementWizardPage.Body();
@@ -1161,8 +1162,30 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         };
     }
 
+    private CancellationToken InjuryLifetime()
+        => _lifetime is { IsCancellationRequested: false } lifetime
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            ? lifetime.Token : new CancellationToken(canceled: true);
+
+    protected override void OnAppearing()
+    {
+        _lifetime?.Cancel();
+        _lifetime?.Dispose();
+        _lifetime = new();
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _lifetime?.Cancel();
+        _lifetime?.Dispose();
+        _lifetime = null;
+        base.OnDisappearing();
+    }
+
     protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
-        => _injuries.LoadAsync(cancellationToken);
+        => _injuries.LoadAsync(InjuryLifetime());
 
     protected override void Refresh()
     {
