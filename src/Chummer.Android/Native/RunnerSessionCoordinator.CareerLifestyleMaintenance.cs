@@ -18,10 +18,12 @@ public sealed partial class RunnerSessionCoordinator
         ? "lifestyle_maintenance_service_unavailable" : _careerLifestyleMaintenanceJournal is null
             ? "lifestyle_maintenance_journal_unavailable" : null;
     internal string? CareerLifestylePaymentUnavailableReason => _careerLifestylePayments is null
-        ? "The Core lifestyle payment service is unavailable in this installation."
-        : _careerLifestyleJournal is null ? "Durable payment recovery storage is unavailable in this installation." : null;
-    internal string CareerLifestylesEntryDetail => CareerLifestylePaymentUnavailableReason
-        ?? "View interval costs, review payments, and maintain source-supported lifestyles.";
+        ? "Lifestyle payments are unavailable. Viewing this list does not spend Nuyen."
+        : _careerLifestyleJournal is null
+            ? "Payments are unavailable because this device cannot safely track saved payments."
+            : null;
+    internal string CareerLifestylesEntryDetail => Sr5CareerFlowStrings.Text(
+        CareerLifestylePaymentUnavailableReason ?? "View costs, edit lifestyles or review a payment.");
 
     internal bool IsCareerLifestyleMaintenanceIdentityCurrent(CareerSocialEntry entry)
         => !_disposed && IsCareerNavigationOwnerCurrent(entry.Owner)

@@ -24,19 +24,19 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     {
         AutomationId = "sr5-career-lifestyle-maintenance-progress", Color = NativeTheme.Signal, HeightRequest = 24
     }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
-    private readonly Label _loadingStatus = NativeTheme.Body("Loading lifestyles and checking saved changes…", NativeTheme.Muted);
+    private readonly Label _loadingStatus = NativeTheme.Body(Sr5CareerFlowStrings.Text("Checking saved lifestyle changes…"), NativeTheme.Muted);
     private readonly Label _busyStatus = NativeTheme.Body("", NativeTheme.Muted);
 
     internal CareerLifestyleMaintenancePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
         _entry = entry;
         _initialAppearance = CaptureAppearanceGeneration() + 1;
-        Title = "Lifestyle maintenance";
+        Title = Sr5CareerFlowStrings.Text("Manage lifestyles");
         AutomationId = "sr5-career-lifestyle-maintenance-page";
         _loadingStatus.AutomationId = "sr5-career-lifestyle-maintenance-loading";
         _busyStatus.AutomationId = "sr5-career-lifestyle-maintenance-busy";
         _feedback.Add(_progress); _feedback.Add(_loadingStatus); _feedback.Add(_busyStatus);
-        var close = NativeTheme.SecondaryButton("Return to lifestyles and payments");
+        var close = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Back to lifestyles"));
         close.AutomationId = "sr5-career-lifestyle-maintenance-close";
         close.Margin = new Thickness(20, 0, 20, 20);
         bool closing = false;
@@ -200,8 +200,8 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
             if (_draft is not null) AddForm(screen, state, Current);
             else
             {
-                _body.Add(NativeTheme.Body("Create, edit or delete lifestyles supported by this runner’s retained sources. Review checks every selected effect and shows the exact price."));
-                AddAction("Add lifestyle", "sr5-career-lifestyle-maintenance-add", Current, _ =>
+                _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Review the price before saving. Payments are separate.")));
+                AddAction(Sr5CareerFlowStrings.Text("Add lifestyle"), "sr5-career-lifestyle-maintenance-add", Current, _ =>
                 {
                     _draft = new(Guid.NewGuid(), CharacterCareerLifestyleMaintenanceKind.Create, "", "", 100m, 0, false, false);
                     return Task.CompletedTask;
@@ -288,7 +288,7 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         {
             if (!Sr5PlayDecimalInput.TryParse(percentage.Text, out decimal percent)
                 || !int.TryParse(roommates.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int count))
-            { _notice = "Enter a valid percentage and whole number of roommates."; return; }
+            { _notice = Sr5CareerFlowStrings.Text("Enter a valid percentage and whole number of roommates."); return; }
             _draft = _draft! with { Percentage = percent, Roommates = count, Split = split.IsToggled, TrustFund = trust.IsToggled };
             var result = await Coordinator.PreviewCareerLifestyleMaintenanceAsync(screen, _draft, current, token);
             if (!current()) return;
@@ -356,26 +356,30 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         await LoadAsync(current, token);
     }
 
-    private static string Message(string? reason) => reason switch
+    private static string Message(string? reason) => Sr5CareerFlowStrings.Text(reason switch
     {
-        "lifestyle_maintenance_custom_or_advanced_read_only" => "Read-only here: this saved configuration cannot be resolved against its retained sources. Its data is preserved.",
-        "lifestyle_maintenance_identity_ambiguous" => "Read-only here: the saved lifestyle does not have one unique identity.",
-        "lifestyle_maintenance_source_or_effect_authority_unavailable" => "Current source, settings or character cost-effect authority is unavailable. The saved lifestyle is unchanged.",
-        "lifestyle_maintenance_standard_source_option_unavailable" => "This standard tier is unavailable in the current enabled sources.",
+        "lifestyle_maintenance_custom_or_advanced_read_only" or "lifestyle_maintenance_saved_mechanics_unresolved" =>
+            "This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources.",
+        "lifestyle_maintenance_identity_ambiguous" => "This saved lifestyle cannot be safely selected for editing. It can only be viewed here.",
+        "lifestyle_maintenance_source_or_effect_authority_unavailable" or "lifestyle_maintenance_conditional_cost_effect_read_only"
+            or "lifestyle_maintenance_cost_effect_shape_unresolved" =>
+            "The lifestyle price cannot be checked. Review the runner's rules, sources and cost modifiers. The saved lifestyle is unchanged.",
+        "lifestyle_maintenance_standard_source_option_unavailable" or "lifestyle_maintenance_source_option_unavailable" =>
+            "This lifestyle option is unavailable with the runner's current sources. Choose an available option.",
         "lifestyle_maintenance_no_change" => "The selected lifestyle options are unchanged.",
-        "lifestyle_maintenance_service_unavailable" => "The Core lifestyle maintenance service is unavailable in this installation.",
-        "lifestyle_maintenance_journal_unavailable" => "Durable lifestyle recovery storage is unavailable in this installation.",
-        "lifestyle_maintenance_conditional_cost_effect_read_only" => "This runner has a conditional lifestyle cost or trust fund effect whose Career pricing is unresolved. Saved data is unchanged.",
-        "lifestyle_maintenance_cost_effect_shape_unresolved" => "A saved lifestyle cost effect has an unresolved shape. Saved data is unchanged.",
-        "lifestyle_maintenance_metatype_or_trust_fund_source_unresolved" => "The saved metatype surcharge or trust fund cannot be matched to its current source. Exact metatype and quality identities are required; saved data is unchanged.",
-        "lifestyle_maintenance_source_changed" => "Sources changed during review. Reopen Lifestyle maintenance for a current quote.",
-        "lifestyle_current_write_admission_unavailable" or "lifestyle_current_route_unavailable" => "Lifestyle changes are unavailable for this retained rule profile in this installation.",
-        "lifestyle_current_mechanics_not_admitted" => "The retained rule profile cannot admit this configuration. No change was saved.",
-        "lifestyle_maintenance_source_period_unresolved" => "The source payment period is unsupported or cannot be resolved.",
-        "lifestyle_maintenance_source_option_unavailable" => "This source lifestyle is disabled or has unresolved mechanics.",
-        "lifestyle_maintenance_saved_mechanics_unresolved" => "Saved lifestyle fields cannot be matched exactly to retained sources. The saved data is unchanged.",
-        "lifestyle_maintenance_interval_count_read_only" => "Maintenance preserves the saved interval count. Use the payment action to renew.",
-        _ when reason?.StartsWith("creation-lifestyles-", StringComparison.Ordinal) == true => "Review blocked: " + reason,
-        _ => "The current runner, settings or selected options do not authorize this change. Check the name, source, percentage, roommates and trust fund eligibility."
-    };
+        "lifestyle_maintenance_service_unavailable" => "Lifestyle changes are unavailable in this installation.",
+        "lifestyle_maintenance_journal_unavailable" => "Lifestyle changes are unavailable because this device cannot safely track saved changes.",
+        "lifestyle_maintenance_metatype_or_trust_fund_source_unresolved" =>
+            "The lifestyle price cannot be checked for this runner's metatype or trust fund. Review their sources. The saved lifestyle is unchanged.",
+        "lifestyle_maintenance_source_changed" => "The runner's sources changed. Reopen this page to review the current price.",
+        "lifestyle_current_write_admission_unavailable" or "lifestyle_current_route_unavailable" =>
+            "Lifestyle changes are unavailable with this runner's current rules.",
+        "lifestyle_current_mechanics_not_admitted" => "These lifestyle options are not supported by this runner's current rules. No change was saved.",
+        "lifestyle_maintenance_source_period_unresolved" => "This lifestyle's payment period cannot be checked here.",
+        "lifestyle_maintenance_interval_count_read_only" =>
+            "To renew this lifestyle, use the payment action in Lifestyles. Editing keeps the number of saved intervals unchanged.",
+        _ when reason?.StartsWith("creation-lifestyles-", StringComparison.Ordinal) == true =>
+            "The lifestyle could not be reviewed. Check the name, source, percentage, roommates and trust fund eligibility.",
+        _ => "This lifestyle change could not be reviewed. Reopen Lifestyles to check the current runner and saved changes."
+    });
 }
