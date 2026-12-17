@@ -275,7 +275,7 @@ public sealed class CreationQualitiesPage : NativePageBase
             return;
         }
         AddBinding(state);
-        AddBudgets(_draft.Preview ?? state.Preview);
+        if (BudgetCard(_draft.Preview ?? state.Preview) is { } budgets) _body.Add(budgets);
         CharacterCreationQualitiesCheckpoint? checkpoint = AddRecovery(state);
         bool checkpointOwnsLane = checkpoint is not null || HasMalformedCheckpoint();
         checkpointOwnsLane |= state.IsAugmentationContextLocked;
@@ -309,25 +309,30 @@ public sealed class CreationQualitiesPage : NativePageBase
         AddDigest("creation-qualities-runtime-digest", state.Binding.RuntimeDigest);
     }
 
-    private void AddBudgets(CharacterCreationQualitiesPreview preview)
+    internal static Border? BudgetCard(CharacterCreationQualitiesPreview preview)
     {
         VerticalStackLayout budgets = new() { Spacing = 6 };
-        budgets.Add(BudgetRow(
-            CreationFlowStrings.Get("Qualities.Positive", "Positive qualities"),
-            preview.PositiveQualityBudget,
-            "creation-qualities-budget-positive"));
-        budgets.Add(BudgetRow(
-            CreationFlowStrings.Get("Qualities.Negative", "Negative qualities"),
-            preview.NegativeQualityBudget,
-            "creation-qualities-budget-negative"));
-        Grid karma = NativeTheme.Metric(
-            CreationFlowStrings.Get("Common.CreationKarma", "Creation Karma"),
-            CreationFlowStrings.Format(
-                "Qualities.KarmaRemainingInline",
-                "{0} remaining",
-                Signed(preview.KarmaRemaining)));
-        karma.AutomationId = "creation-qualities-budget-karma";
-        budgets.Add(karma);
+        var positive = preview.PositiveQualityBudget;
+        if (positive.Remaining != 0 || positive.Blockers.Count > 0)
+            budgets.Add(BudgetRow(
+                CreationFlowStrings.Get("Qualities.Positive", "Positive qualities"),
+                positive, "creation-qualities-budget-positive"));
+        var negative = preview.NegativeQualityBudget;
+        if (negative.Remaining != 0 || negative.Blockers.Count > 0)
+            budgets.Add(BudgetRow(
+                CreationFlowStrings.Get("Qualities.Negative", "Negative qualities"),
+                negative, "creation-qualities-budget-negative"));
+        if (preview.KarmaRemaining != 0)
+        {
+            Grid karma = NativeTheme.Metric(
+                CreationFlowStrings.Get("Common.CreationKarma", "Creation Karma"),
+                CreationFlowStrings.Format(
+                    "Qualities.KarmaRemainingInline",
+                    "{0} remaining",
+                    Signed(preview.KarmaRemaining)));
+            karma.AutomationId = "creation-qualities-budget-karma";
+            budgets.Add(karma);
+        }
         if (preview.MetagenicPositiveKarma != 0 || preview.MetagenicNegativeKarma != 0)
         {
             Label metagenic = NativeTheme.Body(
@@ -340,9 +345,10 @@ public sealed class CreationQualitiesPage : NativePageBase
             metagenic.AutomationId = "creation-qualities-budget-metagenic";
             budgets.Add(metagenic);
         }
+        if (budgets.Children.Count == 0) return null;
         Border card = NativeTheme.Card(budgets, new Thickness(12));
         card.AutomationId = "creation-qualities-budgets";
-        _body.Add(card);
+        return card;
     }
 
     internal static Grid BudgetRow(

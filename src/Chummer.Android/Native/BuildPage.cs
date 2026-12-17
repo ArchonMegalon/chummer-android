@@ -4188,11 +4188,33 @@ public sealed class BuildPage : NativePageBase
             ? PhoneStrings.Format("CreationSkillsChoose", "Choose skills · {0:0.##} active skill points left", state.ActiveSkillPointBudget.Remaining)
             : PhoneStrings.Format("CreationSkillsResume", "Review saved skills · {0:0.##} active skill points left", state.ActiveSkillPointBudget.Remaining);
 
-    private static string QualitiesStageDetail(CharacterCreationQualitiesState state)
-        => state.PendingDraft is null
-            ? PhoneStrings.Format("CreationQualitiesChoose", "Choose qualities · {0:0.##} positive / {1:0.##} negative Karma available",
-                state.Preview.PositiveQualityBudget.Remaining, state.Preview.NegativeQualityBudget.Remaining)
-            : PhoneStrings.Format("CreationQualitiesResume", "Review saved qualities · {0:0.##} creation Karma left", state.Preview.KarmaRemaining);
+    internal static string QualitiesStageDetail(CharacterCreationQualitiesState state)
+    {
+        var preview = state.Preview;
+        var choices = preview.Selections;
+        if (choices.Count > 0)
+        {
+            // The current preview also covers a saved Starter draft with no separate manual draft.
+            var names = choices.Take(2).Select(choice => QualityCatalogStrings.Name(choice.SourceId, choice.Name));
+            string detail = string.Join(", ", names);
+            return choices.Count <= 2 ? detail : $"{detail} +{choices.Count - 2}";
+        }
+
+        if (state.PendingDraft is not null && preview.KarmaRemaining != 0)
+            return PhoneStrings.Format("CreationQualitiesResume", "Review saved qualities · {0:0.##} creation Karma left", preview.KarmaRemaining);
+
+        int positive = preview.PositiveQualityBudget.Remaining;
+        int negative = preview.NegativeQualityBudget.Remaining;
+        if (positive != 0 && negative != 0)
+            return PhoneStrings.Format("CreationQualitiesChoose", "Choose qualities · {0:0.##} positive / {1:0.##} negative Karma available",
+                positive, negative);
+        if (positive == 0 && negative == 0)
+            return CreationFlowStrings.Get("Qualities.Choose", "Choose qualities");
+        string label = positive != 0
+            ? CreationFlowStrings.Get("Qualities.Positive", "Positive qualities")
+            : CreationFlowStrings.Get("Qualities.Negative", "Negative qualities");
+        return label + " · " + CreationFlowStrings.Format("Qualities.Left", "{0} left", (positive != 0 ? positive : negative) + " Karma");
+    }
 
     private static string MagicResonanceStageDetail(
         CharacterCreationMagicResonanceEditorState state)
