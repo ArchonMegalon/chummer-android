@@ -21,6 +21,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private readonly Button _exclude;
     private readonly Button _acknowledge;
     private readonly Button _abandon;
+    private readonly Button _retryCatalog;
     private readonly VerticalStackLayout _choiceStep;
     private readonly VerticalStackLayout _reviewStep;
     private readonly VerticalStackLayout _receiptStep;
@@ -33,6 +34,10 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private bool _busy;
     private bool _locked;
     private CancellationTokenSource? _operation;
+    private Func<bool>? _catalogRetryContext;
+
+    private sealed record JournalRead(bool Readable, SpecializationJournalEntry? Saved, string Blocker,
+        Sr5CareerSpecializationCheckpoint? Legacy);
 
     // Kept for source callers during composition. The Presentation editor is not authority.
     public Sr5CareerSpecializationWizardPage(RunnerSessionCoordinator coordinator,
@@ -85,6 +90,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _acknowledge = Button(Text("Done"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,
             Text("Closing result…"));
         _abandon = Button(Text("Abandon earlier review"), "sr5-career-specialization-abandon", AbandonAsync);
+        _retryCatalog = Button(PhoneStrings.Get("HomeLoadRetry", "Try again"),
+            "sr5-career-specialization-retry-choices", RetryCatalogAsync, Text("Loading current specializations…"));
+        SemanticProperties.SetDescription(_retryCatalog, _retryCatalog.Text);
         // MAUI Element.AutomationId is immutable after its first assignment. Keep
         // the page identity and each step identity on their own stable elements.
         _reviewStep = new VerticalStackLayout { AutomationId = Sr5CareerWizardRoutes.SpecializationReview, IsVisible = false };
@@ -93,6 +101,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _receiptStep.Add(_acknowledge);
         body.Add(_previewButton); body.Add(_reviewStep); body.Add(_resolve); body.Add(_exclude);
         body.Add(_receiptStep); body.Add(_abandon);
+        body.Add(_retryCatalog);
         Content = new ScrollView { Content = body };
         Refresh();
     }
@@ -145,26 +154,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _busy = true; ClearCatalog(); Refresh();
         try
         {
-            var loaded = await Task.Run(() =>
-            {
-                bool readable = _authority.Journal.TryRead(out var saved, out var failure);
-                Sr5CareerSpecializationCheckpoint? legacy = null;
-                if (!readable) _authority.Journal.TryReadLegacy(out legacy);
-                return (Readable: readable, Saved: saved, Blocker: failure, Legacy: legacy);
-            }, token);
-            if (!IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent) return;
-            _legacy = loaded.Legacy;
-            var entry = loaded.Saved;
-            string blocker = loaded.Blocker;
-            if (!loaded.Readable)
-            {
-                _locked = true;
-                _status.Text = _legacy is { Version: > 1 } || _legacy?.Phase is Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied
-                    ? Text("An earlier purchase has no recoverable receipt. Its original record is protected and cannot be retried or cleared here.")
-                    : blocker;
-                return;
-            }
-            _locked = entry is { Phase: not SpecializationJournalPhase.Acknowledged };
+            var loaded = await ReadJournalAsync(token);
+            if (token.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent) return;
+            if (!RestoreJournalState(loaded)) return;
             if (_locked)
             {
                 _status.Text = Text("Checking saved purchase…");
@@ -172,21 +164,90 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
                 if (IsCurrentAppearanceGeneration(appearance) && _authority.IsCurrent) ShowOutcome(outcome);
                 return;
             }
-            var catalog = await _authority.ReadAsync(token);
-            if (!IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent
-                || catalog is not null && !_authority.IsCatalogCurrent(catalog)) return;
-            _catalog = catalog;
-            _skillNames = catalog is null ? [] : SkillNames(catalog.Skills);
-            _skills.ItemsSource = catalog?.Skills.Select((x, i) => $"{_skillNames[i]} · {x.TotalBaseRating}").ToArray() ?? [];
-            _skills.SelectedIndex = catalog?.Skills.Count > 0 ? 0 : -1;
-            SelectSkill();
-            _status.Text = catalog is null ? Text("Choices could not be loaded. Reopen this runner to try again.")
-                : catalog.OmittedSkillCount > 0 ? Format("{0} skill(s) are unavailable with the current sources.", catalog.OmittedSkillCount) : string.Empty;
+            await ReadCatalogAsync(() => IsCurrentAppearanceGeneration(appearance), token);
         }
         finally
         {
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }
+    }
+
+    private Task<JournalRead> ReadJournalAsync(CancellationToken token) => Task.Run(() =>
+    {
+        bool readable = _authority!.Journal.TryRead(out var saved, out var blocker);
+        Sr5CareerSpecializationCheckpoint? legacy = null;
+        if (!readable) _authority.Journal.TryReadLegacy(out legacy);
+        return new JournalRead(readable, saved, blocker, legacy);
+    }, token);
+
+    private bool RestoreJournalState(JournalRead loaded)
+    {
+        _legacy = loaded.Legacy;
+        _locked = !loaded.Readable || loaded.Saved is { Phase: not SpecializationJournalPhase.Acknowledged };
+        if (loaded.Readable) return true;
+        _status.Text = _legacy is { Version: > 1 } || _legacy?.Phase is Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied
+            ? Text("An earlier purchase has no recoverable receipt. Its original record is protected and cannot be retried or cleared here.")
+            : loaded.Blocker;
+        return false;
+    }
+
+    private bool CanRetryCatalog => _catalogRetryContext?.Invoke() == true && !_locked && _legacy is null
+        && _catalog is null && _preview is null && _outcome is null;
+
+    private async Task RetryCatalogAsync(Func<bool> current, CancellationToken token)
+    {
+        var retryContext = _catalogRetryContext;
+        if (!CanRetryCatalog || retryContext is null) return;
+        bool Current() => current() && retryContext();
+        ClearCatalog();
+        if (await RevalidateCatalogJournalAsync(Current, token))
+            await ReadCatalogAsync(Current, token);
+    }
+
+    private async Task<bool> RevalidateCatalogJournalAsync(Func<bool> current, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !current() || _authority?.IsCurrent != true) return false;
+        var loaded = await ReadJournalAsync(token);
+        if (token.IsCancellationRequested || !current() || _authority?.IsCurrent != true) return false;
+        if (!RestoreJournalState(loaded)) return false;
+        if (!_locked) return true;
+        _status.Text = Text("The result is still pending. Do not buy this specialization again. Check the result later.");
+        return false;
+    }
+
+    private Func<bool> CaptureCatalogContext()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        var revision = Coordinator.State.ContentRevision;
+        return () => IsCurrentAppearanceGeneration(appearance) && _authority?.IsCurrent == true
+            && Coordinator.State.ContentRevision == revision;
+    }
+
+    private async Task ReadCatalogAsync(Func<bool> current, CancellationToken token)
+    {
+        _catalogRetryContext = null;
+        var context = CaptureCatalogContext();
+        bool Current() => current() && context();
+        if (token.IsCancellationRequested || !Current()) return;
+        CharacterCareerSpecializationCatalog? catalog;
+        try { catalog = await _authority!.ReadAsync(token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        catch (Exception error) when (error is not OutOfMemoryException) { catalog = null; }
+        if (!await RevalidateCatalogJournalAsync(Current, token)) return;
+        if (catalog is not null && !_authority!.IsCatalogCurrent(catalog)) return;
+        if (catalog is null)
+        {
+            _catalogRetryContext = context;
+            _status.Text = Text("Choices could not be loaded.");
+            return;
+        }
+        _catalog = catalog;
+        _skillNames = SkillNames(catalog.Skills);
+        _skills.ItemsSource = catalog.Skills.Select((x, i) => $"{_skillNames[i]} · {x.TotalBaseRating}").ToArray();
+        _skills.SelectedIndex = catalog.Skills.Count > 0 ? 0 : -1;
+        SelectSkill();
+        _status.Text = catalog.OmittedSkillCount > 0
+            ? Format("{0} skill(s) are unavailable with the current sources.", catalog.OmittedSkillCount) : string.Empty;
     }
     private static string SkillName(string name, string category, CharacterCareerSkillKind kind)
     {
@@ -245,8 +306,11 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         void Invalidate()
         {
-            if (!IsCurrentAppearanceGeneration(appearance) || _catalog is null
-                || _authority?.IsCatalogCurrent(_catalog) == true) return;
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            bool staleCatalog = _catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true;
+            bool staleRetry = _catalogRetryContext is { } retryContext && !retryContext();
+            if (!staleCatalog && !staleRetry) return;
+            if (staleRetry) _status.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
             ClearCatalog();
             Refresh();
         }
@@ -257,6 +321,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
 
     private void ClearCatalog()
     {
+        _catalogRetryContext = null;
         _catalog = null;
         _skillNames = [];
         _preview = null;
@@ -276,10 +341,17 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         if (_loading is null) return;
         if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
+        if (_catalogRetryContext is { } retryContext && !retryContext())
+        {
+            ClearCatalog();
+            _status.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
+        }
         bool hasVerifiedResult = _outcome is { } outcome && HasVerifiedResult(outcome);
-        _choiceStep.IsVisible = !hasVerifiedResult;
+        bool retryChoices = !_busy && CanRetryCatalog;
+        _choiceStep.IsVisible = !hasVerifiedResult && !retryChoices;
         _currentSpecializations.Text = hasVerifiedResult ? string.Empty : _catalog is null
             ? _busy ? Text("Loading current specializations…")
+                : retryChoices ? string.Empty
                 : Text("Current specializations have not been loaded. Reopen this runner to try again.")
             : _catalog.Skills.Count == 0 ? Text("No skills are available with the current sources.")
             : Selected is not { } selected ? Text("Choose a skill to view its current specializations.")
@@ -289,10 +361,12 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             : string.Join("\n", selected.CurrentSpecializations.Select(name => $"• {name}"));
         _loading.IsRunning = _busy; _loading.IsVisible = _busy;
         bool current = !_busy && _authority?.IsCurrent == true;
+        _retryCatalog.IsVisible = retryChoices;
+        _retryCatalog.IsEnabled = current && _retryCatalog.IsVisible;
         bool choose = current && !_locked && _catalog is not null;
         _skills.IsEnabled = choose; _options.IsEnabled = choose;
         _custom.IsVisible = Custom; _custom.IsEnabled = choose && Custom;
-        _previewButton.IsVisible = !hasVerifiedResult;
+        _previewButton.IsVisible = _choiceStep.IsVisible;
         _previewButton.IsEnabled = choose && Selected is not null && _options.SelectedIndex >= 0
             && (!Custom || !string.IsNullOrWhiteSpace(_custom.Text));
         _confirm.IsVisible = _preview is not null && !_locked;

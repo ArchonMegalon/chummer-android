@@ -5637,4 +5637,5 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="{0}: {1} → {2} · {3} Karma" xml:space="preserve">
     <value>{0}: {1} → {2} · {3} Karma</value>
   </data>
+  <data name="Choices could not be loaded." xml:space="preserve"><value>Die Auswahl konnte nicht geladen werden.</value></data>
 </root>

@@ -1,4 +1,5 @@
 from pathlib import Path
+from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,3 +104,24 @@ def test_compact_specialization_keeps_group_break_and_restart_warning_visible() 
     assert '_status.Text = Text("Confirm and save before closing the app. Otherwise, review the cost again next time.")' in page
     assert 'Button(Text("Confirm and save")' in page
     assert 'Button(Text("Check result")' in page
+
+
+def test_specialization_read_retry_is_localized_and_read_only() -> None:
+    page = read("Sr5CareerSpecializationWizardPage.cs")
+    assert '"sr5-career-specialization-retry-choices", RetryCatalogAsync' in page
+    assert 'PhoneStrings.Get("HomeLoadRetry", "Try again")' in page
+    assert 'Text("Choices could not be loaded.")' in page
+    retry = page.split("private async Task RetryCatalogAsync(", 1)[1].split(
+        "private static string SkillName(", 1)[0]
+    assert "_authority!.ReadAsync(token)" in retry
+    for operation in ("ResolveAsync(", "ConfirmAndCommitAsync(", "ExcludeUnadmittedAsync(",
+                      "AcknowledgeAsync(", "AbandonLegacyReviewAsync(", "TryBegin(", "TryAcknowledge("):
+        assert operation not in retry
+
+    resources = ROOT / "src" / "Chummer.Android" / "Resources" / "Localization"
+    for locale in ("", ".de", ".es"):
+        messages = ElementTree.parse(resources / f"Sr5CareerFlowStrings{locale}.resx").findall("data")
+        failures = [item for item in messages if item.get("name") == "Choices could not be loaded."]
+        assert len(failures) == 1 and failures[0].findtext("value")
+        labels = ElementTree.parse(resources / f"PhoneStrings{locale}.resx").findall("data")
+        assert any(item.get("name") == "HomeLoadRetry" and item.findtext("value") for item in labels)
