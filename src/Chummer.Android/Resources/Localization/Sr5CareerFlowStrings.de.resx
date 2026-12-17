@@ -5663,4 +5663,6 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Checking saved lifestyle changes…" xml:space="preserve"><value>Gespeicherte Änderungen an Lebensstilen werden geprüft…</value></data>
   <data name="Review the price before saving. Payments are separate." xml:space="preserve"><value>Prüfe den Preis vor dem Speichern. Bezahlen kannst du separat.</value></data>
   <data name="Add lifestyle" xml:space="preserve"><value>Lebensstil hinzufügen</value></data>
+  <data name="Checking saved contact selection…" xml:space="preserve"><value>Gespeicherte Kontaktauswahl wird geprüft…</value></data>
+  <data name="Couldn’t confirm the contact selection. Check again before making changes." xml:space="preserve"><value>Die Kontaktauswahl konnte nicht bestätigt werden. Prüfe sie erneut, bevor du Änderungen vornimmst.</value></data>
 </root>

@@ -205,17 +205,23 @@ internal static partial class AfterRunAuthorityHarness
                 var field = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 var fault = new RunContactsLostResponse((IWorkspaceWizardMutationCapability)field.GetValue(coordinator)!);
                 field.SetValue(coordinator, fault);
+                fault.FailNextLookup = true;
                 await Click(Find(page, "run-contacts-confirm"));
-                Require(fault.Commits == 1, "One confirmed dispatch is permitted.");
+                Require(fault.Commits == 1 && fault.Lookups == 1,
+                    "An uncertain contact save must check once without resending the selection.");
+                Require(Find(page, "run-contacts-recover").IsEnabled && !RetryVisible()
+                    && !IssuedElements(page).Any(e => e.AutomationId is "run-contacts-confirm" or "run-contacts-review"),
+                    "An unavailable result must keep the original check and block new saves.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await navigation.PopAsync();
                 typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(coordinator, new Sr5RunContactsJournal(Path.Combine(runtime.StateDirectory, "run-contact-plan")));
                 page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
-                await navigation.PushAsync(page); await Appear(page);
-                bool RetryVisible() => IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "run-contacts-retry");
+                await navigation.PushAsync(page);
                 fault.MissNextLookup = true;
-                await Click(Find(page, "run-contacts-recover"));
+                await Appear(page);
+                bool RetryVisible() => IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "run-contacts-retry");
+                Require(fault.Commits == 1 && fault.Lookups == 2, "Reopen must check the pending selection exactly once.");
                 Require(RetryVisible(), "A missing receipt at the reviewed revision may offer the original retry.");
                 var previousRetry = Find(page, "run-contacts-retry");
                 fault.FailNextLookup = true;
@@ -237,8 +243,14 @@ internal static partial class AfterRunAuthorityHarness
                 var staleRetry = await coordinator.RecoverRunContactsAsync(pendingFrame, true, () => true, default);
                 Require(!staleRetry.CanRetry && !staleRetry.Resolved && fault.Commits == 1,
                     "Even an explicit stale retry must only look up the original operation.");
-                await Click(Find(page, "run-contacts-recover"));
-                Require(fault.Commits == 1 && fault.Lookups == 5, "Lost-response recovery must not replay the write.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PopAsync();
+                page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
+                await navigation.PushAsync(page);
+                await Appear(page);
+                Require(fault.Commits == 1 && fault.Lookups == 6, "Lost-response recovery must not replay the write.");
+                Require(!RetryVisible() && !IssuedElements(page).Any(e => e.AutomationId == "run-contacts-recover"),
+                    "A recovered contact plan must reopen without a manual check.");
                 Require(!Contact(a).IsChecked && !Contact(b).IsChecked, "Recovered empty selection must come from saved Core state.");
                 reward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
                 await reward.InitializeAsync();

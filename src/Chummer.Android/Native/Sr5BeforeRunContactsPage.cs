@@ -25,6 +25,8 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
     private bool _savedSelectionNeedsReload;
     private string _busyMessage = "Loading…";
     private bool _retry;
+    private const string Checking = "Checking saved contact selection…";
+    private const string Unconfirmed = "Couldn’t confirm the contact selection. Check again before making changes.";
     private const string LoadFailure = "Contact selection could not be loaded. Reload the saved runner.";
     private string? _message;
     private static string Text(string source) => Sr5CareerFlowStrings.Text(source);
@@ -54,7 +56,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (Current() && IsCurrentAppearanceGeneration(_initialAppearance))
             await RefreshAfterBackgroundReadAsync(_initialAppearance);
     }
-    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(_savedSelectionNeedsReload));
+    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(_savedSelectionNeedsReload, checkPending: true));
     protected override void OnDisappearing()
     {
         _version++; InvalidateReview(); _working = false;
@@ -85,6 +87,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text(_busyMessage)));
         if (_frame?.Pending is { } pending)
         {
+            if (_working) return;
             if (!Coordinator.IsRunContactsCurrent(_entry))
             {
                 AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
@@ -92,14 +95,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             }
             if (_message is null)
                 _body.Add(NativeTheme.Body(Text("Check the original change before reviewing another selection.")));
-            AddButton("Check original change", "recover", async () =>
-            {
-                _retry = false;
-                var result = await Coordinator.RecoverRunContactsAsync(_frame, false, Current, Token, ShowSavedSelection);
-                if (!Current()) return;
-                _message = result.Message; _retry = result.CanRetry;
-                if (result.Resolved) await ReloadAsync(!result.Applied);
-            });
+            AddButton("Check original change", "recover", CheckOriginalAsync, busyMessage: Checking);
             if (_retry && Coordinator.CanRetryRunContacts(_entry, pending)) AddButton("Retry original confirmed selection", "retry", async () =>
             {
                 _retry = false;
@@ -136,7 +132,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
                 // shell in FinishRunContactsAsync. Read the new contact snapshot
                 // without hydrating the same saved runner a second time.
                 // A terminal rejection still needs an explicit saved refresh.
-                await ReloadAsync(result.Resolved && !result.Applied);
+                await ReloadAsync(result.Resolved && !result.Applied, checkPending: !result.Resolved);
             }, primary: true, busyMessage: "Saving contact selection…");
             AddButton("Cancel review", "cancel", () => { InvalidateReview(); _version++; return Task.CompletedTask; });
             return;
@@ -186,7 +182,21 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (contacts.Count == 0) _body.Add(NativeTheme.Body(Text("No contacts selected")));
         foreach (var contact in contacts) _body.Add(NativeTheme.Body(contact.Name + (string.IsNullOrWhiteSpace(contact.Role) ? "" : " · " + contact.Role)));
     }
-    private async Task ReloadAsync(bool refreshSaved)
+    private async Task CheckOriginalAsync()
+    {
+        if (_frame is not { Pending: not null } frame || !Current() || !Coordinator.IsRunContactsCurrent(frame.Entry)) return;
+        long version = _version;
+        bool StillHere() => Current() && version == _version;
+        _retry = false;
+        // A missing result can enable a separate, explicit retry. This path only looks up the original request.
+        var result = await Coordinator.RecoverRunContactsAsync(frame, retryOriginal: false, StillHere, Token, ShowSavedSelection);
+        if (!StillHere() || !Coordinator.IsRunContactsCurrent(frame.Entry, revision: false)) return;
+        _message = result.Resolved ? result.Message : Unconfirmed;
+        _retry = result.CanRetry;
+        if (result.Resolved) await ReloadAsync(!result.Applied);
+    }
+
+    private async Task ReloadAsync(bool refreshSaved, bool checkPending = false)
     {
         if (!Current() || !Coordinator.IsRunContactsCurrent(_entry, revision: false)) return;
         _version++; InvalidateReview(); _frame = null; _draft = null; _retry = false;
@@ -195,6 +205,13 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (!Current() || version != _version) return;
         _entry = frame.Entry; _frame = frame; _savedSelectionNeedsReload = false;
         if (frame.Snapshot is { } snapshot) _draft = new(snapshot);
+        if (checkPending && frame.Pending is not null)
+        {
+            _message = null;
+            _busyMessage = Checking;
+            Refresh();
+            await CheckOriginalAsync();
+        }
     }
     private void ShowSavedSelection()
     {
@@ -233,7 +250,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 InvalidateReview();
-                _message = _frame?.Pending is null ? LoadFailure : "The saved result could not be checked. Check the original change again.";
+                _message = _frame?.Pending is null ? LoadFailure : Unconfirmed;
             }
         }
         finally { if (Current() && IsCurrentAppearanceGeneration(appearance)) { _working = false; Refresh(); } }
