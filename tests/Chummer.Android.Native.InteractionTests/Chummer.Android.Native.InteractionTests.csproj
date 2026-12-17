@@ -145,6 +145,7 @@
     <Compile Include="OwnedGearRevisionTests.cs" />
     <Compile Include="CareerQualityRuntimeTests.cs" />
     <Compile Include="CareerQualityChoiceRuntimeTests.cs" />
+    <Compile Include="SpecializationReadRetryRuntimeTests.cs" />
     <Compile Include="CareerSavedProfileRuntimeTests.cs" />
     <Compile Include="CreationPrerequisiteOwnerRuntimeTests.cs" />
     <Compile Include="CreationKarmaNativeRuntimeTests.cs" />
