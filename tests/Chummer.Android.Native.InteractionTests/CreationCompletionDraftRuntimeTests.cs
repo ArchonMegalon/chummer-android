@@ -455,6 +455,33 @@ internal static partial class AfterRunAuthorityHarness
                         && onReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
                         && editorOnReturn.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
                         "The reopened Qualities page did not select the exact reviewed qualities.");
+                    var choices = freshQualities.Preview.Selections;
+                    var summary = BuildPage.QualitiesStageDetail(freshQualities);
+                    Require(choices.Count == expected.Length && choices.Take(2).All(choice =>
+                            summary.Contains(QualityCatalogStrings.Name(choice.SourceId, choice.Name), StringComparison.Ordinal))
+                        && (choices.Count <= 2 || summary.EndsWith($"+{choices.Count - 2}", StringComparison.Ordinal)),
+                        "The Creation overview lost the applied quality names or count.");
+                    var spent = new CharacterCreationQualitiesBudget(25, 25, 0, false, []);
+                    var exhausted = freshQualities.Preview with
+                    {
+                        PositiveQualityBudget = spent, NegativeQualityBudget = spent, KarmaRemaining = 0,
+                        MetagenicPositiveKarma = 0, MetagenicNegativeKarma = 0
+                    };
+                    Require(CreationQualitiesPage.BudgetCard(exhausted) is null,
+                        "The quality editor left an empty or fully spent budget card.");
+                    var partial = CreationQualitiesPage.BudgetCard(exhausted with
+                    {
+                        NegativeQualityBudget = spent with { Used = 24, Remaining = 1 }
+                    });
+                    Require(partial?.Content is VerticalStackLayout rows && rows.Children.Count == 1
+                        && rows.Children[0] is Grid { AutomationId: "creation-qualities-budget-negative" },
+                        "The quality editor should show only the remaining budget.");
+                    var blocked = CreationQualitiesPage.BudgetCard(exhausted with
+                    {
+                        PositiveQualityBudget = spent with { Blockers = ["blocked"] }, KarmaRemaining = -1
+                    });
+                    Require(blocked?.Content is VerticalStackLayout warnings && warnings.Children.Count == 2,
+                        "A blocking budget or Karma deficit disappeared.");
                     // Return through the real Creation entry and read the accepted draft
                     // without preparing a new suggestion or attempting another save.
                     var persisted = CompletionFiles(runtime);
