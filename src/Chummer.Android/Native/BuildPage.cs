@@ -3449,6 +3449,8 @@ public sealed class BuildPage : NativePageBase
                 skillStage,
                 contactsStage,
                 resourcesStage);
+            bool savePrioritiesFirst = !canOpen
+                && IsUnsavedPriorityAllocationStage(snapshot, stage, projection);
             Func<Task> selected = canOpenReview
                 ? finalization.Open
                 : canOpenBasics
@@ -3509,6 +3511,8 @@ public sealed class BuildPage : NativePageBase
                     ? contactsPrerequisite.Detail
                 : canOpenFoundation
                     ? PhoneStrings.Get("CreationFoundationNext", "Choose a metatype and nationality.")
+                    : savePrioritiesFirst
+                        ? CreationFlowStrings.DashboardSavePrioritiesFirst
                     : projectionBoundStage && !string.IsNullOrWhiteSpace(projectionBlocker)
                         ? CreationFlowStrings.DashboardBlocker(projectionBlocker)
                     : priorityPrerequisite && prerequisite is not null
@@ -3527,6 +3531,7 @@ public sealed class BuildPage : NativePageBase
                         ? CreationFlowStrings.DashboardBlocker("creation-authority-refresh-required")
                         : HumanizeStatus(stage.Status);
             if (stage.Blockers.Count > 0
+                && !savePrioritiesFirst
                 && !canOpenAttributes
                 && !canOpenSkills
                 && !canCheckSkillsReReview
@@ -3796,6 +3801,41 @@ public sealed class BuildPage : NativePageBase
                 $"creation-next-{Token(stepId)}"));
             break;
         }
+    }
+
+    // Copy only: Core's missing drafts and the current editable method distinguish
+    // the initial dependency from a load failure. Keep all other guidance intact.
+    private bool IsUnsavedPriorityAllocationStage(
+        CharacterCreationWizardSnapshot snapshot,
+        CharacterCreationWizardStageState stage,
+        CreationDashboardAuthorityProjection? projection)
+    {
+        string? missingDraft = stage.StepId switch
+        {
+            CharacterCreationWizardStepIds.Attributes => CharacterCreationFinalizationBlockers.AttributesDraftRequired,
+            CharacterCreationWizardStepIds.Skills => CharacterCreationFinalizationBlockers.SkillsDraftRequired,
+            _ => null
+        };
+        return missingDraft is not null
+            && snapshot.RulesetId == "sr5"
+            && snapshot.BuildMethod is (CharacterCreationBuildMethods.Priority or CharacterCreationBuildMethods.SumToTen)
+            && projection is not null && projection.Binding.Matches(Coordinator.State, snapshot)
+            && projection.Progress.Prerequisite == CreationDashboardAuthorityPhaseState.Ready
+            && projection.Progress.Attributes == CreationDashboardAuthorityPhaseState.Ready
+            && projection.Progress.Skills == CreationDashboardAuthorityPhaseState.Ready
+            && projection.PrerequisiteFailureReason is null
+            && projection.AttributesFailureReason is null && projection.SkillsFailureReason is null
+            && HasAuthoritativePrerequisiteOptions(projection.Prerequisite)
+            && projection.Prerequisite!.Value!.PendingDraft is null
+            && projection.Prerequisite.Blockers.Count == 0 && projection.Prerequisite.Value.Blockers.Count == 0
+            && projection.Attributes is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null } attributes
+            && attributes.Blockers.SequenceEqual([CharacterCreationAttributesBlockers.WorkspaceUnavailable])
+            && projection.Skills is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null } skills
+            && skills.Blockers.SequenceEqual([CharacterCreationSkillsBlockers.WorkspaceUnavailable])
+            && !snapshot.Steps.Any(candidate => candidate.StepId is
+                    (CharacterCreationWizardStepIds.Attributes or CharacterCreationWizardStepIds.Skills)
+                && (candidate.IsComplete || candidate.Status == CharacterCreationWizardStepStatuses.Complete))
+            && stage.Blockers.SequenceEqual([missingDraft]);
     }
 
     private static string? ProjectionStageBlocker(

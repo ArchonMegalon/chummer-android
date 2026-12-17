@@ -241,8 +241,7 @@ internal static partial class AfterRunAuthorityHarness
                     && ReferenceEquals(page.GetParentWindow(), application.Window)
                     && ReferenceEquals(navigation.CurrentPage, page), "Action must use an enabled control on the current attached page.");
                 // Headless navigation can reset platform enablement. Install
-                // the presentation-only alert adapter for every actual click,
-                // including the damage review's informational save receipt.
+                // the alert adapter for every click, including actions expected to stay silent.
                 using var actionAlerts = new IssuedPageAlerts(page, application.Window, args =>
                     { Progress("Accepting rendered confirmation: " + args.Title); args.SetResult(true); },
                     informationalDismiss: button.AutomationId == "sr5-quick-perception-why" ? "Close" : null);
@@ -499,7 +498,25 @@ internal static partial class AfterRunAuthorityHarness
                                                  && !confirm.IsEnabled && !cancel.IsEnabled
                                                  && confirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…");
                             };
-                            await Click(review, confirm);
+                            bool previousDetails = NativeTheme.TechnicalDetailsEnabled;
+                            try
+                            {
+                                NativeTheme.TechnicalDetailsEnabled = false;
+                                await Click(review, confirm);
+                                Require(lastActionTitles.Length == 0 && lastActionMessages.Length == 0,
+                                    "A saved change should not require OK before Done.");
+                                Require(ReferenceEquals(navigation.CurrentPage, damage),
+                                    "Damage confirmation did not return to its wizard.");
+                                await Appear(damage);
+                                Button done = Find(damage, prefix + "-receipt-acknowledge");
+                                Require(done.IsVisible && done.IsEnabled && done.Text == Sr5CareerFlowStrings.Text("Done")
+                                    && !IssuedElements(damage).Any(e => e.AutomationId == prefix + "-receipt-digest"),
+                                    "The player must see one Done action without a technical receipt.");
+                            }
+                            finally
+                            {
+                                NativeTheme.TechnicalDetailsEnabled = previousDetails;
+                            }
                             Require(observedSaving && saving is { IsRunning: false, IsVisible: false },
                                 "The damage review must show saving until confirmation completes.");
                             var applied = (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
@@ -518,9 +535,11 @@ internal static partial class AfterRunAuthorityHarness
                                 + $"monitor={runtime.Coordinator.State.ActiveConditionMonitor is not null}.");
                             receipts.Add(applied.Receipt!);
                             SaveEvidence(token + "-accepted", applied);
-                            Require(lastActionTitles.SequenceEqual(new[] { "Damage saved" }),
-                                "The damage review did not acknowledge the saved receipt.");
-                            SaveEvidence(token + "-confirmation", new { titles = lastActionTitles, messages = lastActionMessages });
+                            string savedChange = Sr5PlaytimeDamageWizardPage.SavedChange(applied.Receipt!);
+                            Require(IssuedElements(damage).OfType<Label>().Count(label =>
+                                label.IsVisible && label.Text == savedChange) == 1,
+                                "The player must see the exact saved change once on the returning page.");
+                            SaveEvidence(token + "-confirmation", new { savedChange, titles = lastActionTitles, messages = lastActionMessages });
                             Require(ReferenceEquals(navigation.CurrentPage, damage), "Damage confirmation did not return to its wizard.");
                             await navigation.PopAsync();
                             Require(ReferenceEquals(navigation.CurrentPage, play), "Damage review did not return to the same Play page.");

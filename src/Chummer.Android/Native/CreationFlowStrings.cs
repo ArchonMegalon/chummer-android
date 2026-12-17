@@ -9,6 +9,9 @@ namespace Chummer.Android.Native;
 /// </summary>
 public static class CreationFlowStrings
 {
+    internal static string DashboardSavePrioritiesFirst => Get("Dashboard.SavePrioritiesFirst",
+        "Save your priorities first.");
+
     internal static string AugmentationContextLockMessage => Get("Augmentation.ContextLocked",
         "Augmentations lock Attributes, Skills, Qualities and Magic/Resonance to protect the saved purchase. These choices are read only. You can still continue creation, buy gear, or go back.");
 

@@ -404,6 +404,7 @@
   <data name="Gear.BudgetChanged" xml:space="preserve"><value>Tu presupuesto ha cambiado. Revisa el equipo que conservas para continuar.</value></data>
   <data name="Dashboard.Unavailable" xml:space="preserve"><value>No se pudieron cargar tus elecciones de creación. Vuelve a abrir este runner para intentarlo de nuevo.</value></data>
   <data name="Dashboard.Loading" xml:space="preserve"><value>Cargando tus elecciones de creación…</value></data>
+  <data name="Dashboard.SavePrioritiesFirst" xml:space="preserve"><value>Guarda primero tus prioridades.</value></data>
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>No se pudieron cargar algunas opciones. Vuelve a cargarlas o abre de nuevo este runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>No se pudieron cargar algunos pasos. Puedes usar los pasos disponibles o volver a cargar los demás.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Volver a cargar</value></data>
