@@ -8,16 +8,27 @@ using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunGearBasketRenderingAsync(string contentRoot)
     {
+        await VerifyGearBasketAsync(contentRoot, saved: false);
+        await VerifyGearBasketAsync(contentRoot, saved: true);
+        foreach (string locale in new[] { "en-GB", "de-AT", "es-MX" })
+            Require(CreationFlowStrings.Get("Gear.AvailableCatalog", "missing", CultureInfo.GetCultureInfo(locale)) != "missing",
+                "Missing available-catalog resource: " + locale);
+        Console.WriteLine("PASS Gear basket rendering: fresh and saved, filtered Micro-Transceiver, quantities, explicit review, stable catalog, no writes and stale-owner rejection");
+    }
+
+    private static async Task VerifyGearBasketAsync(string contentRoot, bool saved)
+    {
         var owners = new ControlledLinkedOwner();
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
             creationFinalization: true, productionCreationOverview: true);
-        var before = PrepareActualFinalizationReadyContext(runtime);
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeGear: !saved);
         await HydrateFinalizationOwnerAsync(runtime, owners, before);
         var store = new FileWorkspaceStore(runtime.StateDirectory);
         var gear = new CharacterCreationGearInteractionPresenter(
@@ -28,30 +39,33 @@ internal static partial class AfterRunAuthorityHarness
         {
             var page = new CreationGearPage(runtime.Coordinator, gear, runtime.Presenter);
             var type = typeof(CreationGearPage);
-            await (Task)type.GetMethod("PrepareForAppearanceRefreshAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(page, [CancellationToken.None])!;
-            type.GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            _ = new NavigationPage(page);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             var load = (CharacterCreationGearInteractionLoadResult)type.GetField("_loaded", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
             var state = load.State ?? throw new InvalidOperationException("Actual Gear authority unavailable.");
             const string flashlight = "gear:c49a893a-d445-4aac-bec0-c8501cba4c2c";
             const string prefix = "creation-gear-basket-gear-c49a893a-d445-4aac-bec0-c8501cba4c2c";
             Button Button(string id) => MinimalVisible(page).OfType<Button>().Single(item => item.AutomationId == id);
-            var search = MinimalVisible(page).OfType<SearchBar>().Single();
+            SearchBar Search() => MinimalVisible(page).OfType<SearchBar>().Single(item => item.AutomationId == "creation-gear-search");
+            var search = Search();
             var catalog = MinimalVisible(page).OfType<Button>()
                 .Where(item => item.AutomationId?.StartsWith("creation-gear-catalog-", StringComparison.Ordinal) == true).ToArray();
-            Require(catalog.Length > 20, "Test must render the real catalog, not an empty substitute.");
+            const int pageSize = 12;
             string CatalogId(CharacterCreationGearCatalogOption option) => "creation-gear-catalog-"
                 + new string(option.OptionId.Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-').ToArray());
             bool Available(CharacterCreationGearCatalogOption option) => option.IsSelectable && option.PricingIsExact
                 && option.AvailabilityIsExact && option.Blockers.Count == 0;
             var eligible = state.Authority.Options.Where(Available)
-                .OrderBy(option => option.Category, StringComparer.Ordinal)
+                .OrderBy(option => CreationFlowStrings.Get("Gear.Type." + option.Category, option.Category),
+                    StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(option => option.Name, StringComparer.Ordinal)
                 .ThenBy(option => option.OptionId, StringComparer.Ordinal).ToArray();
             Require(state.Authority.Options.Any(option => !Available(option)), "SETUP: real catalog has no blocked options.");
+            Require(eligible.Length > pageSize && Button("creation-gear-catalog-next").IsEnabled,
+                "The full equipment catalog must have another page.");
             Require(catalog.Where(button => button.AutomationId is not
                     ("creation-gear-catalog-next" or "creation-gear-catalog-previous"))
-                .Select(button => button.AutomationId).SequenceEqual(eligible.Take(40).Select(CatalogId)),
+                .Select(button => button.AutomationId).SequenceEqual(eligible.Take(pageSize).Select(CatalogId)),
                 "Catalog does not show exactly the first page of Core-eligible equipment.");
             Require(!MinimalVisible(page).OfType<Label>().Any(label => label.Text?.Contains("creation-gear-", StringComparison.Ordinal) == true),
                 "Catalog exposes internal rejection codes.");
@@ -64,7 +78,7 @@ internal static partial class AfterRunAuthorityHarness
                 .Invoke(page, [state, flashlight, quantity]);
             void StableCatalog()
             {
-                Require(ReferenceEquals(search, MinimalVisible(page).OfType<SearchBar>().Single())
+                Require(ReferenceEquals(search, Search())
                     && catalog.SequenceEqual(MinimalVisible(page).OfType<Button>()
                         .Where(item => item.AutomationId?.StartsWith("creation-gear-catalog-", StringComparison.Ordinal) == true)),
                     "Basket-only change rebuilt the catalog/search native controls.");
@@ -88,7 +102,23 @@ internal static partial class AfterRunAuthorityHarness
             var retained = Button(prefix + "-remove");
             ((IButtonController)retained).SendClicked();
             StableCatalog();
-            Require(!Button("creation-gear-preview").IsEnabled, "Returning to the saved empty basket left preview enabled.");
+            void EmptyBasket()
+            {
+                Require(MinimalVisible(page).Any(item => item.AutomationId == "creation-gear-basket-empty"),
+                    "Removing the last item did not restore the empty basket.");
+                if (!saved)
+                {
+                    Require(Button("creation-gear-preview").IsEnabled,
+                        "A new runner must be able to review an empty basket.");
+                    return;
+                }
+                var next = page.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                Require(next.Text == CreationFlowStrings.Get("Gear.ContinueNext", "missing")
+                    && next.Command?.CanExecute(next.CommandParameter) == true
+                    && !MinimalVisible(page).Any(item => item.AutomationId == "creation-gear-preview"),
+                    "An unchanged saved basket must offer Continue without another review.");
+            }
+            EmptyBasket();
             var selectable = catalog.First(button => button.IsEnabled
                 && button.AutomationId is not ("creation-gear-catalog-next" or "creation-gear-catalog-previous"));
             var option = state.Authority.Options.Single(option => selectable.AutomationId
@@ -109,18 +139,55 @@ internal static partial class AfterRunAuthorityHarness
             applyFilter.Invoke(page, [string.Empty]);
             Require(MinimalVisible(page).OfType<Button>().Where(button => button.AutomationId?.StartsWith("creation-gear-catalog-", StringComparison.Ordinal) == true
                     && button.AutomationId is not ("creation-gear-catalog-next" or "creation-gear-catalog-previous"))
-                .Select(button => button.AutomationId).SequenceEqual(eligible.Take(40).Select(CatalogId)),
+                .Select(button => button.AutomationId).SequenceEqual(eligible.Take(pageSize).Select(CatalogId)),
                 "Clearing the search lost eligible rows or restored unavailable rows.");
+            // Exercise the same search and catalog button a player uses, without saving.
+            const string searchTerm = "Micro-Transceiver";
+            var transceiver = eligible.Single(item => item.Name == searchTerm);
+            string catalogId = CatalogId(transceiver);
+            string line = catalogId.Replace("creation-gear-catalog-", "creation-gear-basket-", StringComparison.Ordinal);
+            search.Text = searchTerm;
+            await page.SearchRefresh;
+            ((ISearchBarController)search).OnSearchButtonPressed();
+            var add = MinimalVisible(page).OfType<Button>().Single(item =>
+                item.AutomationId?.StartsWith("creation-gear-catalog-gear-", StringComparison.Ordinal) == true);
+            Require(add.AutomationId == catalogId && add.IsEnabled,
+                "The Micro-Transceiver search must return the actual available catalog row.");
+            string Marker() => MinimalVisible(page).OfType<Label>().Single(item =>
+                item.AutomationId == add.AutomationId + "-value").Text!;
+            string initialDescription = SemanticProperties.GetDescription(add)!;
+            Require(Marker() == "+" && initialDescription.Contains(searchTerm),
+                "Unselected equipment needs an add affordance and its original accessible name.");
+            void CheckLine(int expected)
+            {
+                var card = MinimalVisible(page).OfType<Border>().Single(item => item.AutomationId == line);
+                Require(MinimalVisible(card).OfType<Label>().Any(label => label.Text == expected.ToString(CultureInfo.InvariantCulture))
+                    && !MinimalVisible(page).Any(item => item.AutomationId == "creation-gear-basket-empty")
+                    && Button("creation-gear-preview").IsEnabled
+                    && Marker() == "×" + expected.ToString(CultureInfo.InvariantCulture)
+                    && SemanticProperties.GetDescription(add) ==
+                        $"{initialDescription}. {AndroidSurfaceStrings.Resolve()["Gear.Quantity"]} {expected}"
+                    && ReferenceEquals(search, Search()) && ReferenceEquals(add, Button(add.AutomationId!)),
+                    "Editing a filtered item lost its quantity, review action, search field or catalog row.");
+            }
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)add).SendClicked()));
+            CheckLine(1);
+            ((IButtonController)Button(line + "-increment")).SendClicked();
+            CheckLine(2);
+            ((IButtonController)Button(line + "-decrement")).SendClicked();
+            CheckLine(1);
+            ((IButtonController)Button(line + "-remove")).SendClicked();
+            EmptyBasket();
+            Require(Marker() == "+" && SemanticProperties.GetDescription(add) == initialDescription,
+                "Removing equipment left an old quantity in the catalog or accessibility description.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
             owners.Set(ContactsOwnerA);
             owners.Set(ContactsOwnerB);
             Set(1);
             Require(!((Dictionary<string, int>)type.GetField("_basket", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!).ContainsKey(flashlight),
                 "A stale account display edited the replacement account's basket.");
+            IssuedPageLifecycle(page, "OnDisappearing");
         });
-        foreach (string locale in new[] { "en-GB", "de-AT", "es-MX" })
-            Require(CreationFlowStrings.Get("Gear.AvailableCatalog", "missing", CultureInfo.GetCultureInfo(locale)) != "missing",
-                "Missing available-catalog resource: " + locale);
-        Console.WriteLine("PASS Gear basket rendering: only Core-eligible rows, stable catalog, bounded quantity, no write and stale-owner rejection");
     }
 
     internal static async Task RunGearSaveFeedbackAsync(string contentRoot)
