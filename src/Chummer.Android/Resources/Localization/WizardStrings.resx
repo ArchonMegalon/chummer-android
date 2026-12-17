@@ -32,9 +32,9 @@
   <data name="Common.Used" xml:space="preserve"><value>Used</value></data>
   <data name="Common.Value" xml:space="preserve"><value>Value</value></data>
 
-  <data name="Priority.Actions.Preview" xml:space="preserve"><value>Preview assignments draft</value></data>
+  <data name="Priority.Actions.Preview" xml:space="preserve"><value>Review draft</value></data>
   <data name="Priority.Actions.Reset" xml:space="preserve"><value>Reset rank selections</value></data>
-  <data name="Priority.Actions.Scope" xml:space="preserve"><value>Selection is local until the exact Core preview is explicitly confirmed. No character XML or legacy editor field is changed by this page.</value></data>
+  <data name="Priority.Actions.Scope" xml:space="preserve"><value>Review your choices, then confirm and save your draft.</value></data>
   <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Waiting for the metatype adjustment.</value></data>
   <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Ready</value></data>
   <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Not ready yet</value></data>
@@ -78,8 +78,8 @@
   <data name="Priority.DetailPage.Karma" xml:space="preserve"><value>Karma {0}</value></data>
   <data name="Priority.Draft.BaseRevision" xml:space="preserve"><value>Base revision</value></data>
   <data name="Priority.Draft.Digest" xml:space="preserve"><value>Draft digest</value></data>
-  <data name="Priority.Draft.Restored" xml:space="preserve"><value>The rank, Heritage, and Talent selections were restored from Core auxiliary state after reload.</value></data>
-  <data name="Priority.Draft.Resumed" xml:space="preserve"><value>Resumed persisted draft</value></data>
+  <data name="Priority.Draft.Restored" xml:space="preserve"><value>Your draft choices have been restored.</value></data>
+  <data name="Priority.Draft.Resumed" xml:space="preserve"><value>Saved draft</value></data>
   <data name="Priority.Draft.Revision" xml:space="preserve"><value>Draft revision</value></data>
   <data name="Priority.Eyebrow" xml:space="preserve"><value>Character creation</value></data>
   <data name="Priority.Heading" xml:space="preserve"><value>Priority / Sum-to-Ten</value></data>

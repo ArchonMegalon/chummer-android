@@ -32,9 +32,9 @@
   <data name="Common.Used" xml:space="preserve"><value>Usado</value></data>
   <data name="Common.Value" xml:space="preserve"><value>Valor</value></data>
 
-  <data name="Priority.Actions.Preview" xml:space="preserve"><value>Previsualizar borrador de asignaciones</value></data>
+  <data name="Priority.Actions.Preview" xml:space="preserve"><value>Revisar borrador</value></data>
   <data name="Priority.Actions.Reset" xml:space="preserve"><value>Restablecer rangos seleccionados</value></data>
-  <data name="Priority.Actions.Scope" xml:space="preserve"><value>La selección permanece local hasta confirmar expresamente la vista previa exacta de Core. Esta página no cambia el XML del personaje ni ningún campo del editor anterior.</value></data>
+  <data name="Priority.Actions.Scope" xml:space="preserve"><value>Revisa tus elecciones y confírmalas para guardar el borrador.</value></data>
   <data name="Priority.Attributes.AdjustmentRequired" xml:space="preserve"><value>Falta aplicar el ajuste de metatipo.</value></data>
   <data name="Priority.Attributes.Complete" xml:space="preserve"><value>Listo</value></data>
   <data name="Priority.Attributes.Disabled" xml:space="preserve"><value>Pendiente</value></data>
@@ -78,8 +78,8 @@
   <data name="Priority.DetailPage.Karma" xml:space="preserve"><value>Karma {0}</value></data>
   <data name="Priority.Draft.BaseRevision" xml:space="preserve"><value>Revisión base</value></data>
   <data name="Priority.Draft.Digest" xml:space="preserve"><value>Resumen del borrador</value></data>
-  <data name="Priority.Draft.Restored" xml:space="preserve"><value>Las selecciones de rango, herencia y talento se restauraron desde el estado auxiliar de Core después de recargar.</value></data>
-  <data name="Priority.Draft.Resumed" xml:space="preserve"><value>Borrador guardado reanudado</value></data>
+  <data name="Priority.Draft.Restored" xml:space="preserve"><value>Se han recuperado tus elecciones del borrador.</value></data>
+  <data name="Priority.Draft.Resumed" xml:space="preserve"><value>Borrador guardado</value></data>
   <data name="Priority.Draft.Revision" xml:space="preserve"><value>Revisión del borrador</value></data>
   <data name="Priority.Eyebrow" xml:space="preserve"><value>Creación del personaje</value></data>
   <data name="Priority.Heading" xml:space="preserve"><value>Prioridad / Sum-to-Ten</value></data>
