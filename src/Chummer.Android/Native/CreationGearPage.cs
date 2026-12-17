@@ -42,7 +42,9 @@ public sealed partial class CreationGearPage : NativePageBase
     private bool _loading = true;
     private VerticalStackLayout _basketBody = new() { Spacing = 14 };
     private VerticalStackLayout _basketDetails = new() { Spacing = 6 };
-    private readonly List<(CharacterCreationGearCatalogOption Option, Border Row)> _catalogRows = [];
+    private sealed record CatalogRow(CharacterCreationGearCatalogOption Option, Border Card,
+        Button Add, Label Quantity, string Description);
+    private readonly List<CatalogRow> _catalogRows = [];
     private CancellationTokenSource? _continueLifetime;
     private CharacterCreationGearInteractionState? _continueUnavailableState;
     private CancellationTokenSource? _previewLifetime;
@@ -733,9 +735,14 @@ public sealed partial class CreationGearPage : NativePageBase
                     return Task.CompletedTask;
                 },
                 enabled,
-                $"creation-gear-catalog-{Token(option.OptionId)}");
+                $"creation-gear-catalog-{Token(option.OptionId)}",
+                value: "+");
+            var content = (Grid)row.Content!;
+            var entry = new CatalogRow(option, row, content.Children.OfType<Button>().Single(),
+                content.Children.OfType<Label>().Single(), SemanticProperties.GetDescription(row)!);
+            UpdateCatalogQuantity(entry);
             _catalog.Add(row);
-            _catalogRows.Add((option, row));
+            _catalogRows.Add(entry);
             _catalogDetails.Add(ExactValue($"creation-gear-catalog-{Token(option.OptionId)}-option-id", option.OptionId));
             _catalogDetails.Add(ExactValue($"creation-gear-catalog-{Token(option.OptionId)}-option-digest", option.OptionDigest));
         }
@@ -808,14 +815,26 @@ public sealed partial class CreationGearPage : NativePageBase
         // Quantity edits change the pending basket, not the catalog authority.
         // Preserve the catalog's native controls, search focus and scroll state.
         AddBasket(state);
-        foreach ((var option, var row) in _catalogRows)
+        foreach (var row in _catalogRows)
         {
-            bool enabled = CanAddCatalogOption(state, option);
-            Grid content = (Grid)row.Content!;
-            content.Children.OfType<Button>().Single().IsEnabled = enabled;
-            NativeTheme.BindColor(content.Children.OfType<Label>().Single(), global::Microsoft.Maui.Controls.Label.TextColorProperty, enabled ? NativeTheme.Muted : NativeTheme.Line);
-            row.Opacity = enabled ? 1 : 0.55;
+            if (row.Option.OptionId == optionId) UpdateCatalogQuantity(row);
+            bool enabled = CanAddCatalogOption(state, row.Option);
+            if (row.Add.IsEnabled == enabled) continue;
+            row.Add.IsEnabled = enabled;
+            row.Card.Opacity = enabled ? 1 : 0.55;
         }
+    }
+
+    private void UpdateCatalogQuantity(CatalogRow row)
+    {
+        // The basket can be offscreen while the player is searching.
+        string? count = _basket.TryGetValue(row.Option.OptionId, out int quantity)
+            ? quantity.ToString(_copy.DisplayCulture) : null;
+        row.Quantity.Text = count is null ? "+" : "×" + count;
+        string description = count is null ? row.Description
+            : $"{row.Description}. {_copy["Gear.Quantity"]} {count}";
+        SemanticProperties.SetDescription(row.Add, description);
+        SemanticProperties.SetDescription(row.Card, description);
     }
 
     private bool CanAddCatalogOption(CharacterCreationGearInteractionState state,

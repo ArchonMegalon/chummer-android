@@ -3634,8 +3634,17 @@ internal static partial class AfterRunAuthorityHarness
             countedCatalogSources.Reads = 0;
             SearchBar Search() => MinimalVisible(catalogPage).OfType<SearchBar>().Single();
             var retainedSearch = Search();
-            var retainedReview = MinimalVisible(catalogPage).OfType<Button>().Single(item =>
-                item.AutomationId == "creation-qualities-open-review");
+            // The native toolbar delegates to a hidden button owned by the current action row.
+            Button ReviewTarget() => MinimalVisible(catalogPage).OfType<VerticalStackLayout>()
+                .SelectMany(layout => layout.Children.OfType<Button>())
+                .Single(item => item.AutomationId == "creation-qualities-open-review");
+            ToolbarItem NextAction() => catalogPage.ToolbarItems.Single(item =>
+                item.AutomationId == "creation-review-next-action");
+            var retainedReview = ReviewTarget();
+            var retainedNext = NextAction();
+            Require(!retainedReview.IsVisible && retainedNext.Text == retainedReview.Text
+                && retainedNext.Command?.CanExecute(retainedNext.CommandParameter) == true,
+                "The empty selection must offer review through the toolbar without a duplicate button.");
             retainedSearch.Text = "Spike Resistance";
             ((ISearchBarController)retainedSearch).OnSearchButtonPressed();
             var inlineRating = MinimalVisible(catalogPage).OfType<Picker>().Single(item =>
@@ -3650,8 +3659,9 @@ internal static partial class AfterRunAuthorityHarness
                 item.AutomationId?.StartsWith("creation-quality-info-", StringComparison.Ordinal) == true);
             retainedSearch.Text = "no-such-quality-focus-regression";
             ((ISearchBarController)retainedSearch).OnSearchButtonPressed();
-            Require(ReferenceEquals(Search(), retainedSearch) && ReferenceEquals(retainedReview,
-                MinimalVisible(catalogPage).OfType<Button>().Single(item => item.AutomationId == "creation-qualities-open-review")),
+            Require(ReferenceEquals(Search(), retainedSearch) && ReferenceEquals(retainedReview, ReviewTarget())
+                && ReferenceEquals(retainedNext, NextAction())
+                && retainedNext.Command?.CanExecute(retainedNext.CommandParameter) == true,
                 "Submitting a Quality search must not detach its editor or rebuild unrelated actions.");
             Require(!MinimalVisible(catalogPage).OfType<Button>().Any(item =>
                 item.AutomationId?.StartsWith("creation-quality-info-", StringComparison.Ordinal) == true),
