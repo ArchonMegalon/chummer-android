@@ -50,7 +50,7 @@ public sealed partial class CareerMagicPage
         SemanticProperties.SetDescription(ratings, S("Choose a target level"));
         foreach (var target in targets)
             ratings.Items.Add(F("Level {0} · {1} PP{2}", target.Plan.Quote.Proposed.TotalRating,
-                target.Plan.Quote.IncrementalCost, target.Plan.Command.ApplyWayDiscount ? S(" · Way discount") : ""));
+                target.Plan.Quote.IncrementalCost, WaySuffix(target.Plan)));
         ratings.SelectedIndex = _target is null ? -1 : Array.IndexOf(targets, _target);
         ratings.SelectedIndexChanged += (_, _) =>
         {
@@ -70,10 +70,13 @@ public sealed partial class CareerMagicPage
         }, read: true), selectionCurrent);
     }
 
+    private static string WaySuffix(CharacterCareerPowerPlan plan)
+        => plan.Command.ApplyWayDiscount ? S(" · Way discount") : "";
+
     private void PowerQuote(CharacterCareerPowerPlan plan)
     {
         _body.Add(NativeTheme.Body(F("Level {0} → {1} · spend {2} PP", plan.Quote.Current.TotalRating,
-            plan.Quote.Proposed.TotalRating, plan.Quote.IncrementalCost)));
+            plan.Quote.Proposed.TotalRating, plan.Quote.IncrementalCost) + WaySuffix(plan)));
         _body.Add(NativeTheme.Body(F("Remaining PP {0} → {1}", plan.Quote.CurrentRemainingPoints, plan.Quote.ProposedRemainingPoints)));
     }
 

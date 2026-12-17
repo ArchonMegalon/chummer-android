@@ -1057,6 +1057,27 @@ internal static class CreationMagicNativeRuntimeTests
             CharacterCreationWizardStepIds.MagicResonance, "Magic", CharacterCreationWizardStepStatuses.Blocked,
             IsRequired: true, IsAvailable: false, IsComplete: false, [],
             [CharacterCreationFinalizationBlockers.MagicResonanceDraftRequired], [], []);
+        var optional = stage with
+        {
+            IsRequired = false, Status = CharacterCreationWizardStepStatuses.NotStarted, Blockers = []
+        };
+        var mundane = editor with
+        {
+            Talent = editor.Talent with { Kind = CharacterCreationMagicResonanceKinds.Mundane },
+            HasPendingDraft = false
+        };
+        Require(BuildPageUiProjection.IsEmptyMundaneStage(optional, mundane)
+            && BuildPageUiProjection.IsEmptyMundaneStage(optional with { IsAvailable = true }, mundane)
+            && !BuildPageUiProjection.IsEmptyMundaneStage(optional, null)
+            && !BuildPageUiProjection.IsEmptyMundaneStage(optional, editor)
+            && !BuildPageUiProjection.IsEmptyMundaneStage(optional, mundane with { HasPendingDraft = true })
+            && !BuildPageUiProjection.IsEmptyMundaneStage(optional with { IsRequired = true }, mundane)
+            && !BuildPageUiProjection.IsEmptyMundaneStage(optional with { Warnings = ["review"] }, mundane)
+            && !BuildPageUiProjection.IsEmptyMundaneStage(stage, mundane),
+            "Only the empty Mundane dashboard step may disappear. Preserve Magic choices and re-review.");
+        Require(BuildPage.MagicResonanceStageDetail(mundane)
+                == CreationMagicResonancePage.KindLabel(CharacterCreationMagicResonanceKinds.Mundane),
+            "An older snapshot still showing a required row must not prompt for Mundane choices.");
         bool ready = CreationMagicResonancePhoneAuthority.IsReady(state, editor, overview);
         var preparedDraft = new CreationMagicResonancePhoneDraft();
         Require(preparedDraft.TryBindLoaded(state, overview, out var bound)
