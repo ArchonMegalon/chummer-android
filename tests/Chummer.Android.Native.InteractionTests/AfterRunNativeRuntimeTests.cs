@@ -35,6 +35,8 @@ public class AfterRunCalendarProjectionProxy : DispatchProxy
     internal bool PauseProjection = true;
     internal string? MutationFault;
     internal int ApplyCalls;
+    internal int UnavailableInjuryReads;
+    internal int InjuryReadCalls;
     internal WorkspaceWizardRequest? Pending;
     internal WorkspaceWizardResult? ApplyResult;
     internal OwnerContextStamp? PendingOwner;
@@ -42,6 +44,17 @@ public class AfterRunCalendarProjectionProxy : DispatchProxy
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.DeclaringType == typeof(IOwnerBoundWorkspaceProjectionClient)
+            && method.Name == nameof(IOwnerBoundWorkspaceProjectionClient.GetSectionAsync)
+            && (args?[2] as string) == "conditionmonitor")
+        {
+            InjuryReadCalls++;
+            if (UnavailableInjuryReads > 0)
+            {
+                UnavailableInjuryReads--;
+                return Task.FromResult<System.Text.Json.Nodes.JsonNode?>(null);
+            }
+        }
         if (method!.Name == nameof(IWorkspaceWizardMutationClient.ApplyWizardMutationAsync))
             return ApplyAsync(method, args!);
         if (method.Name == nameof(IWorkspaceWizardMutationClient.LookupWizardMutationAsync))
@@ -998,7 +1011,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true);
         await runtime.Coordinator.InitializeAsync();
-        await runtime.LoadRunnerAsync();
+        // The receipt reads source-derived injury tracks from the saved runner.
+        await runtime.LoadRunnerAsync(JournalAccountCareerRunner(contentRoot));
         var reward = await runtime.PrepareRewardAsync();
         await reward.ConfirmAsync();
         Require(reward.CanContinue, "Real reward did not reach the saved handoff.");
@@ -1074,6 +1088,59 @@ internal static partial class AfterRunAuthorityHarness
                 && settled.Document.AuxiliaryState.CharacterAfterRunRewardReceipts?.Count == 1
                 && settled.Document.AuxiliaryState.CharacterAfterRunSettlementReceipts?.Count == 1,
             "Atomic settlement duplicated contacts or changed the independent reward receipt count.");
+
+        var receiptPage = (Sr5AfterRunSettlementReceiptPage)navigation.CurrentPage;
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+        var probe = (AfterRunCalendarProjectionProxy)(object)client;
+        probe.Inner = runtime.Client;
+        probe.PauseProjection = false;
+        probe.UnavailableInjuryReads = 1;
+        var clientField = typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = clientField.GetValue(runtime.Coordinator);
+        Label InjuryTrack(string track) => IssuedElements(receiptPage).OfType<Label>()
+            .Single(label => label.AutomationId == "sr5-after-run-injuries-" + track);
+        try
+        {
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing"));
+            string[] tracks = ["physical", "stun"];
+            var savedInjuries = tracks.Select(track => InjuryTrack(track).Text).ToArray();
+            Require(savedInjuries.All(text => !string.IsNullOrWhiteSpace(text)
+                    && !text.Contains("unavailable", StringComparison.Ordinal)),
+                "The receipt did not initially show both saved Core injury tracks.");
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            clientField.SetValue(runtime.Coordinator, client);
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing"));
+            Require(probe.InjuryReadCalls == 1 && probe.UnavailableInjuryReads == 0
+                    && runtime.Coordinator.State.WorkspaceId == runtime.Id
+                    && runtime.Coordinator.State.SavedRevision == settled.SavedRevision
+                    && InjuryTrack("physical").Text?.Contains("No healthy state is assumed.", StringComparison.Ordinal) == true
+                    && InjuryTrack("stun").Text?.Contains("No healthy state is assumed.", StringComparison.Ordinal) == true,
+                "The receipt did not retain an unavailable injury read for the current saved runner.");
+            var retry = IssuedElements(receiptPage).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-after-run-injuries-retry");
+            Require(retry.IsVisible && retry.IsEnabled, "The saved settlement receipt has no usable injury retry.");
+            RequireSameRewardDocument(settled, store.Get(runtime.Id).Value!);
+            await ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+            Require(tracks.Select(track => InjuryTrack(track).Text).SequenceEqual(savedInjuries),
+                "The actual receipt retry did not recover both saved Core injury tracks.");
+            Require(probe.InjuryReadCalls == 2 && ReferenceEquals(navigation.CurrentPage, receiptPage)
+                    && !IssuedElements(receiptPage).Any(element => element.AutomationId == "sr5-after-run-injuries-retry"),
+                "Receipt injury recovery reread unexpectedly or retained the failed-read action.");
+            await ui.BeginAsyncVoid(() => RewardPropagateClick(retry));
+            Require(probe.InjuryReadCalls == 2, "A retained injury retry reread after its render expired.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            clientField.SetValue(runtime.Coordinator, originalClient);
+        }
+        var retried = store.Get(runtime.Id).Value!;
+        RequireSameRewardDocument(settled, retried);
+        Require(retried.Document.AuxiliaryState.CharacterAfterRunRewardReceipts?.Count == 1
+                && retried.Document.AuxiliaryState.CharacterAfterRunSettlementReceipts?.Count == 1,
+            "Receipt injury retry applied another reward or settlement.");
+
         var command = draft.ToCommand();
         var replay = await runtime.Coordinator.SettleAfterRunAsync(command);
         Require(replay?.Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed,
@@ -1091,7 +1158,7 @@ internal static partial class AfterRunAuthorityHarness
             "Returning to the reward confused its historical receipt with current post-settlement balances.");
         RequireSameRewardDocument(settled, store.Get(runtime.Id).Value!);
         Require(!claimedSigned, "A manually entered proposal was presented as a signed run context.");
-        Console.WriteLine("PASS actual manual proposal, Core quote, native review stages, atomic settlement and duplicate/cold receipt recovery");
+        Console.WriteLine("PASS actual manual proposal, Core quote, native review stages, atomic settlement, receipt injury retry and duplicate/cold receipt recovery");
     }
 
     private static Button PageButton(Page page, string automationId)
