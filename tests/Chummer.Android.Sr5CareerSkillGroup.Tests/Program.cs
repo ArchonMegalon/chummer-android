@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Chummer.Application.Characters;
 using Chummer.Android.Native;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
@@ -12,6 +13,12 @@ internal static class Program
     private static readonly Guid ActionId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly DateTime ExpenseDate =
         new(2081, 6, 3, 19, 30, 0, DateTimeKind.Unspecified);
+    private static readonly Sr5CareerSkillGroupRuntimeAuthority PriorAuthority = new(
+        "chummer.android.sr5-career-skill-group-runtime/v2",
+        "d007b96b62244eb3a96dfbe6b9c16cbb0bbb12c7",
+        "2258f103226d51ecb7f4d8f2bb71e4bbda70c5e3",
+        "c6d94edc7657b0e1fac6d6f89c901eb4805909dbb5d539e14d44a9206ef9f59f",
+        "91f9a02f2fbbdb5d2217ee7e37960e5b6eb904ed8ae7f6229b4f9fd1893c2548");
 
     private static async Task Main(string[] args)
     {
@@ -35,8 +42,13 @@ internal static class Program
         Console.WriteLine("7 CAS and shared mutation owner");
         CheckpointCasRejectsForgedResolutionAndWrongOwner();
         SharedMutationOwnerBlocksCrossLaneApply();
+        Console.WriteLine("8 prior authority recovery boundaries");
+        PriorIdentityAndBindingsRemainExact();
+        await PriorReviewedOnlyAllowsDiscardAsync();
+        await PriorApplyingRecoveryIsLookupOnlyAsync();
+        await PriorAbsenceRequiresExactProofAsync();
         await AmendedSettingsRouteTests.RunAsync();
-        Console.WriteLine("SR5 Career SkillGroup authority tests passed: 8 plus amended settings route");
+        Console.WriteLine("SR5 Career SkillGroup authority tests passed: 12 plus amended settings route");
     }
 
     private static void ExactDraftBindsTypedIdentityQuotePlanAndDigests()
@@ -63,6 +75,9 @@ internal static class Program
             "The verified bundled-content digest must remain bound.");
         Require(draft.RuntimeAuthority.RuntimeDigest == Sr5CareerSkillGroupRuntimeAuthority.CurrentRuntimeDigest,
             "The exact Core/Presentation/content runtime digest must remain bound.");
+        Require(draft.RuntimeAuthority.ContentDigest == "97eb868ebc4b33e5f351767b9409dbaeedc20d67d644fabee1459b0b0d755869"
+            && draft.RuntimeAuthority.RuntimeDigest == "28bee590c4027b55786b0b560bfbd101466987078d6da6e808937acf1087b6cb",
+            "New reviews must use the shipped manifest generation and recomputed runtime digest.");
         // A valid hash cannot authorize an older engine or a content checkout
         // substituted for the runtime, even when the packaged data is unchanged.
         foreach ((string core, string presentation) in new[]
@@ -500,6 +515,301 @@ internal static class Program
             out blocker), blocker);
         Require(applying.Phase == Sr5CareerCheckpointPhase.Applying,
             "Skill-group apply may begin after the foreign owner is durably released.");
+    }
+
+    private static void PriorIdentityAndBindingsRemainExact()
+    {
+        Sr5CareerSkillGroupCheckpoint prior = PriorCheckpoint();
+        Require(PriorAuthority.RuntimeDigest == Sr5CareerSkillGroupRuntimeAuthority.ComputeRuntimeDigest(
+            PriorAuthority.ContractName, PriorAuthority.CoreRevision,
+            PriorAuthority.PresentationRevision, PriorAuthority.ContentDigest),
+            "The historical fixture must carry the complete original runtime identity.");
+        Require(prior.IsValidForRecovery() && !prior.IsStructurallyValid()
+            && !prior.Draft.IsExact() && prior.Draft.IsRecoverable(),
+            "The exact historical identity is recovery authority only.");
+        Require(prior.IdempotencyKey == prior.Draft.ActionPlan.IdempotencyKey
+            && prior.IdempotencyKey != Draft().ActionPlan.IdempotencyKey,
+            "Recovery must retain the historical key, never substitute the new generation key.");
+        Require(!prior.TryResume(Editor(41, prior.Draft.Quote), out _, out _)
+            && !prior.MatchesActionDraft(prior.Draft) && prior.MatchesRecoveryDraft(prior.Draft),
+            "An old review must not be resumed into a current action.");
+
+        foreach (Sr5CareerSkillGroupRuntimeAuthority invalid in new[]
+        {
+            PriorAuthority with { ContractName = PriorAuthority.ContractName + "-unknown" },
+            PriorAuthority with { CoreRevision = new string('a', 40) },
+            PriorAuthority with { PresentationRevision = new string('b', 40) },
+            PriorAuthority with { ContentDigest = Sr5CareerSkillGroupRuntimeAuthority.CurrentContentDigest },
+            PriorAuthority with { RuntimeDigest = Sr5CareerSkillGroupRuntimeAuthority.CurrentRuntimeDigest },
+            PriorAuthority with { ContentDigest = new string('c', 64) }
+        })
+        {
+            AssertLocked(Sr5CareerSkillGroupCheckpoint.FromDraft(prior.Draft with { RuntimeAuthority = invalid }));
+            // A self-consistent hash of an unknown identity is still not authority.
+            var rehashed = invalid with
+            {
+                RuntimeDigest = Sr5CareerSkillGroupRuntimeAuthority.ComputeRuntimeDigest(
+                    invalid.ContractName, invalid.CoreRevision, invalid.PresentationRevision, invalid.ContentDigest)
+            };
+            if (rehashed != PriorAuthority && rehashed != Sr5CareerSkillGroupRuntimeAuthority.Embedded)
+                AssertLocked(Sr5CareerSkillGroupCheckpoint.FromDraft(prior.Draft with { RuntimeAuthority = rehashed }));
+        }
+        foreach (Sr5CareerSkillGroupCheckpoint invalid in new[]
+        {
+            prior with { IdempotencyKey = Draft().ActionPlan.IdempotencyKey },
+            prior with { RouteId = "unknown" },
+            prior with { SchemaVersion = prior.SchemaVersion - 1 },
+            prior with { Draft = prior.Draft with { OwnerId = Guid.NewGuid() } },
+            prior with { Draft = prior.Draft with { ExpectedContentRevision = 42 } },
+            prior with { Draft = prior.Draft with { Binding = prior.Draft.Binding with { BindingDigest = new string('0', 64) } } },
+            prior with { Draft = prior.Draft with { Plan = prior.Draft.Plan with { ExpenseAmount = -1 } } },
+            prior with { Draft = prior.Draft with { Plan = prior.Draft.Plan with { TransactionId = Guid.NewGuid() } } },
+            prior with { Phase = Sr5CareerCheckpointPhase.Applied, Receipt = Receipt(prior.Draft) with { ReceiptDigest = new string('0', 64) } }
+        }) AssertLocked(invalid);
+
+        static void AssertLocked(Sr5CareerSkillGroupCheckpoint invalid)
+        {
+            Require(!invalid.IsValidForRecovery(), "Unknown identities and broken historical bindings must remain locked.");
+            string payload = JsonSerializer.Serialize(invalid);
+            MemoryBackend backend = new(payload);
+            Sr5CareerSkillGroupCheckpointStore store = new(backend);
+            Require(!store.TryRead(out _, out string blocker) && !string.IsNullOrEmpty(blocker),
+                "Invalid historical payloads must not be readable recovery authority.");
+            Require(!store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(invalid), out _)
+                && backend.Read() == payload, "Corruption must not be silently removed.");
+        }
+    }
+
+    private static async Task PriorReviewedOnlyAllowsDiscardAsync()
+    {
+        var prior = PriorCheckpoint();
+        var presenter = FakePresenter.Before(prior.Draft);
+        var owner = new MutableOwner(OwnerId);
+        var (store, backend, mutationBackend) = PersistedStore(prior, presenter, owner);
+        string payload = backend.Read();
+        Require(store.TryRead(out var read, out string blocker) && read.IdempotencyKey == prior.IdempotencyKey,
+            "The old review must remain readable with its exact historical key.");
+        Require(backend.Read() == payload, "Reading recovery state must not migrate or delete it.");
+        Require(!store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(read), out _, out _),
+            "An old Reviewed checkpoint cannot enter Applying.");
+        var empty = new Sr5CareerSkillGroupCheckpointStore(new MemoryBackend(),
+            new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, presenter.Editor, () => presenter.Binding));
+        Require(!empty.TryCreate(prior, out _, out _), "Old authority cannot admit a new review.");
+        var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, owner);
+        await RequireThrowsAsync<InvalidOperationException>(
+            () => coordinator.ApplyAsync(prior.Draft, prior with { Phase = Sr5CareerCheckpointPhase.Applying }, store),
+            "An old review cannot bypass admission through direct apply.");
+        await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ResolveAsync(prior, store),
+            "A Reviewed checkpoint is not a pending command to resolve.");
+        owner.OwnerId = Guid.NewGuid();
+        Require(!store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(prior), out _),
+            "A different owner cannot discard the old review.");
+        owner.OwnerId = OwnerId;
+        var clean = presenter.Binding;
+        foreach (var invalid in new[] { clean with { IsDirty = true }, clean with { WorkspaceId = new("foreign") } })
+        {
+            presenter.BindingValue = invalid;
+            Require(!store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(prior), out _),
+                "Discard requires the original clean runner binding.");
+        }
+        presenter.BindingValue = clean;
+        mutationBackend.Write(JsonSerializer.Serialize(MutationOwner(prior with { Version = 2 })));
+        Require(!store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(prior), out _)
+            && backend.Read() == payload, "An unresolved mutation prevents claiming the review was unsubmitted.");
+        mutationBackend.Remove(); // Restore the original unsubmitted fixture.
+        Require(store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(prior), out blocker), blocker);
+        Require(presenter.AdvanceCalls == 0 && presenter.LookupCalls == 0 && backend.Read() == string.Empty,
+            "Cancelling an unsubmitted prior review must not call Core.");
+
+        var current = Draft();
+        Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(current), out var review, out blocker), blocker);
+        Require(store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(review), out var applying, out blocker), blocker);
+        presenter.AdvanceHandler = command =>
+        {
+            presenter.PublishApplied(current);
+            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(
+                SuccessResult(current, command, CharacterCareerSkillGroupAdvanceServiceOutcome.Applied));
+        };
+        var applied = await coordinator.ApplyAsync(current, applying, store);
+        Require(applied.Status == Sr5CareerSkillGroupApplyStatus.Applied && presenter.AdvanceCalls == 1,
+            "A fresh current-authority review must still apply normally after discard.");
+    }
+
+    private static async Task PriorApplyingRecoveryIsLookupOnlyAsync()
+    {
+        var prior = PriorCheckpoint(Sr5CareerCheckpointPhase.Applying);
+        var presenter = FakePresenter.Before(prior.Draft);
+        var owner = new MutableOwner(OwnerId);
+        var (store, backend, mutationBackend) = PersistedStore(prior, presenter, owner);
+        string payload = backend.Read();
+        string ownerPayload = mutationBackend.Read();
+        var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, owner);
+        await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ApplyAsync(prior.Draft, prior, store),
+            "Prior Applying authority must never replay advancement.");
+        await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ApplyAsync(Draft(), prior, store),
+            "A current draft cannot borrow the historical Applying checkpoint.");
+        foreach (var invalid in new[]
+        {
+            MutationOwner(prior) with { IdempotencyKey = Draft().ActionPlan.IdempotencyKey },
+            MutationOwner(prior) with { OwnerId = Guid.NewGuid() },
+            MutationOwner(prior) with { ActionId = Guid.NewGuid() },
+            MutationOwner(prior) with { ApplyingCheckpointVersion = 4 }
+        })
+        {
+            mutationBackend.Write(JsonSerializer.Serialize(invalid));
+            await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ResolveAsync(prior, store),
+                "Recovery must acquire the exact historical owner, action, version and key.");
+        }
+        mutationBackend.Write(ownerPayload);
+        owner.OwnerId = Guid.NewGuid();
+        await RequireThrowsAsync<InvalidOperationException>(() => coordinator.ResolveAsync(prior, store),
+            "A foreign account must not query the historical command.");
+        owner.OwnerId = OwnerId;
+        Require(presenter.LookupCalls == 0 && presenter.AdvanceCalls == 0, "Failed admission must not dispatch.");
+        presenter.PublishApplied(prior.Draft); // Represents the saved result before the upgrade.
+        var success = SuccessResult(prior.Draft, prior.Draft.ToCommand(), CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed);
+        foreach (var invalid in new CharacterCareerSkillGroupAdvanceResult?[]
+        {
+            null,
+            success with { CommandDigest = new string('0', 64) },
+            success with { ResultDigest = new string('0', 64) },
+            success with { TransactionId = Guid.NewGuid() },
+            success with { Identity = new(Guid.NewGuid()) },
+            success with { WorkspaceId = new("foreign") },
+            success with { Receipt = success.Receipt! with { ReceiptDigest = new string('0', 64) } }
+        })
+        {
+            presenter.LookupHandler = _ => Task.FromResult(invalid);
+            var unresolved = await coordinator.ResolveAsync(prior, store);
+            Require(unresolved.Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown
+                && !store.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(prior), unresolved, out _, out _)
+                && backend.Read() == payload && mutationBackend.Read() == ownerPayload,
+                "Absent, foreign or damaged results must retain both historical locks.");
+        }
+        presenter.LookupHandler = _ =>
+        {
+            owner.OwnerId = Guid.NewGuid();
+            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(success);
+        };
+        Require((await coordinator.ResolveAsync(prior, store)).Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown,
+            "Changing the owner during lookup must invalidate recovery.");
+        owner.OwnerId = OwnerId;
+        presenter.LookupHandler = command =>
+        {
+            Require(command == prior.Draft.ToCommand(), "Lookup must retain the complete original typed command.");
+            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(success);
+        };
+        var resolution = await coordinator.ResolveAsync(prior, store);
+        Require(resolution.Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified, resolution.Message);
+        Require(!store.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(prior),
+            resolution with { Message = "forged" }, out _, out _), "Historical recovery still requires a signed proof.");
+        Require(store.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(prior),
+            resolution, out var applied, out string blocker), blocker);
+        Require(applied.IdempotencyKey == prior.IdempotencyKey && applied.Draft.RuntimeAuthority == PriorAuthority
+            && applied.Receipt == resolution.Receipt && string.IsNullOrEmpty(mutationBackend.Read()),
+            "Verified recovery must preserve the old identity and release only its original owner.");
+        // Reopen the Applied checkpoint and verify acknowledgement after process restart.
+        var (reopened, _, _) = PersistedStore(applied, presenter, owner);
+        Require(reopened.TryRead(out var saved, out blocker), blocker);
+        Require((await coordinator.ResolveAsync(saved, reopened)).Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified,
+            "A prior Applied checkpoint must remain recoverable.");
+        Require(!reopened.TryDeleteApplied(Sr5CareerSkillGroupCheckpointCas.From(saved),
+            resolution.Receipt! with { ReceiptDigest = new string('0', 64) }, out _),
+            "A forged receipt cannot acknowledge historical work.");
+        Require(reopened.TryDeleteApplied(Sr5CareerSkillGroupCheckpointCas.From(saved), resolution.Receipt!, out blocker), blocker);
+        Require(!reopened.TryRead(out _, out blocker) && string.IsNullOrEmpty(blocker), blocker);
+        Require(await coordinator.LookupTrainingReceiptAsync(PriorCheckpoint()) == resolution.Receipt,
+            "An acknowledged historical training command may recover its positive receipt only.");
+        Require(presenter.AdvanceCalls == 0, "No historical recovery or acknowledgement may buy again.");
+    }
+
+    private sealed class AbsentGroupWorkspace(CharacterCareerSkillGroupAdvanceCommand expected)
+        : ICharacterCareerSkillGroupAdvanceWorkspace
+    {
+        public CharacterCareerSkillGroupWorkspaceLookupResult Lookup(
+            CharacterWorkspaceId workspaceId, Guid transactionId, string commandDigest)
+        {
+            Require(workspaceId == expected.WorkspaceId && transactionId == expected.TransactionId
+                && CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeCommandDigest(expected, out var digest)
+                && commandDigest == digest, "Lookup must use the original operation.");
+            return new(CharacterCareerSkillGroupWorkspaceOutcome.NotFound, expected.ExpectedWorkspaceRevision);
+        }
+
+        public CharacterCareerSkillGroupWorkspaceReadResult Read(
+            CharacterWorkspaceId workspaceId, CharacterCareerSkillGroupIdentity identity) =>
+            throw new InvalidOperationException("Receipt recovery must not request a new quote.");
+
+        public CharacterCareerSkillGroupWorkspaceCommitResult Commit(
+            CharacterCareerSkillGroupWorkspaceCommitRequest request) =>
+            throw new InvalidOperationException("Receipt recovery must not dispatch another commit.");
+    }
+
+    private static async Task PriorAbsenceRequiresExactProofAsync()
+    {
+        var prior = PriorCheckpoint(Sr5CareerCheckpointPhase.Applying);
+        var presenter = FakePresenter.Before(prior.Draft);
+        var owner = new FixedOwner(OwnerId);
+        var (store, backend, mutationBackend) = PersistedStore(prior, presenter, owner);
+        var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, owner);
+        var command = prior.Draft.ToCommand();
+        var service = new CharacterCareerSkillGroupAdvanceService(new AbsentGroupWorkspace(command));
+        var absence = service.Lookup(command);
+        Require(absence.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Conflict
+            && absence.Blockers.SequenceEqual(new[] { "skill_group_not_applied" })
+            && absence.ResultDigest == string.Empty, "Expected the production lookup-only absence contract.");
+        foreach (var invalid in new[]
+        {
+            absence with { ResultDigest = new string('0', 64) },
+            absence with { CommandDigest = new string('0', 64) },
+            absence with { ReviewedQuote = prior.Draft.Quote },
+            absence with { CurrentWorkspaceRevision = prior.Draft.ExpectedContentRevision + 1 },
+            absence with { Outcome = CharacterCareerSkillGroupAdvanceServiceOutcome.Missing, Blockers = [] }
+        })
+        {
+            presenter.LookupHandler = _ => Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(invalid);
+            Require((await coordinator.ResolveAsync(prior, store)).Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown,
+                "A rejection or damaged absence proof must not unlock an old pending command.");
+        }
+        presenter.LookupHandler = _ => Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(absence);
+        var resolution = await coordinator.ResolveAsync(prior, store);
+        Require(resolution.Status == Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified, resolution.Message);
+        Require(store.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(prior),
+            resolution, out var review, out string blocker), blocker);
+        Require(review.Phase == Sr5CareerCheckpointPhase.Reviewed && review.IdempotencyKey == prior.IdempotencyKey
+            && mutationBackend.Read() == string.Empty, "Proven absence must preserve the old review and retire its owner.");
+        Require(!store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(review), out _, out _),
+            "Even proven absence cannot authorize replay under prior authority.");
+        Require(store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(review), out blocker), blocker);
+        Require(backend.Read() == string.Empty && presenter.AdvanceCalls == 0,
+            "Verified prior absence permits explicit discard with zero advances.");
+    }
+
+    private static Sr5CareerSkillGroupCheckpoint PriorCheckpoint(
+        Sr5CareerCheckpointPhase phase = Sr5CareerCheckpointPhase.Reviewed)
+    {
+        // Reconstruct the original action with ALL old identity fields before
+        // computing its key. Changing only a new checkpoint's digest is invalid.
+        var draft = Draft() with { RuntimeAuthority = PriorAuthority };
+        return Sr5CareerSkillGroupCheckpoint.FromDraft(draft, phase) with
+        {
+            Version = phase == Sr5CareerCheckpointPhase.Reviewed ? 1 : 2
+        };
+    }
+
+    private static Sr5CareerMutationOwner MutationOwner(Sr5CareerSkillGroupCheckpoint checkpoint)
+        => new(Sr5CareerMutationOwner.CurrentSchemaVersion, Sr5CareerMutationDomains.SkillGroupAdvance,
+            checkpoint.Draft.WorkspaceId.Value, checkpoint.Draft.OwnerId, checkpoint.Draft.Plan.TransactionId,
+            checkpoint.Version, checkpoint.Draft.ExpectedContentRevision, checkpoint.IdempotencyKey);
+
+    private static (Sr5CareerSkillGroupCheckpointStore Store, MemoryBackend Backend, MemoryBackend MutationBackend)
+        PersistedStore(Sr5CareerSkillGroupCheckpoint checkpoint, FakePresenter presenter,
+            ISr5CareerCheckpointOwnerAuthority owner)
+    {
+        MemoryBackend backend = new(JsonSerializer.Serialize(checkpoint));
+        MemoryBackend mutationBackend = new(checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            ? JsonSerializer.Serialize(MutationOwner(checkpoint)) : string.Empty);
+        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, presenter.Editor, () => presenter.Binding);
+        return (new Sr5CareerSkillGroupCheckpointStore(backend, authority, new(mutationBackend)), backend, mutationBackend);
     }
 
     private static Sr5CareerSkillGroupDraft Draft()

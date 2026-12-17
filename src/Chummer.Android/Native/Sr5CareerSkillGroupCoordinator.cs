@@ -80,6 +80,9 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(applyingCheckpoint);
         ArgumentNullException.ThrowIfNull(checkpointStore);
+        if (!draft.IsExact() || !applyingCheckpoint.IsStructurallyValid())
+            throw new InvalidOperationException(
+                "Only the current skill-group authority may submit an advancement.");
         using IDisposable applyingLease =
             await Task.Run(() => checkpointStore.AcquireDurableApplyingLeaseAsync(
                 applyingCheckpoint, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -160,7 +163,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         ArgumentNullException.ThrowIfNull(checkpointStore);
         Sr5CareerRunnerBinding before = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(before);
-        if (!checkpoint.IsStructurallyValid()
+        if (!checkpoint.IsValidForRecovery()
             || ownerAuthority.CurrentOwnerId == Guid.Empty
             || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
             || before.WorkspaceId != checkpoint.Draft.WorkspaceId)
@@ -179,6 +182,10 @@ public sealed class Sr5CareerSkillGroupCoordinator(
             CharacterCareerSkillGroupAdvanceResult? result = await presenter
                 .LookupAsync(checkpoint.Draft.ToCommand(), cancellationToken)
                 .ConfigureAwait(false);
+            if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+                || !Sr5CareerWizardCatalog.IsSr5CareerRunner(
+                    presenter.Binding.Created, presenter.Binding.GameEdition))
+                return Unknown(checkpoint, "The original owner or SR5 runner changed during recovery.");
             return ResolveServiceResult(checkpoint, presenter.Binding, result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -199,7 +206,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
     internal async Task<CharacterCareerSkillGroupAdvanceReceipt?> LookupTrainingReceiptAsync(
         Sr5CareerSkillGroupCheckpoint review, CancellationToken cancellationToken = default)
     {
-        if (review.Phase != Sr5CareerCheckpointPhase.Reviewed || !review.IsStructurallyValid())
+        if (review.Phase != Sr5CareerCheckpointPhase.Reviewed || !review.IsValidForRecovery())
             return null;
         var draft = review.Draft;
         bool CanRead(Sr5CareerRunnerBinding binding) =>
@@ -261,7 +268,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
         Sr5CareerRunnerBinding binding,
         CharacterCareerSkillGroupAdvanceResult? result)
     {
-        if (!checkpoint.IsStructurallyValid()
+        if (!checkpoint.IsValidForRecovery()
             || binding.WorkspaceId != checkpoint.Draft.WorkspaceId
             || binding.IsDirty
             || !string.IsNullOrWhiteSpace(binding.Error))
@@ -323,6 +330,9 @@ public sealed class Sr5CareerSkillGroupCoordinator(
                 StringComparison.Ordinal)
             && result.Receipt is { } receipt
             && ReceiptMatchesDraft(checkpoint.Draft, receipt)
+            && (checkpoint.Draft.IsExact()
+                || checkpoint.Phase != Sr5CareerCheckpointPhase.Applied
+                || checkpoint.Receipt == receipt)
             && CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeResultDigest(
                 result with { ResultDigest = string.Empty },
                 out string resultDigest)
@@ -341,14 +351,21 @@ public sealed class Sr5CareerSkillGroupCoordinator(
             && result.Blockers.SequenceEqual(new[] { "skill_group_not_applied" })
             && result.Receipt is null && result.CurrentWorkspaceRevision == binding.ContentRevision
             && binding.SavedRevision == binding.ContentRevision
-            && binding.ContentRevision >= checkpoint.Draft.ExpectedContentRevision)
+            && binding.ContentRevision >= checkpoint.Draft.ExpectedContentRevision
+            // Core computes result digests for applied/replayed receipts only. Its exact
+            // NotFound lookup returns the bound command digest and no quote or receipt.
+            && (checkpoint.Draft.IsExact()
+                || (checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+                    && result.ReviewedQuote is null && result.ResultDigest == string.Empty)))
             return Sr5CareerSkillGroupRecoveryProof.Create(checkpoint,
                 Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified, null,
                 "Core verified that this skill-group operation was not saved. Abandon the stale review and review again.");
 
         bool notAppliedRevision = binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision
             && binding.SavedRevision == checkpoint.Draft.ExpectedContentRevision;
-        if (notAppliedRevision
+        // A prior command may be rejected by today's service without proving
+        // absence. Only its exact lookup absence result can release that lock.
+        if (checkpoint.Draft.IsExact() && notAppliedRevision
             && result.Outcome is CharacterCareerSkillGroupAdvanceServiceOutcome.Invalid
                 or CharacterCareerSkillGroupAdvanceServiceOutcome.Blocked
                 or CharacterCareerSkillGroupAdvanceServiceOutcome.Conflict
@@ -373,7 +390,7 @@ public sealed class Sr5CareerSkillGroupCoordinator(
     internal static bool ReceiptMatchesDraft(
         Sr5CareerSkillGroupDraft draft,
         CharacterCareerSkillGroupAdvanceReceipt receipt)
-        => draft.IsExact()
+        => draft.IsRecoverable()
             && CharacterCareerSkillGroupAdvanceRules.IsCoherent(receipt)
             && receipt.TransactionId == draft.Plan.TransactionId
             && receipt.ExpenseId == draft.Plan.ExpenseId

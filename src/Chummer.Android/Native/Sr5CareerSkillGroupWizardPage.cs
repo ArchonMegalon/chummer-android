@@ -442,9 +442,12 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         await LoadRecoveryCheckpointAsync();
         if (!IsCurrentAppearanceGeneration(appearance)) return;
         if (resolution.Status != Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified
-            || _checkpoint is null || !_checkpoint.MatchesActionDraft(original.Draft)
-            || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
-        _recovery.Text = Text("This advancement was not saved. Resume the review to confirm it.");
+            || _checkpoint is null || !_checkpoint.MatchesRecoveryDraft(original.Draft)
+            || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)
+            || (_checkpoint.Draft.IsExact() && !_checkpointAuthority.OwnsReviewed(_checkpoint))) return;
+        _recovery.Text = !_checkpoint.Draft.IsExact()
+            ? Text("This advancement was not saved. Discard the old review, then review the advancement again.")
+            : Text("This advancement was not saved. Resume the review to confirm it.");
         NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
     }
 
@@ -453,7 +456,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
         await LoadRecoveryCheckpointAsync();
         if (!IsCurrentAppearanceGeneration(appearance) || _checkpoint is not { } current
-            || !current.MatchesActionDraft(original.Draft) || !_checkpointAuthority.OwnsCurrentRunner(current)) return;
+            || !current.MatchesRecoveryDraft(original.Draft) || !_checkpointAuthority.OwnsCurrentRunner(current)) return;
 
         // Only a matching Applied successor permits one more read. Applied cannot
         // enter the Applying lease or recording path, and never resends advancement.
@@ -534,6 +537,12 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         _checkpoint = checkpoint;
         if (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
         {
+            if (!checkpoint.Draft.IsExact() && _checkpointAuthority.OwnsCurrentRunner(checkpoint))
+            {
+                _recovery.Text = Text("This review uses an earlier version. Discard it, then review the advancement again before spending Karma.");
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+                return;
+            }
             if (!checkpoint.TryResume(
                     _editor,
                     out Sr5CareerSkillGroupDraft draft,

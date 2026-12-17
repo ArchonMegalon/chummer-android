@@ -55,7 +55,7 @@ internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
-        if (!checkpoint.IsStructurallyValid()
+        if (!checkpoint.IsValidForRecovery()
             || CurrentOwnerId == Guid.Empty
             || checkpoint.Draft.OwnerId != CurrentOwnerId
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
@@ -90,7 +90,7 @@ internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying
-            || !checkpoint.IsStructurallyValid()
+            || !checkpoint.IsValidForRecovery()
             || CurrentOwnerId == Guid.Empty
             || checkpoint.Draft.OwnerId != CurrentOwnerId
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
@@ -264,7 +264,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
             lock (Gate)
             {
                 if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying
-                    || !checkpoint.IsStructurallyValid()
+                    || !checkpoint.IsValidForRecovery()
                     || !TryReadLocked(out Sr5CareerSkillGroupCheckpoint current, out _)
                     || !DurablyEquivalent(current, checkpoint)
                     || _authority is null
@@ -330,6 +330,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
         {
             if (expected.Phase != Sr5CareerCheckpointPhase.Reviewed
                 || !TryRequireCasLocked(expected, out Sr5CareerSkillGroupCheckpoint current, out blocker)
+                || !current.IsStructurallyValid()
                 || _authority is null
                 || !_authority.OwnsReviewed(current))
             {
@@ -352,6 +353,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                             expected,
                             out Sr5CareerSkillGroupCheckpoint current,
                             out string casBlocker)
+                        || !current.IsStructurallyValid()
                         || _authority is null
                         || !_authority.OwnsReviewed(current))
                     {
@@ -529,6 +531,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                             out casBlocker)
                         || _authority is null
                         || !_authority.OwnsCurrentRunner(current)
+                        || (!current.Draft.IsExact() && current.Receipt != receipt)
                         || !Sr5CareerSkillGroupCoordinator.ReceiptMatchesDraft(current.Draft, receipt))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
@@ -602,8 +605,8 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
     {
         try
         {
-            return left.IsStructurallyValid()
-                && right.IsStructurallyValid()
+            return left.IsValidForRecovery()
+                && right.IsValidForRecovery()
                 && string.Equals(
                     JsonSerializer.Serialize(left),
                     JsonSerializer.Serialize(right),
@@ -640,7 +643,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
         {
             Sr5CareerSkillGroupCheckpoint? parsed =
                 JsonSerializer.Deserialize<Sr5CareerSkillGroupCheckpoint>(payload);
-            if (parsed is null || !parsed.IsStructurallyValid())
+            if (parsed is null || !parsed.IsValidForRecovery())
             {
                 blocker = "The durable skill-group checkpoint is unreadable and remains a replay-blocking lock.";
                 return false;
@@ -673,7 +676,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                 JsonSerializer.Deserialize<Sr5CareerSkillGroupCheckpoint>(readBack);
             if (!string.Equals(readBack, payload, StringComparison.Ordinal)
                 || parsed is null
-                || !parsed.IsStructurallyValid()
+                || !parsed.IsValidForRecovery()
                 || !Sr5CareerSkillGroupCheckpointCas.From(value).Matches(parsed))
             {
                 RestoreLocked(rollbackPayload);
