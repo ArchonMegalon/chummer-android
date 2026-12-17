@@ -515,7 +515,8 @@ public sealed class CreationAttributesPage : CreationAutosavePage
 
         // A stale review cannot become valid by flushing it again on departure.
         static bool ReviewExpired(IEnumerable<string> blockers) => blockers.Any(blocker => blocker is
-            CharacterCreationAttributesBlockers.StaleWorkspaceRevision
+            CharacterCreationAttributesBlockers.WorkspaceUnavailable
+            or CharacterCreationAttributesBlockers.StaleWorkspaceRevision
             or CharacterCreationAttributesBlockers.StaleRawCharacterXmlDigest
             or CharacterCreationAttributesBlockers.PreviewDigestMismatch);
     }

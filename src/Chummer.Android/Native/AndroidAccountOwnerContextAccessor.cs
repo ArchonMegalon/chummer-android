@@ -16,8 +16,8 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
     private readonly SemaphoreSlim _scheduledReadGate = new(1, 1);
     [ThreadStatic] private static ReadAdmission? _readAdmission;
 
-    // Only a deliberately scheduled, synchronous local read may wait for the
-    // short credential writer. Normal UI/mutation admission stays non-blocking.
+    // Normal UI and mutation admission remains non-blocking. Only explicitly
+    // scheduled work can wait for the short credential writer.
     // The scope does not flow into async work and holds no lease itself: Core
     // and the reading store each acquire/release their own exact owner lease.
     internal Task<T> RunReadAsync<T>(OwnerContextStamp expected, Func<T> read, CancellationToken ct)
@@ -82,6 +82,26 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
     private sealed record ReadAdmission(AndroidAccountOwnerContextAccessor Accessor,
         OwnerContextStamp Expected, CancellationToken CancellationToken);
 
+    // While scheduled reads are paused, account metadata can still be writing.
+    // Permit one lease request per synchronous Core step on a background thread.
+    // Never hold a credential lease across steps, await, or retry a confirmation.
+    [ThreadStatic] private static AttributeSaveAdmission? _attributeSave;
+    private sealed record AttributeSaveAdmission(AndroidAccountOwnerContextAccessor Accessor,
+        OwnerContextStamp Expected, CancellationToken CancellationToken)
+    {
+        internal bool Used { get; set; }
+    }
+
+    internal Task<T> RunAttributeSaveStepAsync<T>(OwnerContextStamp expected, Func<T> step, CancellationToken ct)
+        => Task.Run(() =>
+        {
+            if (_attributeSave is not null || _readAdmission is not null)
+                throw new InvalidOperationException("Attribute save admission cannot be nested.");
+            _attributeSave = new(this, expected, ct);
+            try { return step(); }
+            finally { _attributeSave = null; }
+        }, ct);
+
     public Task InitializeAsync(CancellationToken cancellationToken = default)
         => account.InitializeOwnerContextAsync(cancellationToken);
 
@@ -120,6 +140,22 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
 
     public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
     {
+        if (_attributeSave is { } save)
+        {
+            lease = null;
+            if (save.Used || !ReferenceEquals(save.Accessor, this) || save.Expected != expected)
+                return false;
+            save.Used = true;
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(save.CancellationToken);
+            admission.CancelAfter(TimeSpan.FromSeconds(5));
+            try { return TryAcquireWhenAvailable(expected, admission.Token, out lease); }
+            catch (OperationCanceledException) when (admission.IsCancellationRequested)
+            {
+                // Core has not received a lease. An admitted write always runs to completion.
+                lease = null;
+                return false;
+            }
+        }
         ReadAdmission? read = _readAdmission;
         bool waitForWriter = read is not null && ReferenceEquals(read.Accessor, this);
         if (waitForWriter && read!.Expected != expected) { lease = null; return false; }
@@ -129,6 +165,10 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
     // Import runs on the serialized workspace worker. Wait before the one local
     // commit and recheck the exact authority, including its revision, under the gate.
     public bool TryAcquireForImport(OwnerContextStamp expected, CancellationToken cancellationToken,
+        [NotNullWhen(true)] out IOwnerContextLease? lease)
+        => TryAcquireWhenAvailable(expected, cancellationToken, out lease);
+
+    private bool TryAcquireWhenAvailable(OwnerContextStamp expected, CancellationToken cancellationToken,
         [NotNullWhen(true)] out IOwnerContextLease? lease)
     {
         if (!TryAcquire(expected, true, cancellationToken, out lease)) return false;

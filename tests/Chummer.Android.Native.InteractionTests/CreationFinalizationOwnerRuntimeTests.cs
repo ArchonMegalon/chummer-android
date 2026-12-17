@@ -3905,6 +3905,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class AttributesCommitProbe(IOwnerBoundCharacterCreationAttributesService inner)
         : IOwnerBoundCharacterCreationAttributesService
     {
+        public Action? BeforeConfirm { get; set; }
         public Action? AfterConfirm { get; set; }
         public Action? BeforeRead { get; set; }
         public int LoadCalls { get; private set; }
@@ -3930,6 +3931,7 @@ internal static partial class AfterRunAuthorityHarness
             ConfirmCalls++;
             if (RefuseConfirmation)
                 return new(CharacterCreationFoundationOutcomes.Conflict, null, [CharacterCreationAttributesBlockers.PreviewDigestMismatch]);
+            BeforeConfirm?.Invoke();
             var result = inner.Confirm(owner, request);
             AfterConfirm?.Invoke();
             return result;
@@ -4457,8 +4459,11 @@ internal static partial class AfterRunAuthorityHarness
         string? attributeTalent = null, string attributeTalentRank = "C", bool stopBeforeGear = false,
         bool stopBeforeResources = false, bool stopBeforeSkills = false, string metatypeName = "Human",
         bool omitSkillsBeforeGear = false, bool completionMagic = false, bool exactPartialManual = false,
-        bool includePerception = false)
+        bool includePerception = false, bool mundaneEdge496 = false)
     {
+        Require(!mundaneEdge496 || stopBeforeAttributes && buildMethod == CharacterCreationBuildMethods.Priority
+                && metatypeName == "Human" && attributeTalent is null && !completionMagic && !exactPartialManual,
+            "496 stage=fixture; code=requires-unallocated-human-mundane-priority");
         Require(!exactPartialManual || stopBeforeAttributes && buildMethod == CharacterCreationBuildMethods.Priority
             && metatypeName == "Human" && attributeTalent is null && !completionMagic,
             "The exact partial-manual fixture requires unallocated Human/Mundane Priority prerequisites.");
@@ -4480,7 +4485,7 @@ internal static partial class AfterRunAuthorityHarness
             CharacterCreationBootstrapStages.AwaitingFoundationSelection, "sr5", "Finalization Runner", fixtureAlias,
             buildMethod, profile));
         Require(created.Outcome == CharacterCreationBootstrapOutcomes.Success && created.Value is not null,
-            exactPartialManual ? "stage=bootstrap; outcome=" + created.Outcome
+            exactPartialManual || mundaneEdge496 ? "stage=bootstrap; outcome=" + created.Outcome
             : "Actual Bootstrap failed: " + JsonSerializer.Serialize(created));
         runtime.Id = created.Value!.WorkspaceId;
         var prerequisites = services.GetRequiredService<ICharacterCreationPrerequisiteService>();
@@ -4522,6 +4527,19 @@ internal static partial class AfterRunAuthorityHarness
             ranks[CharacterCreationPriorityCategoryIds.Skills] = "B";
             ranks[CharacterCreationPriorityCategoryIds.Resources] = "C";
         }
+        if (mundaneEdge496)
+        {
+            ranks[CharacterCreationPriorityCategoryIds.Heritage] = "D";
+            ranks[CharacterCreationPriorityCategoryIds.Talent] = "E";
+            ranks[CharacterCreationPriorityCategoryIds.Attributes] = "B";
+            ranks[CharacterCreationPriorityCategoryIds.Skills] = "C";
+            ranks[CharacterCreationPriorityCategoryIds.Resources] = "A";
+            var talents = initial.Authority.Options.Single(item => item.CategoryId == CharacterCreationPriorityCategoryIds.Talent
+                && item.Rank == "E").TalentOptions.Where(item => item.IsEnabled).ToArray();
+            Require(talents.Length == 1 && talents[0].Value.Equals(CharacterCreationMagicResonanceKinds.Mundane,
+                    StringComparison.OrdinalIgnoreCase),
+                "496 stage=fixture; code=talent-e-must-offer-only-mundane");
+        }
         var heritage = initial.Authority.Options.Single(item => item.CategoryId == CharacterCreationPriorityCategoryIds.Heritage
                 && item.Rank == ranks[CharacterCreationPriorityCategoryIds.Heritage]).HeritageOptions.First(item => item.IsEnabled
                 && item.MetavariantSourceId is null && item.MetavariantName is null && item.MetatypeName == metatypeName);
@@ -4534,15 +4552,19 @@ internal static partial class AfterRunAuthorityHarness
             .Take(talentOption.ActiveSkillGrant.Quantity).Select(item => item.SelectionId).ToArray() ?? [];
         var talentGroups = talentOption.SkillGroupGrant?.Options
             .Take(talentOption.SkillGroupGrant.Quantity).Select(item => item.SelectionId).ToArray() ?? [];
-        var prerequisitePreview = prerequisites.Preview(new(initial.Binding, ranks)
+        var prerequisiteReview = prerequisites.Preview(new(initial.Binding, ranks)
             { HeritageSelectionId = heritage.SelectionId, TalentSelectionId = talentOption.SelectionId,
-                TalentActiveSkillSelectionIds = talentSkills, TalentSkillGroupSelectionIds = talentGroups }).Value!;
+                TalentActiveSkillSelectionIds = talentSkills, TalentSkillGroupSelectionIds = talentGroups });
+        var prerequisitePreview = prerequisiteReview.Value!;
+        Require(!mundaneEdge496 || prerequisitePreview is { CanConfirm: true },
+            "496 stage=prerequisite-preview; outcome=" + prerequisiteReview.Outcome
+                + "; blockers=" + string.Join(",", prerequisiteReview.Blockers));
         var prerequisiteReceipt = prerequisites.Confirm(new(prerequisitePreview.Binding, ranks,
             prerequisitePreview.PreviewDigest, ExplicitlyConfirmed: true)
             { HeritageSelectionId = heritage.SelectionId, TalentSelectionId = talentOption.SelectionId,
                 TalentActiveSkillSelectionIds = talentSkills, TalentSkillGroupSelectionIds = talentGroups });
         Require(prerequisiteReceipt.Outcome == CharacterCreationFoundationOutcomes.Success,
-            exactPartialManual ? "stage=prerequisite-confirm; outcome=" + prerequisiteReceipt.Outcome
+            exactPartialManual || mundaneEdge496 ? "stage=prerequisite-confirm; outcome=" + prerequisiteReceipt.Outcome
                 + "; blockers=" + string.Join(",", prerequisiteReceipt.Blockers)
             : "Actual prerequisite failed: " + JsonSerializer.Serialize(prerequisiteReceipt));
         if (stopBeforeAttributes)

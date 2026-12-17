@@ -9,6 +9,8 @@ public abstract class CreationAutosavePage : NativePageBase
     private bool _dirty;
     private bool _requiresReopen;
     private bool _dragging;
+    private Func<bool>? _gestureCurrent;
+    private bool _gestureRefreshPending;
     private bool _navigating;
     private bool _navigationRefreshPending;
     private View? _editor;
@@ -109,14 +111,31 @@ public abstract class CreationAutosavePage : NativePageBase
 
     protected void BeginAllocationGesture()
     {
+        if (!CanEditAllocation) return;
+        var original = Coordinator.State;
+        var appearance = CaptureAppearanceGeneration();
+        _gestureCurrent = () => IsCurrentAppearanceGeneration(appearance) && _sameRunnerOwner()
+            && Coordinator.State.DisplayOwnerContext == original.DisplayOwnerContext
+            && ReferenceEquals(Coordinator.State.Session, original.Session)
+            && Coordinator.State.ContentRevision == original.ContentRevision;
         _dragging = true;
         _delay?.Cancel();
     }
 
     protected void EndAllocationGesture()
     {
-        _dragging = false;
+        if (!_dragging) return;
+        bool refresh = _gestureRefreshPending;
+        ClearGesture();
         if (_dirty) ScheduleSave();
+        if (refresh && CanEditAllocation) Refresh();
+    }
+
+    private void ClearGesture()
+    {
+        _dragging = false;
+        _gestureCurrent = null;
+        _gestureRefreshPending = false;
     }
 
     private void ScheduleSave() => _ = ScheduleSaveAsync();
@@ -270,6 +289,17 @@ public abstract class CreationAutosavePage : NativePageBase
     protected override bool TryDeferCoordinatorRefresh()
     {
         UpdateRecoveryAction();
+        // Replacing a slider mid-drag can detach its completion callback. Keep
+        // it alive only for the same appearance, owner, session and revision.
+        if (_dragging)
+        {
+            if (CanEditAllocation && _gestureCurrent?.Invoke() == true)
+            {
+                _gestureRefreshPending = true;
+                return true;
+            }
+            ClearGesture();
+        }
         // A next-step recovery can commit a new revision before navigation.
         // Do not render the old editor as invalid in that short interval.
         // If navigation stays here (cancel/error/owner change), refresh once
@@ -295,6 +325,7 @@ public abstract class CreationAutosavePage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        ClearGesture();
         // Flush the original, owner-bound edit on departure too; never cancel an admitted write.
         if (!_requiresReopen) _ = FlushAutosaveAsync();
         ShowAllocationFeedback(null);
