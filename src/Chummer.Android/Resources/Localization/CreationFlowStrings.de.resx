@@ -2435,6 +2435,8 @@
   <data name="Loadout.NoResults" xml:space="preserve"><value>Keine Waffen oder Rüstungen passen zu dieser Auswahl.</value></data>
   <data name="Loadout.Changed" xml:space="preserve"><value>Diese Auswahl konnte nicht geprüft werden. Öffne diesen Runner erneut.</value></data>
   <data name="Loadout.SavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den Charakter erneut, um beide Warenkörbe zu aktualisieren.</value></data>
+  <data name="Loadout.SavedRefresh" xml:space="preserve"><value>Kauf gespeichert. Aktualisiere die Ansicht, um deine Ausrüstung zu sehen.</value></data>
+  <data name="Loadout.RefreshEquipment" xml:space="preserve"><value>Ausrüstung aktualisieren</value></data>
   <data name="Loadout.Saved" xml:space="preserve"><value>Waffen und Rüstung gespeichert. Du kannst weitere Ausrüstung auswählen.</value></data>
   <data name="Loadout.Unknown" xml:space="preserve"><value>Der Kauf ist nicht bestätigt. Prüfe den gespeicherten Kauf, bevor du es erneut versuchst.</value></data>
   <data name="Loadout.BudgetUnavailable" xml:space="preserve"><value>Prüfe einen Kauf in der Vorschau, um dein verbleibendes Guthaben zu sehen.</value></data>

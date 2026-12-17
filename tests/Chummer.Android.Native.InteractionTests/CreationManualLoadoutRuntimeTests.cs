@@ -255,6 +255,9 @@ internal static partial class AfterRunAuthorityHarness
             var priorGear = ((CharacterCreationGearInteractionLoadResult)typeof(CreationGearPage)
                 .GetField("_loaded", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!).State!;
             var confirm = CompletionPageControl<Button>(page, "creation-loadout-confirm");
+            // Exercise in-place recovery on the first purchase and retain the
+            // original failed/successful lifecycle recovery on the second.
+            if (scenario == "manual-refresh-fault" && expectedPurchases == 1) probe.FailRefresh = true;
             if (scenario == "manual-lost-reply" && expectedPurchases == 0)
             {
                 var retainedIncrement = MinimalVisible(page).OfType<Button>().First(button =>
@@ -281,25 +284,70 @@ internal static partial class AfterRunAuthorityHarness
             }
             else await ClickCompletionControlAsync(ui, confirm);
             expectedPurchases++;
-            if (scenario == "manual-refresh-fault" && expectedPurchases == 1)
+            if (scenario == "manual-refresh-fault")
             {
                 Require(typeof(CreationGearPage).GetField("_loadoutReceipt", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                         is CharacterCreationLoadoutReceipt
                     && !MinimalVisible(page).Any(row => row.AutomationId is "creation-loadout-confirm" or "creation-loadout-preview")
-                    && MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedReopen", "missing"), StringComparison.Ordinal),
+                    && MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedRefresh", "missing"), StringComparison.Ordinal),
                     "A failed post-commit refresh lost the durable receipt or offered another purchase.");
-                IssuedPageLifecycle(page, "OnDisappearing");
-                using (var alerts = new IssuedPageAlerts(page, page.GetParentWindow()))
+                if (expectedPurchases == 1)
                 {
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                    Require(alerts.Messages.Count == 1 && probe.ConfirmCalls == expectedPurchases
-                        && !MinimalVisible(page).Any(row => row.AutomationId is "creation-loadout-confirm" or "creation-loadout-preview"),
-                        "A second failed read must keep the saved receipt without retrying the purchase.");
+                    var refresh = CompletionPageControl<Button>(page, "creation-gear-refresh-equipment");
+                    Require(refresh.IsEnabled && refresh.Text == CreationFlowStrings.Get("Loadout.RefreshEquipment", "missing")
+                        && !MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedReopen", "missing"), StringComparison.Ordinal),
+                        "Saved equipment recovery must offer the localized refresh action.");
+                    using (var alerts = new IssuedPageAlerts(page, page.GetParentWindow()))
+                    {
+                        await ClickCompletionControlAsync(ui, refresh);
+                        Require(alerts.Messages.Count == 1 && probe.ConfirmCalls == expectedPurchases
+                            && CompletionPageControl<Button>(page, "creation-gear-refresh-equipment").IsEnabled
+                            && MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedRefresh", "missing"), StringComparison.Ordinal)
+                            && !MinimalVisible(page).Any(row => row.AutomationId is "creation-loadout-confirm" or "creation-loadout-preview" or "creation-gear-loading"),
+                            "A repeated in-place read failure must restore saved status and retry without offering another purchase.");
+                    }
+                    var retry = CompletionPageControl<Button>(page, "creation-gear-refresh-equipment");
+                    int reads = probe.PrepareCalls;
+                    probe.HoldRead = true;
+                    Task refreshing = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                    try
+                    {
+                        await probe.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(CompletionPageControl<ActivityIndicator>(page, "creation-gear-loading").IsRunning
+                            && MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Gear.Loading", "missing"), StringComparison.Ordinal)
+                            && !MinimalVisible(page).Any(row => row.AutomationId is "creation-loadout-confirm" or "creation-loadout-preview" or "creation-gear-refresh-equipment"),
+                            "In-place equipment reads must use the existing loading display without actionable purchase controls.");
+                        ((IButtonController)retry).SendClicked();
+                        ((IButtonController)refresh).SendClicked();
+                    }
+                    finally { probe.ContinueRead.TrySetResult(); }
+                    await JoinIssuedPageAsync(refreshing);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    ((IButtonController)retry).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(probe.PrepareCalls == reads + 1 && probe.ConfirmCalls == expectedPurchases
+                        && CompletionPageControl<Button>(page, "creation-loadout-remove-" + token).IsEnabled
+                        && CompletionPageControl<Picker>(page, "creation-loadout-type").IsEnabled
+                        && CompletionPageControl<Button>(page, "creation-gear-preview").IsEnabled
+                        && !MinimalVisible(page).Any(row => row.AutomationId == "creation-gear-refresh-equipment")
+                        && !MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedRefresh", "missing"), StringComparison.Ordinal),
+                        "In-place recovery must restore saved inventory and next controls without duplicate reads or purchases, including stale clicks.");
                 }
-                IssuedPageLifecycle(page, "OnDisappearing");
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                Require(!MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedReopen", "missing"), StringComparison.Ordinal),
-                    "A recovered basket must not keep telling the player to reopen it.");
+                else
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    using (var alerts = new IssuedPageAlerts(page, page.GetParentWindow()))
+                    {
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        Require(alerts.Messages.Count == 1 && probe.ConfirmCalls == expectedPurchases
+                            && !MinimalVisible(page).Any(row => row.AutomationId is "creation-loadout-confirm" or "creation-loadout-preview"),
+                            "A second failed read must keep the saved receipt without retrying the purchase.");
+                    }
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    Require(!MinimalVisibleText(page).Contains(CreationFlowStrings.Get("Loadout.SavedRefresh", "missing"), StringComparison.Ordinal),
+                        "A recovered basket must not keep asking for a refresh.");
+                }
             }
             if (scenario == "manual-lost-reply" && expectedPurchases == 1)
             {
@@ -668,6 +716,10 @@ internal static partial class AfterRunAuthorityHarness
         public bool LoseReply;
         public bool FailRefresh;
         public int ConfirmCalls;
+        public int PrepareCalls;
+        public bool HoldRead;
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ContinueRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ConfirmCommitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ContinueConfirm { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _loseLookup;
@@ -675,6 +727,13 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCreationFoundationResult<CharacterCreationLoadoutState> Prepare(OwnerContextStamp owner, CharacterWorkspaceId id, CancellationToken ct = default)
         {
             Require(SynchronizationContext.Current != ui, "Manual preparation blocked the UI.");
+            PrepareCalls++;
+            if (HoldRead)
+            {
+                HoldRead = false;
+                ReadStarted.TrySetResult();
+                Require(ContinueRead.Task.Wait(TimeSpan.FromSeconds(10)), "SETUP: held equipment read was not released.");
+            }
             if (_failedReadsRemaining > 0) { _failedReadsRemaining--; throw new IOException("synthetic-post-commit-loadout-read"); }
             return inner.Prepare(owner, id, ct);
         }

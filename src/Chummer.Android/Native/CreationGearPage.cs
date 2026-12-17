@@ -48,6 +48,8 @@ public sealed partial class CreationGearPage : NativePageBase
     private CancellationTokenSource? _previewLifetime;
     private Button? _previewButton;
     private ActivityIndicator? _previewProgress;
+    private readonly SemaphoreSlim _equipmentReadGate = new(1, 1);
+    private CancellationTokenSource? _equipmentRefresh;
 
     protected override void OnDisappearing()
     {
@@ -55,6 +57,7 @@ public sealed partial class CreationGearPage : NativePageBase
         _previewLifetime?.Cancel();
         ResetPreviewFeedback();
         _loadoutRead?.Cancel();
+        _equipmentRefresh?.Cancel();
         if (!_loadoutSubmitted && _loadoutPrepared is { } prepared)
         {
             Coordinator.CancelCreationLoadout(prepared);
@@ -98,8 +101,22 @@ public sealed partial class CreationGearPage : NativePageBase
         Refresh();
     }
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+        => RefreshEquipmentAsync(cancellationToken);
+
+    private async Task RefreshEquipmentAsync(CancellationToken cancellationToken, CharacterOverviewState? savedOwner = null)
     {
+        // A returning appearance waits for the canceled read to finish before
+        // replacing its loading state or starting another catalog read.
+        await _equipmentReadGate.WaitAsync(cancellationToken);
+        try { await LoadEquipmentAsync(cancellationToken, savedOwner); }
+        finally { _equipmentReadGate.Release(); }
+    }
+
+    private async Task LoadEquipmentAsync(CancellationToken cancellationToken, CharacterOverviewState? savedOwner)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (savedOwner is not null && !Coordinator.CanDisplayCreationPurchase(savedOwner)) return;
         if (_loadoutOriginal is { } previous && !Coordinator.CanDisplayCreationPurchase(previous))
         {
             if (_loadoutPrepared is { } retired) Coordinator.CancelCreationLoadout(retired);
@@ -133,6 +150,14 @@ public sealed partial class CreationGearPage : NativePageBase
         {
             if (!await Coordinator.RefreshPendingGearAppearanceAsync(cancellationToken)) return;
             cancellationToken.ThrowIfCancellationRequested();
+            if (savedOwner is not null)
+            {
+                if (_loadoutReceipt is not { } receipt
+                    || !await Coordinator.RefreshSavedLoadoutDisplayAsync(savedOwner, receipt, cancellationToken))
+                    return;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!Coordinator.CanDisplayCreationPurchase(savedOwner)) return;
+            }
             CharacterOverviewState original = Coordinator.State;
             var admitted = ReferenceEquals(original, _initialDisplay)
                 && Coordinator.IsCreationCatalogDisplayCurrent(original) ? _initialLoad : null;
@@ -144,15 +169,22 @@ public sealed partial class CreationGearPage : NativePageBase
                 ? (Load: admitted, Ready: true)
                 : await Coordinator.LoadCreationGearForDisplayAsync(_gear, original, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            var loadout = await Coordinator.LoadCreationLoadoutForDisplayAsync(original, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Coordinator.IsCreationCatalogDisplayCurrent(original)) return;
+            if (savedOwner is not null && (_loadoutReceipt is not { } saved
+                || !Coordinator.CanDisplayCreationPurchase(savedOwner)
+                || original.ContentRevision != saved.ContentRevision || original.SavedRevision != saved.SavedRevision
+                || loadout.Value?.Inputs.PendingDraft?.DraftDigest != saved.Draft.DraftDigest
+                || loadout.Value?.Inputs.Receipts?.LastOrDefault()?.ReceiptDigest != saved.ReceiptDigest))
+                return;
             _loadedDisplay = original;
             _loaded = prepared.Load;
             _ready = prepared.Ready;
-            var loadout = await Coordinator.LoadCreationLoadoutForDisplayAsync(original, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
             _loadoutState = loadout.Value;
             _sharedPurchaseBudget = _loadoutState?.Budget;
-            if (_loadoutState is not null
-                && Coordinator.IsCreationCatalogDisplayCurrent(original))
+            if (_ready && _loaded is { Outcome: CharacterCreationGearOutcomes.Available, State: not null }
+                && loadout.Outcome == CharacterCreationFoundationOutcomes.Success && _loadoutState is not null)
             {
                 PreserveStagedGearForPurchaseRefresh(priorPurchaseGear, _loaded?.State, _loadoutState, _loadoutReceipt);
                 if (!_loadoutSubmitted) _loadoutGearBaseline = null;
@@ -164,6 +196,24 @@ public sealed partial class CreationGearPage : NativePageBase
         {
             if (!cancellationToken.IsCancellationRequested)
                 _loading = false;
+        }
+    }
+
+    private async Task RefreshSavedEquipmentAsync(long appearance, CharacterOverviewState savedOwner)
+    {
+        if (_loading || _equipmentRefresh is not null || _loadoutBusy || !_loadoutNeedsRefresh
+            || _loadoutReceipt is null || _loadoutSubmitted || _loadoutPrepared is not null
+            || !ReferenceEquals(savedOwner, _loadoutOriginal) || !IsCurrentAppearanceGeneration(appearance)
+            || !Coordinator.CanDisplayCreationPurchase(savedOwner)) return;
+        using var read = new CancellationTokenSource();
+        _equipmentRefresh = read;
+        try { await RefreshEquipmentAsync(read.Token, savedOwner); }
+        finally
+        {
+            _equipmentRefresh = null;
+            // RunAsync reports read failures, but does not repaint on exceptions.
+            // Keep the saved status and retry reachable after a repeated failure.
+            if (IsCurrentAppearanceGeneration(appearance)) Refresh();
         }
     }
 
@@ -187,16 +237,32 @@ public sealed partial class CreationGearPage : NativePageBase
         _body.Add(NativeTheme.Title(_copy["Gear.Title"]));
         _technicalDetails.Add(NativeTheme.Body(_copy["Gear.Intro"], NativeTheme.Muted));
 
-        if (_loadoutNeedsRefresh && _loadoutOriginal is { } savedOriginal && Coordinator.CanDisplayCreationPurchase(savedOriginal))
-        {
-            _body.Add(NativeTheme.Body(LoadoutCopy("SavedReopen", "Saved. Reopen the character to refresh both baskets."), NativeTheme.Muted));
-            return;
-        }
-
         if (_loading)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "creation-gear-loading" });
             _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Gear.Loading", "Loading gear…"), NativeTheme.Muted));
+            return;
+        }
+
+        if (_loadoutNeedsRefresh && _loadoutOriginal is { } savedOriginal && Coordinator.CanDisplayCreationPurchase(savedOriginal))
+        {
+            bool canRefresh = _loadoutReceipt is not null && !_loadoutSubmitted && _loadoutPrepared is null;
+            _body.Add(NativeTheme.Body(canRefresh
+                ? LoadoutCopy("SavedRefresh", "Purchase saved. Refresh to see your equipment.")
+                : LoadoutCopy("SavedReopen", "Saved. Reopen the character to refresh both baskets."), NativeTheme.Muted));
+            if (canRefresh)
+            {
+                long appearance = CaptureAppearanceGeneration();
+                long generation = _catalogRefreshGeneration;
+                var refresh = NativeTheme.SecondaryButton(LoadoutCopy("RefreshEquipment", "Refresh equipment"));
+                refresh.AutomationId = "creation-gear-refresh-equipment";
+                refresh.Clicked += async (_, _) =>
+                {
+                    if (generation == _catalogRefreshGeneration && IsCurrentAppearanceGeneration(appearance))
+                        await RunAsync(() => RefreshSavedEquipmentAsync(appearance, savedOriginal));
+                };
+                _body.Add(refresh);
+            }
             return;
         }
         if (_loadoutSubmitted && _loadoutPrepared is not null && _loadoutOriginal is { } unresolvedOwner
