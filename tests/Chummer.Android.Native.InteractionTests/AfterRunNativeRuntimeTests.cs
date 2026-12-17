@@ -1606,7 +1606,8 @@ internal static partial class AfterRunAuthorityHarness
             bool realNaturalRecovery = false,
             Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null,
             Func<ISr5CareerAugmentationWorkspaceStore, ISr5CareerAugmentationWorkspaceStore>? augmentationStoreDecorator = null,
-            Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null)
+            Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null,
+            Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1641,6 +1642,12 @@ internal static partial class AfterRunAuthorityHarness
                     : ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
                 if (linkedOwners is not null)
                     services.Replace(ServiceDescriptor.Singleton(linkedOwners));
+                if (martialAcquisitionDecorator is not null)
+                {
+                    // Match MauiProgram by taking the lease from the same owner accessor.
+                    services.Replace(ServiceDescriptor.Singleton<IOwnerContextLeaseAccessor>(provider =>
+                        (IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>()));
+                }
                 if (persistenceRoaming is not null)
                     services.Replace(ServiceDescriptor.Singleton(persistenceRoaming));
                 if (reputation)
@@ -1915,7 +1922,10 @@ internal static partial class AfterRunAuthorityHarness
                     nativeCompletionReader: creationCompletion
                         ? ActivatorUtilities.CreateInstance<Chummer.Application.Workspaces.WorkspaceContinuationCompletionReader>(_provider) : null,
                     runContactWorkspaces: runContacts ? _provider.GetRequiredService<IWorkspaceService>() : null,
-                    runContactsJournal: runContacts ? new Sr5RunContactsJournal(Path.Combine(StateDirectory, "run-contact-plan")) : null);
+                    runContactsJournal: runContacts ? new Sr5RunContactsJournal(Path.Combine(StateDirectory, "run-contact-plan")) : null,
+                    careerMartialAcquisition: martialAcquisitionDecorator?.Invoke(_provider.GetRequiredService<ICharacterCareerMartialAcquisitionService>()),
+                    careerMartialAcquisitionJournal: martialAcquisitionDecorator is null ? null
+                        : new CareerMartialAcquisitionJournal(Path.Combine(StateDirectory, "career-martial-acquisition")));
             }
             catch
             {

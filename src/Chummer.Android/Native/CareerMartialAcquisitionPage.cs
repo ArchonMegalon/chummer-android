@@ -10,6 +10,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
     private readonly List<Button> _actions = [];
     private readonly ActivityIndicator _progress = new() { AutomationId = "sr5-career-martial-busy" };
     private readonly Label _progressText = new() { AutomationId = "sr5-career-martial-progress" };
+    private Button? _stopWaiting;
     private CareerMartialAcquisitionScreen? _screen;
     private CareerMartialAcquisitionReview? _review;
     private CharacterCareerMartialAcquisitionKind? _kind;
@@ -82,6 +83,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
             AddCatalog(current);
 
         var stop = NativeTheme.SecondaryButton(Text("Stop waiting")); stop.AutomationId = "sr5-career-martial-stop";
+        _stopWaiting = stop; stop.IsVisible = _busy;
         stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.AutomationId = "sr5-career-martial-close";
@@ -166,6 +168,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
     {
         _busy = busy; _progress.IsRunning = busy; _progress.IsVisible = busy;
         _progressText.Text = message; _progressText.IsVisible = busy;
+        if (_stopWaiting is { } stop) stop.IsVisible = busy;
         foreach (var button in _actions) button.IsEnabled = !busy;
     }
     private void AddChoice(string label, string id, Func<bool> current, Action choose)
@@ -186,6 +189,12 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
             if (!current() || _busy || _lifetime is null) return;
             // Update existing controls without replacing the render that admitted this operation.
             SetBusy(true, Text(progress)); _notice = null;
+            button.Text = Text(progress);
+            if (_stopWaiting is { } stop)
+            {
+                _body.Remove(stop);
+                _body.Insert(_body.Children.IndexOf(button) + 1, stop);
+            }
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
             try { await action(operation.Token); }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -198,6 +207,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
                     try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
                     catch (Exception error) when (error is not OutOfMemoryException) { }
                 }
+                button.Text = Text(label);
                 SetBusy(false, Text(progress)); _operation = null;
             }
         });

@@ -11,6 +11,7 @@
     <Compile Include="SpiritFetteredSaveFeedbackRuntimeTests.cs" />
     <Compile Include="ModularMountReviewRuntimeTests.cs" />
     <Compile Include="CareerAdapsinRuntimeTests.cs" />
+    <Compile Include="CareerMartialWaitFeedbackRuntimeTests.cs" />
     <Compile Include="Sr6LifePathStoryTests.cs" />
     <Compile Include="Sr6LifePathChapterTests.cs" />
     <Compile Include="RccIndependentSetupTests.cs" />
