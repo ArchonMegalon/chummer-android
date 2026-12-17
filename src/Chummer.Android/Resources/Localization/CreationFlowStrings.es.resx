@@ -335,7 +335,7 @@
   <data name="Qualities.Info.Stale" xml:space="preserve"><value>Vuelve a abrir Cualidades para el runner actual.</value></data>
   <data name="Qualities.KarmaRemainingInline" xml:space="preserve"><value>{0} restante</value></data>
   <data name="Qualities.Left" xml:space="preserve"><value>{0} restantes</value></data>
-  <data name="Qualities.Metagenic" xml:space="preserve"><value>Metagénicas: +{0} / -{1}</value></data>
+  <data name="Qualities.Metagenic" xml:space="preserve"><value>Metagénicas: {0} / {1}</value></data>
   <data name="Qualities.MetagenicLabel" xml:space="preserve"><value>Metagénica</value></data>
   <data name="Qualities.Negative" xml:space="preserve"><value>Cualidades negativas</value></data>
   <data name="Qualities.NegativeKarma" xml:space="preserve"><value>Karma de cualidades negativas</value></data>

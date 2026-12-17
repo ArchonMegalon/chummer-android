@@ -3869,6 +3869,40 @@ internal static partial class AfterRunAuthorityHarness
                         && MinimalVisible(empty).OfType<Button>().Single(button => button.AutomationId == "creation-qualities-confirm-draft").IsEnabled,
                         "An empty valid review must explain that no additional qualities are selected.");
                     MinimalRequireNoMachineValues(empty);
+                    Require(MinimalVisible(empty).Count(v => v.AutomationId == "creation-qualities-budgets") == 1
+                        && MinimalVisible(empty).Count(v => v.AutomationId == "creation-qualities-budget-negative") == 1
+                        && !MinimalVisibleText(empty).Contains("-0 /", StringComparison.Ordinal),
+                        "An empty quality review must share the editor's remaining budgets without a negative zero.");
+
+                    // Model other display states without authorizing or submitting a synthetic checkpoint.
+                    var spent = new CharacterCreationQualitiesBudget(25, 25, 0, false, []);
+                    var exhausted = emptyPreview with
+                    {
+                        PositiveQualityBudget = spent, NegativeQualityBudget = spent, KarmaRemaining = 0,
+                        MetagenicPositiveKarma = 0, MetagenicNegativeKarma = 0
+                    };
+                    Require(CreationQualitiesPage.BudgetCard(exhausted) is null,
+                        "A fully spent quality budget must leave no card.");
+                    var mixedBudget = exhausted with
+                    {
+                        NegativeQualityBudget = spent with { Blockers = ["blocked"] }, KarmaRemaining = -1
+                    };
+                    var reviewBudgets = new VerticalStackLayout();
+                    CreationQualitiesReviewPage.AddReviewBudgets(reviewBudgets, mixedBudget);
+                    Require(reviewBudgets.Children.Single() is Border { Content: VerticalStackLayout rows }
+                        && rows.Children.Count == 2
+                        && rows.Children[0] is Grid { AutomationId: "creation-qualities-budget-negative" } blockedRow
+                        && blockedRow.Children.OfType<Label>().Last().TextColor == NativeTheme.Danger
+                        && rows.Children[1] is Grid { AutomationId: "creation-qualities-budget-karma" } karmaRow
+                        && karmaRow.Children.OfType<Label>().Last().Text.Contains("-1", StringComparison.Ordinal),
+                        "Quality review must hide the spent row but keep the opposite blocker and the Karma deficit.");
+                    var compactBudget = CreationQualitiesPage.BudgetCard(mixedBudget, CharacterCreationQualityType.Positive);
+                    Require(compactBudget?.Content is VerticalStackLayout compactRows && compactRows.Children.Count == 2,
+                        "Configuring a positive quality must retain a negative budget blocker and a Karma deficit.");
+                    var meta = CreationQualitiesPage.BudgetCard(exhausted with { MetagenicPositiveKarma = 2 });
+                    Require(meta?.Content is VerticalStackLayout metaRows && metaRows.Children.Single() is Label metagenicSummary
+                        && metagenicSummary.Text.Contains("+2 / 0", StringComparison.Ordinal),
+                        "A one-sided metagenic summary must leave zero unsigned.");
                     foreach (string name in new[] { "Analytical Mind", "Catlike", "Unsteady Hands", "Aptitude", "Erased", "Animal Empathy" }
                         .Concat(SourceEffectQualitySummaries.Select(rule => rule.Name))
                         .Concat(ConciseQualitySummaries.Select(rule => rule.Name))
