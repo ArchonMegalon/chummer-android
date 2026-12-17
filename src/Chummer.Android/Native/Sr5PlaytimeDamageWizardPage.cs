@@ -713,6 +713,28 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                           && IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration);
         Label? identity = null;
         _body.Add(NativeTheme.Eyebrow(Text("Review damage change")));
+        if (displayed is null && _journal.Phase != Sr5PlaytimeDamageTransactionPhase.Reviewed)
+        {
+            // A lost display cannot establish whether the write committed. Keep
+            // the journal intact and never show the prior runner's values here.
+            bool waiting = IsCurrentAppearanceGeneration(_confirmationAppearanceGeneration);
+            Label guidance = NativeTheme.Body(waiting
+                ? Text("Waiting for confirmation. Do not repeat this change.")
+                : Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(), NativeTheme.Muted);
+            guidance.AutomationId = "sr5-playtime-damage-review-unconfirmed";
+            _body.Add(NativeTheme.Card(guidance));
+            Button back = NativeTheme.SecondaryButton(Text("Back"));
+            back.AutomationId = "sr5-playtime-damage-review-back";
+            back.IsEnabled = !waiting;
+            back.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                if (waiting || renderGeneration != _renderGeneration
+                    || !IsCurrentAppearanceGeneration(appearanceGeneration)) return;
+                await Navigation.PopAsync();
+            });
+            _body.Add(back);
+            return;
+        }
         if (displayed is not null)
         {
             _body.Add(NativeTheme.Title(Format("{0} condition track", quote.Original.Label)));

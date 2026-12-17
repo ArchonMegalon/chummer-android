@@ -550,6 +550,20 @@ internal static partial class AfterRunAuthorityHarness
                     CheckDamagePrivateReviewTranslations(page);
                 }
             }
+            if (scenario is "queued-b" or "queued-aba")
+            {
+                var controls = IssuedElements(page).ToArray();
+                DamageReviewDispatchRequire(ReadReviewJournal().Phase == Sr5PlaytimeDamageTransactionPhase.Applying
+                        && controls.OfType<Label>().Single(label =>
+                            label.AutomationId == "sr5-playtime-damage-review-unconfirmed").Text
+                            == PhoneStrings.Get("PlaytimeDamageSaveUnconfirmed", "Missing damage recovery copy")
+                        && controls.OfType<Button>().Single() is
+                            { AutomationId: "sr5-playtime-damage-review-back", IsEnabled: true }
+                        && !controls.OfType<Label>().Any(label =>
+                            label.Text == Sr5PlaytimeDamageWizardPage.Detail(quote)
+                            || label.Text == Sr5CareerFlowStrings.Text("Damage saved")),
+                    "Losing the original runner during a save must leave only safe recovery guidance and a way back.");
+            }
             // Native activation uses the same barrier as the queued mutation.
             // Change the real owner while queued, then hydrate only after the
             // gate is released and the refused callback has joined.
