@@ -370,6 +370,16 @@ public static class BuildPageUiProjection
     public static string MethodLabel(string method)
         => PhoneStrings.Get("CreationMethod." + method, RunnerSessionCoordinator.HumanizeId(method));
 
+    // The projected Mundane step is an empty placeholder. A stale editor or
+    // a previous Magic draft still needs its existing review route.
+    internal static bool IsEmptyMundaneStage(CharacterCreationWizardStageState stage,
+        CharacterCreationMagicResonanceEditorState? currentEditor)
+        => stage is { StepId: CharacterCreationWizardStepIds.MagicResonance,
+                IsRequired: false, IsComplete: false, BudgetIds.Count: 0,
+                Blockers.Count: 0, Warnings.Count: 0, LegalNextStepIds.Count: 0 }
+            && currentEditor is { Talent.Kind: CharacterCreationMagicResonanceKinds.Mundane,
+                HasPendingDraft: false, CanEdit: true, Blockers.Count: 0 };
+
     public static bool ShowCreationStage(CharacterCreationWizardSnapshot snapshot, CharacterCreationWizardStageState stage)
     {
         // Rules & sources is a read-only summary, not a decision or a wizard step.
@@ -3410,6 +3420,11 @@ public sealed class BuildPage : NativePageBase
                 stage.StepId,
                 CharacterCreationWizardStepIds.MagicResonance,
                 StringComparison.Ordinal);
+            if (magicResonanceStage && readiness.MagicResonance
+                && snapshot.RulesetId == "sr5"
+                && snapshot.BuildMethod is CharacterCreationBuildMethods.Priority or CharacterCreationBuildMethods.SumToTen
+                && BuildPageUiProjection.IsEmptyMundaneStage(stage, Coordinator.State.CreationMagicResonanceEditor))
+                continue;
             bool canOpenMagicResonance = magicResonanceStage && BuildPageUiProjection.CanOpenExactTypedCreationStage(
                 stage, CharacterCreationWizardStepIds.MagicResonance, readiness.MagicResonance);
             bool canCheckMagicReReview = magicResonanceStage && !canOpenMagicResonance && readiness.Attributes;
@@ -4270,9 +4285,13 @@ public sealed class BuildPage : NativePageBase
         return label + " · " + CreationFlowStrings.Format("Qualities.Left", "{0} left", (positive != 0 ? positive : negative) + " Karma");
     }
 
-    private static string MagicResonanceStageDetail(
+    internal static string MagicResonanceStageDetail(
         CharacterCreationMagicResonanceEditorState state)
     {
+        // An older dashboard snapshot can still require review. Keep that
+        // route without asking a Mundane runner to choose a tradition.
+        if (!state.HasPendingDraft && state.Talent.Kind == CharacterCreationMagicResonanceKinds.Mundane)
+            return CreationMagicResonancePage.KindLabel(state.Talent.Kind);
         if (state.HasPendingDraft && (state.Selections.Tradition ?? state.Selections.Stream) is { } selected)
         {
             var options = state.Selections.Tradition is null ? state.Streams : state.Traditions;

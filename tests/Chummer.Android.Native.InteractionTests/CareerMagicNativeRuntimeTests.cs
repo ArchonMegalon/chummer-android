@@ -21,7 +21,7 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (string scenario in new[] { "power", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
+            foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
                 "initiation-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
                 "owner", "owner-aba", "revision", "unknown", "unknown-initiation", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
                 "refresh-fault", "unknown-refresh-fault", "error-without-pending",
@@ -211,6 +211,9 @@ internal static partial class AfterRunAuthorityHarness
                         Require(MinimalVisibleText(page).Contains("This choice changed"), "Stale binding was not explained.");
                         IssuedPageLifecycle(page, "OnDisappearing"); continue;
                     }
+                    if (scenario is "power" or "way-discount")
+                        Require(MinimalVisibleText(page).Contains("Way discount") == (scenario == "way-discount"),
+                            "The confirmation must identify the reviewed Way variant.");
                     Require(Has("career-magic-confirm"), "Valid explicit choice did not reach confirmation.");
                     if (scenario == "initiation")
                         Require(MinimalVisibleText(page).Contains("Initiationsgrad")
@@ -356,6 +359,9 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     else await Click("career-magic-confirm");
                     Require(tx.Commits == 1, "Confirm did not call exactly one typed transaction.");
+                    if (scenario is "power" or "way-discount")
+                        Require(tx.CommittedPower?.Command.ApplyWayDiscount == (scenario == "way-discount"),
+                            "The committed power must keep the reviewed Way variant.");
                     if (initiationConfirmation)
                         Require(tx.Operation == expectedInitiation!.Operation && tx.Lookups.Count > 0
                             && tx.Lookups.All(x => x == expectedInitiation!.Operation)
@@ -908,7 +914,7 @@ internal static partial class AfterRunAuthorityHarness
                     2m, 0m, level * 0.5m - 0.5m, 1.5m, 2m - level * 0.5m, scenario != "insufficient-pp");
                 var plan = new CharacterCareerPowerPlan(b.OwnerId, b.WorkspaceId, b.WorkspaceRevision, b.SavedRevision,
                     b.CharacterDigest, b.AuxiliaryDigest, _digest, _digest,
-                    new(Guid.NewGuid(), new(Guid.NewGuid(), PowerSource, ""), level, false)
+                    new(Guid.NewGuid(), new(Guid.NewGuid(), PowerSource, ""), level, scenario == "way-discount" && level == 2)
                     {
                         ReadBinding = scenario == "missing-binding" ? null
                             : scenario == "stale-binding" ? b with { OwnerTransitionRevision = b.OwnerTransitionRevision + 1 } : b
@@ -961,8 +967,11 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "denied") return;
             AdvanceFixtureRevision();
         }
+        public CharacterCareerPowerPlan? CommittedPower { get; private set; }
+
         public CharacterCareerPowerResult CommitPower(OwnerContextStamp owner, CharacterCareerPowerPlan plan)
         {
+            CommittedPower = plan;
             ApplyFixture(owner, plan.Command.TransactionId);
             if (scenario == "denied") return new(CharacterCareerPowerOutcome.Conflict, Error: "power_campaign_authority_unavailable");
             _powerReceipt = new(plan, [], _digest, _digest);
