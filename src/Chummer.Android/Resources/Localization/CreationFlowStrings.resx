@@ -422,6 +422,7 @@
   <data name="Gear.BudgetChanged" xml:space="preserve"><value>Your budget changed. Review your retained equipment to continue.</value></data>
   <data name="Dashboard.Unavailable" xml:space="preserve"><value>Your creation choices could not be loaded. Reopen this runner to try again.</value></data>
   <data name="Dashboard.Loading" xml:space="preserve"><value>Loading your creation choices…</value></data>
+  <data name="Dashboard.SavePrioritiesFirst" xml:space="preserve"><value>Save your priorities first.</value></data>
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Some choices could not be loaded. Try loading them again or reopen this runner.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Some steps could not be loaded. You can use the ready steps or try loading the others again.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Try loading again</value></data>

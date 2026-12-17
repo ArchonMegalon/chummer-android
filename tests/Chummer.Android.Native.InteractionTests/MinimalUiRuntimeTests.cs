@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Workspaces;
@@ -4127,6 +4128,7 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            await MinimalVerifyUnsavedPriorityDashboardAsync(contentRoot);
             foreach (var (locale, saveGear, saveBudget) in new[]
             {
                 ("en-GB", "Save equipment", "Save budget"),
@@ -4160,9 +4162,11 @@ internal static partial class AfterRunAuthorityHarness
             Require(!label.IsVisible, "A detached disclosure reopened old diagnostics.");
             Require(NativeTheme.Body(id).Text == id && NativeTheme.BookProse(id).Text == id,
                 "Minimalism must not rewrite arbitrary player text or prose.");
+            var primaryAction = NativeTheme.PrimaryButton("Continue");
             Require(NativeTheme.Body("Readable").FontSize >= 15
                 && NativeTheme.BookProse("Chapter").FontSize >= 18
-                && NativeTheme.PrimaryButton("Continue").HeightRequest >= 48,
+                && primaryAction.MinimumHeightRequest >= 48
+                && (primaryAction.HeightRequest == -1 || primaryAction.HeightRequest >= 48),
                 "Simplification shrank readable text or touch targets.");
             var overlay = NativeAuthoritySemantics.Overlay(NativeTheme.Body("Saved"),
                 NativeAuthoritySemantics.Identifier("test-machine-id", id));
@@ -4178,8 +4182,8 @@ internal static partial class AfterRunAuthorityHarness
             var currentCulture = CultureInfo.CurrentUICulture;
             try
             {
-                foreach (var (locale, words) in new[] { ("en-GB", "saved Attributes"),
-                             ("de-AT", "gespeicherten Attribute"), ("es-MX", "Atributos guardados") })
+                foreach (var (locale, words) in new[] { ("en-GB", "Attributes are saved"),
+                             ("de-AT", "gespeicherte Attribute"), ("es-MX", "atributos guardados") })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
                     const string locked = "creation-prerequisite-dependent-attributes-draft-exists";
@@ -4231,13 +4235,14 @@ internal static partial class AfterRunAuthorityHarness
                 runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationGearService>());
             // Priority editing is intentionally locked once dependent stages
             // exist. Use a real new runner, not the ready-for-Gear fixture.
+            var priorityOwners = new ControlledLinkedOwner();
             await using var priorityRuntime = new NativeRewardRuntime(contentRoot,
-                linkedOwners: owners, creationPrerequisite: true, creationAttributes: true,
+                linkedOwners: priorityOwners, creationPrerequisite: true, creationAttributes: true,
                 productionCreationOverview: true);
             await priorityRuntime.Coordinator.InitializeAsync();
             await AccountStartupTask(priorityRuntime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
             var prioritySeed = PreparePrerequisiteOwnerFixture(priorityRuntime);
-            await HydrateFinalizationOwnerAsync(priorityRuntime, owners, prioritySeed);
+            await HydrateFinalizationOwnerAsync(priorityRuntime, priorityOwners, prioritySeed);
             var prerequisite = (await priorityRuntime.Coordinator.LoadCreationPrerequisiteAsync()).Value
                 ?? throw new InvalidOperationException("SETUP: real prerequisite authority unavailable.");
             var (assignments, selections) = PrerequisiteSelections(prerequisite);
@@ -4319,7 +4324,7 @@ internal static partial class AfterRunAuthorityHarness
                 attributesAuthority, priorityRuntime.Coordinator.State), "SETUP: editable Attribute authority unavailable.");
             var attributesPage = new CreationAttributesPage(priorityRuntime.Coordinator, attributesAuthority);
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(attributesPage, "OnAppearing")));
-            var scroll = (ScrollView)attributesPage.Content!;
+            var scroll = MinimalVisible(attributesPage).OfType<ScrollView>().Single();
             Element? scrollTarget = null;
             ((IScrollViewController)scroll).ScrollToRequested += (_, request) =>
             {
@@ -4350,17 +4355,21 @@ internal static partial class AfterRunAuthorityHarness
             await MinimalPrepareAsync(gear);
             var visible = MinimalVisibleText(gear);
             MinimalRequireNoMachineValues(gear);
-            Require(MinimalVisible(gear).OfType<Button>().Any(x => x.AutomationId == "creation-gear-preview")
-                && MinimalVisible(gear).OfType<SearchBar>().Any()
-                && visible.Contains("¥"), "Minimal Gear hid budget, search or review.");
+            Require(runtime.Coordinator.State.DisplayOwnerContext == owners.Capture(),
+                "The priority fixture invalidated the Gear runner's owner.");
+            Require(MinimalVisible(gear).OfType<SearchBar>().Any(), "Minimal Gear hid search.");
+            Require(visible.Contains("¥"), "Minimal Gear hid the budget.");
             var copy = AndroidSurfaceStrings.Resolve();
-            var unchanged = MinimalVisible(gear).OfType<Label>()
-                .Single(x => x.AutomationId == "creation-gear-preview-authority");
-            Require(unchanged.Text == copy["Gear.ChangeBasket"]
-                && unchanged.TextColor.Equals(NativeTheme.Muted)
-                && !MinimalVisible(gear).OfType<Button>()
-                    .Single(x => x.AutomationId == "creation-gear-preview").IsEnabled,
-                "An unchanged saved basket is neutral guidance, not an error or a new save.");
+            static bool CanContinue(NativePageBase page, string labelKey)
+            {
+                var next = page.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                return next.Text == CreationFlowStrings.Get(labelKey, "missing")
+                    && next.Command?.CanExecute(next.CommandParameter) == true;
+            }
+            Require(CanContinue(gear, "Gear.ContinueNext")
+                && !MinimalVisible(gear).Any(x => x.AutomationId is "creation-gear-saved-continue" or "creation-gear-preview")
+                && !MinimalVisible(gear).Any(x => x.AutomationId == "creation-gear-preview-authority"),
+                "An unchanged saved basket should offer Continue without a redundant review or save.");
             var disclosure = MinimalVisible(gear).OfType<Button>()
                 .Single(x => x.AutomationId == "creation-gear-details-toggle");
             ((IButtonController)disclosure).SendClicked();
@@ -4376,12 +4385,14 @@ internal static partial class AfterRunAuthorityHarness
                 ?? throw new InvalidOperationException("SETUP: actual Gear preview unavailable.");
             var preview = new CreationGearPreviewPage(runtime.Coordinator, actual, runtime.Presenter,
                 prepared, AndroidSurfaceStrings.Resolve(), original);
-            await MinimalPrepareAsync(preview);
+            // The preview binds the budget read to an active page appearance.
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(preview, "OnAppearing")));
             MinimalRequireNoMachineValues(preview);
             Require(MinimalVisible(preview).OfType<Button>().Any(x =>
                     x.AutomationId == "creation-gear-confirm" && x.IsEnabled
                     && x.Text == copy["GearPreview.Confirm"]),
                 "Minimal preview hid or disabled explicit confirmation.");
+            IssuedPageLifecycle(preview, "OnDisappearing");
 
             var resources = new CharacterCreationResourcesInteractionPresenter(
                 runtime.Services.GetRequiredService<ICharacterCreationResourcesService>(),
@@ -4393,8 +4404,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(resourceText.Contains("¥")
                 && !resourceText.Contains(copy["Common.DraftRevision"])
                 && !resourceText.Contains(copy["Resources.ExactBudget"])
-                && MinimalVisible(resourcePage).OfType<Button>().Any(x =>
-                    x.AutomationId == "creation-resources-open-gear" && x.IsEnabled),
+                && CanContinue(resourcePage, "Resources.ContinueNext"),
                 "Resources must retain budget and next action without repeating technical status.");
             // Exercise the warning branch without modifying the workspace or
             // pretending a fabricated budget is admissible for a save.
@@ -4409,6 +4419,198 @@ internal static partial class AfterRunAuthorityHarness
                 "Rendering/disclosing minimal UI mutated the workspace.");
         });
         Console.WriteLine("PASS minimal native UI: localized plain actions, collapsed diagnostics, neutral unchanged basket, retained budget/warnings/confirm, unchanged prose and persistence");
+    }
+
+    private static async Task MinimalVerifyUnsavedPriorityDashboardAsync(string contentRoot)
+    {
+        var savedOwners = new ControlledLinkedOwner();
+        await using var savedRuntime = new NativeRewardRuntime(contentRoot, linkedOwners: savedOwners,
+            creationFinalization: true, creationAttributes: true, creationSkills: true,
+            productionCreationOverview: true);
+        var savedSeed = PrepareActualFinalizationReadyContext(savedRuntime);
+        await HydrateFinalizationOwnerAsync(savedRuntime, savedOwners, savedSeed);
+        var savedAttributes = savedRuntime.Coordinator.LoadCreationAttributes();
+        var savedSkills = savedRuntime.Coordinator.LoadCreationSkills();
+        Require(savedAttributes.Value?.PendingDraft is not null && savedSkills.Value?.PendingDraft is not null,
+            "SETUP: saved allocation controls need real persisted drafts.");
+
+        foreach (string method in new[] { CharacterCreationBuildMethods.Priority, CharacterCreationBuildMethods.SumToTen })
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                creationPrerequisite: true, creationAttributes: true, creationSkills: true,
+                productionCreationOverview: true);
+            var seed = PreparePrerequisiteOwnerFixture(runtime, method);
+            await HydrateFinalizationOwnerAsync(runtime, owners, seed);
+            var prerequisite = await runtime.Coordinator.LoadCreationPrerequisiteAsync();
+            var attributes = runtime.Coordinator.LoadCreationAttributes();
+            var skills = runtime.Coordinator.LoadCreationSkills();
+            var snapshot = runtime.Coordinator.State.CreationWizard!;
+            Require(prerequisite.Value is { PendingDraft: null } authority
+                && runtime.Coordinator.IsCreationPrerequisiteStateCurrent(authority)
+                && CreationPrerequisitePhoneAuthority.IsReady(authority, runtime.Coordinator.State)
+                && attributes is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null }
+                && attributes.Blockers.SequenceEqual([CharacterCreationAttributesBlockers.WorkspaceUnavailable])
+                && skills is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null }
+                && skills.Blockers.SequenceEqual([CharacterCreationSkillsBlockers.WorkspaceUnavailable]),
+                "SETUP: fresh unsaved method must reproduce the real workspace-unavailable allocation reads.");
+            Require(CreationDashboardProjectionBinding.TryCreate(runtime.Coordinator.State, snapshot, out var binding),
+                "SETUP: fresh dashboard binding unavailable.");
+            var projection = CreationDashboardAuthorityProjection.Loading(binding!) with
+            {
+                Prerequisite = prerequisite, Attributes = attributes, Skills = skills,
+                Progress = CreationDashboardAuthorityPhaseProgress.ForBuildMethod(method) with
+                {
+                    Prerequisite = CreationDashboardAuthorityPhaseState.Ready,
+                    Attributes = CreationDashboardAuthorityPhaseState.Ready,
+                    Skills = CreationDashboardAuthorityPhaseState.Ready
+                }
+            };
+            string[] ids = [CharacterCreationWizardStepIds.Attributes, CharacterCreationWizardStepIds.Skills];
+            foreach (string id in ids)
+                Require(snapshot.Steps.Single(stage => stage.StepId == id).Blockers.SequenceEqual([
+                    id == CharacterCreationWizardStepIds.Attributes
+                        ? CharacterCreationFinalizationBlockers.AttributesDraftRequired
+                        : CharacterCreationFinalizationBlockers.SkillsDraftRequired]),
+                    "SETUP: fresh allocation stage must carry its own missing-draft blocker.");
+            var displayedState = runtime.Coordinator.State;
+            string before = JsonSerializer.Serialize(snapshot);
+
+            IReadOnlyDictionary<string, CreationBudgetRoute> Render(CharacterCreationWizardSnapshot displayed,
+                CreationDashboardAuthorityProjection? projected)
+            {
+                var page = new BuildPage(runtime.Coordinator);
+                var readiness = new CreationDashboardRenderReadiness(
+                    () => false, () => false, () => false, () => false, () => false, () => false);
+                var routes = (IReadOnlyDictionary<string, CreationBudgetRoute>)typeof(BuildPage)
+                    .GetMethod("AddWizardStages", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                        [displayed, projected, projected?.Prerequisite, projected?.Attributes, projected?.Skills,
+                            null, null, readiness])!;
+                foreach (string id in ids)
+                    Require(!routes[id].CanOpen
+                        && routes[id].Blockers.SequenceEqual(displayed.Steps.Single(stage => stage.StepId == id).Blockers)
+                        && !MinimalVisible(page).OfType<Button>().Single(button =>
+                            button.AutomationId == $"creation-stage-{id}").IsEnabled,
+                        "Copy changes must retain disabled allocation routes, identities and exact diagnostic blockers.");
+                return routes;
+            }
+
+            void KeepGuidance(string reason, CharacterCreationWizardSnapshot displayed,
+                CreationDashboardAuthorityProjection? projected, string? expectedCode = null)
+            {
+                var routes = Render(displayed, projected);
+                foreach (string id in ids)
+                    Require(routes[id].Detail != CreationFlowStrings.DashboardSavePrioritiesFirst
+                        && (expectedCode is null || routes[id].Detail.Contains(
+                            CreationFlowStrings.DashboardBlocker(expectedCode), StringComparison.Ordinal)),
+                        $"Unsaved-method copy hid {reason} for {id}.");
+            }
+
+            var originalCulture = CultureInfo.CurrentUICulture;
+            try
+            {
+                foreach (var (locale, expected) in new[]
+                {
+                    ("en-GB", "Save your priorities first."),
+                    ("de-AT", "Speichere zuerst deine Prioritäten."),
+                    ("es-MX", "Guarda primero tus prioridades.")
+                })
+                {
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                    var methodRoute = (CreationBudgetRoute)typeof(BuildPage)
+                        .GetMethod("AddCreationMethodRoute", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(new BuildPage(runtime.Coordinator), [snapshot, projection, prerequisite])!;
+                    Require(methodRoute.CanOpen && Render(snapshot, projection).Where(pair => ids.Contains(pair.Key))
+                        .All(pair => pair.Value.Detail == expected),
+                        "A fresh SR5 method must offer editing and one localized next action, without appended blockers.");
+                }
+            }
+            finally { CultureInfo.CurrentUICulture = originalCulture; }
+
+            KeepGuidance("unloaded authority", snapshot, null, "creation-authority-loading");
+            foreach (var phase in new[] { CreationDashboardAuthorityPhase.Prerequisite,
+                CreationDashboardAuthorityPhase.Attributes, CreationDashboardAuthorityPhase.Skills })
+            {
+                var loading = projection.Progress with
+                {
+                    Prerequisite = phase == CreationDashboardAuthorityPhase.Prerequisite
+                        ? CreationDashboardAuthorityPhaseState.Loading : projection.Progress.Prerequisite,
+                    Attributes = phase == CreationDashboardAuthorityPhase.Attributes
+                        ? CreationDashboardAuthorityPhaseState.Loading : projection.Progress.Attributes,
+                    Skills = phase == CreationDashboardAuthorityPhase.Skills
+                        ? CreationDashboardAuthorityPhaseState.Loading : projection.Progress.Skills
+                };
+                KeepGuidance($"{phase} loading", snapshot, projection with { Progress = loading });
+                var failed = loading.WithTerminal(phase, failed: true);
+                KeepGuidance($"{phase} failure", snapshot, projection with
+                    { Progress = failed });
+                if (phase != CreationDashboardAuthorityPhase.Prerequisite)
+                {
+                    string id = phase == CreationDashboardAuthorityPhase.Attributes
+                        ? CharacterCreationWizardStepIds.Attributes : CharacterCreationWizardStepIds.Skills;
+                    Require(Render(snapshot, projection with { Progress = loading })[id].Detail.StartsWith(
+                            CreationFlowStrings.DashboardBlocker("creation-authority-loading"), StringComparison.Ordinal)
+                        && Render(snapshot, projection with { Progress = failed })[id].Detail.StartsWith(
+                            CreationFlowStrings.DashboardBlocker(phase == CreationDashboardAuthorityPhase.Attributes
+                                ? "creation-attributes-authority-load-failed" : "creation-skills-authority-load-failed"), StringComparison.Ordinal),
+                        "Real loading and failed phases lost their original row guidance.");
+                }
+            }
+            KeepGuidance("stale binding", snapshot, projection with
+                { Binding = binding! with { ContentRevision = binding!.ContentRevision + 1 } });
+            KeepGuidance("failed method authority", snapshot, projection with
+                { Prerequisite = prerequisite with { Outcome = CharacterCreationFoundationOutcomes.Blocked } });
+            KeepGuidance("explicit failure", snapshot, projection with
+                { AttributesFailureReason = "creation-attributes-authority-load-failed" });
+            foreach (string code in new[] { "creation-attributes-prerequisite-source-drift", "fixture-unknown-blocker" })
+                KeepGuidance(code, snapshot, projection with { Attributes = attributes with { Blockers = [code] } });
+            KeepGuidance("Skills source drift", snapshot, projection with
+                { Skills = skills with { Blockers = ["creation-skills-prerequisite-source-drift"] } });
+            KeepGuidance("additional authority blocker", snapshot, projection with
+                { Attributes = attributes with { Blockers = [.. attributes.Blockers, "fixture-extra-blocker"] } });
+            KeepGuidance("saved Attributes", snapshot, projection with { Attributes = savedAttributes });
+            KeepGuidance("saved Skills", snapshot, projection with { Skills = savedSkills });
+            foreach (string id in ids)
+            foreach (var change in new Func<CharacterCreationWizardStageState, CharacterCreationWizardStageState>[]
+            {
+                stage => stage with { IsComplete = true },
+                stage => stage with { Status = CharacterCreationWizardStepStatuses.Complete },
+                stage => stage with { IsComplete = true, Status = CharacterCreationWizardStepStatuses.Complete, Blockers = [] },
+                stage => stage with { Blockers = ["fixture-other-blocker"] },
+                stage => stage with { Blockers = [.. stage.Blockers, "fixture-extra-blocker"] }
+            })
+            {
+                var changed = snapshot with { Steps = snapshot.Steps.Select(stage => stage.StepId == id ? change(stage) : stage).ToArray() };
+                // A different blocker on one row need not change the other row's valid hint.
+                Require(Render(changed, projection)[id].Detail != CreationFlowStrings.DashboardSavePrioritiesFirst,
+                    "Completed, differently blocked or inconsistent stages lost their original guidance.");
+            }
+            foreach (var other in new[] { snapshot with { RulesetId = "sr6" },
+                snapshot with { BuildMethod = CharacterCreationBuildMethods.Karma },
+                snapshot with { BuildMethod = CharacterCreationBuildMethods.LifeModules },
+                snapshot with { BuildMethod = "fixture-unknown-method" } })
+                KeepGuidance("another ruleset or method", other, projection);
+            Require(ReferenceEquals(runtime.Coordinator.State, displayedState)
+                && JsonSerializer.Serialize(runtime.Coordinator.State.CreationWizard) == before
+                && FinalizationDocumentDigest(new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!)
+                    == FinalizationDocumentDigest(seed),
+                "Dashboard copy rendering mutated the snapshot, owner, identity or persisted draft.");
+
+            var (assignments, selections) = PrerequisiteSelections(prerequisite.Value!);
+            var preview = (await runtime.Coordinator.PreviewCreationPrerequisiteAsync(
+                prerequisite.Value!.Binding, assignments, selections)).Value!;
+            var confirmed = await runtime.Coordinator.ConfirmCreationPrerequisiteAsync(preview, assignments, selections);
+            var savedMethod = await runtime.Coordinator.LoadCreationPrerequisiteAsync();
+            var savedSnapshot = runtime.Coordinator.State.CreationWizard!;
+            Require(confirmed.Outcome == CharacterCreationFoundationOutcomes.Success
+                && savedMethod.Value?.PendingDraft is not null,
+                "SETUP: real saved method control unavailable.");
+            Require(CreationDashboardProjectionBinding.TryCreate(runtime.Coordinator.State, savedSnapshot, out var savedBinding),
+                "SETUP: saved method dashboard binding unavailable.");
+            // Hold the earlier downstream refusal constant to isolate the saved-method guard.
+            KeepGuidance("saved method", savedSnapshot, projection with
+                { Binding = savedBinding!, Prerequisite = savedMethod });
+        }
     }
 
     private static async Task MinimalPrepareAsync(NativePageBase page)

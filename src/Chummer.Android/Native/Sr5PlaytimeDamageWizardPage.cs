@@ -1011,13 +1011,15 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                 Text("OK"));
             return;
         }
-        await DisplayAlertAsync(
-            Text("Damage saved"),
-            NativeTheme.TechnicalDetailsEnabled
-                ? Format("Verified runner revision {0}. Receipt {1}.",
-                    applied.Receipt!.AppliedWorkspaceRevision, Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest))
-                : Sr5PlaytimeDamageWizardPage.SavedChange(applied.Receipt!),
-            Text("OK"));
+        // The returning wizard shows the persisted change and owns the Done action.
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            await DisplayAlertAsync(
+                Text("Damage saved"),
+                Format("Verified runner revision {0}. Receipt {1}.",
+                    applied.Receipt!.AppliedWorkspaceRevision, Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest)),
+                Text("OK"));
+        }
         if (IsCurrentReview() && _journal == applied && ProjectCurrent() == observed)
             await Navigation.PopAsync();
     }

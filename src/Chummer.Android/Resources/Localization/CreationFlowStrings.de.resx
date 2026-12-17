@@ -493,6 +493,7 @@
   <data name="Gear.BudgetChanged" xml:space="preserve"><value>Dein Budget hat sich geändert. Prüfe deine beibehaltene Ausrüstung, um fortzufahren.</value></data>
   <data name="Dashboard.Unavailable" xml:space="preserve"><value>Deine Erschaffungsauswahl konnte nicht geladen werden. Öffne diesen Runner erneut.</value></data>
   <data name="Dashboard.Loading" xml:space="preserve"><value>Deine Erschaffungsauswahl wird geladen…</value></data>
+  <data name="Dashboard.SavePrioritiesFirst" xml:space="preserve"><value>Speichere zuerst deine Prioritäten.</value></data>
   <data name="Dashboard.LoadFailed" xml:space="preserve"><value>Einige Optionen konnten nicht geladen werden. Lade sie erneut oder öffne diesen Runner noch einmal.</value></data>
   <data name="Dashboard.PartialFailed" xml:space="preserve"><value>Einige Schritte konnten nicht geladen werden. Du kannst die bereiten Schritte verwenden oder die übrigen erneut laden.</value></data>
   <data name="Dashboard.Retry" xml:space="preserve"><value>Erneut laden</value></data>
