@@ -199,7 +199,7 @@ def test_advancement_review_and_receipt_put_technical_details_after_primary_acti
     specialization = (ACTIVE_SKILL.parent / "Sr5CareerSpecializationWizardPage.cs").read_text(encoding="utf-8")
     layout = specialization.split("private Button Button(", 1)[0]
     assert '_confirm = Button(Text("Confirm and save")' in layout
-    assert '_acknowledge = Button(Text("Acknowledge and continue")' in layout
+    assert '_acknowledge = Button(Text("Done"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,' in layout
     assert "_reviewStep.Add(_confirm);" in layout
     assert "_receiptStep.Add(_acknowledge);" in layout
     assert layout.index("body.Add(_review);") < layout.index("body.Add(_reviewStep);") < layout.index("body.Add(_receiptStep);")

@@ -108,17 +108,41 @@ class CareerSkillGroupWizardSourceContractTests(unittest.TestCase):
         coordinator = self.read("Sr5CareerSkillGroupCoordinator.cs")
         page = self.read("Sr5CareerSkillGroupWizardPage.cs")
         shared = self.read("Sr5CareerWizardModel.cs")
+        self.assertIn("ICharacterCareerSkillGroupAdvanceService", runner)
+        self.assertIn("=> PrepareCurrentCareerSkillGroupsAsync(cancellationToken)", runner)
+        self.assertIn("=> AdvanceCurrentCareerSkillGroupAsync(command, cancellationToken)", runner)
+        current = self.read("RunnerSessionCoordinator.SkillGroupsCurrent6494.cs")
+        self.assertIn("RunCurrentSkillGroupCommandAsync(command, false, token)", current)
+        self.assertIn("RunCurrentSkillGroupCommandAsync(command, true, token)", current)
+        dispatch = current.split("private async Task<CharacterCareerSkillGroupAdvanceResult?> RunCurrentSkillGroupCommandAsync(", 1)[1]
+        ordered = (
+            "CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeCommandDigest(command",
+            "WithCurrentSkillGroupOwner(owner, command.WorkspaceId",
+            "lookupOnly ? _careerSkillGroupService.Lookup(command, token) : _careerSkillGroupService.Advance(command, token)",
+            "RequireCurrentSkillGroupOwner(owner, command.WorkspaceId)",
+            "result.WorkspaceId != command.WorkspaceId",
+            "result.Identity != command.Identity",
+            "result.TransactionId != command.TransactionId",
+            "result.CommandDigest != digest",
+            "result.ExpectedWorkspaceRevision != command.ExpectedWorkspaceRevision",
+            "_presenter.LoadAsync(command.WorkspaceId, token)",
+            "RequireCurrentSkillGroupOwner(owner, command.WorkspaceId)",
+            "result.CurrentWorkspaceRevision != State.ContentRevision",
+        )
+        for marker in ordered:
+            self.assertIn(marker, dispatch)
+            dispatch = dispatch.split(marker, 1)[1]
+        resolve = coordinator.split(" ResolveAsync(", 1)[1].split(" LookupTrainingReceiptAsync(", 1)[0]
+        self.assertIn(".LookupAsync(checkpoint.Draft.ToCommand(), cancellationToken)", resolve)
+        self.assertNotIn(".AdvanceAsync(", resolve)
+        settlement = coordinator.split("RecoveryResolution ResolveServiceResult(", 1)[1]
         for marker in (
-            "PrepareCareerSkillGroupAdvanceAsync",
-            "AdvanceCareerSkillGroupAsync",
-            "ICharacterCareerSkillGroupAdvanceService",
-            "CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeCommandDigest",
-            "service.Advance(command)",
-            "State.ContentRevision != result.CurrentWorkspaceRevision",
-            "State.SavedRevision != result.CurrentWorkspaceRevision",
-            "!State.IsDirty",
+            "binding.IsDirty", "binding.SavedRevision == binding.ContentRevision",
+            "result.CurrentWorkspaceRevision == binding.ContentRevision",
+            "result.WorkspaceId != checkpoint.Draft.WorkspaceId",
+            "result.TransactionId != checkpoint.Draft.Plan.TransactionId",
         ):
-            self.assertIn(marker, runner)
+            self.assertIn(marker, settlement)
         self.assertIn(".AdvanceAsync(", coordinator)
         self.assertIn("CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeResultDigest", coordinator)
         self.assertIn("ReceiptMatchesDraft", coordinator)
@@ -166,9 +190,11 @@ class CareerSkillGroupWizardSourceContractTests(unittest.TestCase):
             "ApplicationDuration",
             "TimeAuthority",
             "Correct this advancement",
-            "Correction stays unavailable",
+            "You cannot undo a saved skill group advancement here.",
         ):
             self.assertIn(marker, page)
+        self.assertIn("correct.IsEnabled = false;", page)
+        self.assertNotIn("correct.Clicked +=", page)
         self.assertIn("CorrectAsync", coordinator)
         self.assertIn("Atomic skill-group correction authority is not exposed", coordinator)
 
@@ -179,14 +205,18 @@ class CareerSkillGroupWizardSourceContractTests(unittest.TestCase):
         for source in (career, build):
             self.assertIn("Sr5CareerSkillGroupCoordinator", source)
             self.assertIn("new Sr5CareerSkillGroupWizardPage", source)
-        self.assertIn("OpenSkillGroupWizardAsync", career)
         self.assertIn(
-            "Sr5CareerWizardActionIds.AdvanceSkillGroup => OpenSkillGroupWizardAsync()",
-            career,
+            "Sr5CareerWizardActionIds.AdvanceSkillGroup => PrepareSkillGroupWizardAsync(token)", career,
         )
+        prepare = career.split("PrepareSkillGroupWizardAsync(CancellationToken token)", 1)[1].split("}", 1)[0]
+        self.assertLess(prepare.index("await authority.PrepareAsync(token)"),
+                        prepare.index("() => new Sr5CareerSkillGroupWizardPage(Coordinator, editor)"))
+        navigate = career.split("await authority.PrepareSelectedAsync(actionId, entry", 1)[1]
+        self.assertLess(navigate.index("if (!currentPage()) return;"),
+                        navigate.index("await Navigation.PushAsync(destination());"))
         self.assertIn("Sr5CareerWizardActionIds.AdvanceSkillGroup", phone_model)
         self.assertIn('"sr5-career/advancement/skill-group/choose"', phone_model)
-        self.assertIn('automationId: "build-career-skill-group"', build)
+        self.assertIn('automationId: "build-career-skill-group-editor"', build)
 
     def test_all_career_domains_use_the_shared_created_sr5_guard(self) -> None:
         affected = "\n".join(

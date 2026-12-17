@@ -27,9 +27,18 @@ public sealed record Sr5CareerSkillGroupRuntimeAuthority(
     public const string CurrentPresentationRevision =
         "2258f103226d51ecb7f4d8f2bb71e4bbda70c5e3";
     public const string CurrentContentDigest =
-        "c6d94edc7657b0e1fac6d6f89c901eb4805909dbb5d539e14d44a9206ef9f59f";
+        "97eb868ebc4b33e5f351767b9409dbaeedc20d67d644fabee1459b0b0d755869";
     public const string CurrentRuntimeDigest =
-        "91f9a02f2fbbdb5d2217ee7e37960e5b6eb904ed8ae7f6229b4f9fd1893c2548";
+        "28bee590c4027b55786b0b560bfbd101466987078d6da6e808937acf1087b6cb";
+
+    // This complete shipped identity permits recovery only. Keep its pins
+    // independent of future current authority changes; never rekey old work.
+    private static readonly Sr5CareerSkillGroupRuntimeAuthority Prior = new(
+        "chummer.android.sr5-career-skill-group-runtime/v2",
+        "d007b96b62244eb3a96dfbe6b9c16cbb0bbb12c7",
+        "2258f103226d51ecb7f4d8f2bb71e4bbda70c5e3",
+        "c6d94edc7657b0e1fac6d6f89c901eb4805909dbb5d539e14d44a9206ef9f59f",
+        "91f9a02f2fbbdb5d2217ee7e37960e5b6eb904ed8ae7f6229b4f9fd1893c2548");
 
     public static Sr5CareerSkillGroupRuntimeAuthority Embedded { get; } = new(
         CurrentContractName,
@@ -48,6 +57,8 @@ public sealed record Sr5CareerSkillGroupRuntimeAuthority(
                     PresentationRevision,
                     ContentDigest),
                 StringComparison.Ordinal);
+
+    internal bool IsRecognizedForRecovery() => IsCurrent() || this == Prior;
 
     internal static string ComputeRuntimeDigest(
         string contractName,
@@ -122,13 +133,24 @@ public sealed record Sr5CareerSkillGroupDraft(
         => workspaceId == WorkspaceId && contentRevision == ExpectedContentRevision;
 
     public bool IsExact()
+        => RuntimeAuthority is not null
+            && RuntimeAuthority.IsCurrent()
+            && HasExactBindings();
+
+    internal bool IsRecoverable()
+        => RuntimeAuthority is not null
+            && RuntimeAuthority.IsRecognizedForRecovery()
+            && HasExactBindings();
+
+    private bool HasExactBindings()
     {
         if (OwnerId == Guid.Empty
             || string.IsNullOrWhiteSpace(WorkspaceId.Value)
             || ExpectedContentRevision <= 0
             || RuntimeAuthority is null
-            || !RuntimeAuthority.IsCurrent()
             || Binding is null
+            || Binding.Quote is null
+            || Plan is null
             || !string.Equals(
                 Binding.ContractName,
                 CharacterCareerSkillGroupAdvanceServiceSchemas.QuoteV1,
@@ -352,12 +374,15 @@ public sealed record Sr5CareerSkillGroupCheckpoint(
     }
 
     public bool IsStructurallyValid()
+        => IsValidForRecovery() && Draft.IsExact();
+
+    internal bool IsValidForRecovery()
         => SchemaVersion == CurrentSchemaVersion
             && Version > 0
             && string.Equals(RouteId, Sr5CareerWizardRoutes.SkillGroupReview, StringComparison.Ordinal)
             && Enum.IsDefined(Phase)
             && Draft is not null
-            && Draft.IsExact()
+            && Draft.IsRecoverable()
             && (Phase == Sr5CareerCheckpointPhase.Applied
                 ? Receipt is not null
                     && Sr5CareerSkillGroupCoordinator.ReceiptMatchesDraft(Draft, Receipt)
@@ -413,7 +438,14 @@ public sealed record Sr5CareerSkillGroupCheckpoint(
     public bool MatchesActionDraft(Sr5CareerSkillGroupDraft draft)
     {
         ArgumentNullException.ThrowIfNull(draft);
-        return IsStructurallyValid()
+        return IsStructurallyValid() && draft.IsExact() && MatchesRecoveryDraft(draft);
+    }
+
+    internal bool MatchesRecoveryDraft(Sr5CareerSkillGroupDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        return IsValidForRecovery()
+            && draft.IsRecoverable()
             && Draft.OwnerId == draft.OwnerId
             && Draft.WorkspaceId == draft.WorkspaceId
             && Draft.ExpectedContentRevision == draft.ExpectedContentRevision
