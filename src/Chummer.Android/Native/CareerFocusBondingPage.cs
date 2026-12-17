@@ -13,7 +13,8 @@ public sealed class CareerFocusBondingPage : NativePageBase
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _operation;
     private string? _notice;
-    private bool _busy;
+    private readonly List<View> _editable = [];
+    private bool IsBusyWithFocus => _operation is not null;
     private long _render;
     internal CareerFocusBondingPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry, Guid? selectedFocus = null) : base(coordinator)
     {
@@ -48,7 +49,7 @@ public sealed class CareerFocusBondingPage : NativePageBase
     }
     protected override void Refresh()
     {
-        _render++; var current = CurrentPage(); _body.Clear(); _body.Add(NativeTheme.Title(Title));
+        _render++; var current = CurrentPage(); _editable.Clear(); _body.Clear(); _body.Add(NativeTheme.Title(Title));
         if (_notice is not null) Notice(_notice, "sr5-career-focus-bonding-notice");
         if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || _screen is null)
         {
@@ -57,7 +58,7 @@ public sealed class CareerFocusBondingPage : NativePageBase
         else if (_screen.Pending is not null)
         {
             Notice(Text("A focus bonding result is pending. Check the original operation before making another change."), "sr5-career-focus-bonding-pending");
-            AddAction("Check focus bond", "sr5-career-focus-bonding-recover", current, async token =>
+            AddAction("Check focus bond", "sr5-career-focus-bonding-recover", "Checking the saved result…", current, async token =>
                 await CompleteAsync(await Coordinator.RecoverCareerFocusBondingAsync(_screen, current, token), current, token));
         }
         else if (_review is { } review)
@@ -96,14 +97,14 @@ public sealed class CareerFocusBondingPage : NativePageBase
                 : q.State.Name == "Banishing Focus" ? "The bond and selected spirit type will be saved. No Banishing bonus is calculated."
                 : q.State.Equipped ? "The bonded focus's effects will be active."
                 : "The focus stays unequipped; its effects remain inactive."), "sr5-career-focus-bonding-effects");
-            AddAction("Confirm focus change", "sr5-career-focus-bonding-confirm", current, async token =>
+            AddAction("Confirm focus change", "sr5-career-focus-bonding-confirm", "Saving entry…", current, async token =>
             {
                 _review = null;
                 await CompleteAsync(await Coordinator.ConfirmCareerFocusBondingAsync(review, current, token), current, token);
             });
             var cancel = NativeTheme.SecondaryButton(Text("Cancel review")); cancel.AutomationId = "sr5-career-focus-bonding-cancel";
-            cancel.Clicked += (_, _) => { if (current() && !_busy) { Coordinator.CancelCareerFocusBonding(review); _review = null; Refresh(); } };
-            _body.Add(cancel);
+            cancel.Clicked += (_, _) => { if (current() && !IsBusyWithFocus) { Coordinator.CancelCareerFocusBonding(review); _review = null; Refresh(); } };
+            AddInput(cancel);
         }
         else if (_screen.Blocker is not null)
         {
@@ -132,7 +133,7 @@ public sealed class CareerFocusBondingPage : NativePageBase
                         ItemsSource = row.Weapons?.ToArray() ?? [], SelectedIndex = -1,
                         IsEnabled = !row.Bonded };
                     if (row.Bonded) weaponPicker.SelectedItem = row.Weapons?.SingleOrDefault(x => x.WeaponId == row.WeaponId);
-                    _body.Add(weaponPicker);
+                    AddInput(weaponPicker);
                 }
                 Picker? spiritPicker = null;
                 Picker? powerPicker = null;
@@ -142,7 +143,7 @@ public sealed class CareerFocusBondingPage : NativePageBase
                         AutomationId = "focus-bonding-power-picker-" + row.GearId.ToString("N"),
                         ItemsSource = row.Powers?.ToArray() ?? [], SelectedIndex = -1, IsEnabled = !row.Bonded };
                     if (row.Bonded) powerPicker.SelectedItem = row.Powers?.SingleOrDefault(x => x.PowerId == row.PowerId);
-                    _body.Add(powerPicker);
+                    AddInput(powerPicker);
                 }
                 if (CharacterSpiritFocusRules10937.RequiresSpiritType(row.Name))
                 {
@@ -153,53 +154,88 @@ public sealed class CareerFocusBondingPage : NativePageBase
                         spiritPicker = new Picker { Title = Text("Choose the focus's spirit type"),
                             AutomationId = "focus-bonding-spirit-picker-" + row.GearId.ToString("N"),
                             ItemsSource = CharacterSpiritFocusRules10937.SpiritTypes.ToArray(), SelectedIndex = -1 };
-                        _body.Add(spiritPicker);
+                        AddInput(spiritPicker);
                     }
                 }
                 AddAction(row.Bonded ? "Review unbonding" : "Review bonding",
-                    "focus-bonding-review-" + row.GearId.ToString("N"), current, async token =>
+                    "focus-bonding-review-" + row.GearId.ToString("N"), "Checking eligibility and Karma cost…", current, async token =>
                     {
                         string? type = spiritPicker?.SelectedItem as string ?? selected.SpiritType;
                         if (CharacterSpiritFocusRules10937.RequiresSpiritType(selected.Name) && !CharacterSpiritFocusRules10937.IsSpiritType(type))
                         { _notice = Text("Choose the focus's spirit type before reviewing bonding."); return; }
                         Guid? weapon = (weaponPicker?.SelectedItem as CharacterCareerFocusBondingWeapon)?.WeaponId;
                         Guid? power = (powerPicker?.SelectedItem as CharacterCareerFocusBondingPower)?.PowerId;
-                    var result = await Coordinator.PreviewCareerFocusBondingAsync(_screen, selected, current, token, type, weapon, power);
-                        if (!current()) return;
+                        var result = await Coordinator.PreviewCareerFocusBondingAsync(_screen, selected, current, token, type, weapon, power);
+                        if (!current() || token.IsCancellationRequested) return;
                         _review = result?.Review;
-                    if (_review is null) _notice = Text("This focus cannot be changed with its current source, effects, Magic limits, or available Karma. No change was submitted.");
+                        if (_review is null) _notice = Text("This focus cannot be changed with its current source, effects, Magic limits, or available Karma. No change was submitted.");
                     });
             }
         }
-        var stop = NativeTheme.SecondaryButton(Text("Stop waiting")); stop.AutomationId = "sr5-career-focus-bonding-stop";
-        stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
+        close.AutomationId = "sr5-career-focus-bonding-close";
         close.Clicked += async (_, _) => { if (current()) { _operation?.Cancel(); await Navigation.PopAsync(); } }; _body.Add(close);
     }
     private void Notice(string message, string id) => _body.Add(new Label { Text = message, AutomationId = id });
-    private void AddAction(string label, string id, Func<bool> current, Func<CancellationToken, Task> action)
+    private void AddInput(View input)
     {
-        var button = NativeTheme.SecondaryButton(Text(label)); button.AutomationId = id; button.IsEnabled = !_busy;
-        button.Clicked += async (_, _) => await RunAsync(async () =>
+        // Bonded weapon and power pickers must stay read-only after a wait.
+        if (input.IsEnabled)
         {
-            if (!current() || _busy || _lifetime is null) return;
-            _busy = true; button.IsEnabled = false;
-            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
-            try { await action(operation.Token); }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            { if (current()) _notice = Text("The result could not be checked. Reopen this page to recover the original operation."); }
-            finally
+            _editable.Add(input);
+            input.IsEnabled = !IsBusyWithFocus;
+        }
+        _body.Add(input);
+    }
+
+    private void AddAction(string label, string id, string progress, Func<bool> current, Func<CancellationToken, Task> action)
+    {
+        var button = NativeTheme.SecondaryButton(Text(label));
+        button.AutomationId = id;
+        button.Clicked += async (_, _) =>
+        {
+            if (!current() || IsBusyWithFocus || _lifetime is null) return;
+            await RunAsync(async () =>
             {
-                if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                if (!current() || IsBusyWithFocus || _lifetime is null) return;
+                using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                _operation = operation;
+                _notice = null;
+                foreach (var input in _editable) input.IsEnabled = false;
+                button.Text = Text(progress);
+                var stop = NativeTheme.SecondaryButton(Text("Stop waiting"));
+                stop.AutomationId = "sr5-career-focus-bonding-stop";
+                stop.Clicked += (_, _) =>
                 {
-                    _screen = null;
-                    try { _screen = await Coordinator.LoadCareerFocusBondingAsync(_entry, current, lifetime.Token); }
-                    catch (Exception error) when (error is not OutOfMemoryException) { }
+                    if (!current() || !ReferenceEquals(_operation, operation) || !stop.IsVisible) return;
+                    stop.IsVisible = false;
+                    operation.Cancel();
+                };
+                _body.Insert(_body.Children.IndexOf(button) + 1, stop);
+                try { await action(operation.Token); }
+                catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    if (current()) _notice = Text("The result could not be checked. Reopen this page to recover the original operation.");
                 }
-                _busy = false; _operation = null;
-            }
-        });
-        _body.Add(button);
+                finally
+                {
+                    stop.IsVisible = false;
+                    // Reconcile any pending journal entry even when the user stopped waiting.
+                    if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                    {
+                        button.Text = Text("Loading…");
+                        _screen = null;
+                        try { _screen = await Coordinator.LoadCareerFocusBondingAsync(_entry, current, lifetime.Token); }
+                        catch (Exception error) when (error is not OutOfMemoryException) { }
+                    }
+                    button.Text = Text(label);
+                    _operation = null;
+                    foreach (var input in _editable) input.IsEnabled = true;
+                }
+            });
+        };
+        AddInput(button);
     }
     private Task CompleteAsync(CareerFocusBondingResolution? result, Func<bool> current, CancellationToken token)
     {

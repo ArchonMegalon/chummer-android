@@ -1607,7 +1607,8 @@ internal static partial class AfterRunAuthorityHarness
             Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null,
             Func<ISr5CareerAugmentationWorkspaceStore, ISr5CareerAugmentationWorkspaceStore>? augmentationStoreDecorator = null,
             Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null,
-            Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null)
+            Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null,
+            ICharacterCareerFocusBondingService? focusBonding = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1925,7 +1926,10 @@ internal static partial class AfterRunAuthorityHarness
                     runContactsJournal: runContacts ? new Sr5RunContactsJournal(Path.Combine(StateDirectory, "run-contact-plan")) : null,
                     careerMartialAcquisition: martialAcquisitionDecorator?.Invoke(_provider.GetRequiredService<ICharacterCareerMartialAcquisitionService>()),
                     careerMartialAcquisitionJournal: martialAcquisitionDecorator is null ? null
-                        : new CareerMartialAcquisitionJournal(Path.Combine(StateDirectory, "career-martial-acquisition")));
+                        : new CareerMartialAcquisitionJournal(Path.Combine(StateDirectory, "career-martial-acquisition")),
+                    careerFocusBonding: focusBonding,
+                    careerFocusBondingJournal: focusBonding is null ? null
+                        : new CareerFocusBondingJournal(Path.Combine(StateDirectory, "career-focus-bonding")));
             }
             catch
             {
