@@ -463,7 +463,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
     private void AddPendingDraft(CharacterCreationPrerequisiteDraft pending)
     {
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Draft.Resumed", "Resumed persisted draft")));
+        card.Add(NativeTheme.Eyebrow(WizardStrings.Get("Priority.Draft.Resumed", "Saved draft")));
         card.Add(NativeTheme.Metric(
             WizardStrings.Get("Priority.Draft.Revision", "Draft revision"),
             pending.DraftRevision.ToString(CultureInfo.InvariantCulture)));
@@ -477,7 +477,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         card.Add(NativeTheme.Body(
             WizardStrings.Get(
                 "Priority.Draft.Restored",
-                "The rank, Heritage, and Talent selections were restored from Core auxiliary state after reload."),
+                "Your draft choices have been restored."),
             NativeTheme.Muted));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "creation-prerequisite-pending-draft";
@@ -694,7 +694,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
 
     private void AddActions(CharacterCreationPrerequisiteState state)
     {
-        Button preview = NativeTheme.PrimaryButton(WizardStrings.Get("Priority.Actions.Preview", "Preview assignments draft"));
+        Button preview = NativeTheme.PrimaryButton(WizardStrings.Get("Priority.Actions.Preview", "Review draft"));
         preview.AutomationId = "creation-prerequisite-prepare-preview";
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
@@ -718,8 +718,7 @@ public sealed class CreationPrerequisitePage : NativePageBase
         Label scope = NativeTheme.Body(
             WizardStrings.Get(
                 "Priority.Actions.Scope",
-                "Selection is local until the exact Core preview is explicitly confirmed. "
-                + "No character XML or legacy editor field is changed by this page."),
+                "Review your choices, then confirm and save your draft."),
             NativeTheme.Muted);
         scope.AutomationId = "creation-prerequisite-draft-scope";
         _body.Add(scope);

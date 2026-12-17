@@ -82,6 +82,18 @@ foreach (var (culture, prompt, points) in new[]
         $"{culture} must distinguish base points from adjusted points");
 }
 
+foreach ((string culture, string notice) in new[]
+{
+    ("en-GB", "Review your choices, then confirm and save your draft."),
+    ("de-AT", "Prüfe deine Auswahl und bestätige sie, um den Entwurf zu speichern."),
+    ("es-MX", "Revisa tus elecciones y confírmalas para guardar el borrador.")
+})
+{
+    Assert(
+        WizardStrings.Get("Priority.Actions.Scope", "fallback", CultureInfo.GetCultureInfo(culture)) == notice,
+        $"{culture} must explain reviewing and saving the draft in player language");
+}
+
 CultureInfo original = CultureInfo.CurrentUICulture;
 try
 {
