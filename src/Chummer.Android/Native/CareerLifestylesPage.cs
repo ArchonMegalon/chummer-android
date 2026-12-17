@@ -19,7 +19,7 @@ public sealed class CareerLifestylesPage : NativePageBase
     private long _renderGeneration;
     private string? _notice;
     private static string UnknownPayment => Sr5CareerFlowStrings.Text(
-        "The payment result could not be checked. Reopen this page before starting a payment.");
+        "The payment result could not be checked. Reopen Lifestyles and check the original result before starting another payment.");
     private readonly VerticalStackLayout _feedback = new() { Padding = new Thickness(20, 18, 20, 0), Spacing = 8 };
     private readonly ActivityIndicator _progress = NativeTheme.WithColors(new ActivityIndicator()
     {
@@ -230,9 +230,10 @@ public sealed class CareerLifestylesPage : NativePageBase
         else
         {
             if (_payment is null)
-                AddNotice(Coordinator.CareerLifestylePaymentUnavailableReason ?? "Current saved-runner admission is unavailable. Reopen Lifestyles for the current runner.",
+                AddNotice(Coordinator.CareerLifestylePaymentUnavailableReason
+                    ?? "Payments are unavailable. Reopen Lifestyles and check any earlier payment result before starting another payment.",
                     "sr5-career-lifestyles-payment-unavailable");
-            AddAction("Create or edit source-supported lifestyles", "sr5-career-lifestyle-maintenance-open", Current,
+            AddAction("Manage lifestyles", "sr5-career-lifestyle-maintenance-open", Current,
                 async token =>
                 {
                     if (!Current() || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;

@@ -215,6 +215,49 @@ internal static partial class AfterRunAuthorityHarness
         public void Dispose() => inner.Dispose();
     }
 
+    private static void VerifyLifestyleGuidance(RunnerSessionCoordinator coordinator,
+        CareerLifestylesScreen screen, string locale)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var (field, renew, payment) = locale switch
+        {
+            "de-AT" => ("Mitbewohner", "Verlängern", "Zahlung"),
+            "es-MX" => ("compañeros de piso", "renovar", "pago"),
+            _ => ("roommates", "renew", "payment")
+        };
+        Require(coordinator.CareerLifestylesEntryDetail.Contains(payment, StringComparison.OrdinalIgnoreCase),
+            "Career list has no localized payment guidance in " + locale);
+        var editor = new CareerLifestyleMaintenancePage(coordinator, screen.Entry);
+        string Failure(string reason)
+        {
+            var failed = new CareerLifestyleMaintenanceScreen(screen.Entry, null, null, reason);
+            typeof(CareerLifestyleMaintenancePage).GetField("_screen", flags)!.SetValue(editor, failed);
+            MinimalRender(editor);
+            string text = MinimalVisibleText(editor);
+            Require(!text.Contains(reason) && !text.Contains("private-detail")
+                && !Regex.IsMatch(text, @"\b(Core|authority|journal|admission)\b"),
+                "Lifestyle guidance exposed a diagnostic in " + locale);
+            return text;
+        }
+
+        string form = Failure("creation-lifestyles-private-detail");
+        Require(form.Contains(field), "Missing localized lifestyle form guidance in " + locale);
+        Require(Failure("lifestyle_maintenance_interval_count_read_only").Contains(renew),
+            "An interval change must lead to renewal in " + locale);
+        Require(Failure("private-detail") != form, "An unknown error was treated as a form validation error.");
+        Require(Failure("lifestyle_maintenance_journal_unavailable") != form,
+            "Missing payment history must not suggest changing form fields.");
+
+        var list = new CareerLifestylesPage(coordinator, screen.Entry);
+        typeof(CareerLifestylesPage).GetField("_screen", flags)!.SetValue(list, screen);
+        MinimalRender(list);
+        var notice = MinimalVisible(list).OfType<Label>().Single(x =>
+            x.AutomationId == "sr5-career-lifestyles-payment-unavailable");
+        Require(notice.Text.Contains(payment, StringComparison.OrdinalIgnoreCase)
+            && !Regex.IsMatch(notice.Text, @"\b(Core|authority|journal|admission)\b"),
+            "Missing localized payment guidance in " + locale);
+    }
+
     internal static async Task RunCareerMinimalUiAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -224,6 +267,10 @@ internal static partial class AfterRunAuthorityHarness
             await runtime.LoadRunnerAsync();
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             var before = store.Get(runtime.Id).Value!;
+            var entry = runtime.Coordinator.CaptureCareerSocialEntry()
+                ?? throw new InvalidOperationException("Missing saved Career entry.");
+            var lifestyles = await runtime.Coordinator.LoadCareerLifestylesAsync(entry, CancellationToken.None)
+                ?? throw new InvalidOperationException("Saved lifestyle section unavailable.");
             CultureInfo prior = CultureInfo.CurrentUICulture;
             try
             {
@@ -235,14 +282,12 @@ internal static partial class AfterRunAuthorityHarness
                 })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                    VerifyLifestyleGuidance(runtime.Coordinator, lifestyles, locale);
                     var dashboard = new BuildPage(runtime.Coordinator);
-                    typeof(BuildPage).GetMethod("AddSummary",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(dashboard, null);
-                    Require(MinimalVisibleText(dashboard).Contains("Native reward runner"),
-                        "Career summary lost the runner's name.");
-                    MinimalRequireNoMachineValues(dashboard);
-                    typeof(BuildPage).GetMethod("AddSr5CareerWizardRoute",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(dashboard, null);
+                    MinimalRender(dashboard);
+                    var name = MinimalVisible(dashboard).OfType<Label>().Single(x =>
+                        x.AutomationId == "build-career-runner-name");
+                    Require(name.Text.Contains("Native reward runner"), "Career sheet lost the runner's name.");
                     string dashboardText = MinimalVisibleText(dashboard);
                     Require(dashboardText.Contains(heading) && dashboardText.Contains(open)
                         && dashboardText.Contains(quality), "Career landing copy is not localized: " + locale);
@@ -258,24 +303,22 @@ internal static partial class AfterRunAuthorityHarness
 
                     var page = new Sr5CareerWizardPage(runtime.Coordinator);
                     await MinimalPrepareAsync(page);
-                    var toggle = MinimalVisible(page).OfType<Button>().Single(x =>
-                        x.AutomationId == "sr5-career-wizard-details-toggle");
-                    Require(!MinimalVisible(page).OfType<Label>().Any(x =>
-                        x.AutomationId == "sr5-career-wizard-binding"), "Career diagnostics start expanded.");
-                    MinimalRequireNoMachineValues(page);
-                    ((IButtonController)toggle).SendClicked();
-                    var binding = MinimalVisible(page).OfType<Label>().Single(x =>
-                        x.AutomationId == "sr5-career-wizard-binding");
-                    string exactBinding = binding.Text;
-                    Require(exactBinding.Contains(runtime.Id.Value), "Expanded diagnostics lost the real runner ID.");
-                    ((IButtonController)toggle).SendClicked();
-                    Require(!binding.IsVisible && binding.Text == exactBinding,
-                        "Collapsing diagnostics changed the underlying binding.");
-                    MinimalRequireNoMachineValues(page);
-                    MinimalRender(page);
-                    ((IButtonController)toggle).SendClicked();
-                    Require(!binding.IsVisible, "Detached diagnostic button reopened a stale binding.");
-                    MinimalRequireNoMachineValues(page);
+                    var selection = typeof(Sr5CareerWizardPage).GetField("_navigation",
+                        BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page) as CareerSocialEntry
+                        ?? throw new InvalidOperationException("Career has no active runner selection.");
+                    Require(selection.Runner.WorkspaceId == runtime.Id
+                        && runtime.Coordinator.IsSr5CareerWizardNavigationCurrent(selection),
+                        "Career opened for a different runner.");
+                    Require(MinimalVisibleText(page).Contains(runtime.Coordinator.CareerLifestylesEntryDetail),
+                        "Missing Lifestyle entry guidance in " + locale);
+                    foreach (var render in new[] { "initial", "refresh" })
+                    {
+                        if (render == "refresh") MinimalRender(page);
+                        Require(!MinimalVisible(page).Any(x => x.AutomationId is
+                            "sr5-career-wizard-binding" or "sr5-career-wizard-details-toggle"),
+                            "Career exposed runner diagnostics on " + render);
+                        MinimalRequireNoMachineValues(page);
+                    }
                     Require(MinimalVisible(page).OfType<Button>().Any(x =>
                         x.AutomationId == "sr5-career-action-after-run" && x.IsEnabled),
                         "Career polish removed the ordinary run-result action.");
@@ -284,6 +327,6 @@ internal static partial class AfterRunAuthorityHarness
             finally { CultureInfo.CurrentUICulture = prior; }
             RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
         });
-        Console.WriteLine("PASS Career minimal UI: EN/DE/ES player copy, six destinations, collapsed exact diagnostics, detached-button rejection, unchanged saved runner");
+        Console.WriteLine("PASS Career minimal UI: EN/DE/ES player copy, lifestyle guidance, six destinations, exact runner selection, hidden diagnostics, unchanged saved runner");
     }
 }

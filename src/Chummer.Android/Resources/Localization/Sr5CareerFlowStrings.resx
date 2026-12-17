@@ -5636,4 +5636,29 @@ No specialization added. No Karma spent.</value></data>
     <value>{0}: {1} → {2} · {3} Karma</value>
   </data>
   <data name="Choices could not be loaded." xml:space="preserve"><value>Choices could not be loaded.</value></data>
+  <data name="Enter a valid percentage and whole number of roommates." xml:space="preserve"><value>Enter a valid percentage and whole number of roommates.</value></data>
+  <data name="This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources." xml:space="preserve"><value>This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources.</value></data>
+  <data name="This saved lifestyle cannot be safely selected for editing. It can only be viewed here." xml:space="preserve"><value>This saved lifestyle cannot be safely selected for editing. It can only be viewed here.</value></data>
+  <data name="The lifestyle price cannot be checked. Review the runner's rules, sources and cost modifiers. The saved lifestyle is unchanged." xml:space="preserve"><value>The lifestyle price cannot be checked. Review the runner's rules, sources and cost modifiers. The saved lifestyle is unchanged.</value></data>
+  <data name="This lifestyle option is unavailable with the runner's current sources. Choose an available option." xml:space="preserve"><value>This lifestyle option is unavailable with the runner's current sources. Choose an available option.</value></data>
+  <data name="The selected lifestyle options are unchanged." xml:space="preserve"><value>The selected lifestyle options are unchanged.</value></data>
+  <data name="Lifestyle changes are unavailable in this installation." xml:space="preserve"><value>Lifestyle changes are unavailable in this installation.</value></data>
+  <data name="Lifestyle changes are unavailable because this device cannot safely track saved changes." xml:space="preserve"><value>Lifestyle changes are unavailable because this device cannot safely track saved changes.</value></data>
+  <data name="The lifestyle price cannot be checked for this runner's metatype or trust fund. Review their sources. The saved lifestyle is unchanged." xml:space="preserve"><value>The lifestyle price cannot be checked for this runner's metatype or trust fund. Review their sources. The saved lifestyle is unchanged.</value></data>
+  <data name="The runner's sources changed. Reopen this page to review the current price." xml:space="preserve"><value>The runner's sources changed. Reopen this page to review the current price.</value></data>
+  <data name="Lifestyle changes are unavailable with this runner's current rules." xml:space="preserve"><value>Lifestyle changes are unavailable with this runner's current rules.</value></data>
+  <data name="These lifestyle options are not supported by this runner's current rules. No change was saved." xml:space="preserve"><value>These lifestyle options are not supported by this runner's current rules. No change was saved.</value></data>
+  <data name="This lifestyle's payment period cannot be checked here." xml:space="preserve"><value>This lifestyle's payment period cannot be checked here.</value></data>
+  <data name="To renew this lifestyle, use the payment action in Lifestyles. Editing keeps the number of saved intervals unchanged." xml:space="preserve"><value>To renew this lifestyle, use the payment action in Lifestyles. Editing keeps the number of saved intervals unchanged.</value></data>
+  <data name="The lifestyle could not be reviewed. Check the name, source, percentage, roommates and trust fund eligibility." xml:space="preserve"><value>The lifestyle could not be reviewed. Check the name, source, percentage, roommates and trust fund eligibility.</value></data>
+  <data name="This lifestyle change could not be reviewed. Reopen Lifestyles to check the current runner and saved changes." xml:space="preserve"><value>This lifestyle change could not be reviewed. Reopen Lifestyles to check the current runner and saved changes.</value></data>
+  <data name="The payment result could not be checked. Reopen Lifestyles and check the original result before starting another payment." xml:space="preserve"><value>The payment result could not be checked. Reopen Lifestyles and check the original result before starting another payment.</value></data>
+  <data name="Payments are unavailable because this device cannot safely track saved payments." xml:space="preserve"><value>Payments are unavailable because this device cannot safely track saved payments.</value></data>
+  <data name="Payments are unavailable. Reopen Lifestyles and check any earlier payment result before starting another payment." xml:space="preserve"><value>Payments are unavailable. Reopen Lifestyles and check any earlier payment result before starting another payment.</value></data>
+  <data name="View costs, edit lifestyles or review a payment." xml:space="preserve"><value>View costs, edit lifestyles or review a payment.</value></data>
+  <data name="Manage lifestyles" xml:space="preserve"><value>Manage lifestyles</value></data>
+  <data name="Back to lifestyles" xml:space="preserve"><value>Back to lifestyles</value></data>
+  <data name="Checking saved lifestyle changes…" xml:space="preserve"><value>Checking saved lifestyle changes…</value></data>
+  <data name="Review the price before saving. Payments are separate." xml:space="preserve"><value>Review the price before saving. Payments are separate.</value></data>
+  <data name="Add lifestyle" xml:space="preserve"><value>Add lifestyle</value></data>
 </root>
