@@ -22,8 +22,15 @@ public interface ISr5CareerAugmentationOwnerContext
 public sealed record Sr5CareerAugmentationPending(
     CharacterAugmentationPurchaseCommand Command, bool WasTrustedLocalSingleUser, string? Rejection = null)
 {
+    // Private recovery identity, never included in the exported purchase command.
+    // Omitting null preserves the exact shape and digest of legacy pending entries.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkspaceIncarnationId { get; init; }
+
     public bool Matches(Sr5CareerAugmentationOwner owner, CharacterWorkspaceId workspace)
         => Command?.Binding is { } binding && Command.Selection is { Kind: CharacterAugmentationKind.Bioware or CharacterAugmentationKind.Cyberware }
+            && (WorkspaceIncarnationId is null || Guid.TryParseExact(WorkspaceIncarnationId, "N", out Guid incarnation)
+                && incarnation != Guid.Empty && incarnation.ToString("N") == WorkspaceIncarnationId)
             && binding.OwnerId == owner.OwnerId && binding.WorkspaceId == workspace.Value
             && WasTrustedLocalSingleUser == owner.IsLocalSingleUser
             && binding.OperationId != Guid.Empty && Command.NewExpenseId != Guid.Empty
@@ -61,6 +68,8 @@ public sealed record Sr5CareerAugmentationPurchaseSnapshot(
     CharacterAugmentationPurchaseReceipt? Receipt,
     Sr5CareerAugmentationPurchaseStatus Status, string Notice, IReadOnlyList<string> Blockers)
 {
+    internal string? WorkspaceIncarnationId { get; init; }
+
     public bool HasQuote => Preparation is { Exact: true } preparation
         && Selection is not null && Sr5CareerAugmentationSelection.IsAdmitted(preparation, Selection)
         && Quote is { Allowed: true } && Selection == Quote.Selection && Blockers.Count == 0;

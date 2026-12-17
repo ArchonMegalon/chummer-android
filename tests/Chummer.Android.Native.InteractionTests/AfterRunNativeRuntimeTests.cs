@@ -1537,7 +1537,9 @@ internal static partial class AfterRunAuthorityHarness
             IAndroidPdfShareService? pdfShare = null,
             Func<ISr6CareerAttributeAdvancementService, ISr6CareerAttributeAdvancementService>? sr6CareerAttributeDecorator = null,
             bool realNaturalRecovery = false,
-            Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null)
+            Func<ICharacterAfterRunRewardService, ICharacterAfterRunRewardService>? rewardDecorator = null,
+            Func<ISr5CareerAugmentationWorkspaceStore, ISr5CareerAugmentationWorkspaceStore>? augmentationStoreDecorator = null,
+            Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1623,13 +1625,21 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     services.AddSingleton(provider => new CareerCommerceOwnerAdmission(
                         (IOwnerContextLeaseAccessor)provider.GetRequiredService<IOwnerContextAccessor>()));
-                    services.AddSingleton<ISr5CareerAugmentationWorkspaceStore, AndroidSr5CareerCyberwareWorkspaceStore>();
+                    services.AddSingleton<ISr5CareerAugmentationWorkspaceStore>(provider =>
+                    {
+                        var augmentationStore = new AndroidSr5CareerCyberwareWorkspaceStore(
+                            provider.GetRequiredService<IWorkspaceStore>(), provider.GetRequiredService<CareerCommerceOwnerAdmission>());
+                        return augmentationStoreDecorator?.Invoke(augmentationStore) ?? augmentationStore;
+                    });
                     services.AddSingleton<ISr5CareerCyberwareWorkspaceStore, AndroidSr5CareerCyberwareWorkspaceStore>();
                     services.AddSingleton<ISr5CareerCyberwarePurchaseCheckpointStore, PreferencesSr5CareerCyberwarePurchaseCheckpointStore>();
                     services.AddSingleton<Sr5CareerCyberwarePurchaseService>();
                     services.AddSingleton<ISr5CareerAugmentationOwnerContext, AndroidSr5CareerAugmentationOwnerContext>();
-                    services.AddSingleton<ISr5CareerAugmentationPurchaseJournal>(new Sr5CareerAugmentationPurchaseJournal(
-                        Path.Combine(StateDirectory, "career-bioware-purchases")));
+                    services.AddSingleton<ISr5CareerAugmentationPurchaseJournal>(_ =>
+                    {
+                        var augmentationJournal = new Sr5CareerAugmentationPurchaseJournal(Path.Combine(StateDirectory, "career-bioware-purchases"));
+                        return augmentationJournalDecorator?.Invoke(augmentationJournal) ?? augmentationJournal;
+                    });
                     services.AddSingleton<Sr5CareerAugmentationPurchaseService>();
                 }
                 _provider = services.BuildServiceProvider();

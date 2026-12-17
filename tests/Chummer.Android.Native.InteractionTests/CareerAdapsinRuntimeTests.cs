@@ -42,20 +42,21 @@ internal static partial class AfterRunAuthorityHarness
                 string retainedXml = "";
                 long appliedRevision = 0;
                 var owners = new ControlledLinkedOwner();
+                string empty = """
+                    <character><name>Owned Adapsin Career fixture</name><gameedition>SR5</gameedition>
+                    <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                    <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
+                    <excon>False</excon><karma>30</karma><nuyen>100000</nuyen><magenabled>False</magenabled>
+                    <resenabled>False</resenabled><depenabled>False</depenabled>
+                    <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
+                    <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/>
+                    <vendor-extension version="1">opaque imported fixture data</vendor-extension></character>
+                    """;
+                await QualifyInterruptedAugmentationPurchasesAsync(ui, sources, empty);
                 await using (var runtime = new NativeRewardRuntime(sources, linkedOwners: owners,
                     retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true))
                 {
                     var authority = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
-                    string empty = """
-                        <character><name>Owned Adapsin Career fixture</name><gameedition>SR5</gameedition>
-                        <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
-                        <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
-                        <excon>False</excon><karma>30</karma><nuyen>100000</nuyen><magenabled>False</magenabled>
-                        <resenabled>False</resenabled><depenabled>False</depenabled>
-                        <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
-                        <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/>
-                        <vendor-extension version="1">opaque imported fixture data</vendor-extension></character>
-                        """;
                     string Install(string xml, CharacterAugmentationKind kind, string name, string grade)
                     {
                         var preparation = authority.PrepareAugmentation(xml, 1, kind);
@@ -211,6 +212,285 @@ internal static partial class AfterRunAuthorityHarness
             CultureInfo.CurrentUICulture = priorCulture;
             Application.Current = priorApplication;
             Directory.Delete(state, true); Directory.Delete(sources, true);
+        }
+    }
+
+    private enum AugmentationInterruption { AfterIntent, AfterIntentWithoutProof, LegacyIntent, AfterCommit, RejectedBeforeWrite }
+
+    private static async Task QualifyInterruptedAugmentationPurchasesAsync(
+        IssuedPageUiContext ui, string sources, string xml)
+    {
+        foreach (var interruption in Enum.GetValues<AugmentationInterruption>())
+        {
+            string state = Directory.CreateTempSubdirectory("chummer-augmentation-interruption-").FullName;
+            try
+            {
+                CharacterWorkspaceId workspace = default;
+                Sr5CareerAugmentationPurchaseSnapshot reviewed = null!;
+                CharacterAugmentationPurchaseCommand command = null!;
+                decimal delta = 0;
+                long originalRevision = 0;
+                string originalXml = "";
+                var owners = new ControlledLinkedOwner();
+                bool beforeDispatch = interruption is AugmentationInterruption.AfterIntent or AugmentationInterruption.AfterIntentWithoutProof or AugmentationInterruption.LegacyIntent;
+                InterruptedAugmentationStore faulted = null!;
+                await using (var runtime = new NativeRewardRuntime(sources, linkedOwners: owners,
+                    retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true,
+                    augmentationStoreDecorator: inner => faulted = new(inner,
+                        hideCommittedWrite: interruption == AugmentationInterruption.AfterCommit,
+                        beforeCommit: interruption == AugmentationInterruption.RejectedBeforeWrite ? expected =>
+                        {
+                            // An independent writer wins the revision before the real Core commit.
+                            // Core, not a test result/MarkRejected call, must reject our stale purchase.
+                            var runner = XElement.Parse(expected.Document.Content);
+                            runner.SetElementValue("name", "Owned runner changed by another writer");
+                            var replacement = expected.Document with
+                            { State = expected.Document.State with { Payload = runner.ToString(SaveOptions.DisableFormatting) } };
+                            Require(new FileWorkspaceStore(state).ReplaceWorkspaceDocumentAndCheckpoint(
+                                expected.WorkspaceId, expected.ContentRevision, replacement).Success,
+                                "The independent fixture writer did not win the revision.");
+                        } : null),
+                    augmentationJournalDecorator: inner => beforeDispatch
+                        ? new InterruptedAugmentationJournal(inner, interruption == AugmentationInterruption.LegacyIntent) : inner))
+                {
+                    await runtime.Coordinator.InitializeAsync();
+                    await runtime.LoadRunnerAsync(xml);
+                    workspace = runtime.Id;
+                    await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                    var saved = new FileWorkspaceStore(state).Get(workspace).Value!;
+                    originalRevision = saved.ContentRevision;
+                    originalXml = saved.Document.Content;
+                    var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(
+                        CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+                    var selection = Sr5CareerAugmentationSelection.ForSource(draft.Preparation!.Entries.Single(e => e.Name == "Simrig"));
+                    draft = await runtime.Coordinator.SelectCareerAugmentationPurchaseAsync(draft, selection, () => true, CancellationToken.None);
+                    reviewed = await runtime.Coordinator.ReviewCareerAugmentationPurchaseAsync(draft, () => true, CancellationToken.None);
+                    Require(reviewed.CanConfirm && reviewed.Quote!.NuyenDelta < 0, "Interrupted fixture purchase is not a real spend.");
+                    command = reviewed.Command!;
+                    delta = reviewed.Quote!.NuyenDelta;
+                    if (beforeDispatch)
+                    {
+                        bool interrupted = false;
+                        try { await runtime.Coordinator.ConfirmCareerAugmentationPurchaseAsync(reviewed, () => true, CancellationToken.None); }
+                        catch (IOException) { interrupted = true; }
+                        Require(interrupted && faulted.CommitCalls == 0, "Intent interruption reached the workspace commit.");
+                    }
+                    else
+                    {
+                        var result = await runtime.Coordinator.ConfirmCareerAugmentationPurchaseAsync(reviewed, () => true, CancellationToken.None);
+                        var expected = interruption == AugmentationInterruption.AfterCommit
+                            ? Sr5CareerAugmentationPurchaseStatus.Pending : Sr5CareerAugmentationPurchaseStatus.NotApplied;
+                        Require(result.Status == expected && faulted.CommitCalls == 1,
+                            "Lost reply/stale read or real pre-write rejection was misclassified.");
+                    }
+                    var pending = runtime.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Single();
+                    Require(pending.WorkspaceIncarnationId == (interruption == AugmentationInterruption.LegacyIntent ? null : saved.LocalHistory!.IncarnationId),
+                        "Private purchase recovery changed the workspace incarnation.");
+                    Require(Sr5CareerAugmentationIdentity.Same(pending.Command, command)
+                        && (pending.Rejection is not null) == (interruption == AugmentationInterruption.RejectedBeforeWrite),
+                        "Confirmation lost the original intent or invented a terminal rejection.");
+                }
+
+                // New coordinator, service, owner admission, journal and workspace store; no issued
+                // snapshot or cached write result survives. Fault decorators never fabricate receipts.
+                InterruptedAugmentationStore recoveryStore = null!;
+                await using (var cold = new NativeRewardRuntime(sources, linkedOwners: new ControlledLinkedOwner(),
+                    retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true,
+                    augmentationStoreDecorator: inner => recoveryStore = new(inner,
+                        allowResolution: interruption != AugmentationInterruption.AfterIntentWithoutProof)))
+                {
+                    cold.Id = workspace;
+                    await cold.Coordinator.InitializeAsync();
+                    await cold.Coordinator.SwitchWorkspaceAsync(cold.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                    var beforeRecovery = new FileWorkspaceStore(state).Get(workspace).Value!;
+                    var expectedStatus = interruption switch
+                    {
+                        AugmentationInterruption.AfterCommit => Sr5CareerAugmentationPurchaseStatus.Applied,
+                        AugmentationInterruption.RejectedBeforeWrite or AugmentationInterruption.AfterIntent => Sr5CareerAugmentationPurchaseStatus.NotApplied,
+                        _ => Sr5CareerAugmentationPurchaseStatus.Pending
+                    };
+                    Sr5CareerAugmentationPurchaseSnapshot recovered = null!;
+                    foreach (var kind in new[] { CharacterAugmentationKind.Cyberware, CharacterAugmentationKind.Bioware })
+                    {
+                        recovered = await cold.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, kind);
+                        Require(recovered.Status == expectedStatus && !recovered.CanConfirm
+                            && Sr5CareerAugmentationIdentity.Same(recovered.Pending!.Command, command),
+                            "Cold recovery changed the intent or inferred an unproved outcome.");
+                    }
+                    bool oldConfirmRefused = false;
+                    try { await cold.Coordinator.ConfirmCareerAugmentationPurchaseAsync(reviewed, () => true, CancellationToken.None); }
+                    catch (InvalidOperationException) { oldConfirmRefused = true; }
+                    Require(oldConfirmRefused && recoveryStore.CommitCalls == 0, "Cold recovery resubmitted an old confirmation.");
+                    RequireSameRewardDocument(beforeRecovery, new FileWorkspaceStore(state).Get(workspace).Value!);
+                    RequireAugmentationEconomy(beforeRecovery.Document.Content, command, delta,
+                        interruption == AugmentationInterruption.AfterCommit);
+                    Require(beforeRecovery.ContentRevision == originalRevision + (beforeDispatch ? 0 : 1)
+                        && beforeRecovery.SavedRevision == beforeRecovery.ContentRevision, "Interruption changed the saved revision accounting.");
+
+                    if (interruption == AugmentationInterruption.RejectedBeforeWrite)
+                    {
+                        // A candidate receipt with neither applied flag is a contradictory reply,
+                        // not negative proof. Even an established journal rejection cannot hide it.
+                        var authority = cold.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
+                        var candidate = authority.MaterializeAugmentation(originalXml, originalRevision, command);
+                        Require(candidate.Applied && candidate.Receipt is not null, "Ambiguous candidate fixture was not materialized.");
+                        var admission = cold.Services.GetRequiredService<CareerCommerceOwnerAdmission>();
+                        Require(admission.TryEnter(cold.Coordinator.State.DisplayOwnerContext!.Value, workspace, out var lease),
+                            "Ambiguous lookup fixture owner lease refused.");
+                        using (lease)
+                        {
+                            var ambiguous = new Sr5CareerAugmentationPurchaseService(
+                                new CandidateReceiptAugmentationLookup(authority, candidate.Receipt!),
+                                cold.Services.GetRequiredService<ISr5CareerAugmentationWorkspaceStore>(),
+                                cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>(),
+                                cold.Services.GetRequiredService<ISr5CareerAugmentationOwnerContext>()).Load(workspace);
+                            Require(ambiguous.Status == Sr5CareerAugmentationPurchaseStatus.Pending && !ambiguous.CanAcknowledge,
+                                "Contradictory receipt was converted into terminal non-application.");
+                        }
+                        RequireSameRewardDocument(beforeRecovery, new FileWorkspaceStore(state).Get(workspace).Value!);
+                    }
+                    if (interruption is AugmentationInterruption.AfterIntentWithoutProof or AugmentationInterruption.LegacyIntent)
+                    {
+                        Require(beforeRecovery.Document.Content == originalXml && !recovered.CanAcknowledge,
+                            "Matching stale state was treated as proof that no late write could occur.");
+                        bool acknowledgeRefused = false;
+                        try { await cold.Coordinator.AcknowledgeCareerAugmentationPurchaseAsync(recovered, () => true, CancellationToken.None); }
+                        catch (InvalidOperationException) { acknowledgeRefused = true; }
+                        Require(acknowledgeRefused && cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>()
+                            .ReadWorkspace(workspace).Single().Rejection is null, "Ambiguous recovery cleared or rejected the intent.");
+
+                        // Model an original dispatch delayed outside the foreground coordinator.
+                        // This independent store can still commit after identical, receipt-free cold
+                        // reads. Recovery must not itself issue this call or manufacture NotApplied.
+                        var authority = cold.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
+                        var late = await Task.Run(() => new FileWorkspaceStore(state).CommitAugmentationPurchase(
+                            Chummer.Contracts.Owners.OwnerScope.LocalSingleUser, workspace, command, authority));
+                        Require(!late.RejectedBeforeWrite, "Late original dispatch fixture did not commit.");
+                        await cold.Shell.InitializeAsync(default);
+                        await cold.Presenter.LoadAsync(workspace, default);
+                        await cold.Coordinator.SwitchWorkspaceAsync(cold.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                        recovered = await cold.Coordinator.LoadCareerAugmentationPurchaseAsync(
+                            CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+                        Require(recovered.HasAppliedReceipt && Sr5CareerAugmentationIdentity.Same(recovered.Receipt!.Command, command),
+                            "Late original write did not recover its exact local receipt.");
+                    }
+                    bool charged = interruption is AugmentationInterruption.AfterCommit or AugmentationInterruption.AfterIntentWithoutProof or AugmentationInterruption.LegacyIntent;
+                    if (charged)
+                    {
+                        Require(recovered.HasAppliedReceipt && recovered.Receipt!.NuyenDelta == delta
+                            && recovered.Receipt.ExpenseId == command.NewExpenseId
+                            && recovered.Receipt.InstanceIds.SequenceEqual(command.NewInstanceIds)
+                            && Sr5CareerAugmentationIdentity.Same(recovered.Receipt.Command, command),
+                            "Cold receipt lost command identity or accounting.");
+                    }
+                    var resolved = new FileWorkspaceStore(state).Get(workspace).Value!;
+                    RequireAugmentationEconomy(resolved.Document.Content, command, delta, charged);
+                    Require(resolved.ContentRevision == originalRevision + (interruption == AugmentationInterruption.AfterIntent ? 0 : 1) && resolved.SavedRevision == resolved.ContentRevision,
+                        "Resolution saved more than the one purchase or competing edit.");
+
+                    var (page, window) = await OpenAdapsinShopAsync(ui, cold);
+                    try
+                    {
+                        Require(AdapsinControl<Button>(page, "acknowledge").IsEnabled,
+                            "An established terminal outcome lost its native acknowledgement.");
+                        await AdapsinClickAsync(ui, page, "acknowledge");
+                        Require(cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0,
+                            "Native acknowledgement did not clear the resolved original intent.");
+                        RequireSameRewardDocument(resolved, new FileWorkspaceStore(state).Get(workspace).Value!);
+                        Require(recoveryStore.CommitCalls == 0, "Recovery or acknowledgement submitted another purchase.");
+                        if (interruption == AugmentationInterruption.AfterIntent)
+                        {
+                            // Even after the acknowledgement removes the phone journal,
+                            // an independent late dispatcher must never spend this command.
+                            var reopened = new FileWorkspaceStore(state);
+                            var authority = cold.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
+                            var refused = reopened.CommitAugmentationPurchase(
+                                Chummer.Contracts.Owners.OwnerScope.LocalSingleUser, workspace, command, authority);
+                            Require(refused.RejectedBeforeWrite, "An acknowledged cancellation lost its write exclusion.");
+                            RequireSameRewardDocument(beforeRecovery, reopened.Get(workspace).Value!);
+                            var next = await cold.Coordinator.LoadCareerAugmentationPurchaseAsync(
+                                CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+                            Require(next.Pending is null && next.CanReview, "Cancelled purchase still blocks a new review.");
+                        }
+                    }
+                    finally { IssuedPageLifecycle(page, "OnDisappearing"); window.Page = null; }
+                }
+            }
+            finally { Directory.Delete(state, true); }
+        }
+        Console.WriteLine("PASS augmentation interruption: interrupted intent resolved without charge; old stores retain unknown intents; late writes fenced or recovered; exact saved receipt; real rejection acknowledged; no recovery commits.");
+    }
+
+    private static void RequireAugmentationEconomy(string xml, CharacterAugmentationPurchaseCommand command, decimal delta, bool applied)
+    {
+        var runner = XElement.Parse(xml);
+        var wares = runner.Element("cyberwares")!.Elements("cyberware").ToArray();
+        Require(decimal.Parse(runner.Element("nuyen")!.Value, CultureInfo.InvariantCulture) == 100000m + (applied ? delta : 0)
+            && wares.Length == (applied ? command.NewInstanceIds.Count : 0)
+            && runner.Element("expenses")!.Elements().Count() == (applied ? 1 : 0),
+            "Interrupted purchase lost exact funds, implant count or expense count.");
+        if (applied) Require(wares.Select(w => Guid.Parse(w.Element("guid")!.Value)).Order()
+            .SequenceEqual(command.NewInstanceIds.Order()), "Recovered purchase changed implant identities.");
+    }
+
+    private sealed class InterruptedAugmentationJournal(ISr5CareerAugmentationPurchaseJournal inner, bool legacy) : ISr5CareerAugmentationPurchaseJournal
+    {
+        public Sr5CareerAugmentationPending? Read(Sr5CareerAugmentationOwner owner, CharacterWorkspaceId workspace) => inner.Read(owner, workspace);
+        public IReadOnlyList<Sr5CareerAugmentationPending> ReadWorkspace(CharacterWorkspaceId workspace) => inner.ReadWorkspace(workspace);
+        public void Create(Sr5CareerAugmentationPending pending)
+        {
+            if (legacy)
+            {
+                pending = pending with { WorkspaceIncarnationId = null };
+                Require(!System.Text.Json.JsonSerializer.Serialize(pending).Contains("WorkspaceIncarnationId", StringComparison.Ordinal),
+                    "Legacy recovery record shape changed.");
+            }
+            inner.Create(pending); // Real fsync/rename/readback; stop before the service can dispatch.
+            throw new IOException("Fixture interruption after durable purchase intent.");
+        }
+        public void MarkRejected(Sr5CareerAugmentationPending expected, string reason) => inner.MarkRejected(expected, reason);
+        public void ClearResolved(Sr5CareerAugmentationPending expected) => inner.ClearResolved(expected);
+    }
+
+    private sealed class CandidateReceiptAugmentationLookup(ICharacterAugmentationPurchaseAuthority inner,
+        CharacterAugmentationPurchaseReceipt candidate) : ICharacterAugmentationPurchaseAuthority
+    {
+        public CharacterAugmentationPurchasePreparation PrepareAugmentation(string xml, long revision, CharacterAugmentationKind kind)
+            => inner.PrepareAugmentation(xml, revision, kind);
+        public CharacterAugmentationPurchaseQuote QuoteAugmentation(CharacterAugmentationPurchasePreparation preparation,
+            CharacterAugmentationPurchaseSelection selection) => inner.QuoteAugmentation(preparation, selection);
+        public CharacterAugmentationPurchaseResult MaterializeAugmentation(string xml, long revision, CharacterAugmentationPurchaseCommand command)
+            => inner.MaterializeAugmentation(xml, revision, command);
+        public CharacterAugmentationPurchaseResult LookupAugmentation(string xml, CharacterAugmentationPurchaseCommand command)
+            => inner.LookupAugmentation(xml, command) with { Receipt = candidate };
+        public CharacterAugmentationPurchaseResult LookupAugmentation(string xml, CharacterAugmentationPurchaseBinding binding)
+            => inner.LookupAugmentation(xml, binding) with { Receipt = candidate };
+    }
+
+    private sealed class InterruptedAugmentationStore(ISr5CareerAugmentationWorkspaceStore inner,
+        bool hideCommittedWrite = false, Action<Sr5CareerCyberwareWorkspaceSnapshot>? beforeCommit = null,
+        bool allowResolution = true) : ISr5CareerAugmentationWorkspaceStore
+    {
+        public bool TryFinalizeUnappliedAugmentation(Sr5CareerCyberwareWorkspaceSnapshot expected,
+            CharacterAugmentationPurchaseCommand command, ICharacterAugmentationPurchaseAuthority authority)
+            => allowResolution && inner.TryFinalizeUnappliedAugmentation(expected, command, authority);
+
+        private Sr5CareerCyberwareWorkspaceSnapshot? _stale;
+        internal int CommitCalls { get; private set; }
+        public Sr5CareerCyberwareWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId) => _stale ?? inner.Read(workspaceId);
+        public CharacterAugmentationPurchaseCommitResult CommitAugmentation(Sr5CareerCyberwareWorkspaceSnapshot expected,
+            CharacterAugmentationPurchaseCommand command, ICharacterAugmentationPurchaseAuthority authority, CancellationToken cancellationToken = default)
+        {
+            CommitCalls++;
+            beforeCommit?.Invoke(expected);
+            var result = inner.CommitAugmentation(expected, command, authority, cancellationToken);
+            if (hideCommittedWrite)
+            {
+                Require(!result.RejectedBeforeWrite, "Lost-reply fixture failed to commit through Core.");
+                _stale = expected;
+                throw new IOException("Fixture lost the saved commit reply and retained an earlier read.");
+            }
+            return result;
         }
     }
 
@@ -374,7 +654,8 @@ internal static partial class AfterRunAuthorityHarness
 
         var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
         var review = await runtime.Coordinator.ReviewCareerAugmentationPurchaseAsync(draft, () => true, CancellationToken.None);
-        var pending = new Sr5CareerAugmentationPending(review.Command!, owner.IsLocalSingleUser);
+        var pending = new Sr5CareerAugmentationPending(review.Command!, owner.IsLocalSingleUser)
+        { WorkspaceIncarnationId = store.Get(workspace).Value!.LocalHistory!.IncarnationId };
         var beforeTypedIntent = await runtime.Coordinator.LoadCareerCyberwarePurchaseAsync(CancellationToken.None, () => true);
         var ordinaryReview = runtime.Coordinator.ReviewCareerCyberwarePurchase(beforeTypedIntent);
         AdmittedAction(() => journal.Create(pending)); // Simulated interrupted confirmation before its workspace write.
@@ -392,7 +673,8 @@ internal static partial class AfterRunAuthorityHarness
         {
             var recovery = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, kind);
             Require(recovery.Pending?.Command.Binding.OperationId == pending.Command.Binding.OperationId
-                && !recovery.CanConfirm && !recovery.CanAcknowledge, "Kind switch lost the pending logical spend.");
+                && !recovery.CanConfirm && recovery.CanAcknowledge
+                && recovery.Status == Sr5CareerAugmentationPurchaseStatus.NotApplied, "Kind switch lost the sealed non-purchase.");
         }
         owners.Set(new Chummer.Contracts.Owners.OwnerScope("other-implant-owner"));
         Require(Admitted(() => service.PurchaseBlocker(workspace, ordinary: true)) is not null
@@ -402,11 +684,12 @@ internal static partial class AfterRunAuthorityHarness
         var coldService = new Sr5CareerAugmentationPurchaseService(authority,
             runtime.Services.GetRequiredService<ISr5CareerAugmentationWorkspaceStore>(), coldJournal,
             runtime.Services.GetRequiredService<ISr5CareerAugmentationOwnerContext>());
-        Require(Admitted(() => coldService.Load(workspace, CharacterAugmentationKind.Bioware)).Status == Sr5CareerAugmentationPurchaseStatus.Pending,
-            "Fresh service lost uncertain command.");
-        Require(store.Get(workspace).Value!.Document.Content == before.Document.Content, "Pending recovery mutated the runner.");
-        AdmittedAction(() => journal.MarkRejected(pending, "Controlled fixture rejection before any write"));
-        Admitted(() => service.Acknowledge(service.Load(workspace), CharacterAugmentationKind.Cyberware));
+        var cancelled = Admitted(() => coldService.Load(workspace, CharacterAugmentationKind.Bioware));
+        Require(cancelled.Status == Sr5CareerAugmentationPurchaseStatus.NotApplied && cancelled.CanAcknowledge,
+            "Fresh service did not recover the final decision.");
+        Admitted(() => coldService.Acknowledge(cancelled, CharacterAugmentationKind.Cyberware));
+        Require(journal.ReadWorkspace(workspace).Count == 0, "Resolution blocked the same runner's ordinary purchase.");
+        RequireSameRewardDocument(before, store.Get(workspace).Value!);
         await runtime.Shell.InitializeAsync(default);
         await runtime.Presenter.LoadAsync(workspace, default);
         await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
