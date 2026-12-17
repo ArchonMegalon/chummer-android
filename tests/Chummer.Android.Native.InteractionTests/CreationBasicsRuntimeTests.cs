@@ -27,9 +27,9 @@ internal static partial class AfterRunAuthorityHarness
             {
                 foreach ((string locale, string title, string method, string notice) in new[]
                 {
-                    ("en-GB", "Rules & sources", "Priority", "Source books follow this runner's saved profile. You cannot change them on this screen yet."),
-                    ("de-AT", "Regeln & Quellen", "Priorität", "Die Quellenbücher richten sich nach dem gespeicherten Profil dieses Runners. Hier kannst du sie noch nicht ändern."),
-                    ("es-MX", "Reglas y fuentes", "Prioridad", "Los libros siguen el perfil guardado de este runner. Todavía no puedes cambiarlos en esta pantalla.")
+                    ("en-GB", "Rules & sources", "Priority", "Source books follow this runner's saved rules profile."),
+                    ("de-AT", "Regeln & Quellen", "Priorität", "Die Quellenbücher richten sich nach dem gespeicherten Regelprofil dieses Runners."),
+                    ("es-MX", "Reglas y fuentes", "Prioridad", "Los libros de reglas siguen el perfil de reglas guardado de este runner.")
                 })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);

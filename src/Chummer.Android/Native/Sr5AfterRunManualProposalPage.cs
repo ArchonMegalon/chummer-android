@@ -116,7 +116,7 @@ public sealed class Sr5AfterRunManualProposalPage : NativePageBase
         VerticalStackLayout shell = Sr5AfterRunSettlementWizardPage.Body();
         shell.Add(NativeTheme.Eyebrow(Text("SR5 Career · After Run")));
         shell.Add(NativeTheme.Title(Text("Settle a completed run")));
-        shell.Add(NativeTheme.Body(Text("Choose a saved reward, record consequences and policy, then review the exact Core changes before confirming. Rewards are never credited twice."), NativeTheme.Muted));
+        shell.Add(NativeTheme.Body(WizardStrings.Get("AfterRun.Settlement.Intro", "Choose a saved reward and record consequences and policy. Review all changes before confirming; rewards cannot be credited twice."), NativeTheme.Muted));
         _injuries = new(coordinator,
             () => !_busy && !_loading && _draft?.Dispatched is null
                 && _rewardChild?.HasRetainedIntent != true

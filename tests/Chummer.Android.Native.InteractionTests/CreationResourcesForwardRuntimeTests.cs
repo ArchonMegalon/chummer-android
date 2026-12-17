@@ -14,9 +14,11 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            var previousApp = Application.Current;
             var culture = CultureInfo.CurrentUICulture;
             try
             {
+                VerifyKarmaConversionSlider();
                 foreach (string scenario in new[] { "local", "sum", "gear-fault", "refresh-fault",
                     "owner-b", "owner-aba", "departure", "return", "unknown" })
                 {
@@ -52,6 +54,7 @@ internal static partial class AfterRunAuthorityHarness
                     var save = MinimalVisible(review).OfType<Button>().Single(x => x.AutomationId == "creation-resources-confirm");
                     Require(save.IsEnabled, "SETUP: Resources confirm disabled.");
                     string openingText = CreationFlowStrings.Get("Resources.OpeningNext", "missing");
+                    Button? forward = null;
                     Exception? observationFailure = null;
                     gear!.BeforeLoad = () =>
                     {
@@ -62,9 +65,9 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             try
                             {
-                                Require(!save.IsEnabled && save.Text == openingText,
+                                Require(forward is { IsEnabled: false } && forward.Text == openingText,
                                     "Next-step read lacks visible disabled feedback.");
-                                ((IButtonController)save).SendClicked();
+                                ((IButtonController)forward!).SendClicked();
                                 if (scenario is "owner-b" or "owner-aba") owners.Set(ContactsOwnerB);
                                 if (scenario == "owner-aba") owners.Set(ContactsOwnerA);
                                 if (scenario is "departure" or "return") IssuedPageLifecycle(review, "OnDisappearing");
@@ -79,6 +82,15 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "unknown") resources.AfterConfirm = () => throw new IOException("synthetic-result-loss");
                     if (scenario == "refresh-fault") resources.AfterConfirm = () => resources.FailLoad = true;
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)save).SendClicked()));
+                    Require(gear.LoadCalls == 0 && ReferenceEquals(navigation.Navigation.NavigationStack.Last(), review),
+                        "Ordinary save must acknowledge the budget before reading the next catalog.");
+                    if (scenario != "unknown")
+                    {
+                        forward = MinimalVisible(review).OfType<Button>().Single(x =>
+                            x.AutomationId == "creation-resources-continue-next");
+                        Require(forward.IsEnabled, "A saved budget must offer Continue.");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)forward).SendClicked()));
+                    }
                     if (observationFailure is not null) throw observationFailure;
                     gear.BeforeLoad = null;
                     resources.FailLoad = false;
@@ -144,8 +156,45 @@ internal static partial class AfterRunAuthorityHarness
                 await RunSavedResourcesForwardAsync(contentRoot, ui);
                 await RunFundingChangedGearForwardAsync(contentRoot, ui);
             }
-            finally { CultureInfo.CurrentUICulture = culture; }
+            finally
+            {
+                CultureInfo.CurrentUICulture = culture;
+                Application.Current = previousApp!;
+            }
         });
+    }
+
+    private static void VerifyKarmaConversionSlider()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (string locale in new[] { "en-GB", "de-AT", "es-ES" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(locale);
+                var body = new VerticalStackLayout();
+                var input = new Entry { AutomationId = "life-resource-investment", Text = 1.5m.ToString(CultureInfo.CurrentCulture) };
+                bool current = true;
+                CreationKarmaPage.AddConversionSlider(body, input, 10.25m, () => current);
+                var slider = body.Children.OfType<Slider>().Single();
+                Require(slider.Value == 1.5, "The slider lost an existing fractional investment.");
+                slider.Value = 2.5;
+                Require(input.Text == "3" && slider.Value == 3, "The slider did not snap to whole Karma.");
+                slider.Value = 3.2;
+                Require(input.Text == "3" && slider.Value == 3, "The thumb drifted within the same Karma step.");
+                slider.Value = slider.Maximum;
+                Require(input.Text == 10.25m.ToString(CultureInfo.CurrentCulture), "The slider missed the exact limit.");
+                slider.Value = 0;
+                Require(input.Text == "0", "Conversion cannot return to zero.");
+                input.Text = 5.75m.ToString(CultureInfo.CurrentCulture);
+                Require(slider.Value == 5.75, "The slider failed to mirror a localized amount.");
+                current = false;
+                slider.Value = 4;
+                Require(input.Text == 5.75m.ToString(CultureInfo.CurrentCulture), "An old slider edited the active amount.");
+            }
+            Console.WriteLine("PASS Karma conversion: amount, limit, localization and stale controls");
+        }
+        finally { CultureInfo.CurrentCulture = original; }
     }
 
     private static async Task RunFundingChangedGearForwardAsync(string contentRoot, IssuedPageUiContext ui)
@@ -178,23 +227,43 @@ internal static partial class AfterRunAuthorityHarness
                 runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationResourcesService>()));
             var gear = new GearForwardProbe(new CharacterCreationGearInteractionPresenter(coreGear,
                 runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationGearService>()));
-            var original = coordinator.State;
-            var resourcePreview = resources.Prepare(original, "karma:1").PreparedPreview!;
-            Require(resourcePreview is not null, "SETUP: changed funding unavailable.");
             var editor = new CreationResourcesPage(coordinator, resources, runtime.Presenter, gear);
             var navigation = new NavigationPage(editor);
-            var review = new CreationResourcesPreviewPage(coordinator, resources, runtime.Presenter,
-                resourcePreview!, AndroidSurfaceStrings.Resolve(), original);
-            await navigation.PushAsync(review, animated: false);
-            var window = new Window(navigation);
+            // Confirmation requires the active app's visible page, including in the managed host.
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            window.Page = navigation;
+            ((Microsoft.Maui.IWindow)window).Activated();
+            // The active MAUI window may already have dispatched Appearing.
+            await ui.DrainDispatchedAsyncVoidAsync();
+            if (!MinimalVisible(editor).Any(x => x.AutomationId == "creation-resources-karma-slider"))
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+            var slider = CompletionPageControl<Slider>(editor, "creation-resources-karma-slider");
+            Require(slider.Value == 0, "Original saved conversion must be selected.");
+            slider.Value = 1;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var choose = CompletionPageControl<Button>(editor, "creation-resources-option-karma-1");
+            Require(slider.Value == 1 && choose.IsEnabled && resources.ConfirmCalls == 0,
+                "The slider must present the exact new conversion without committing it.");
+            await ClickCompletionControlAsync(ui, choose);
+            var review = navigation.Navigation.NavigationStack.Last() as CreationResourcesPreviewPage
+                ?? throw new InvalidOperationException("The selected conversion did not open the review.");
+            IssuedPageLifecycle(editor, "OnDisappearing");
             using var alerts = new IssuedPageAlerts(review, window);
             await alerts.PreflightAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(review, "OnAppearing")));
             var saveResources = MinimalVisible(review).OfType<Button>().Single(x => x.AutomationId == "creation-resources-confirm");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)saveResources).SendClicked()));
+            var advance = CompletionPageControl<Button>(review, "creation-resources-continue-next");
+            Require(advance.IsEnabled && resources.ConfirmCalls == 1,
+                "The conversion should commit once and offer Continue.");
+            await ClickCompletionControlAsync(ui, advance);
             Require(navigation.Navigation.NavigationStack.Last() is CreationGearPage,
                 "Changed funding must advance to the retained Gear basket.");
             var gearPage = (CreationGearPage)navigation.Navigation.NavigationStack.Last();
+            await ui.DrainDispatchedAsyncVoidAsync();
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(gearPage, "OnAppearing")));
             var awaitingReview = store.Get(runtime.Id).Value!;
             Require(awaitingReview.ContentRevision == before.ContentRevision + 1
@@ -214,6 +283,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(navigation.Navigation.NavigationStack.Last() is CreationGearPreviewPage,
                 "Retained basket review did not open.");
             var gearReview = (CreationGearPreviewPage)navigation.Navigation.NavigationStack.Last();
+            await ui.DrainDispatchedAsyncVoidAsync();
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(gearReview, "OnAppearing")));
             RequireSameRewardDocument(awaitingReview, store.Get(runtime.Id).Value!);
             var confirm = MinimalVisible(gearReview).OfType<Button>().Single(x => x.AutomationId == "creation-gear-confirm");
@@ -221,16 +291,20 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
             var saved = store.Get(runtime.Id).Value!;
             var currentGear = saved.Document.AuxiliaryState.CharacterCreationGearDraft!;
-            Require(navigation.Navigation.NavigationStack.Last() is CreationContactsPage
-                && saved.ContentRevision == before.ContentRevision + 2 && saved.SavedRevision == saved.ContentRevision
-                && saved.Document.Content == before.Document.Content
-                && saved.Document.AuxiliaryState.CharacterCreationGearReceipts!.Count == 2
-                && saved.Document.AuxiliaryState.CharacterCreationResourcesReceipts!.Count == 2
-                && currentGear.ResourcesDraftDigest == saved.Document.AuxiliaryState.CharacterCreationResourcesDraft!.DraftDigest
-                && currentGear.Budget.BasketCost == oldGear.Budget.BasketCost
+            Require(saved.ContentRevision == before.ContentRevision + 2 && saved.SavedRevision == saved.ContentRevision
+                && saved.Document.Content == before.Document.Content,
+                $"Expected only the conversion and gear saves. Revision change {saved.ContentRevision - before.ContentRevision}.");
+            Require(saved.Document.AuxiliaryState.CharacterCreationGearReceipts!.Count == 2
+                && saved.Document.AuxiliaryState.CharacterCreationResourcesReceipts!.Count == 2,
+                "Funding re-review must preserve both receipts for each step.");
+            Require(currentGear.ResourcesDraftDigest == saved.Document.AuxiliaryState.CharacterCreationResourcesDraft!.DraftDigest,
+                "Re-reviewed equipment does not reference the saved conversion.");
+            Require(currentGear.Budget.BasketCost == oldGear.Budget.BasketCost
                 && System.Text.Json.JsonSerializer.Serialize(currentGear.Lines)
                     == System.Text.Json.JsonSerializer.Serialize(oldGear.Lines),
-                "Funding re-review lost equipment, saved twice or failed to advance to Contacts.");
+                "Funding re-review changed the retained equipment or its cost.");
+            Require(navigation.Navigation.NavigationStack.Last() is CreationContactsPage,
+                $"Funding re-review stopped at {navigation.Navigation.NavigationStack.Last()?.GetType().Name} instead of Contacts.");
             ((IButtonController)confirm).SendClicked();
             await ui.DrainDispatchedAsyncVoidAsync();
             RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
@@ -280,8 +354,18 @@ internal static partial class AfterRunAuthorityHarness
             var next = MinimalVisible(editor).OfType<Button>().Single(x => x.AutomationId == "creation-resources-open-gear");
             var views = MinimalVisible(editor).ToArray();
             Require(next.IsEnabled && !views.Any(x => x.AutomationId == "creation-resources-option-karma-0")
-                && Array.IndexOf(views, next) < Array.FindIndex(views, x => x.AutomationId == "creation-resources-option-karma-1"),
+                && Array.IndexOf(views, next) < Array.FindIndex(views, x => x.AutomationId == "creation-resources-karma-slider"),
                 "Saved Resources must offer Continue before changes, without a redundant no-change preview.");
+            var investment = views.OfType<Slider>().Single(x => x.AutomationId == "creation-resources-karma-slider");
+            Require(investment.Value == 0, "Saved zero conversion was not restored on the slider.");
+            investment.Value = 1;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(!next.IsEnabled && MinimalVisible(editor).Any(row => row.AutomationId == "creation-resources-option-karma-1"),
+                "A changed amount must offer its exact review instead of advancing with the saved budget.");
+            investment.Value = 0;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(next.IsEnabled && !MinimalVisible(editor).Any(row => row.AutomationId == "creation-resources-option-karma-0"),
+                "Returning to the saved budget must restore Continue.");
             if (scenario == "read-fault") resources.FailLoad = true;
             if (scenario == "stale") resources.StateOverride = state => state with { SnapshotDigest = "sha256:" + new string('1', 64) };
             // The UI test dispatcher's Post does not flow the caller's culture.

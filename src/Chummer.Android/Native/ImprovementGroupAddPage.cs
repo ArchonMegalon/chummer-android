@@ -34,11 +34,11 @@ public sealed class ImprovementGroupAddPage : NativePageBase
         body.Add(NativeTheme.Eyebrow("Career improvements"));
         body.Add(NativeTheme.Title("Add a group"));
         body.Add(NativeTheme.Body(
-            "Append the exact Chummer5 group name. Spaces and duplicate names are preserved.",
+            PhoneStrings.Get("EditorUXImprovementGroupHelp", "Name the new group. Spaces and duplicate names are allowed; the name is saved exactly as entered."),
             NativeTheme.Muted));
 
         _summary = NativeTheme.Body(
-            $"{editor.Collection.Groups.Count} saved groups · 0 Karma · 0 Nuyen",
+            PhoneStrings.Format("EditorUXImprovementGroupSummary", "{0} saved groups · 0 Karma · 0 Nuyen", editor.Collection.Groups.Count),
             NativeTheme.Muted);
         _summary.AutomationId = "improvement-group-add-summary";
         body.Add(NativeTheme.Card(_summary));
@@ -85,7 +85,7 @@ public sealed class ImprovementGroupAddPage : NativePageBase
             await DisplayAlertAsync(
                 "Group name required",
                 "Enter a non-empty Improvement group name.",
-                "OK");
+                PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 

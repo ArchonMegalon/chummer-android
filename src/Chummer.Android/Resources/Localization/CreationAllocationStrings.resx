@@ -72,7 +72,7 @@
   <data name="Common.After" xml:space="preserve"><value>After</value></data>
   <data name="Common.Anchors" xml:space="preserve"><value>Anchors {0}</value></data>
   <data name="Common.AtomicDraftReceipt" xml:space="preserve"><value>Atomic draft receipt</value></data>
-  <data name="Common.AuthorityBlockers" xml:space="preserve"><value>Authority blockers</value></data>
+  <data name="Common.AuthorityBlockers" xml:space="preserve"><value>Needs attention</value></data>
   <data name="Common.BackToBuild" xml:space="preserve"><value>Back to Build</value></data>
   <data name="Common.Before" xml:space="preserve"><value>Before</value></data>
   <data name="Common.Blockers" xml:space="preserve"><value>Blockers</value></data>
@@ -85,14 +85,14 @@
   <data name="Common.CharacterDocumentChanged" xml:space="preserve"><value>Character document changed</value></data>
   <data name="Common.CharacterEffectStateUnsafe" xml:space="preserve"><value>Character-effect state is not safe to continue.</value></data>
   <data name="Common.ContentRevision" xml:space="preserve"><value>Content revision</value></data>
-  <data name="Common.CoreBlockers" xml:space="preserve"><value>Core blockers</value></data>
+  <data name="Common.CoreBlockers" xml:space="preserve"><value>Before you continue</value></data>
   <data name="Common.CurrentAuthoritativeBudget" xml:space="preserve"><value>Current authoritative budget</value></data>
   <data name="Common.Decrease" xml:space="preserve"><value>−</value></data>
   <data name="Common.Disabled" xml:space="preserve"><value>disabled</value></data>
   <data name="Common.DraftRevision" xml:space="preserve"><value>Draft revision</value></data>
   <data name="Common.Enabled" xml:space="preserve"><value>enabled</value></data>
   <data name="Common.Exact" xml:space="preserve"><value>Exact</value></data>
-  <data name="Common.ExactCoreBudget" xml:space="preserve"><value>Exact Core budget</value></data>
+  <data name="Common.ExactCoreBudget" xml:space="preserve"><value>Budget</value></data>
   <data name="Common.ExplicitReview" xml:space="preserve"><value>Explicit review</value></data>
   <data name="Common.Id" xml:space="preserve"><value>ID {0}</value></data>
   <data name="Common.Increase" xml:space="preserve"><value>+</value></data>
@@ -339,7 +339,7 @@
   <data name="Karma.LifestyleSource" xml:space="preserve"><value>{0} · base {1:N2} ¥ per {2}</value></data>
   <data name="Karma.LifestyleLine" xml:space="preserve"><value>{0} · {1} · total {2:N2} ¥</value></data>
   <data name="Karma.LifestyleTotals" xml:space="preserve"><value>Funding: {0:N2} ¥ · equipment: {1:N2} ¥ · lifestyles: {2:N2} ¥ · remaining: {3:N2} ¥ · over budget: {4:N2} ¥</value></data>
-  <data name="Finalization.StartingCashHelp" xml:space="preserve"><value>Enter the starting-cash dice total for the displayed lifestyle. Core applies the carryover limits before adding this cash. Nothing is saved until you confirm the next review.</value></data>
+  <data name="Finalization.StartingCashHelp" xml:space="preserve"><value>Enter your starting-cash dice total for the displayed lifestyle. Leftover creation funds are capped before starting cash is added. Nothing is saved until you confirm the next review.</value></data>
   <data name="Finalization.StartingLifestyle" xml:space="preserve"><value>Lifestyle for starting cash</value></data>
   <data name="Finalization.StartingCashTitle" xml:space="preserve"><value>Starting cash</value></data>
   <data name="Finalization.InvalidDiceTotal" xml:space="preserve"><value>That total does not match these dice. Check your roll and try again.</value></data>
@@ -864,11 +864,11 @@ Attack Rating (Close / Near / Medium / Far / Extreme): {3}</value></data>
   <data name="LifeDashboard.FinishHelp" xml:space="preserve"><value>Module selection is saved. Review cumulative grants and additional allocations in the Life Modules wizard before confirming Career entry.</value></data>
   <data name="LifeDashboard.BudgetTitle" xml:space="preserve"><value>Confirmed module budget</value></data>
   <data name="LifeDashboard.Budget" xml:space="preserve"><value>Confirmed modules and metatype: {0} / {1} Karma · remaining before final allocations: {2}</value></data>
-  <data name="LifeDashboard.Unavailable" xml:space="preserve"><value>The current Life Modules authority is unavailable. Reopen this runner; no balance or completion is inferred.</value></data>
+  <data name="LifeDashboard.Unavailable" xml:space="preserve"><value>Reopen your runner to load Life Modules.</value></data>
   <data name="LifeDashboard.Complete" xml:space="preserve"><value>Complete your runner</value></data>
   <data name="LifeDashboard.Start" xml:space="preserve"><value>Start your story</value></data>
   <data name="LifeDashboard.Continue" xml:space="preserve"><value>Continue your story</value></data>
-  <data name="LifeDashboard.Review" xml:space="preserve"><value>Review exact Core effects before confirming any change.</value></data>
+  <data name="LifeDashboard.Review" xml:space="preserve"><value>Review the changes before confirming.</value></data>
   <data name="LifeCompletion.ShowDetails" xml:space="preserve"><value>Show calculation details and sources</value></data>
   <data name="LifeCompletion.HideDetails" xml:space="preserve"><value>Hide calculation details and sources</value></data>
   <data name="LifeCompletion.QualityKarma" xml:space="preserve"><value>Quality Karma adjustment</value></data>

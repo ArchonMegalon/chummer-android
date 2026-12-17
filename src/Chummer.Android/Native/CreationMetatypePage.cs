@@ -84,7 +84,7 @@ public sealed class CreationMetatypePage : NativePageBase
         AddBudget(state.LifeModuleBudget);
         if (state.AuthorityBlockers.Count > 0)
             AddBlockers(
-                CreationAllocationStrings.Get("Common.AuthorityBlockers", "Authority blockers"),
+                CreationAllocationStrings.Get("Common.AuthorityBlockers", "Needs attention"),
                 state.AuthorityBlockers);
 
         if (state.MetatypeOptions.Count == 0)

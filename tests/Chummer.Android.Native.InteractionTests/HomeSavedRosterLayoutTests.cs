@@ -35,7 +35,15 @@ internal static partial class AfterRunAuthorityHarness
                         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
                         Render(empty);
                         Button[] buttons = Buttons(empty);
-                        Require(!buttons.Any(IsSavedOpen)
+                        var tools = buttons.Single(button => button.AutomationId == "home-runner-tools");
+                    var refresh = buttons.Single(button => button.AutomationId == "home-refresh-local-runners");
+                    Require(refresh.Parent is VerticalStackLayout { IsVisible: false },
+                        "Local file tools crowded the empty runner list.");
+                    ((IButtonController)tools).SendClicked();
+                    Require(refresh.Parent is VerticalStackLayout { IsVisible: true } && refresh.IsEnabled,
+                        "Device list refresh became inaccessible under More runner actions.");
+                    ((IButtonController)tools).SendClicked();
+                    Require(!buttons.Any(IsSavedOpen)
                             && buttons.Single(button => button.AutomationId == "home-new-runner").IsEnabled
                             && HasLabel(empty, "HomeNoRunner", "No runner open")
                             && HasLabel(empty, "HomeStartDetail", "Open a file, link your account, or start a runner."),

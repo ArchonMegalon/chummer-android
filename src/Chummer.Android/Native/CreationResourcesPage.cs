@@ -149,31 +149,7 @@ public sealed class CreationResourcesPage : NativePageBase
         }
 
         AddTechnicalDetailsDisclosure();
-        _body.Add(NativeTheme.Eyebrow(_copy["Resources.ConversionOptions"]));
-        foreach (CharacterCreationResourceAllocationOption option in state.Options
-                     .OrderBy(item => item.KarmaInvestment))
-        {
-            // The saved choice above is the forward action, not a second
-            // preview of the same allocation (which Core correctly rejects).
-            if (string.Equals(option.OptionId, state.PendingDraft?.SelectedOptionId, StringComparison.Ordinal))
-                continue;
-            bool enabled = option.IsEnabled && option.Blockers.Count == 0;
-            string detail = enabled
-                ? _copy.Format(
-                    "Resources.OptionDetail",
-                    option.KarmaInvestment,
-                    option.NuyenFromKarma.ToString("N0", _copy.DisplayCulture),
-                    option.TotalStartingNuyen.ToString("N0", _copy.DisplayCulture))
-                : option.Blockers.FirstOrDefault() ?? CharacterCreationResourcesBlockers.InvalidOption;
-            _body.Add(NativeTheme.NavigationRow(
-                option.KarmaInvestment == 0
-                    ? _copy["Resources.KeepAllKarma"]
-                    : _copy.Format("Resources.ConvertKarma", option.KarmaInvestment),
-                detail,
-                () => OpenPreviewAsync(state, option.OptionId),
-                enabled,
-                $"creation-resources-option-{Token(option.OptionId)}"));
-        }
+        AddKarmaConversion(state);
 
         AddAuthority(state);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
@@ -185,6 +161,70 @@ public sealed class CreationResourcesPage : NativePageBase
             state.Budget,
             state.SnapshotDigest);
 #endif
+    }
+
+    private void AddKarmaConversion(CharacterCreationResourcesInteractionState state)
+    {
+        // Only Core can quote a conversion. Never interpolate a cost between its options.
+        var available = state.Options.Where(option => option.IsEnabled && option.Blockers.Count == 0)
+            .OrderBy(option => option.KarmaInvestment).ToArray();
+        if (available.Length == 0)
+        {
+            AddBlockers(_copy["Resources.AuthorityBlocked"], state.Options.SelectMany(row => row.Blockers)
+                .Distinct().DefaultIfEmpty(CharacterCreationResourcesBlockers.InvalidOption).ToArray(),
+                "creation-resources-blockers");
+            return;
+        }
+        var selected = available.FirstOrDefault(row => row.OptionId == state.PendingDraft?.SelectedOptionId)
+            ?? available[0];
+        var next = _body.Children.OfType<Button>().SingleOrDefault(b => b.AutomationId == "creation-resources-open-gear");
+        var action = new VerticalStackLayout { Spacing = 6 };
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => _continueLifetime is null && ReferenceEquals(state, _authority)
+            && _body.Contains(action) && IsCurrentAppearanceGeneration(appearance)
+            && _loadedDisplay is { } display && Coordinator.IsCreationCatalogDisplayCurrent(display);
+        void RenderChoice()
+        {
+            var option = selected;
+            bool saved = option.OptionId == state.PendingDraft?.SelectedOptionId;
+            if (next is not null) next.IsEnabled = saved && _gear is not null;
+            action.Clear();
+            string detail = _copy.Format("Resources.OptionDetail", option.KarmaInvestment,
+                option.NuyenFromKarma.ToString("N0", _copy.DisplayCulture),
+                option.TotalStartingNuyen.ToString("N0", _copy.DisplayCulture));
+            if (saved)
+            {
+                action.Add(NativeTheme.Body(detail));
+                return;
+            }
+            action.Add(NativeTheme.NavigationRow(
+                option.KarmaInvestment == 0 ? _copy["Resources.KeepAllKarma"]
+                    : _copy.Format("Resources.ConvertKarma", option.KarmaInvestment),
+                detail,
+                () => Current() && ReferenceEquals(selected, option)
+                    ? OpenPreviewAsync(state, option.OptionId) : Task.CompletedTask,
+                true, $"creation-resources-option-{Token(option.OptionId)}"));
+        }
+
+        if (available.Length > 1)
+        {
+            var slider = new CreationIntegerSlider("creation-resources-karma-slider", _copy["Resources.KarmaInvested"],
+                () => selected.KarmaInvestment,
+                () => (available[0].KarmaInvestment, available[^1].KarmaInvestment, true),
+                target =>
+                {
+                    if (Current() && available.FirstOrDefault(row => row.KarmaInvestment == target) is { } option)
+                    {
+                        selected = option;
+                        RenderChoice();
+                    }
+                    return Task.CompletedTask;
+                }, canSelect: value => available.Any(row => row.KarmaInvestment == value));
+            _body.Add(slider);
+            _body.Add(slider.RatingScale);
+        }
+        _body.Add(action);
+        RenderChoice();
     }
 
     private void AddGearRoute(CharacterCreationResourcesInteractionState state)
@@ -203,7 +243,7 @@ public sealed class CreationResourcesPage : NativePageBase
 
     private async Task ContinueSavedAsync(CharacterCreationResourcesInteractionState state, Button next, long appearance)
     {
-        if (_continueLifetime is not null || _loadedDisplay is not { } display || _gear is null) return;
+        if (!next.IsEnabled || _continueLifetime is not null || _loadedDisplay is not { } display || _gear is null) return;
         var navigation = Navigation;
         var stack = navigation.NavigationStack.ToArray();
         bool Current() => _ready && IsCurrentAppearanceGeneration(appearance)

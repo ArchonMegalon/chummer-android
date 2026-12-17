@@ -20,6 +20,7 @@ public sealed class CreationAugmentationPage : NativePageBase
     private int _offset;
     private string? _feedback;
     private bool _busy;
+    private bool _loading = true;
     private bool _reviewing;
     private long _generation;
     private CancellationTokenSource? _read;
@@ -54,31 +55,75 @@ public sealed class CreationAugmentationPage : NativePageBase
     private async Task LoadAsync(CancellationToken ct = default)
     {
         long generation = ++_generation;
-        _read?.Cancel(); _read?.Dispose(); _read = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var loaded = await Coordinator.LoadCreationAugmentationAsync(_display, _kind, _read.Token);
-        if (generation != _generation || !Current) return;
-        _state = loaded.Value;
-        _submitted ??= loaded.Value?.PendingOperationId;
-        if (_submitted is null)
+        _read?.Cancel();
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _read = read;
+        _loading = true;
+        _feedback = null;
+        Refresh();
+        try
         {
-            if (_preview is { } oldPreview) Coordinator.CancelCreationAugmentation(oldPreview);
-            _preview = null; _reviewing = false;
-            if (_entry is { } selected)
+            var loaded = await Coordinator.LoadCreationAugmentationAsync(_display, _kind, read.Token);
+            if (generation != _generation || read.IsCancellationRequested || !Current) return;
+            _state = loaded.Value;
+            _submitted ??= _state?.PendingOperationId;
+            if (_submitted is null)
             {
-                _entry = loaded.Value?.Catalog.Entries.SingleOrDefault(e => e.SourceId == selected.SourceId);
-                if (_entry is { Grades.Count: > 0 } current && !current.Grades.Any(g => g.Id == _grade)) _grade = current.Grades[0].Id;
+                if (_preview is { } oldPreview) Coordinator.CancelCreationAugmentation(oldPreview);
+                _preview = null;
+                _reviewing = false;
+                if (_entry is { } selected)
+                {
+                    _entry = _state?.Catalog.Entries.SingleOrDefault(e => e.SourceId == selected.SourceId);
+                    if (_entry is { Grades.Count: > 0 } current && !current.Grades.Any(g => g.Id == _grade))
+                        _grade = current.Grades[0].Id;
+                }
+            }
+            if (_state is null)
+                _feedback = LoadFailure(loaded.Blockers);
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (generation != _generation || !Current) return;
+            _state = null;
+            _feedback = LoadFailure([]);
+        }
+        finally
+        {
+            if (ReferenceEquals(_read, read)) _read = null;
+            if (generation == _generation)
+            {
+                _loading = false;
+                Refresh();
             }
         }
-        _feedback = loaded.Blockers.Count != 0 ? string.Join("\n", loaded.Blockers) : _feedback;
-        Refresh();
+    }
+
+    private static string LoadFailure(IReadOnlyList<string> reasons)
+    {
+        if (reasons.Any(reason => reason.Contains("preceding manual choices", StringComparison.Ordinal)
+            || reason == CharacterCreationGearBlockers.ResourcesDraftRequired))
+            return CreationFlowStrings.Get("Augmentation.Prerequisites",
+                "Save your creation choices and Resources first. You can leave weapons and armor empty.");
+        if (reasons.Any(reason => reason.Contains("Imported or existing implants", StringComparison.Ordinal)))
+            return CreationFlowStrings.Get("Augmentation.Existing",
+                "This runner already has imported implants. You can keep them, but cannot add more here.");
+        return CreationFlowStrings.Get("Augmentation.LoadFailed",
+            "Couldn’t load augmentations. Try again or reopen this runner.");
     }
 
     protected override void Refresh()
     {
         _body.Clear();
         _body.Add(NativeTheme.Title(CreationFlowStrings.Get("Augmentation.Title", "Augmentations")));
-        _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Augmentation.Help", "Choose a supported standalone implant. Grade, rating, cost and Essence are checked against your saved rules and shared funds before confirmation."), NativeTheme.Muted));
-        if (_feedback is not null) AddText(_feedback, "creation-augmentation-feedback");
+        if (_loading)
+        {
+            string loading = CreationFlowStrings.Get("Augmentation.Loading", "Loading augmentations…");
+            _body.Add(NativeTheme.LoadingIndicator("creation-augmentation-loading", loading));
+            AddText(loading, "creation-augmentation-loading-text");
+            return;
+        }
         if (_busy)
         {
             string working = CreationFlowStrings.Get("Augmentation.Working", "Checking your purchase…");
@@ -86,6 +131,8 @@ public sealed class CreationAugmentationPage : NativePageBase
             AddText(working, "creation-augmentation-working");
             return;
         }
+        if (_feedback is not null && Coordinator.CanDisplayCreationPurchase(_display))
+            AddText(_feedback, "creation-augmentation-feedback");
         if (_submitted is { } operation)
         {
             AddText(CreationFlowStrings.Get("Augmentation.Pending", "This purchase was submitted. Check its saved status before making another purchase."), "creation-augmentation-pending");
@@ -96,7 +143,7 @@ public sealed class CreationAugmentationPage : NativePageBase
         if (!Current) { AddText(CreationFlowStrings.Get("Augmentation.Stale", "Reopen this runner to refresh its saved choices."), "creation-augmentation-stale"); return; }
         if (_state is not { } state)
         {
-            AddButton(CreationFlowStrings.Get("Augmentation.Load", "Load augmentations"), "creation-augmentation-load", () => LoadAsync());
+            AddButton(CreationFlowStrings.Get("Augmentation.Retry", "Try again"), "creation-augmentation-load", () => LoadAsync());
             return;
         }
         AddText(CreationFlowStrings.Format("Augmentation.Funds", "Starting funds: {0}\nOther purchases: {1}\nAugmentations: {2}\nRemaining: {3}",
@@ -128,6 +175,11 @@ public sealed class CreationAugmentationPage : NativePageBase
             { Coordinator.CancelCreationAugmentation(preview); _preview = null; _reviewing = false; Refresh(); return Task.CompletedTask; });
             return;
         }
+        long appearance = CaptureAppearanceGeneration();
+        bool ActiveField(View control) => !_busy && !_loading && Current && ReferenceEquals(state, _state)
+            && IsCurrentAppearanceGeneration(appearance)
+            && control.Parent is VerticalStackLayout field && _body.Contains(field);
+
         var kind = NativeTheme.WithColors(new Picker
         {
             Title = CreationFlowStrings.Get("Augmentation.Kind", "Implant type"), AutomationId = "creation-augmentation-kind",
@@ -137,14 +189,16 @@ public sealed class CreationAugmentationPage : NativePageBase
         SemanticProperties.SetDescription(kind, kind.Title);
         kind.SelectedIndexChanged += async (_, _) =>
         {
-            if (!Current || kind.SelectedIndex is < 0 or > 1 || _busy) return;
+            if (!ActiveField(kind) || kind.SelectedIndex is < 0 or > 1 || kind.SelectedIndex == (int)_kind) return;
+            _filter = string.Empty;
             _kind = (CharacterAugmentationKind)kind.SelectedIndex; _entry = null; _preview = null; _state = null; _offset = 0;
             await RunAsync(() => LoadAsync());
         };
         AddField(kind.Title, kind);
         if (!state.Catalog.Exact)
         {
-            AddText(string.Join("\n", state.Catalog.Blockers), "creation-augmentation-unavailable");
+            AddText(LoadFailure(state.Catalog.Blockers), "creation-augmentation-unavailable");
+            AddButton(CreationFlowStrings.Get("Augmentation.Retry", "Try again"), "creation-augmentation-load", () => LoadAsync());
             return;
         }
         if (_entry is { } entry)
@@ -158,28 +212,48 @@ public sealed class CreationAugmentationPage : NativePageBase
                 TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
             }, Picker.TextColorProperty, Picker.TitleColorProperty, VisualElement.BackgroundColorProperty);
             SemanticProperties.SetDescription(grade, grade.Title);
-            grade.SelectedIndexChanged += (_, _) => { if (grade.SelectedIndex >= 0 && grade.SelectedIndex < grades.Length) { _grade = grades[grade.SelectedIndex].Id; _preview = null; } };
+            grade.SelectedIndexChanged += (_, _) =>
+            {
+                if (!ActiveField(grade) || grade.SelectedIndex < 0 || grade.SelectedIndex >= grades.Length) return;
+                _grade = grades[grade.SelectedIndex].Id;
+                _preview = null;
+            };
             AddField(grade.Title, grade);
             var rating = NativeTheme.TextField("creation-augmentation-rating", _rating.ToString(CultureInfo.InvariantCulture),
                 CreationFlowStrings.Format("Augmentation.RatingRange", "Rating {0}–{1}", entry.MinimumRating, entry.MaximumRating));
             rating.Keyboard = Keyboard.Numeric;
             SemanticProperties.SetDescription(rating, rating.Placeholder);
-            rating.TextChanged += (_, _) => { _preview = null; _rating = int.TryParse(rating.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : -1; };
+            rating.TextChanged += (_, _) =>
+            {
+                if (!ActiveField(rating)) return;
+                _preview = null;
+                _rating = int.TryParse(rating.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : -1;
+            };
             AddField(CreationFlowStrings.Get("Augmentation.Rating", "Rating"), rating);
             AddText(CreationFlowStrings.Format("Augmentation.Inputs", "Available rating: {0}–{1}. One implant at the listed price; no negotiated or Essence discounts.", entry.MinimumRating, entry.MaximumRating), "creation-augmentation-inputs");
             AddButton(CreationFlowStrings.Get("Augmentation.Review", "Review augmentation"), "creation-augmentation-preview", PreviewAsync);
         }
         var search = NativeTheme.TextField("creation-augmentation-search", _filter, CreationFlowStrings.Get("Augmentation.Search", "Search augmentations"));
         SemanticProperties.SetDescription(search, search.Placeholder);
-        search.Completed += (_, _) => { _filter = search.Text ?? string.Empty; _offset = 0; Refresh(); };
+        search.Completed += (_, _) =>
+        {
+            if (!ActiveField(search)) return;
+            _filter = search.Text?.Trim() ?? string.Empty;
+            _offset = 0;
+            Refresh();
+        };
         AddField(search.Placeholder, search);
         var options = state.Catalog.Entries.Where(e => e.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase))
             .OrderBy(e => e.Name, StringComparer.CurrentCulture).ToArray();
+        if (options.Length == 0)
+            AddText(CreationFlowStrings.Get("Augmentation.Empty", "No matches. Try another implant type or search term."),
+                "creation-augmentation-empty");
         foreach (var option in options.Skip(_offset).Take(12))
             AddButton(option.Name, "creation-augmentation-option-" + option.SourceId.ToString("N"), () =>
             { _entry = option; _grade = option.Grades[0].Id; _rating = option.MinimumRating; _preview = null; _feedback = null; Refresh(); return Task.CompletedTask; }, option.Grades.Count != 0);
         if (_offset > 0) AddButton(CreationFlowStrings.Get("Augmentation.Previous", "Previous results"), "creation-augmentation-previous", () => { _offset -= 12; Refresh(); return Task.CompletedTask; });
         if (_offset + 12 < options.Length) AddButton(CreationFlowStrings.Get("Augmentation.More", "More results"), "creation-augmentation-more", () => { _offset += 12; Refresh(); return Task.CompletedTask; });
+        if (string.IsNullOrWhiteSpace(_filter)) return;
         foreach (var excluded in state.Catalog.Exclusions.Where(e => e.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).Take(12))
         {
             AddButton(excluded.Name, "creation-augmentation-disabled-" + excluded.SourceId.ToString("N"), () => Task.CompletedTask, false);
@@ -207,19 +281,43 @@ public sealed class CreationAugmentationPage : NativePageBase
     private async Task ConfirmAsync(CharacterCreationAugmentationPreview preview)
     {
         if (_busy || _submitted is not null || !Current || !ReferenceEquals(preview, _preview)) return;
+        long appearance = CaptureAppearanceGeneration();
         _submitted = preview.Request.OperationId; _busy = true; Refresh();
-        try { Observe(await Coordinator.ConfirmCreationAugmentationAsync(_display, preview, CancellationToken.None)); }
+        CharacterCreationFoundationResult<CharacterCreationAugmentationReceipt> result;
+        try { result = await Coordinator.ConfirmCreationAugmentationAsync(_display, preview, CancellationToken.None); }
         catch (Exception error) when (error is not OutOfMemoryException)
-        { _feedback = CreationFlowStrings.Get("Augmentation.Unknown", "Purchase outcome unknown. Check its saved status; do not repeat it."); }
-        finally { _busy = false; Refresh(); }
+        {
+            _feedback = CreationFlowStrings.Get("Augmentation.Unknown", "Purchase outcome unknown. Check its saved status; do not repeat it.");
+            _busy = false;
+            Refresh();
+            return;
+        }
+        await ObserveAsync(result, appearance);
     }
 
     private async Task RecoverAsync(Guid operation)
     {
         if (_busy || !Coordinator.CanDisplayCreationPurchase(_display)) return;
         _busy = true; Refresh();
-        try { Observe(await Coordinator.RecoverCreationAugmentationAsync(_display, operation, CancellationToken.None)); }
+        long appearance = CaptureAppearanceGeneration();
+        try { await ObserveAsync(await Coordinator.RecoverCreationAugmentationAsync(_display, operation, CancellationToken.None), appearance); }
         finally { _busy = false; Refresh(); }
+    }
+
+    private async Task ObserveAsync(CharacterCreationFoundationResult<CharacterCreationAugmentationReceipt> result, long appearance)
+    {
+        _busy = false;
+        try
+        {
+            Observe(result);
+            if (result.Value is not null && Current && IsCurrentAppearanceGeneration(appearance))
+            {
+                _filter = string.Empty;
+                _offset = 0;
+                await LoadAsync();
+            }
+        }
+        finally { Refresh(); }
     }
 
     private void Observe(CharacterCreationFoundationResult<CharacterCreationAugmentationReceipt> result)
@@ -232,7 +330,7 @@ public sealed class CreationAugmentationPage : NativePageBase
             { _submitted = null; _preview = null; _reviewing = false; _state = null; }
             return;
         }
-        _feedback = CreationFlowStrings.Get("Augmentation.Saved", "Augmentation saved. It will be installed when you finish creation. Reopen Gear to refresh shared funds.");
+        _feedback = CreationFlowStrings.Get("Augmentation.Saved", "Saved. This implant will be installed when you finish creation.");
         _submitted = null; _preview = null; _reviewing = false; _entry = null; _state = null;
         var current = Coordinator.State;
         if (current.WorkspaceId == receipt.WorkspaceId && current.DisplayOwnerContext == _display.DisplayOwnerContext
@@ -246,7 +344,12 @@ public sealed class CreationAugmentationPage : NativePageBase
     private void AddButton(string text, string id, Func<Task> action, bool enabled = true)
     {
         var button = NativeTheme.SecondaryButton(text); button.AutomationId = id; button.IsEnabled = enabled && !_busy;
-        button.Clicked += async (_, _) => { if (button.IsEnabled) await RunAsync(action); };
+        long appearance = CaptureAppearanceGeneration();
+        button.Clicked += async (_, _) =>
+        {
+            if (!_loading && !_busy && button.IsEnabled && _body.Contains(button)
+                && IsCurrentAppearanceGeneration(appearance)) await RunAsync(action);
+        };
         _body.Add(button);
     }
 }

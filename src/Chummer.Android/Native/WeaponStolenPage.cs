@@ -32,26 +32,32 @@ public sealed class WeaponStolenPage : NativePageBase
         }
 
         string rootToken = editor.RootWeaponId.ToString("N");
-        Title = "Weapon Stolen";
+        Title = PhoneStrings.Get("EditorUXWeaponStolenTitle", "Stolen weapon");
         AutomationId = $"weapon-stolen-page-{rootToken}";
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Creation Weapon tree"));
-        body.Add(NativeTheme.Title("Stolen"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXCreationWeapons", "Creation weapons")));
+        body.Add(NativeTheme.Title(PhoneStrings.Get("EditorUXStolen", "Stolen")));
         body.Add(NativeTheme.Body(
-            "Choose the exact saved Weapon, accessory, or accessory Gear node. This changes creation cost partitioning without a Nuyen or Karma transaction.",
+            PhoneStrings.Get("EditorUXWeaponStolenHelp", "Choose a weapon, accessory or attached gear. Marking it stolen changes creation cost totals without spending or refunding Nuyen or Karma."),
             NativeTheme.Muted));
 
+        var ambiguousPaths = editor.Nodes.GroupBy(node => node.DisplayPath)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet();
         _options = editor.Nodes.Select(node => new NodeOption(
             node,
-            $"{node.DisplayPath} · {node.Identity.Path[^1].Id.ToString("N")[..8]}"))
+            string.IsNullOrWhiteSpace(node.DisplayPath) || ambiguousPaths.Contains(node.DisplayPath)
+                ? $"{node.DisplayPath} · {node.Identity.Path[^1].Id.ToString("N")[..8]}"
+                : node.DisplayPath))
             .ToArray();
         _target = NativeTheme.WithColors(new Picker
         {
-            Title = "Weapon-tree node",
+            Title = PhoneStrings.Get("EditorUXWeaponItem", "Weapon item"),
             ItemsSource = (System.Collections.IList)_options,
             ItemDisplayBinding = new Binding(nameof(NodeOption.Label)),
             SelectedIndex = 0,
@@ -68,7 +74,7 @@ public sealed class WeaponStolenPage : NativePageBase
             AutomationId = $"weapon-stolen-toggle-{rootToken}",
             OnColor = NativeTheme.Signal
         }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
-        SemanticProperties.SetDescription(_stolen, "Stolen");
+        SemanticProperties.SetDescription(_stolen, PhoneStrings.Get("EditorUXStolen", "Stolen"));
         Grid row = new()
         {
             ColumnDefinitions =
@@ -77,11 +83,11 @@ public sealed class WeaponStolenPage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel("Stolen"), 0, 0);
+        row.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXStolen", "Stolen")), 0, 0);
         row.Add(_stolen, 1, 0);
         body.Add(NativeTheme.Card(row));
 
-        _save = NativeTheme.PrimaryButton("Save Stolen state");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSaveItemDetails", "Save changes"));
         _save.AutomationId = $"weapon-stolen-save-{rootToken}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
@@ -115,8 +121,8 @@ public sealed class WeaponStolenPage : NativePageBase
         {
             await DisplayAlertAsync(
                 "Item required",
-                "Choose one exact saved Weapon-tree node before saving.",
-                "OK");
+                PhoneStrings.Get("EditorUXChooseWeaponItem", "Choose a weapon, accessory or attached gear before saving."),
+                PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 

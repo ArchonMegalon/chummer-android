@@ -2022,7 +2022,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return CommittedNeedsReopen();
             await SyncShellAsync(cancellationToken);
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return CommittedNeedsReopen();
-            _notice = "Character creation finalized. Career mode reopened from the durable receipt.";
+            _notice = CreationAllocationStrings.Get("Finalization.Reopened",
+                "Your saved runner has reopened in Career mode.");
             NotifyChanged();
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return CommittedNeedsReopen();
             return new(result!.Outcome, receipt, []);
@@ -2395,7 +2396,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 MutationOutcomeKnown: true);
         }
 
-        _notice = "Qualities draft saved. Character effects remain pending finalization.";
+        _notice = CreationFlowStrings.Get("Qualities.Receipt.Safe",
+            "Your choices are saved. Their effects are applied when you finish creating your runner.");
         NotifyChanged();
         return new(
             CreationQualitiesPhoneOutcomes.Applied,
@@ -2633,7 +2635,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 MutationOutcomeKnown: true);
         }
 
-        _notice = "Magic/Resonance draft saved. Character effects remain pending finalization.";
+        _notice = CreationFlowStrings.Get("Magic.Receipt.Safe",
+            "Your choices are saved. They take effect when you finish character creation.");
         NotifyChanged();
         return new(
             CreationMagicResonancePhoneOutcomes.Applied,

@@ -83,6 +83,63 @@ internal static partial class AfterRunAuthorityHarness
                 }
 
                 var setupFiles = CompletionFiles(runtime);
+                // Category browsing must stay local and leave exact-name search available.
+                var weaponOptions = available.Inputs.Authority.Options.Where(option =>
+                    option.Kind == CharacterCreationLoadoutKinds.Weapon && option.IsSelectable
+                    && option.PricingIsExact && option.AvailabilityIsExact && option.Blockers.Count == 0).ToArray();
+                var categories = weaponOptions.GroupBy(option => option.Category, StringComparer.Ordinal).ToArray();
+                Require(categories.Length > 1, "SETUP: category navigation needs multiple supported weapon categories.");
+                Button[] CatalogButtons(string prefix) => MinimalVisible(page).OfType<Button>()
+                    .Where(button => button.AutomationId?.StartsWith(prefix, StringComparison.Ordinal) == true).ToArray();
+                void SearchLoadout(string text)
+                {
+                    var search = CompletionPageControl<SearchBar>(page!, "creation-loadout-search");
+                    search.Text = text;
+                    ((ISearchBarController)search).OnSearchButtonPressed();
+                }
+                void AssertCategoryRoot() => Require(
+                    CatalogButtons("creation-loadout-category-").Length == categories.Length
+                    && CatalogButtons("creation-loadout-add-").Length == 0,
+                    "Weapon browsing must show categories instead of a flat item list.");
+                AssertCategoryRoot();
+                var category = categories.First(group => group.Key != weapon.Category);
+                string categoryId = "creation-loadout-category-" + Token(category.Key);
+                var categoryButton = Control(categoryId);
+                Require(categoryButton.Text == $"{category.Key} · {category.Count()}",
+                    "A category must show its supported item count.");
+                ((IButtonController)categoryButton).SendClicked();
+                var categoryItems = category.Select(option => "creation-loadout-add-" + Token(option.OptionId)).ToHashSet(StringComparer.Ordinal);
+                var displayedItems = CatalogButtons("creation-loadout-add-");
+                Require(displayedItems.Length > 0 && displayedItems.All(button => categoryItems.Contains(button.AutomationId!))
+                    && CompletionPageControl<Label>(page!, "creation-loadout-count").Text == $"Items: {category.Count()}",
+                    "Opening a category must show only its items and the full result count.");
+                ((IButtonController)Control("creation-loadout-back-categories")).SendClicked();
+                ((IButtonController)categoryButton).SendClicked();
+                AssertCategoryRoot(); // A retained callback must not reopen an old category.
+                ((IButtonController)Control(categoryId)).SendClicked();
+                SearchLoadout(weapon.Name);
+                Require(Control("creation-loadout-add-" + Token(weapon.OptionId)).IsEnabled
+                    && CatalogButtons("creation-loadout-category-").Length == 0,
+                    "Exact-name search must bypass the current category.");
+                SearchLoadout("no-loadout-match-9d87c2");
+                Require(CompletionPageControl<Label>(page!, "creation-loadout-empty").IsVisible
+                    && CompletionPageControl<Label>(page!, "creation-loadout-count").Text == "Items: 0"
+                    && CatalogButtons("creation-loadout-add-").Length == 0,
+                    "An unmatched search must show an explicit empty result.");
+                CompletionPageControl<SearchBar>(page!, "creation-loadout-search").Text = string.Empty;
+                AssertCategoryRoot();
+                ((IButtonController)Control(categoryId)).SendClicked();
+                CompletionPageControl<Picker>(page!, "creation-loadout-type").SelectedIndex = 1;
+                CompletionPageControl<Picker>(page!, "creation-loadout-type").SelectedIndex = 0;
+                AssertCategoryRoot();
+                SearchLoadout(weapon.Name);
+                CompletionPageControl<Picker>(page!, "creation-loadout-type").SelectedIndex = 1;
+                Require(string.IsNullOrEmpty(CompletionPageControl<SearchBar>(page!, "creation-loadout-search").Text),
+                    "Switching equipment type must clear the search.");
+                CompletionPageControl<Picker>(page!, "creation-loadout-type").SelectedIndex = 0;
+                AssertCategoryRoot();
+                Require(purchases!.ConfirmCalls == 0, "Category navigation must not dispatch a purchase.");
+                AssertCompletionFilesUnchanged(runtime, setupFiles);
                 Select(weapon, 0, 2);
                 Select(armor, 1, 1);
                 await ClickCompletionControlAsync(ui, Control("creation-loadout-preview"));
@@ -133,8 +190,8 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!entry.IsEnabled, stage + ": unsaved weapon/armor choices enabled augmentations.");
                     // Controllers can deliver retained callbacks even after a
                     // re-render. Both the current and old entry must recheck.
-                    await ClickCompletionControlAsync(ui, entry);
-                    await ClickCompletionControlAsync(ui, savedEntry);
+                    ((IButtonController)entry).SendClicked();
+                    ((IButtonController)savedEntry).SendClicked();
                     await ui.DrainDispatchedAsyncVoidAsync();
                     Require(navigation.Navigation.NavigationStack.Count == 2
                         && ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page),
@@ -148,7 +205,7 @@ internal static partial class AfterRunAuthorityHarness
                 var canceledConfirm = Control("creation-loadout-confirm");
                 Require(canceledConfirm.IsEnabled && !Control("creation-gear-augmentations").IsEnabled,
                     "A prepared correction must keep augmentation entry disabled.");
-                await ClickCompletionControlAsync(ui, Control("creation-loadout-cancel"));
+                await ClickCompletionDisclosureAsync(ui, Control("creation-loadout-cancel"));
                 await ClickCompletionControlAsync(ui, canceledConfirm);
                 await AssertEntryBlockedAsync("canceled-review");
 

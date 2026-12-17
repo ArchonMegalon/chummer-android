@@ -57,8 +57,7 @@ public sealed class CreationCompletionSourceRecoveryPage : NativePageBase
             if (Coordinator.CanCheckToolbarSave)
                 Add(Copy("CheckSave", "Check local save"), "completion-source-check-save",
                     () => Coordinator.CheckToolbarSaveAsync());
-            Add(Copy("CheckUpload", "Check whether the last upload was saved"), "completion-source-check-upload",
-                () => Coordinator.CheckPendingSyncAsync());
+            Coordinator.CheckUploadInBackground();
             Add(Copy("Online", "Online runners and rule recovery"), "completion-source-online",
                 // Keep the original Finish page beneath recovery. An absolute runner
                 // route would discard the player's unsubmitted selections.

@@ -492,9 +492,9 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         if (link is not null)
         {
             var c = link.Checkpoint;
-            _summary.Text += $"\n{c.SkillName}: {c.PreviousRating} → {c.TargetRating}\nKarma cost: {-c.ExpenseAmount}; saved Karma: {c.SavedKarma}\nCompletion game date: {link.CompletedOn:yyyy-MM-dd}\nGM decision: {link.GmDecision}\nSaved skill: {c.SkillId:D}\nFrozen revision: {link.Binding.WorkspaceRevision}\nRules: {c.RuleDigest}\nSources: {link.Binding.SourceDigest}";
-            if (link.Receipt is { } receipt)
-                _summary.Text += $"\nOriginal saved receipt: {receipt.ExpenseId:D}\nSaved character revision: {receipt.SavedContentRevision}";
+            _summary.Text += $"\n{c.SkillName}: {c.PreviousRating} → {c.TargetRating}\nKarma cost: {-c.ExpenseAmount}; saved Karma: {c.SavedKarma}\nCompletion game date: {link.CompletedOn:yyyy-MM-dd}\nGM decision: {link.GmDecision}";
+            if (link.Receipt is not null)
+                _summary.Text += "\n" + PhoneStrings.Get("TrainingApplied", "Training saved.");
         }
         bool ready = EntryCurrent() && !_busy && _editor is not null;
         _skills.IsVisible = _date.IsVisible = _gm.IsVisible = link is null;

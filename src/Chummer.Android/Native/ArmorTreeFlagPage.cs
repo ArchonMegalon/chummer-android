@@ -30,26 +30,32 @@ public sealed class ArmorTreeFlagPage : NativePageBase
         }
 
         string rootToken = editor.RootArmorId.ToString("N");
-        Title = "Armor tree flags";
+        Title = PhoneStrings.Get("EditorUXArmorFlagsTitle", "Armor details");
         AutomationId = $"armor-tree-flags-page-{rootToken}";
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Selected armor tree"));
-        body.Add(NativeTheme.Title("Stolen & Black Market"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXSelectedArmor", "Selected armor")));
+        body.Add(NativeTheme.Title(PhoneStrings.Get("EditorUXStolenAndBlackMarket", "Stolen & Black Market")));
         body.Add(NativeTheme.Body(
-            "Choose the exact Armor, ArmorMod, or recursively nested Gear node represented by Chummer5's armor tree.",
+            PhoneStrings.Get("EditorUXArmorFlagHelp", "Choose the armor, modification or gear whose stolen status or discount you want to change."),
             NativeTheme.Muted));
 
+        var ambiguousPaths = editor.Nodes.GroupBy(node => (node.Identity.Kind, node.DisplayPath))
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet();
         _options = editor.Nodes.Select(node => new NodeOption(
             node,
-            $"{KindLabel(node.Identity.Kind)} · {node.DisplayPath} · {NodeId(node.Identity).ToString("N")[..8]}"))
+            string.IsNullOrWhiteSpace(node.DisplayPath) || ambiguousPaths.Contains((node.Identity.Kind, node.DisplayPath))
+                ? $"{KindLabel(node.Identity.Kind)} · {node.DisplayPath} · {NodeId(node.Identity).ToString("N")[..8]}"
+                : $"{KindLabel(node.Identity.Kind)} · {node.DisplayPath}"))
             .ToArray();
         _target = NativeTheme.WithColors(new Picker
         {
-            Title = "Armor-tree node",
+            Title = PhoneStrings.Get("EditorUXArmorItem", "Armor item"),
             ItemsSource = (System.Collections.IList)_options,
             ItemDisplayBinding = new Binding(nameof(NodeOption.Label)),
             SelectedIndex = 0,
@@ -58,17 +64,17 @@ public sealed class ArmorTreeFlagPage : NativePageBase
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _target.SelectedIndexChanged += (_, _) => LoadSelectedState();
-        body.Add(NativeTheme.FieldLabel("Selected node"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXSelectedItem", "Selected item")));
         body.Add(_target);
 
-        _stolen = Toggle("Stolen", $"armor-tree-stolen-toggle-{rootToken}");
-        body.Add(ToggleCard("Stolen", _stolen));
+        _stolen = Toggle(PhoneStrings.Get("EditorUXStolen", "Stolen"), $"armor-tree-stolen-toggle-{rootToken}");
+        body.Add(ToggleCard(PhoneStrings.Get("EditorUXStolen", "Stolen"), _stolen));
         _discountedCost = Toggle(
             "Black Market Discount",
             $"armor-tree-discounted-cost-toggle-{rootToken}");
         body.Add(ToggleCard("Black Market Discount (10%)", _discountedCost));
 
-        _save = NativeTheme.PrimaryButton("Save selected node flags");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSaveItemDetails", "Save changes"));
         _save.AutomationId = $"armor-tree-flags-save-{rootToken}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
@@ -105,9 +111,9 @@ public sealed class ArmorTreeFlagPage : NativePageBase
         if (_target.SelectedIndex < 0 || _target.SelectedIndex >= _options.Count)
         {
             await DisplayAlertAsync(
-                "Armor-tree node required",
-                "Choose one exact saved node before saving.",
-                "OK");
+                PhoneStrings.Get("EditorUXArmorItemRequired", "Armor item required"),
+                PhoneStrings.Get("EditorUXChooseArmorItem", "Choose an armor item before saving."),
+                PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 

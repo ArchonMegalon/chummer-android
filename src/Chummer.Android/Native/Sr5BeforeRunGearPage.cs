@@ -76,7 +76,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         _selectedIdentity = review?.Before?.Identity ?? frame.Retained?.Command.Before?.Identity
             ?? (showArmor ? null : frame.LastSavedEquipment);
         _showArmor = showArmor;
-        Title = showArmor ? Sr5CareerFlowStrings.Text("Armor") : "Before run · owned gear";
+        Title = showArmor ? Sr5CareerFlowStrings.Text("Armor") : WizardStrings.Get("RunPrep.Gear.Title", "Owned gear");
         AutomationId = showArmor ? "sr5-before-run-armor-list" : "sr5-before-run-gear1946";
         Content = new ScrollView { Content = _body };
     }
@@ -98,10 +98,10 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Title(_showArmor ? Sr5CareerFlowStrings.Text("Armor") : "Owned gear"));
+        _body.Add(NativeTheme.Title(_showArmor ? Sr5CareerFlowStrings.Text("Armor") : WizardStrings.Get("RunPrep.Gear.Title", "Owned gear")));
         _body.Add(NativeTheme.Body(_showArmor
             ? Sr5CareerFlowStrings.Text("Choose worn armor and review the change before saving.")
-            : "Choose which of your gear to equip. Review each change before saving. Nuyen, Karma and expenses stay the same."));
+            : WizardStrings.Get("RunPrep.Gear.Intro", "Choose gear to equip, then review before saving. Nuyen, Karma and expenses stay unchanged.")));
         // Never render retained runner data after owner/workspace admission ends.
         if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
         {
@@ -191,7 +191,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         { _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("No gear is available to equip for this runner."))); return; }
         var options = CreateOptions(catalog.Nodes);
         if (_selected >= options.Length) _selected = -1;
-        var picker = new Picker { Title = "Owned gear", ItemsSource = options, ItemDisplayBinding = new Binding(nameof(Option.Label)),
+        var picker = new Picker { Title = WizardStrings.Get("RunPrep.Gear.Title", "Owned gear"), ItemsSource = options, ItemDisplayBinding = new Binding(nameof(Option.Label)),
             SelectedIndex = _selected, AutomationId = "gear1946-chooser", IsEnabled = !_working && !_loading,
             FontAutoScalingEnabled = true, MinimumHeightRequest = 48 };
         long pickerVersion = _callbackVersion;

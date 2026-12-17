@@ -29,7 +29,7 @@ public sealed class QualityLevelPage : NativePageBase
         _contentRevision = contentRevision;
         _state = state;
         string token = state.QualityId.ToString("N");
-        Title = "Quality Level";
+        Title = PhoneStrings.Get("EditorUXQualityLevelTitle", "Quality level");
         AutomationId = $"quality-level-page-{token}";
 
         VerticalStackLayout body = new()
@@ -37,11 +37,10 @@ public sealed class QualityLevelPage : NativePageBase
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow(state.CareerMode ? "Career quality" : "Creation quality"));
-        body.Add(NativeTheme.Title(string.IsNullOrWhiteSpace(qualityName) ? "Quality" : qualityName));
+        body.Add(NativeTheme.Eyebrow(state.CareerMode ? PhoneStrings.Get("EditorUXCareerQuality", "Career quality") : PhoneStrings.Get("EditorUXCreationQuality", "Creation quality")));
+        body.Add(NativeTheme.Title(string.IsNullOrWhiteSpace(qualityName) ? PhoneStrings.Get("EditorUXQuality", "Quality") : qualityName));
         Label currentLevel = NativeTheme.Body(
-            $"The legacy level identity currently contains {state.Level.ToString(CultureInfo.InvariantCulture)} saved instance(s); "
-            + $"this source allows 1–{state.MaximumLevel.ToString(CultureInfo.InvariantCulture)}.",
+            PhoneStrings.Format("EditorUXQualityRange", "Current level: {0}. Available range: 1–{1}.", state.Level, state.MaximumLevel),
             NativeTheme.Muted);
         currentLevel.AutomationId = $"quality-level-current-{token}";
         body.Add(currentLevel);
@@ -50,10 +49,10 @@ public sealed class QualityLevelPage : NativePageBase
             $"quality-level-value-{token}",
             state.Level.ToString(CultureInfo.InvariantCulture));
         _level.Keyboard = Keyboard.Numeric;
-        body.Add(NativeTheme.FieldLabel("Level"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXLevel", "Level")));
         body.Add(_level);
 
-        _save = NativeTheme.PrimaryButton("Save Quality Level");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSaveQualityLevel", "Save level"));
         _save.AutomationId = $"quality-level-save-{token}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
@@ -79,7 +78,7 @@ public sealed class QualityLevelPage : NativePageBase
             || newLevel > _state.MaximumLevel)
         {
             throw new InvalidOperationException(
-                $"Quality Level must be between 1 and {_state.MaximumLevel.ToString(CultureInfo.InvariantCulture)}.");
+                PhoneStrings.Format("EditorUXQualityRangeError", "Enter a level from 1 to {0}.", _state.MaximumLevel));
         }
         if (newLevel == _state.Level)
         {
@@ -91,11 +90,15 @@ public sealed class QualityLevelPage : NativePageBase
         if (_state.CareerMode && newLevel > _state.Level)
         {
             confirmed = await DisplayAlertAsync(
-                "Confirm Quality Level increase",
-                $"Add {newLevel - _state.Level} {_state.QualityType.ToLowerInvariant()} quality level(s)? "
-                + "This bounded lane is available only for exact free, side-effect-free saved qualities.",
-                "Increase",
-                "Cancel");
+                PhoneStrings.Get("EditorUXQualityIncreaseTitle", "Increase quality level?"),
+                PhoneStrings.Format("EditorUXQualityIncreasePrompt", "Add {0} level(s) to this {1} quality? This change costs no Karma or Nuyen.", newLevel - _state.Level, _state.QualityType.ToLowerInvariant() switch
+                {
+                    "positive" => PhoneStrings.Get("EditorUXPositiveQualityType", "positive"),
+                    "negative" => PhoneStrings.Get("EditorUXNegativeQualityType", "negative"),
+                    _ => _state.QualityType
+                }),
+                PhoneStrings.Get("EditorUXIncrease", "Increase"),
+                PhoneStrings.Get("EditorUXCancel", "Cancel"));
             if (!confirmed)
             {
                 return;

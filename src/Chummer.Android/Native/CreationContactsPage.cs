@@ -110,7 +110,7 @@ public sealed class CreationContactsPage : NativePageBase
         _body.Add(NativeTheme.Body(
             CreationFlowStrings.Get(
                 "Contacts.Intro",
-                "Add someone your runner can turn to. Review their details and point cost before saving."),
+                "Review your contact's details and point cost before saving."),
             NativeTheme.Muted));
         if (_loadFailed)
         {

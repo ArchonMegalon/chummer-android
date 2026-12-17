@@ -95,7 +95,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             bool pending = false;
             Persist(owner, () => pending = _journal.HasRoamingWrites(owner));
             return pending
-                ? PhoneStrings.Get("RoamingSyncEarlierUpload", "An earlier upload was interrupted. Open the original runner with the original account and choose “Check whether the last upload was saved”. Keep newer edits on this device; do not create another online copy.")
+                ? PhoneStrings.Get("RoamingSyncEarlierUpload", "Open the original runner with the original account. Chummer checks the earlier upload automatically.")
                 : ReadRecoveryMessage(owner);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -286,14 +286,14 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
 
     internal Task<DesktopWorkspaceRoamingResult> RecoverPendingOutboundAsync(
         OwnerContextStamp owner, CharacterWorkspaceId workspaceId, long contentRevision, long savedRevision,
-        Func<bool> stillSelected, CancellationToken ct)
+        Func<bool> stillSelected, CancellationToken ct, Action<string>? needsAttention = null)
         => SynchronizeOutboundCoreAsync(owner, workspaceId, ct, recoveryOnly: true, stillSelected,
-            snapshot => snapshot.ContentRevision == contentRevision && snapshot.SavedRevision == savedRevision, stillSelected);
+            snapshot => snapshot.ContentRevision == contentRevision && snapshot.SavedRevision == savedRevision, stillSelected, needsAttention: needsAttention);
 
     private async Task<DesktopWorkspaceRoamingResult> SynchronizeOutboundCoreAsync(
         OwnerContextStamp originalOwner, CharacterWorkspaceId workspaceId, CancellationToken ct,
         bool recoveryOnly, Func<bool>? stillSelected, Func<RoamingSnapshot, bool>? acceptSnapshot, object? displayOperation,
-        Action? beginOriginalTransfer = null, bool reopened = false)
+        Action? beginOriginalTransfer = null, bool reopened = false, Action<string>? needsAttention = null)
     {
         if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
         if (originalOwner.Owner == OwnerScope.LocalSingleUser) return Result(DesktopWorkspaceRoamingOutcome.Unavailable);
@@ -341,7 +341,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 || environment is not null && !environment.Transfer.MatchesBytes(environment.Bytes))
                 return Pending(PhoneStrings.Get("RoamingSyncSavedRunnerUnavailable", "The complete saved runner and its rules are unavailable. Reopen the runner on this device before syncing."));
             if (acceptSnapshot is not null && !acceptSnapshot(local))
-                return Pending(PhoneStrings.Get("RoamingSyncSavedRunnerChanged", "The saved runner changed. Open the current runner and check whether the last upload was saved."));
+                return Pending(PhoneStrings.Get("RoamingSyncSavedRunnerChanged", "Reopen your runner to check the latest save."));
             ReportProgress(PhoneStrings.Get("RoamingSyncCheckingDevice", "Checking the saved runner on this device (2 of 4)."));
             var storage = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
             if (!storage.Success || storage.Value is not { } target || !Current())
@@ -391,7 +391,11 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                     // The transport also supports resuming known-unsent preparation.
                     // This UI check is lookup-only: it must never enter that path.
                     if (recoveryOnly && !_journal.OriginalWasDispatched(originalOwner, pending.OperationId))
-                        return Pending(PhoneStrings.Get("RoamingSyncNotSent", "The upload has not been confirmed online. Keep your saved data on this device. When connected, choose Sync saved runner to continue syncing."));
+                {
+                    string unsent = PhoneStrings.Get("RoamingSyncNotSent", "Saved on this device only. Choose Sync saved runner when connected.");
+                    needsAttention?.Invoke(unsent);
+                    return Pending(unsent);
+                }
                     beginOriginalTransfer?.Invoke();
                     using var recoveredUploadProgress = ObserveUpload();
                     var recovered = await transport.RecoverOriginalContinuationAsync(originalOwner, workspaceId, pending.OperationId, ct, recoveredUploadProgress).ConfigureAwait(false);
@@ -404,7 +408,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                     }
                     acknowledged = _journal.ReadConfirmedRoamingPublication(originalOwner, workspaceId, pending);
                     if (acknowledged is null)
-                        return Pending(PhoneStrings.Get("RoamingSyncEarlierUploadUnresolved", "It is not yet confirmed whether the earlier upload was saved online. Keep your local runner and check again with the original account; do not upload it again or create another copy."));
+                        return Pending(PhoneStrings.Get("RoamingSyncEarlierUploadUnresolved", "Online save unconfirmed. Keep the local copy. Don’t upload it again."));
                 }
                 if (persisted && acknowledged is not null
                     && (known!.Revision != acknowledged.Revision || known.Token != acknowledged.Token))
@@ -415,7 +419,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 var afterRecovery = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
                 if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
                 if (!afterRecovery.Success || afterRecovery.Value != target)
-                    return Pending(PhoneStrings.Get("RoamingSyncChangedDuringCheck", "The earlier upload was checked, but this runner changed during the check. Keep your edits and check again whether the last upload was saved."));
+                    return Pending(PhoneStrings.Get("RoamingSyncChangedDuringCheck", "Your runner changed during the check. Keep the local copy and reopen it."));
                 var reconciled = persisted ? known! with { PublicationOperationId = pending.OperationId,
                     LocalIncarnationId = target.IncarnationId, LocalSlotGeneration = target.SlotGeneration }
                     : Advance(originalOwner, expected, pending.Submitted,
@@ -466,6 +470,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                     if (latest.Success && latest.Value == target)
                         Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
                     string message = PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.");
+                    needsAttention?.Invoke(message);
                     return Pending(message) with { SourceRecoveryMessage = message };
                 }
                 if (recoveryOnly)
@@ -479,7 +484,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 return Pending(PhoneStrings.Get("RoamingSyncOriginalUnverified", "It is not yet confirmed whether the last upload was saved online. Keep the local runner and check again with the original account."));
             var beforeWrite = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
             if (!beforeWrite.Success || beforeWrite.Value != target || !Current())
-                return Conflict(PhoneStrings.Get("RoamingSyncLocalChanged", "The runner on this device changed during sync. Keep the local copy and check again whether the last upload was saved."));
+                return Conflict(PhoneStrings.Get("RoamingSyncLocalChanged", "Your runner changed during sync. Keep the local copy and reopen it."));
             if (remote is not null)
             {
                 await Task.Run(() => MarkRemoteSeen(originalOwner, workspaceId, requireNew: false), ct).ConfigureAwait(false);
@@ -519,7 +524,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             // original by lookup; it never republishes an uncertain operation.
             if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
             if (written.UnknownRemoteOutcome)
-                return Pending(PhoneStrings.Get("RoamingSyncUploadInterrupted", "The upload was interrupted before its result could be confirmed. Open this runner with the original account and choose “Check whether the last upload was saved”. This check will not upload it again."));
+                return Pending(PhoneStrings.Get("RoamingSyncUploadInterrupted", "Saved on this device. Chummer will check the upload when you reopen the runner."));
             var confirmed = _journal.ReadConfirmedRoamingPublication(originalOwner, workspaceId, original);
             if (written.OriginalOperationId == original.OperationId
                 && written.Outcome is AndroidWorkspaceContinuationWriteOutcome.Applied or AndroidWorkspaceContinuationWriteOutcome.AlreadyCurrent
@@ -548,7 +553,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                     "The complete saved runner and original rules could not be prepared within the supported sync limits. Keep this copy and review its contents and rule sources in Windows before retrying.")
                 : ReadPendingSync(originalOwner, workspaceId) == false
                 ? PhoneStrings.SavedRunnerOnlineUnconfirmed(false)
-                : PhoneStrings.Get("RoamingSyncCheckUnavailable", "It could not be confirmed whether the last upload was saved online. Keep this device's saved data. When connected, open the original runner with the original account and check again. Do not repeat the restore or create another upload.");
+                : PhoneStrings.Get("RoamingSyncCheckUnavailable", "Online save unconfirmed. Keep your local copy. Don’t repeat the restore or upload.");
             ReportRecovery(message);
             return Current() ? new(DesktopWorkspaceRoamingOutcome.Unavailable, workspaceId) { SourceRecoveryMessage = message }
                 : Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
@@ -580,6 +585,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
         void ReportProgress(string message)
         {
             RequireCurrentPreparation();
+            if (needsAttention is not null) return; // A background receipt check has no upload progress.
             Volatile.Write(ref _progress, new(progressInvocation, originalOwner, workspaceId, ct, message)
                 { DisplayOperation = displayOperation });
             NotifyProgressChanged();
@@ -600,7 +606,12 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 Interlocked.CompareExchange(ref _recoveryNotice, recoveryNotice with { Message = message }, recoveryNotice);
         }
         DesktopWorkspaceRoamingResult Pending(string message) { ReportRecovery(message); return Result(DesktopWorkspaceRoamingOutcome.Unavailable); }
-        DesktopWorkspaceRoamingResult Conflict(string message) { ReportRecovery(message); return Result(DesktopWorkspaceRoamingOutcome.Conflict); }
+        DesktopWorkspaceRoamingResult Conflict(string message)
+        {
+            needsAttention?.Invoke(message);
+            ReportRecovery(message);
+            return Result(DesktopWorkspaceRoamingOutcome.Conflict);
+        }
     }
 
     // Compatibility path for exact-copy/no-op observations. Real private restores

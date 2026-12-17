@@ -28,7 +28,7 @@ public sealed class CyberwareCommercePage : NativePageBase
         _state = state;
         _snapshot = state.Semantics.Snapshot;
         string token = state.CyberwareId.ToString("N");
-        Title = "Cyberware Commerce";
+        Title = PhoneStrings.Get("EditorUXCyberwareCommerceTitle", "Upgrade or sell cyberware");
         AutomationId = $"cyberware-commerce-page-{token}";
 
         VerticalStackLayout body = new()
@@ -36,18 +36,18 @@ public sealed class CyberwareCommercePage : NativePageBase
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Career Cyberware"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXCareerCyberware", "Career cyberware")));
         body.Add(NativeTheme.Title(string.IsNullOrWhiteSpace(state.CyberwareName)
-            ? "Cyberware Commerce"
+            ? PhoneStrings.Get("EditorUXCyberwareCommerceTitle", "Upgrade or sell cyberware")
             : state.CyberwareName));
         body.Add(NativeTheme.Body(
-            "Upgrade and sale quotes are recalculated from the exact saved source profile before one atomic save.",
+            PhoneStrings.Get("EditorUXCyberwareQuoteHelp", "Review the price and Essence Hole change before confirming an upgrade or sale."),
             NativeTheme.Muted));
 
         CharacterCyberwareGradeOption[] grades = _snapshot?.GradeOptions.ToArray() ?? [];
         _grade = NativeTheme.WithColors(new Picker
         {
-            Title = "Grade",
+            Title = PhoneStrings.Get("EditorUXCyberwareGrade", "Grade"),
             AutomationId = $"cyberware-commerce-grade-{token}",
             ItemsSource = grades.Select(option => option.Name).ToArray(),
             BackgroundColor = NativeTheme.Surface,
@@ -59,7 +59,7 @@ public sealed class CyberwareCommercePage : NativePageBase
                 option.Id,
                 _snapshot.CurrentGradeId,
                 StringComparison.OrdinalIgnoreCase));
-        body.Add(NativeTheme.FieldLabel("Upgrade grade"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXUpgradeGrade", "New grade")));
         body.Add(_grade);
 
         _rating = NativeTheme.WithColors(new Entry
@@ -70,7 +70,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
-        body.Add(NativeTheme.FieldLabel("Upgrade rating"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXUpgradeRating", "New rating")));
         body.Add(_rating);
 
         _refundPercentage = NativeTheme.WithColors(new Entry
@@ -81,7 +81,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
-        body.Add(NativeTheme.FieldLabel("Refund / sale percent (0.00–9999.99)"));
+        body.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXRefundPercent", "Refund / sale percentage (0.00–9999.99)")));
         body.Add(_refundPercentage);
 
         _freeCost = NativeTheme.WithColors(new Switch
@@ -98,19 +98,19 @@ public sealed class CyberwareCommercePage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        freeCostRow.Add(NativeTheme.FieldLabel("Free upgrade cost"), 0, 0);
+        freeCostRow.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXFreeUpgrade", "Free upgrade")), 0, 0);
         freeCostRow.Add(_freeCost, 1, 0);
         body.Add(NativeTheme.Card(freeCostRow));
 
         AddAvailability(body, "Upgrade", state.Semantics.UpgradeExact, state.Semantics.UpgradeBlockReason, token);
         AddAvailability(body, "Sell", state.Semantics.SellExact, state.Semantics.SellBlockReason, token);
 
-        _upgrade = NativeTheme.PrimaryButton("Upgrade Cyberware");
+        _upgrade = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXUpgradeCyberware", "Upgrade cyberware"));
         _upgrade.AutomationId = $"cyberware-commerce-upgrade-{token}";
         _upgrade.Clicked += async (_, _) => await RunAsync(UpgradeAsync);
         body.Add(_upgrade);
 
-        _sell = NativeTheme.PrimaryButton("Sell Cyberware");
+        _sell = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSellCyberware", "Sell cyberware"));
         NativeTheme.BindColor(_sell, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Danger);
         _sell.AutomationId = $"cyberware-commerce-sell-{token}";
         _sell.Clicked += async (_, _) => await RunAsync(SellAsync);
@@ -142,7 +142,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             || !int.TryParse(_rating.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rating)
             || !TryReadPercentage(out decimal percentage))
         {
-            await DisplayAlertAsync("Invalid upgrade", "Choose an exact grade, rating, and refund percentage.", "OK");
+            await DisplayAlertAsync(PhoneStrings.Get("EditorUXInvalidCyberwareUpgrade", "Check upgrade details"), PhoneStrings.Get("EditorUXCyberwareUpgradeInput", "Choose a grade and enter a valid rating and refund percentage."), PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 
@@ -155,17 +155,15 @@ public sealed class CyberwareCommercePage : NativePageBase
             _freeCost.IsToggled);
         if (!quote.Exact)
         {
-            await DisplayAlertAsync("Upgrade unavailable", quote.BlockReason, "OK");
+            await DisplayAlertAsync(PhoneStrings.Get("EditorUXCyberwareUpgradeUnavailable", "Upgrade unavailable"), quote.BlockReason, PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 
         bool confirmed = await DisplayAlertAsync(
-            "Confirm Cyberware upgrade",
-            $"Grade {quote.GradeName}, rating {quote.Rating.ToString(CultureInfo.InvariantCulture)}. "
-            + $"Nuyen change: {quote.NuyenDelta.ToString(CultureInfo.InvariantCulture)}; "
-            + $"Essence Hole delta: {quote.EssenceDelta.ToString(CultureInfo.InvariantCulture)}. Continue?",
-            "Upgrade",
-            "Cancel");
+            PhoneStrings.Get("EditorUXConfirmCyberwareUpgrade", "Upgrade cyberware?"),
+            PhoneStrings.Format("EditorUXCyberwareUpgradeQuote", "Grade: {0}. Rating: {1}. Nuyen change: {2}. Essence Hole change: {3}. Continue?", quote.GradeName, quote.Rating.ToString(CultureInfo.InvariantCulture), quote.NuyenDelta.ToString(CultureInfo.InvariantCulture), quote.EssenceDelta.ToString(CultureInfo.InvariantCulture)),
+            PhoneStrings.Get("EditorUXUpgrade", "Upgrade"),
+            PhoneStrings.Get("EditorUXCancel", "Cancel"));
         if (!confirmed)
         {
             return;
@@ -192,7 +190,7 @@ public sealed class CyberwareCommercePage : NativePageBase
     {
         if (_snapshot is null || !TryReadPercentage(out decimal percentage))
         {
-            await DisplayAlertAsync("Invalid sale", "Enter an exact sale percentage.", "OK");
+            await DisplayAlertAsync(PhoneStrings.Get("EditorUXInvalidCyberwareSale", "Check sale percentage"), PhoneStrings.Get("EditorUXCyberwareSaleInput", "Enter a valid sale percentage (0.00–9999.99)."), PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 
@@ -201,15 +199,15 @@ public sealed class CyberwareCommercePage : NativePageBase
             percentage);
         if (!quote.Exact)
         {
-            await DisplayAlertAsync("Sale unavailable", quote.BlockReason, "OK");
+            await DisplayAlertAsync(PhoneStrings.Get("EditorUXCyberwareSaleUnavailable", "Sale unavailable"), quote.BlockReason, PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 
         bool confirmed = await DisplayAlertAsync(
-            "Confirm Cyberware sale",
-            $"Permanently remove this Cyberware and receive {quote.NuyenDelta.ToString(CultureInfo.InvariantCulture)} Nuyen?",
-            "Sell",
-            "Cancel");
+            PhoneStrings.Get("EditorUXConfirmCyberwareSale", "Sell cyberware?"),
+            PhoneStrings.Format("EditorUXCyberwareSaleQuote", "Permanently remove this cyberware and receive {0} Nuyen?", quote.NuyenDelta.ToString(CultureInfo.InvariantCulture)),
+            PhoneStrings.Get("EditorUXSell", "Sell"),
+            PhoneStrings.Get("EditorUXCancel", "Cancel"));
         if (!confirmed)
         {
             return;
@@ -248,7 +246,9 @@ public sealed class CyberwareCommercePage : NativePageBase
         string token)
     {
         Label status = NativeTheme.Body(
-            exact ? $"{action}: exact source-backed quote available." : $"{action}: {reason}",
+            exact
+                ? PhoneStrings.Format("EditorUXCommerceQuoteAvailable", "{0}: quote available.", action == "Upgrade" ? PhoneStrings.Get("EditorUXUpgrade", "Upgrade") : PhoneStrings.Get("EditorUXSell", "Sell"))
+                : $"{(action == "Upgrade" ? PhoneStrings.Get("EditorUXUpgrade", "Upgrade") : PhoneStrings.Get("EditorUXSell", "Sell"))}: {reason}",
             exact ? NativeTheme.Muted : NativeTheme.Danger);
         status.AutomationId = $"cyberware-commerce-{action.ToLowerInvariant()}-status-{token}";
         body.Add(status);

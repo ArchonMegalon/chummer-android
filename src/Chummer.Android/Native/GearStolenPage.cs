@@ -30,26 +30,32 @@ public sealed class GearStolenPage : NativePageBase
         }
 
         string rootToken = editor.RootGearId.ToString("N");
-        Title = "Gear Stolen";
+        Title = PhoneStrings.Get("EditorUXGearStolenTitle", "Stolen gear");
         AutomationId = $"gear-stolen-page-{rootToken}";
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Selected Gear tree"));
-        body.Add(NativeTheme.Title("Stolen"));
+        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXSelectedGear", "Selected gear")));
+        body.Add(NativeTheme.Title(PhoneStrings.Get("EditorUXStolen", "Stolen")));
         body.Add(NativeTheme.Body(
-            "Choose the exact saved Gear node represented by Chummer5's recursive Gear tree.",
+            PhoneStrings.Get("EditorUXGearStolenHelp", "Choose the gear whose stolen status you want to change."),
             NativeTheme.Muted));
 
+        var ambiguousPaths = editor.Nodes.GroupBy(node => node.DisplayPath)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet();
         _options = editor.Nodes.Select(node => new NodeOption(
             node,
-            $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}"))
+            string.IsNullOrWhiteSpace(node.DisplayPath) || ambiguousPaths.Contains(node.DisplayPath)
+                ? $"{node.DisplayPath} · {node.Identity.GearPath[^1].ToString("N")[..8]}"
+                : node.DisplayPath))
             .ToArray();
         _target = NativeTheme.WithColors(new Picker
         {
-            Title = "Gear node",
+            Title = PhoneStrings.Get("EditorUXGearItem", "Gear item"),
             ItemsSource = _options,
             ItemDisplayBinding = new Binding(nameof(NodeOption.Label)),
             SelectedIndex = 0,
@@ -66,7 +72,7 @@ public sealed class GearStolenPage : NativePageBase
             AutomationId = $"gear-stolen-toggle-{rootToken}",
             OnColor = NativeTheme.Signal
         }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
-        SemanticProperties.SetDescription(_stolen, "Stolen");
+        SemanticProperties.SetDescription(_stolen, PhoneStrings.Get("EditorUXStolen", "Stolen"));
         Grid row = new()
         {
             ColumnDefinitions =
@@ -75,11 +81,11 @@ public sealed class GearStolenPage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel("Stolen"), 0, 0);
+        row.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXStolen", "Stolen")), 0, 0);
         row.Add(_stolen, 1, 0);
         body.Add(NativeTheme.Card(row));
 
-        _save = NativeTheme.PrimaryButton("Save Stolen state");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSaveItemDetails", "Save changes"));
         _save.AutomationId = $"gear-stolen-save-{rootToken}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);
@@ -113,8 +119,8 @@ public sealed class GearStolenPage : NativePageBase
         {
             await DisplayAlertAsync(
                 "Gear required",
-                "Choose one exact saved Gear node before saving.",
-                "OK");
+                PhoneStrings.Get("EditorUXChooseGearItem", "Choose a gear item before saving."),
+                PhoneStrings.Get("EditorUXOK", "OK"));
             return;
         }
 

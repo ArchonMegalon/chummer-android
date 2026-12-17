@@ -270,11 +270,6 @@ public sealed class Sr5TableWizardPage : NativePageBase
             _lane == Sr5TableWizardLane.BeforeRun
                 ? Text("Before the run")
                 : Text("Live / playtime")));
-        _body.Add(NativeTheme.Body(
-            _lane == Sr5TableWizardLane.BeforeRun
-                ? Text("Review saved wounds and this runner’s supported gear, loadout, Edge and contact actions. Where supported, open Natural recovery for healing or Sustained spells to track spells already being sustained.")
-                : Text("Use exact Edge, direct Weapon-fire, and Physical or Stun damage actions without opening unrestricted runner editing."),
-            NativeTheme.Muted));
         if (_runnerSaveOutcome is { } saveOutcome
             && IsCurrentAppearanceGeneration(_runnerSaveAppearance)
             && (_runnerSaveVerifiedContext is null

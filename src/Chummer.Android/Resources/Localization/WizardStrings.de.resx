@@ -284,4 +284,17 @@
   <data name="Priority.Preview.Loading" xml:space="preserve">
     <value>Zuordnungsübersicht wird vorbereitet…</value>
   </data>
+
+  <!-- Run preparation, settlement and downtime guidance. -->
+  <data name="RunPrep.Gear.Title" xml:space="preserve"><value>Eigene Ausrüstung</value></data>
+  <data name="RunPrep.Gear.Intro" xml:space="preserve"><value>Wähle die auszurüstenden Gegenstände und prüfe die Änderungen vor dem Speichern. Nuyen, Karma und Ausgaben bleiben unverändert.</value></data>
+  <data name="RunPrep.Loadouts.PageTitle" xml:space="preserve"><value>Vor dem Run · Ausrüstungsvorlagen</value></data>
+  <data name="RunPrep.Loadouts.Title" xml:space="preserve"><value>Ausrüstungsvorlagen</value></data>
+  <data name="RunPrep.Loadouts.Intro" xml:space="preserve"><value>Speichere die Ausrüstung dieses Runners als Vorlage oder prüfe und bestätige eine gespeicherte Vorlage. Nuyen und Karma bleiben unverändert.</value></data>
+  <data name="RunPrep.WeaponSwap.Title" xml:space="preserve"><value>Eigene montierte Waffen tauschen</value></data>
+  <data name="RunPrep.WeaponSwap.Intro" xml:space="preserve"><value>Wähle eine Halterung und eine Waffe aus dem Inventar. Beide Waffen behalten Zubehör und Einstellungen. Nuyen, Karma und Ausgaben bleiben unverändert.</value></data>
+  <data name="AfterRun.Choose.Intro" xml:space="preserve"><value>Wähle einen dokumentierten, abgeschlossenen Run. Die Runnerdatei allein ist kein Run-Nachweis.</value></data>
+  <data name="AfterRun.Settlement.Intro" xml:space="preserve"><value>Wähle eine gespeicherte Belohnung und erfasse Folgen und Kampagnenvorgaben. Prüfe alle Änderungen vor der Bestätigung; Belohnungen werden nicht doppelt gutgeschrieben.</value></data>
+  <data name="AfterRun.PlayChanges.Intro" xml:space="preserve"><value>Erfasse Schüsse und Nachladen in Play. Vergleiche gespeicherte und aktuelle Play-Munition und Wunden und bestätige, um beides gemeinsam zu speichern. Der Munitionsvorrat bleibt unverändert. Öffne danach Nach dem Run erneut für Belohnungen und Folgen.</value></data>
+  <data name="Downtime.Training.Intro" xml:space="preserve"><value>Trage mit der Spielleitung vereinbarte oder durch eine Regel belegte Termine ein. Die Planung lässt keine Spielzeit verstreichen, kostet kein Karma und erhöht keine Werte. Pläne bleiben auf diesem Gerät für diesen Runner und dieses Konto; sie werden weder exportiert noch synchronisiert.</value></data>
 </root>

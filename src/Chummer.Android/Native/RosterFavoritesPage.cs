@@ -12,26 +12,23 @@ public sealed class RosterFavoritesPage : NativePageBase
 
     public RosterFavoritesPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
-        Title = "Roster favorite";
+        Title = PhoneStrings.Get("RosterMetadata", "Favorites and recent runners");
         Content = new ScrollView { Content = _body };
     }
 
     protected override void Refresh()
     {
         _body.Clear();
-        Label marker = NativeTheme.Eyebrow("Character roster");
+        Label marker = NativeTheme.Eyebrow(Title);
         marker.AutomationId = "roster-favorites-page";
         _body.Add(marker);
-        _body.Add(NativeTheme.Title("Roster metadata"));
-        _body.Add(NativeTheme.Body(
-            "Matches Chummer5’s Toggle Favorite action. Removing a favorite moves it to the front of Recent.",
-            NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(PhoneStrings.Get("FavoriteRecent", "Removing a favorite moves it to the top of Recent."), NativeTheme.Muted));
 
         OpenWorkspaceState? workspace = Coordinator.State.OpenWorkspaces.FirstOrDefault(item =>
             item.Id == Coordinator.State.WorkspaceId);
         if (workspace is null)
         {
-            _body.Add(NativeTheme.Body("Open a runner before changing roster metadata.", NativeTheme.Muted));
+            _body.Add(NativeTheme.Body(PhoneStrings.Get("FavoriteNeedsRunner", "Open a runner to manage favorites."), NativeTheme.Muted));
             return;
         }
 
@@ -59,38 +56,28 @@ public sealed class RosterFavoritesPage : NativePageBase
         };
         VerticalStackLayout labels = new() { Spacing = 3 };
         labels.Add(NativeTheme.Title(name, 20));
-        labels.Add(NativeTheme.Body(
-            $"Roster metadata revision {Coordinator.RosterFavorites.Revision}",
-            NativeTheme.Muted));
+        labels.Add(NativeTheme.Body(PhoneStrings.Get("FavoriteRunner", "Favorite"), NativeTheme.Muted));
         row.Add(labels);
         row.Add(favorite, 1);
         _body.Add(NativeTheme.Card(row));
 
-        _body.Add(NativeTheme.Title("Sort roster lists", 20));
-        _body.Add(NativeTheme.Body(
-            "Matches Chummer5’s Sort action for the selected Favorite or Recent collection.",
-            NativeTheme.Muted));
-
-        Button sortFavorites = NativeTheme.SecondaryButton("Sort favorites");
+        Button sortFavorites = NativeTheme.SecondaryButton(PhoneStrings.Get("FavoriteSort", "Sort favorites"));
         sortFavorites.AutomationId = "roster-sort-favorites";
         sortFavorites.Clicked += async (_, _) => await RunAsync(() => Coordinator.SortRosterAsync(
             Chummer.Contracts.Api.CharacterRosterSortTarget.Favorites,
             Coordinator.RosterFavorites.Revision));
         _body.Add(sortFavorites);
 
-        Button sortRecent = NativeTheme.SecondaryButton("Sort recent");
+        Button sortRecent = NativeTheme.SecondaryButton(PhoneStrings.Get("RecentSort", "Sort recent runners"));
         sortRecent.AutomationId = "roster-sort-recent";
         sortRecent.Clicked += async (_, _) => await RunAsync(() => Coordinator.SortRosterAsync(
             Chummer.Contracts.Api.CharacterRosterSortTarget.Recent,
             Coordinator.RosterFavorites.Revision));
         _body.Add(sortRecent);
 
-        _body.Add(NativeTheme.Title("Remove roster entry", 20));
-        _body.Add(NativeTheme.Body(
-            "Matches Chummer5’s Delete action: remove this document path from only the selected roster list.",
-            NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(PhoneStrings.Get("KeepRunner", "Removing a runner from a list keeps the saved character."), NativeTheme.Muted));
 
-        Button removeFavorite = NativeTheme.SecondaryButton("Remove from favorites");
+        Button removeFavorite = NativeTheme.SecondaryButton(PhoneStrings.Get("RemoveFavorite", "Remove from favorites"));
         removeFavorite.AutomationId = "roster-remove-favorite";
         removeFavorite.IsEnabled = Coordinator.IsRosterEntry(
             workspace,
@@ -101,7 +88,7 @@ public sealed class RosterFavoritesPage : NativePageBase
             Coordinator.RosterFavorites.Revision));
         _body.Add(removeFavorite);
 
-        Button removeRecent = NativeTheme.SecondaryButton("Remove from recent");
+        Button removeRecent = NativeTheme.SecondaryButton(PhoneStrings.Get("RemoveRecent", "Remove from recent"));
         removeRecent.AutomationId = "roster-remove-recent";
         removeRecent.IsEnabled = Coordinator.IsRosterEntry(
             workspace,

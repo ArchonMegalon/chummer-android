@@ -37,11 +37,11 @@ public sealed class TraditionSpiritCategoryPage : NativePageBase
         body.Add(NativeTheme.Eyebrow("Custom magical tradition"));
         body.Add(NativeTheme.Title("Spirit categories"));
         body.Add(NativeTheme.Body(
-            "Choose from the exact active traditions.xml Spirit catalog after this runner's custom-data overlays and Limit Spirit Category effects.",
+            PhoneStrings.Get("EditorUXTraditionSpiritHelp", "Choose a spirit for each spell category. The list includes your custom content and current spirit restrictions."),
             NativeTheme.Muted));
 
         SpiritOption[] options = editor.Semantics.AllowedSpiritNames
-            .Select(value => new SpiritOption(value, value.Length == 0 ? "None" : value))
+            .Select(value => new SpiritOption(value, value.Length == 0 ? PhoneStrings.Get("EditorUXNoSpirit", "None") : value))
             .ToArray();
         var pickers = new Dictionary<CharacterTraditionSpiritCategory, Picker>();
         foreach (CharacterTraditionSpiritCategoryFieldState field in editor.Semantics.Fields)
@@ -103,8 +103,8 @@ public sealed class TraditionSpiritCategoryPage : NativePageBase
             {
                 await DisplayAlertAsync(
                     "Spirit category unavailable",
-                    "Choose a value from the exact active Chummer5 Spirit catalog.",
-                    "OK");
+                    PhoneStrings.Get("EditorUXSpiritChoiceHelp", "Choose an available spirit from the list."),
+                    PhoneStrings.Get("EditorUXOK", "OK"));
                 return;
             }
             changed |= !string.Equals(validated, field.SpiritName, StringComparison.Ordinal);

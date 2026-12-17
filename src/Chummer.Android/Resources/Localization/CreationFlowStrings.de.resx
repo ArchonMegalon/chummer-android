@@ -30,7 +30,7 @@
   <data name="Completion.KeepChoices" xml:space="preserve"><value>Deine bisherigen Entscheidungen bleiben unverändert. Vorschläge ergänzen nur noch offene Entscheidungen.</value></data>
   <data name="Completion.MagicTradition" xml:space="preserve"><value>Tradition</value></data>
   <data name="Completion.MagicStream" xml:space="preserve"><value>Strömung</value></data>
-  <data name="Completion.MagicChoiceHelp" xml:space="preserve"><value>Die angezeigte Auswahl ist ein Vorschlag. Du kannst sie vor der Vorschau ändern. Gespeicherte Magieentscheidungen bleiben unverändert.</value></data>
+  <data name="Completion.MagicChoiceHelp" xml:space="preserve"><value>Du kannst diesen Vorschlag vor der Vorschau ändern. Gespeicherte Magieentscheidungen bleiben unverändert.</value></data>
   <data name="Completion.MagicSpell" xml:space="preserve"><value>Zauber</value></data>
   <data name="Completion.MagicComplexForm" xml:space="preserve"><value>Komplexe Form</value></data>
   <data name="Completion.MagicChanges" xml:space="preserve"><value>Vorgeschlagene Magieentscheidungen</value></data>
@@ -274,7 +274,7 @@
   <data name="Contacts.Free" xml:space="preserve"><value>Kostenlos</value></data>
   <data name="Contacts.FriendsInHighPlaces" xml:space="preserve"><value>Freunde in hohen Positionen</value></data>
   <data name="Contacts.Heading" xml:space="preserve"><value>Kontakte</value></data>
-  <data name="Contacts.Intro" xml:space="preserve"><value>Füge jemanden hinzu, an den sich dein Runner wenden kann. Prüfe die Angaben und Punktekosten vor dem Speichern.</value></data>
+  <data name="Contacts.Intro" xml:space="preserve"><value>Prüfe die Angaben und Punktekosten deines Kontakts vor dem Speichern.</value></data>
   <data name="Contacts.Loyalty" xml:space="preserve"><value>Loyalität {0}</value></data>
   <data name="Contacts.OpenLifestyles" xml:space="preserve"><value>Wähle, wo dein Runner lebt, und prüfe die Kosten.</value></data>
   <data name="Contacts.PageTitle" xml:space="preserve"><value>Kontakte erschaffen</value></data>
@@ -290,7 +290,7 @@
   <data name="Lifestyles.ExistingDetail" xml:space="preserve"><value>{0} · {1} Nuyen</value></data>
   <data name="Lifestyles.Eyebrow" xml:space="preserve"><value>Charaktererschaffung</value></data>
   <data name="Lifestyles.Heading" xml:space="preserve"><value>Lebensstile</value></data>
-  <data name="Lifestyles.Intro" xml:space="preserve"><value>Wähle, wo dein Runner wohnt, prüfe die Kosten und gehe dann zum Startgeld weiter.</value></data>
+  <data name="Lifestyles.Intro" xml:space="preserve"><value>Wähle einen Lebensstil, prüfe seine Kosten und fahre dann mit dem Startgeld fort.</value></data>
   <data name="Lifestyles.Options" xml:space="preserve"><value>Lebensstiloptionen</value></data>
   <data name="Lifestyles.Overspend" xml:space="preserve"><value>Mehrausgaben</value></data>
   <data name="Lifestyles.PageTitle" xml:space="preserve"><value>Lebensstile erschaffen</value></data>
@@ -2427,6 +2427,11 @@
   <data name="Loadout.InsufficientFunds" xml:space="preserve"><value>Nicht genug Geld. Entferne eine neue Auswahl oder wähle etwas Günstigeres.</value></data>
   <data name="Loadout.Weapons" xml:space="preserve"><value>Waffen</value></data>
   <data name="Loadout.Armor" xml:space="preserve"><value>Rüstung</value></data>
+  <data name="Loadout.ChooseCategory" xml:space="preserve"><value>Wähle eine Kategorie</value></data>
+  <data name="Loadout.BackToCategories" xml:space="preserve"><value>Zurück zu den Kategorien</value></data>
+  <data name="Loadout.OtherCategory" xml:space="preserve"><value>Sonstiges</value></data>
+  <data name="Loadout.ItemCount" xml:space="preserve"><value>Gegenstände: {0}</value></data>
+  <data name="Loadout.NoResults" xml:space="preserve"><value>Keine Waffen oder Rüstungen passen zu dieser Auswahl.</value></data>
   <data name="Loadout.Changed" xml:space="preserve"><value>Diese Auswahl konnte nicht geprüft werden. Öffne diesen Runner erneut.</value></data>
   <data name="Loadout.SavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den Charakter erneut, um beide Warenkörbe zu aktualisieren.</value></data>
   <data name="Loadout.Saved" xml:space="preserve"><value>Waffen und Rüstung gespeichert. Du kannst weitere Ausrüstung auswählen.</value></data>
@@ -2510,7 +2515,7 @@
   <data name="Completion.Karma.SkillCost" xml:space="preserve"><value>Gesamtkosten laut Regelquelle: {0} Karma</value></data>
   <data name="Completion.Discard" xml:space="preserve"><value>Vorschläge verwerfen</value></data>
   <data name="Completion.Draft.Apply" xml:space="preserve"><value>Startvorschläge übernehmen</value></data>
-  <data name="Completion.Draft.Help" xml:space="preserve"><value>Speichere diese Vorschläge für diesen Runner. Du kannst ihn in der Erschaffung weiter bearbeiten.</value></data>
+  <data name="Completion.Draft.Help" xml:space="preserve"><value>Übernimm diese Vorschläge und bearbeite den Runner in der Erschaffung weiter.</value></data>
   <data name="Completion.Draft.Saving" xml:space="preserve"><value>Speichern und Erstellung öffnen…</value></data>
   <data name="Completion.Draft.Saved" xml:space="preserve"><value>Deine Vorschläge sind in der Erstellung gespeichert. Bearbeite den gespeicherten Entwurf weiter und schließe ihn später ab.</value></data>
   <data name="Completion.Draft.Reopened" xml:space="preserve"><value>Dein gespeicherter Entwurf wurde in der Erstellung geöffnet.</value></data>
@@ -2546,7 +2551,7 @@
   <data name="Loadout.FundsRestored" xml:space="preserve"><value>Erstattung bei Bestätigung</value></data>
   <data name="Loadout.AdditionalCost" xml:space="preserve"><value>Zusätzliche Kosten bei Bestätigung</value></data>
   <data name="Augmentation.Title" xml:space="preserve"><value>Augmentierungen</value></data>
-  <data name="Augmentation.Help" xml:space="preserve"><value>Wähle ein unterstütztes, eigenständiges Implantat. Qualitätsstufe, Stufe, Kosten und Essenz werden vor dem Bestätigen anhand deiner gespeicherten Regeln und des gemeinsamen Budgets geprüft.</value></data>
+  <data name="Augmentation.Help" xml:space="preserve"><value>Wähle ein Implantat. Prüfe vor dem Bestätigen Qualitätsstufe, Stufe, Kosten und Essenz sowie dein verfügbares Budget.</value></data>
   <data name="Augmentation.Working" xml:space="preserve"><value>Kauf wird geprüft…</value></data>
   <data name="Augmentation.Pending" xml:space="preserve"><value>Dieser Kauf wurde übermittelt. Prüfe seinen Speicherstatus, bevor du einen weiteren Kauf tätigst.</value></data>
   <data name="Augmentation.Recover" xml:space="preserve"><value>Gespeicherten Kauf prüfen</value></data>
@@ -2583,8 +2588,8 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Augmentation.Previous" xml:space="preserve"><value>Vorherige Ergebnisse</value></data>
   <data name="Augmentation.More" xml:space="preserve"><value>Weitere Ergebnisse</value></data>
   <data name="Augmentation.Unknown" xml:space="preserve"><value>Kaufergebnis unbekannt. Prüfe den Speicherstatus; wiederhole den Kauf nicht.</value></data>
-  <data name="Augmentation.Saved" xml:space="preserve"><value>Augmentierung gespeichert. Sie wird beim Abschließen der Erschaffung eingebaut. Öffne Ausrüstung erneut, um das gemeinsame Budget zu aktualisieren.</value></data>
-  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Wähle unterstützte Cyberware oder Bioware und prüfe gemeinsames Budget und Essenz. Speichere zuerst neue Ausrüstung, Waffen oder Panzerung.</value></data>
+  <data name="Augmentation.Saved" xml:space="preserve"><value>Gespeichert. Das Implantat wird beim Abschluss der Erschaffung eingebaut.</value></data>
+  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Prüfe Implantatkosten und Essenz. Speichere zuerst neue Ausrüstung, Waffen oder Panzerung.</value></data>
   <data name="Augmentation.Open" xml:space="preserve"><value>Augmentierungen wählen</value></data>
   <data name="Augmentation.EntryUnsaved" xml:space="preserve"><value>Speichere oder verwirf neue Ausrüstungsauswahlen, bevor du Augmentierungen öffnest.</value></data>
   <data name="Augmentation.EntryUnavailable" xml:space="preserve"><value>Augmentierungen sind in dieser Installation nicht verfügbar.</value></data>
@@ -2670,7 +2675,7 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
     <value>Diese Ausrüstungsvorschau ist nicht die aktive Seite. Kehre zur Ausrüstung dieses Runners zurück und prüfe deine Auswahl erneut, bevor du speicherst.</value>
   </data>
   <data name="Augmentation.EntryEmpty" xml:space="preserve"><value>Ein leerer Ausrüstungskorb ist erlaubt. Tippe auf {0} und dann auf {1}. Gehe nach dem Speichern zurück zu {2} und tippe auf {3}.</value></data>
-  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Schließe die Prüfung von Waffen und Rüstung oben ab oder stelle sie wieder her, bevor du Augmentierungen öffnest.</value></data>
+  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Schließe zuerst die Prüfung von Waffen und Rüstung ab.</value></data>
   <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Die Ausrüstungsauswahl muss aktualisiert werden. Öffne diesen Runner erneut, bevor du Ausrüstung prüfst oder Augmentierungen öffnest.</value></data>
   <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Wähle „Beheben“, um deine gespeicherte Auswahl neu zu laden. Öffne diesen Schritt anschließend erneut.</value></data>
   <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Warte, bis der laufende Vorgang abgeschlossen ist. Wähle dann „Beheben“, um die Auswahl neu zu laden. Bleibt der Schritt gesperrt, öffne den Runner erneut.</value></data>
@@ -2681,9 +2686,15 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Completion.SourceRecovery.FreshReview" xml:space="preserve"><value>Kehre nach der Synchronisierung zu Finish zurück, um die Auswahl neu einzulesen. Frühere Bestätigungen und Vorschläge werden nicht übernommen. Prüfe oder storniere offene ursprüngliche KI-Anfragen vor einer neuen Anfrage. Die Synchronisierung startet keine KI.</value></data>
   <data name="Completion.SourceRecovery.Save" xml:space="preserve"><value>Diese Spielerfigur speichern und synchronisieren</value></data>
   <data name="Completion.SourceRecovery.CheckSave" xml:space="preserve"><value>Lokalen Speicherstand prüfen</value></data>
-  <data name="Completion.SourceRecovery.CheckUpload" xml:space="preserve"><value>Prüfen, ob der letzte Upload gespeichert wurde</value></data>
   <data name="Completion.SourceRecovery.Online" xml:space="preserve"><value>Online-Spielerfiguren und Regelwiederherstellung</value></data>
   <data name="Completion.SourceRecovery.Return" xml:space="preserve"><value>Zurück zu Finish für eine neue Prüfung</value></data>
   <data name="Completion.Ai.SourceSyncRequired" xml:space="preserve"><value>Finish konnte nicht bestätigen, dass auf diesem Gerät und chummer.run dieselbe gespeicherte Spielerfigur mit denselben Regeln vorliegt. Synchronisiere diese Figur samt aktivierten Regeln, Einstellungen und Änderungen und kehre für eine neue Prüfung zurück. Deine Figur wurde nicht verändert.</value></data>
   <data name="Completion.Ai.OpenSourceSync" xml:space="preserve"><value>Diese Spielerfigur und Regeln synchronisieren</value></data>
+  <data name="Basics.SourceBooksReadOnly" xml:space="preserve"><value>Die Quellenbücher richten sich nach dem gespeicherten Regelprofil dieses Runners.</value></data>
+  <data name="Augmentation.Loading" xml:space="preserve"><value>Augmentierungen werden geladen…</value></data>
+  <data name="Augmentation.LoadFailed" xml:space="preserve"><value>Augmentierungen konnten nicht geladen werden. Versuche es erneut oder öffne den Runner noch einmal.</value></data>
+  <data name="Augmentation.Retry" xml:space="preserve"><value>Erneut versuchen</value></data>
+  <data name="Augmentation.Prerequisites" xml:space="preserve"><value>Speichere zuerst deine bisherigen Entscheidungen und Ressourcen. Waffen und Rüstung kannst du leer lassen.</value></data>
+  <data name="Augmentation.Existing" xml:space="preserve"><value>Dieser Runner hat bereits importierte Implantate. Du kannst sie behalten, hier aber keine weiteren hinzufügen.</value></data>
+  <data name="Augmentation.Empty" xml:space="preserve"><value>Keine Treffer. Versuche es mit einem anderen Implantattyp oder Suchbegriff.</value></data>
 </root>

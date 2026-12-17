@@ -8,6 +8,9 @@ public sealed partial class RunnerSessionCoordinator
 {
     private readonly AndroidLocalRunnerAdoptionService? _localRunnerAdoption;
     private bool _localRunnerAdoptionRecoveryPending;
+    private OwnerContextStamp? _localRunnerAdoptionRecoveryOwner;
+    private NativeLocalRunnerAdoptionRecoveryState _localRunnerAdoptionRecoveryState;
+    private string? _localRunnerAdoptionRecoveryNotice;
 
     internal bool CanAdoptLocalRunner => _localRunnerAdoption is not null
         && !_localRunnerAdoptionRecoveryPending && TryCaptureWorkspaceOwner(out var owner)
@@ -15,30 +18,63 @@ public sealed partial class RunnerSessionCoordinator
         && IsWorkspaceOwnerInitialized();
     internal bool HasPendingLocalRunnerAdoption => _localRunnerAdoptionRecoveryPending;
 
+    // Display evidence only. The existing recovery gate also blocks unreadable
+    // state, and must not be replaced with a PendingTransfer-only check.
+    internal NativeLocalRunnerAdoptionRecoveryState LocalRunnerAdoptionRecoveryState
+        => !_localRunnerAdoptionRecoveryPending ? NativeLocalRunnerAdoptionRecoveryState.None
+            : IsNativePersistenceOwnerCurrent(_localRunnerAdoptionRecoveryOwner)
+                ? _localRunnerAdoptionRecoveryState : NativeLocalRunnerAdoptionRecoveryState.Unavailable;
+
     private async Task<bool> RecoverLocalRunnerAdoptionsAsync(CancellationToken ct)
     {
         if (_localRunnerAdoption is null) return true;
+        _localRunnerAdoptionRecoveryOwner = null;
+        _localRunnerAdoptionRecoveryState = NativeLocalRunnerAdoptionRecoveryState.Unavailable;
+        ClearLocalRunnerAdoptionRecoveryNotice();
         if (!TryCaptureWorkspaceOwner(out var owner) || owner is null) return false;
+        NativeLocalRunnerAdoptionRecoveryState recovery;
         try
         {
-            _localRunnerAdoptionRecoveryPending = !await _localRunnerAdoption.RecoverPendingAsync(owner.Value, ct);
+            recovery = await _localRunnerAdoption.RecoverPendingStateAsync(owner.Value, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception error) when (error is IOException or InvalidOperationException or System.Text.Json.JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.Text.Json.JsonException)
         {
-            _localRunnerAdoptionRecoveryPending = true;
+            recovery = NativeLocalRunnerAdoptionRecoveryState.Unavailable;
         }
-        if (_localRunnerAdoptionRecoveryPending)
-            _notice = PhoneStrings.Get("LocalRunnerAdoptionPending",
-                "Runner transfer is not finished. Your original data is kept. Retry to finish the same transfer.");
+        // A completed read for an old epoch cannot admit the current owner's startup.
+        if (!IsNativePersistenceOwnerCurrent(owner.Value))
+            recovery = NativeLocalRunnerAdoptionRecoveryState.Unavailable;
+        _localRunnerAdoptionRecoveryOwner = owner;
+        _localRunnerAdoptionRecoveryState = recovery;
+        _localRunnerAdoptionRecoveryPending = recovery != NativeLocalRunnerAdoptionRecoveryState.None;
+        ShowLocalRunnerAdoptionRecoveryNotice();
         return !_localRunnerAdoptionRecoveryPending;
+    }
+
+    private void ClearLocalRunnerAdoptionRecoveryNotice()
+    {
+        if (_localRunnerAdoptionRecoveryNotice is not null && ReferenceEquals(_notice, _localRunnerAdoptionRecoveryNotice))
+            _notice = null;
+        _localRunnerAdoptionRecoveryNotice = null;
+    }
+
+    private void ShowLocalRunnerAdoptionRecoveryNotice()
+    {
+        ClearLocalRunnerAdoptionRecoveryNotice();
+        if (LocalRunnerAdoptionRecoveryState != NativeLocalRunnerAdoptionRecoveryState.PendingTransfer) return;
+        _notice = _localRunnerAdoptionRecoveryNotice = new string(PhoneStrings.Get("LocalRunnerAdoptionPending",
+            "Your original runner is safe. Resume the move to your account.").AsSpan());
     }
 
     internal async Task RetryLocalRunnerAdoptionsAsync(CancellationToken ct = default)
     {
+        var pendingOwner = LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+            ? _localRunnerAdoptionRecoveryOwner : null;
         _workspaceOwnerInitializationPending = !await InitializeWorkspaceOwnerAsync(ct);
-        if (!_workspaceOwnerInitializationPending)
-            _notice = PhoneStrings.Get("LocalRunnerAdoptionRecovered", "Runner transfer finished. Your runners are ready.");
+        if (!_workspaceOwnerInitializationPending && pendingOwner is not null && IsNativePersistenceOwnerCurrent(pendingOwner))
+            _notice = PhoneStrings.Get("LocalRunnerAdoptionRecovered", "Your runners are ready.");
         NotifyChanged();
     }
 
@@ -94,10 +130,12 @@ public sealed partial class RunnerSessionCoordinator
             var result = await _localRunnerAdoption!.ConfirmAsync(review.Owner, review, true, ct);
             if (result.Outcome == WorkspaceLocalAdoptionOutcome.RecoveryRequired)
             {
+                _localRunnerAdoptionRecoveryOwner = review.Owner;
+                _localRunnerAdoptionRecoveryState = AndroidLocalRunnerAdoptionService.RecoveryStateFor(
+                    result, review.Owner, review.Core.WorkspaceId, review.Core.OperationId);
                 _localRunnerAdoptionRecoveryPending = true;
                 _workspaceOwnerInitializationPending = true;
-                _notice = PhoneStrings.Get("LocalRunnerAdoptionPending",
-                    "Runner transfer is not finished. Your original data is kept. Retry to finish the same transfer.");
+                ShowLocalRunnerAdoptionRecoveryNotice();
                 NotifyChanged();
                 return false;
             }

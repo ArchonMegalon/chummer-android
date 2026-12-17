@@ -195,7 +195,8 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "unknown")
             {
                 int attempts = fixture.Upserts;
-                await runtime.Coordinator.CheckPendingSyncAsync();
+                runtime.Coordinator.CheckUploadInBackground();
+                await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
                 Require(fixture.Upserts == attempts && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
                     "Read-only recovery replayed or erased an indeterminate original publication.");
                 recoveryOffline = false;
@@ -203,6 +204,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(fixture.Upserts == attempts && publicationAttempts == 1
                     && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false,
                     "Confirmed read-only recovery did not settle the same original without replay.");
+                Require(runtime.Coordinator.ToolbarSaveMessage is null
+                    && runtime.Coordinator.Notice?.Contains("last upload", StringComparison.OrdinalIgnoreCase) != true,
+                    "A verified upload still asks the player to check or announces the background result.");
             }
         }
         var cold = new FileWorkspaceStore(fixture.Directory).Get(fixture.Stamp.Owner, fixture.Id).Value!;
@@ -584,7 +588,8 @@ internal static partial class AfterRunAuthorityHarness
                 && sync.ReadPendingSync(owner, id) == false, "The exact saved revision was not confirmed online: "
                     + $"digest matches={remote!["workspaceContinuationDigest"]!.GetValue<string>() == actual.SnapshotDigest}; pending={sync.ReadPendingSync(owner, id)}; recoveries={recoveries}; {sync.RecoveryMessage}");
         }
-        if (scenario == "unknown") Require(recoveries == 1 && publishes == 0, "Uncertain original was not lookup-only.");
+        if (scenario == "unknown") Require(recoveries == 1 && publishes == 0
+            && runtime.Coordinator.ToolbarSaveMessage is null, "Reopen did not reconcile the upload quietly and exactly once.");
         if (scenario == "unknown-offline") Require(recoveries > 0 && publishes == 0 && sync.ReadPendingSync(owner, id) == true,
             "An unresolved original was forgotten or replayed after restart.");
         if (scenario == "remote-conflict") Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true,

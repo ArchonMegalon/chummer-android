@@ -62,7 +62,7 @@ internal sealed class CreationKarmaCompletionPage : NativePageBase
             var status = NativeTheme.Body(ready ? CreationKarmaCopy.CareerReady : CreationKarmaCopy.CareerReopen);
             status.AutomationId = "karma-completion-receipt";
             _body.Add(status);
-            _body.Add(NativeTheme.Body(CreationKarmaCopy.Binding(receipt.ContentRevision, receipt.SavedRevision)));
+            if (NativeTheme.TechnicalDetailsEnabled) _body.Add(NativeTheme.Body(CreationKarmaCopy.Binding(receipt.ContentRevision, receipt.SavedRevision)));
             AddBlockers();
             var done = NativeTheme.PrimaryButton(CreationKarmaCopy.OpenCareer);
             done.AutomationId = "karma-completion-open-career";

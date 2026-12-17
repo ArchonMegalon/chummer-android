@@ -89,6 +89,7 @@ internal static class PhoneLocaleRuntimeTests
             RunnerFeedbackCopy();
             ConditionMonitorFeedbackCopy();
             NewRunnerAndPrerequisiteCopy();
+            StartingCashHelpCopy();
             Console.WriteLine("PASS phone language/region: EN/DE/ES, independent formats, save/reopen, system reset, corrupt-value fallback; no domain writes");
         }
         finally
@@ -97,6 +98,24 @@ internal static class PhoneLocaleRuntimeTests
             CultureInfo.CurrentCulture = originalFormats;
             CultureInfo.DefaultThreadCurrentUICulture = originalDefaultUi;
             CultureInfo.DefaultThreadCurrentCulture = originalDefaultFormats;
+        }
+    }
+
+    private static void StartingCashHelpCopy()
+    {
+        foreach (var (locale, roll, lifestyle, carryover, order, confirmation) in new[]
+        {
+            ("en-GB", "dice total", "displayed lifestyle", "capped", "before starting cash", "until you confirm"),
+            ("de-AT", "Würfelergebnis", "angezeigten Lebensstils", "Übernahmegrenze", "danach", "Bestätigung"),
+            ("es-MX", "total de los dados", "estilo de vida mostrado", "límite de transferencia", "antes de añadir", "hasta que confirmes"),
+            ("fr-FR", "dice total", "displayed lifestyle", "capped", "before starting cash", "until you confirm")
+        })
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+            string help = CreationAllocationStrings.Get("Finalization.StartingCashHelp", "MISSING");
+            Require(new[] { roll, lifestyle, carryover, order, confirmation }.All(help.Contains)
+                && !help.Contains("Core", StringComparison.OrdinalIgnoreCase),
+                $"{locale}: starting-cash help must explain the roll, carryover limits and confirmation in player language.");
         }
     }
 

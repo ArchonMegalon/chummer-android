@@ -48,7 +48,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
             RunAsync, page => Navigation.PushAsync(page));
         Content = new ScrollView { Content = new VerticalStackLayout { Children = { _savedReceipt, _injuries, _naturalRecovery,
-            NativeTheme.Body(Sr5CareerFlowStrings.Text("Record weapon fire and reloads in Play. Open this review to check saved rounds against current Play rounds, then confirm once to save ammunition and wounds together. This does not edit ammunition stock. After saving, reopen After Run for rewards and consequences.")), _view } } };
+            NativeTheme.Body(WizardStrings.Get("AfterRun.PlayChanges.Intro", "Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.")), _view } } };
     }
 
     // A completed child may advance the runner revision and retire CanContinue.

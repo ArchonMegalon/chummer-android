@@ -11,12 +11,12 @@ public sealed class NativeCommandPage : ContentPage
     public NativeCommandPage(RunnerSessionCoordinator coordinator)
     {
         _coordinator = coordinator;
-        Title = "Actions";
+        Title = PhoneStrings.Get("EditorUXActions", "Actions");
         NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         SearchBar search = NativeTheme.WithColors(new SearchBar()
         {
             AutomationId = "command-search",
-            Placeholder = "Find an action",
+            Placeholder = PhoneStrings.Get("EditorUXFindAction", "Find an action"),
             BackgroundColor = NativeTheme.Surface
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         search.TextChanged += (_, args) =>
@@ -45,10 +45,21 @@ public sealed class NativeCommandPage : ContentPage
             .Where(command => command.Id != "new_character_origin")
             .Where(command => string.IsNullOrWhiteSpace(_filter)
                 || command.Id.Contains(_filter, StringComparison.OrdinalIgnoreCase)
-                || RunnerSessionCoordinator.HumanizeId(command.Id).Contains(_filter, StringComparison.OrdinalIgnoreCase))
+                || RunnerSessionCoordinator.HumanizeId(command.Id).Contains(_filter, StringComparison.OrdinalIgnoreCase)
+                || RunnerSessionCoordinator.HumanizeId(command.Group).Contains(_filter, StringComparison.OrdinalIgnoreCase))
             .OrderBy(static command => command.Group, StringComparer.Ordinal)
             .ThenBy(static command => command.Id, StringComparer.Ordinal)
             .ToArray();
+
+        if (commands.Length == 0)
+        {
+            _commands.Add(NativeTheme.Body(
+                string.IsNullOrWhiteSpace(_filter)
+                    ? PhoneStrings.Get("EditorUXNoActions", "No actions are available here.")
+                    : PhoneStrings.Get("EditorUXNoActionMatches", "No matching actions. Try a shorter name or clear the search to browse all actions."),
+                NativeTheme.Muted));
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(_filter))
         {
@@ -58,7 +69,9 @@ public sealed class NativeCommandPage : ContentPage
                 AppCommandDefinition[] groupCommands = commandGroup.ToArray();
                 _commands.Add(NativeTheme.NavigationRow(
                     RunnerSessionCoordinator.HumanizeId(groupId),
-                    groupCommands.Length == 1 ? "1 action" : $"{groupCommands.Length} actions",
+                    groupCommands.Length == 1
+                        ? PhoneStrings.Get("EditorUXOneAction", "1 action")
+                        : PhoneStrings.Format("EditorUXActionCount", "{0} actions", groupCommands.Length),
                     () => Navigation.PushAsync(new NativeCommandGroupPage(_coordinator, groupId, groupCommands))));
             }
             return;
@@ -93,7 +106,7 @@ public sealed class NativeCommandPage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("Chummer", ex.Message, "OK");
+            await DisplayAlertAsync("Chummer", ex.Message, PhoneStrings.Get("EditorUXOK", "OK"));
         }
     }
 
@@ -125,7 +138,7 @@ internal sealed class NativeCommandGroupPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("Actions"));
+        _body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("EditorUXActions", "Actions")));
         _body.Add(NativeTheme.Title(RunnerSessionCoordinator.HumanizeId(_groupId), 24));
         foreach (AppCommandDefinition command in _commands)
         {

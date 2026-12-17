@@ -249,17 +249,33 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot);
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
             fixture.Account.Rows = new JsonArray();
             fixture.Account.FailGroups = true;
+            fixture.Account.ForbiddenContext = ui;
             var page = new RunnersPage(fixture.Runtime.Coordinator);
-            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            int before = fixture.Account.SignedLists;
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.Account.ListEntered = entered;
+            fixture.Account.ReleaseList = release;
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(5));
             try
             {
-                int before = fixture.Account.SignedLists;
-                var button = IssuedElements(page).OfType<Button>()
-                    .Single(item => item.AutomationId == "home-load-online-runners");
-                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var buttons = IssuedElements(page).OfType<Button>().ToArray();
+                Require(buttons.Any(item => item.AutomationId == "home-new-runner" && item.IsEnabled)
+                    && buttons.All(item => item.AutomationId != "home-check-pending-sync"),
+                    "Automatic loading blocked local runners or asked the player to check an upload.");
+                Require(buttons.Single(item => item.AutomationId == "home-load-online-runners").Text.Contains("Cancel"),
+                    "The automatic roster read did not offer cancellation.");
+                release.TrySetResult();
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                await (Task)typeof(NativePageBase).GetMethod("RunAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, new object[] { (Func<Task>)(() => Task.CompletedTask) })!;
+                fixture.AssertNoTarget();
+                Require(fixture.Account.UiReads == 0 && fixture.Account.SignedGroupLists == 0,
+                    "Roster loading used the UI context or requested campaign data.");
                 Require(fixture.Account.SignedLists == before + 1
                     && fixture.Runtime.Coordinator.OnlineCharacters.Count == 0,
                     "Empty-roster check did not complete the real signed list read.");
@@ -268,15 +284,28 @@ internal static partial class AfterRunAuthorityHarness
                     && IssuedElements(page).OfType<Button>().Single(item =>
                         item.AutomationId == "home-load-online-runners").Text == "Refresh",
                     "A completed empty account roster looks like loading did nothing.");
+                fixture.Account.ForbiddenContext = null;
+                fixture.Account.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                fixture.Account.ReleaseList = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await fixture.Account.LinkAsync("other-subject", "other-empty-roster-grant");
                 await (Task)typeof(NativePageBase).GetMethod("RunAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(page, new object[] { (Func<Task>)(() => Task.CompletedTask) })!;
                 Require(!IssuedElements(page).OfType<Label>().Any(item =>
                         item.AutomationId == "home-online-runners-empty"),
                     "An old account's empty-roster result survived an owner transition.");
+                await fixture.Account.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(!fixture.Runtime.Coordinator.OnlineRunnersLoaded
+                    && fixture.Account.SignedLists == before + 2, "A departed page published or repeated its signed read.");
             }
-            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
-            Console.WriteLine("PASS actual native empty roster completion and owner-bound status");
+            finally
+            {
+                release.TrySetResult();
+                fixture.Account.ReleaseList?.TrySetResult();
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+            Console.WriteLine("PASS automatic linked roster, local availability, owner transition and departure");
         });
     }
 
@@ -619,9 +648,12 @@ internal static partial class AfterRunAuthorityHarness
             // Pause only the native selection/rebind queue, not the credential
             // lease. The real account transition must still complete normally.
             await fixture.Account.LinkAsync("native-activation-B", "native-activation-B");
-            Require(activation.Matches(fixture.Runtime.Coordinator.State, NativeWorkspaceActivationKind.OnlineCharacter)
+            Require(activation.Matches(fixture.Runtime.Presenter.State, NativeWorkspaceActivationKind.OnlineCharacter),
+                "The blocked presenter did not retain the original selection for this test.");
+            Require(!activation.Matches(fixture.Runtime.Coordinator.State, NativeWorkspaceActivationKind.OnlineCharacter)
+                && fixture.Runtime.Coordinator.State.WorkspaceId is null
                 && !fixture.Runtime.Coordinator.IsWorkspaceActivationCurrent(activation, NativeWorkspaceActivationKind.OnlineCharacter),
-                "Home's activation check accepted retired owner A merely because queued presenter state still showed A.");
+                "The runner list exposed the retired owner while the presenter was waiting to switch.");
         }
         finally { activationGate.Release(); }
         Require(restored.Restore.Receipt is not null, "A later owner change discarded the completed restore receipt.");
@@ -638,7 +670,7 @@ internal static partial class AfterRunAuthorityHarness
         internal CharacterWorkspaceId Id => Exported.Snapshot.Workspace.Id;
         internal AndroidOnlineCharacter Character { get; private set; } = null!;
 
-        internal static async Task<NativeContinuationFixture> CreateAsync(string contentRoot)
+        internal static async Task<NativeContinuationFixture> CreateAsync(string contentRoot, bool preloadRoster = true)
         {
             var fixture = new NativeContinuationFixture();
             try
@@ -682,6 +714,7 @@ internal static partial class AfterRunAuthorityHarness
                 legacy.Remove("workspaceContinuation");
                 legacy.Remove("workspaceContinuationDigest");
                 fixture.Account.Rows = new JsonArray(full, legacy);
+                if (!preloadRoster) return fixture;
                 await fixture.Runtime.Coordinator.RefreshLinkedDataAsync();
                 fixture.Character = fixture.Runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == id.Value);
                 Require(fixture.Runtime.Coordinator.HasCompleteOnlineContinuation(fixture.Character)

@@ -28,7 +28,12 @@ def test_new_runner_progress_wraps_and_switch_off_state_is_visible() -> None:
     assert "button.LineBreakMode = LineBreakMode.WordWrap" in dialog
     assert "button.MinimumHeightRequest = 50" in dialog
     assert "Switch toggle = NativeTheme.ReadableSwitch()" in dialog
-    assert "TrackTintList" in theme and 'ParseColor("#61706E")' in theme
+    palette = (NATIVE_DIALOG.parent / "NativeTheme.Colors.cs").read_text(encoding="utf-8")
+    assert 'Muted = Color.FromArgb("#61706E")' in theme
+    assert 'DarkMuted = Color.FromArgb("#B0C3BC")' in palette
+    assert "view.TrackTintList" in theme
+    assert "RequestedTheme == AppTheme.Dark ? DarkMuted : Muted" in theme
+    assert "toggle.HandlerChanged += (_, _) => ApplyContrast()" in theme
     assert "NewRunnerDialogStrings.FixedSettingsDescription" in dialog
 
 
@@ -76,7 +81,10 @@ def test_diagnostics_use_a_readable_switch_without_rewriting_loaded_consent() ->
     assert "if (_diagnosticsBusy || !_automaticDiagnostics.IsEnabled) return;" in settings
     assert "await RefreshDiagnosticsAsync(args.Value);" in settings
     assert "_automaticDiagnostics.Clicked" not in settings
-    assert "!_diagnosticsEnabled" not in settings
+    toggle_handler = settings.split("_automaticDiagnostics.Toggled +=", 1)[1].split("};", 1)[0]
+    assert "!_diagnosticsEnabled" not in toggle_handler
+    assert "_diagnosticsEnabled = await _reports.IsEnabledAsync()" in settings
+    assert settings.count("_reports.SetEnabledAsync(") == 1
     refresh = settings[settings.index("private async Task RefreshDiagnosticsAsync"):]
     assert refresh.index("_diagnosticsBusy = true") < refresh.index("_automaticDiagnostics.IsToggled = _diagnosticsEnabled") < refresh.index("_diagnosticsBusy = false")
     assert "enabled is null || await _reports.SetEnabledAsync(enabled.Value)" in refresh
@@ -162,7 +170,8 @@ def test_visible_native_dialog_inputs_have_one_localized_accessible_label() -> N
 
     assert dialog_source.count(
         "NativeDialogAccessibility.BindFieldLabel(label,"
-    ) == 4
+    ) == 5
+    assert 'BindFieldLabel(label, summary, $"{scopedField.Label}. {summary.Text}")' in dialog_source
     for control in ("picker", "toggle", "editor", "entry"):
         assert f"BindFieldLabel(label, {control}, scopedField.Label)" in dialog_source
     assert "SemanticProperties.SetDescription(input, accessibleLabel)" in dialog_source

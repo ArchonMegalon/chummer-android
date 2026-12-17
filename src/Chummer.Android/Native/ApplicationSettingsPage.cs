@@ -50,13 +50,6 @@ public sealed class ApplicationSettingsPage : NativePageBase
             Padding = new Thickness(20, 20, 20, 36),
             Spacing = 18
         };
-        body.Add(NativeTheme.Eyebrow(PhoneStrings.Get("SettingsPhone", "Android phone")));
-        body.Add(NativeTheme.Title(PhoneStrings.Get("ApplicationSettings", "Settings")));
-        body.Add(NativeTheme.Body(
-            PhoneStrings.Get(
-                "SettingsPhoneOnlyDetail",
-                "Only options that change how Chummer behaves on this phone appear here."),
-            NativeTheme.Muted));
 
         body.Add(NativeTheme.Title(PhoneStrings.Get("SettingsSafety", "Safety")));
         _confirmDelete = new Switch

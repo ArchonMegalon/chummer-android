@@ -147,7 +147,7 @@ public sealed class CreationLifestylesPage : NativePageBase
         _body.Add(NativeTheme.Body(
             CreationFlowStrings.Get(
                 "Lifestyles.Intro",
-                "Choose where your runner lives, review the cost, then continue to starting cash."),
+                "Choose a lifestyle, review its cost, then continue to starting cash."),
             NativeTheme.Muted));
 
         AddRecovery();

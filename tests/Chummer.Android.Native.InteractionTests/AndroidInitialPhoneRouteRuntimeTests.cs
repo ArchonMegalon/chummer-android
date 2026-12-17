@@ -149,6 +149,12 @@ internal static partial class AfterRunAuthorityHarness
             Require(runtime.Coordinator.State.WorkspaceId == dirty.Id
                 && runtime.Coordinator.State.Session.ActiveWorkspace?.IsDirty == true,
                 "Blocked Home switch must not discard or activate another runner.");
+            Require(!IssuedElements(page).Any(view => view.AutomationId == "home-portable-export-status"),
+                "Collapsed tools should not show an unrelated export restriction.");
+            ((IButtonController)IssuedElements(page).OfType<Button>()
+                .Single(button => button.AutomationId == "home-runner-tools")).SendClicked();
+            Require(IssuedElements(page).Any(view => view.AutomationId == "home-portable-export-status"),
+                "Expanded tools must explain why portable export is unavailable.");
             string originalNotice = runtime.Coordinator.Notice!;
             Require(originalNotice == $"Save or discard local changes for '{dirty.Id.Value}' before you switch dossiers.",
                 "The actual presenter did not produce the expected unsaved-transition notice.");

@@ -30,7 +30,7 @@
   <data name="Completion.KeepChoices" xml:space="preserve"><value>Tus elecciones actuales no cambian. Las sugerencias solo completan las decisiones que aún no has tomado.</value></data>
   <data name="Completion.MagicTradition" xml:space="preserve"><value>Tradición</value></data>
   <data name="Completion.MagicStream" xml:space="preserve"><value>Corriente</value></data>
-  <data name="Completion.MagicChoiceHelp" xml:space="preserve"><value>La selección visible es una sugerencia. Puedes cambiarla antes de la vista previa. Las elecciones mágicas guardadas no cambian.</value></data>
+  <data name="Completion.MagicChoiceHelp" xml:space="preserve"><value>Puedes cambiar esta sugerencia antes de la vista previa. Las elecciones de magia guardadas no cambian.</value></data>
   <data name="Completion.MagicSpell" xml:space="preserve"><value>Hechizo</value></data>
   <data name="Completion.MagicComplexForm" xml:space="preserve"><value>Forma compleja</value></data>
   <data name="Completion.MagicChanges" xml:space="preserve"><value>Elecciones mágicas propuestas</value></data>
@@ -201,7 +201,7 @@
   <data name="Contacts.Free" xml:space="preserve"><value>Gratis</value></data>
   <data name="Contacts.FriendsInHighPlaces" xml:space="preserve"><value>Amigos en las altas esferas</value></data>
   <data name="Contacts.Heading" xml:space="preserve"><value>Contactos</value></data>
-  <data name="Contacts.Intro" xml:space="preserve"><value>Añade a alguien a quien tu runner pueda recurrir. Revisa sus datos y el coste en puntos antes de guardar.</value></data>
+  <data name="Contacts.Intro" xml:space="preserve"><value>Revisa los datos y el coste en puntos de tu contacto antes de guardar.</value></data>
   <data name="Contacts.Loyalty" xml:space="preserve"><value>Lealtad {0}</value></data>
   <data name="Contacts.OpenLifestyles" xml:space="preserve"><value>Elige dónde vive tu runner y revisa el coste.</value></data>
   <data name="Contacts.PageTitle" xml:space="preserve"><value>Contactos de creación</value></data>
@@ -217,7 +217,7 @@
   <data name="Lifestyles.ExistingDetail" xml:space="preserve"><value>{0} · {1} nuyen</value></data>
   <data name="Lifestyles.Eyebrow" xml:space="preserve"><value>Creación de personaje</value></data>
   <data name="Lifestyles.Heading" xml:space="preserve"><value>Estilos de vida</value></data>
-  <data name="Lifestyles.Intro" xml:space="preserve"><value>Elige dónde vive tu runner, revisa el coste y continúa al dinero inicial.</value></data>
+  <data name="Lifestyles.Intro" xml:space="preserve"><value>Elige un estilo de vida, revisa su coste y continúa con el dinero inicial.</value></data>
   <data name="Lifestyles.Options" xml:space="preserve"><value>Opciones de estilo de vida</value></data>
   <data name="Lifestyles.Overspend" xml:space="preserve"><value>Exceso de gasto</value></data>
   <data name="Lifestyles.PageTitle" xml:space="preserve"><value>Estilos de vida de creación</value></data>
@@ -2337,6 +2337,11 @@
   <data name="Loadout.InsufficientFunds" xml:space="preserve"><value>No hay fondos suficientes. Quita una selección nueva o elige algo más barato.</value></data>
   <data name="Loadout.Weapons" xml:space="preserve"><value>Armas</value></data>
   <data name="Loadout.Armor" xml:space="preserve"><value>Armadura</value></data>
+  <data name="Loadout.ChooseCategory" xml:space="preserve"><value>Elige una categoría</value></data>
+  <data name="Loadout.BackToCategories" xml:space="preserve"><value>Volver a las categorías</value></data>
+  <data name="Loadout.OtherCategory" xml:space="preserve"><value>Otros</value></data>
+  <data name="Loadout.ItemCount" xml:space="preserve"><value>Objetos: {0}</value></data>
+  <data name="Loadout.NoResults" xml:space="preserve"><value>No hay armas ni armaduras que coincidan con esta selección.</value></data>
   <data name="Loadout.Changed" xml:space="preserve"><value>No se pudo revisar esta selección. Vuelve a abrir este personaje.</value></data>
   <data name="Loadout.SavedReopen" xml:space="preserve"><value>Guardado. Vuelve a abrir el personaje para actualizar ambas cestas.</value></data>
   <data name="Loadout.Saved" xml:space="preserve"><value>Armas y armadura guardadas. Puedes seguir eligiendo equipo.</value></data>
@@ -2420,7 +2425,7 @@
   <data name="Completion.Karma.SkillCost" xml:space="preserve"><value>Coste total según las reglas: {0} Karma</value></data>
   <data name="Completion.Discard" xml:space="preserve"><value>Descartar sugerencias</value></data>
   <data name="Completion.Draft.Apply" xml:space="preserve"><value>Aplicar y seguir editando</value></data>
-  <data name="Completion.Draft.Help" xml:space="preserve"><value>Guarda las sugerencias revisadas en Creación. Puedes cambiarlas y terminar después; el dinero inicial y las pérdidas de Carrera no se aplican.</value></data>
+  <data name="Completion.Draft.Help" xml:space="preserve"><value>Aplica estas sugerencias y sigue editando en Creación.</value></data>
   <data name="Completion.Draft.Saving" xml:space="preserve"><value>Guardando y abriendo Creación…</value></data>
   <data name="Completion.Draft.Saved" xml:space="preserve"><value>Tus sugerencias están guardadas en Creación. Sigue editando el borrador guardado; puedes volver a terminar después.</value></data>
   <data name="Completion.Draft.Reopened" xml:space="preserve"><value>Tu borrador guardado se ha abierto en Creación.</value></data>
@@ -2456,7 +2461,7 @@
   <data name="Loadout.FundsRestored" xml:space="preserve"><value>Fondos recuperados al confirmar</value></data>
   <data name="Loadout.AdditionalCost" xml:space="preserve"><value>Coste adicional al confirmar</value></data>
   <data name="Augmentation.Title" xml:space="preserve"><value>Implantes</value></data>
-  <data name="Augmentation.Help" xml:space="preserve"><value>Elige un implante independiente compatible. Antes de confirmar se comprueban su grado, nivel, coste y Esencia según tus reglas guardadas y los fondos compartidos.</value></data>
+  <data name="Augmentation.Help" xml:space="preserve"><value>Elige un implante. Antes de confirmar, revisa su grado, nivel, coste y Esencia junto con tus fondos disponibles.</value></data>
   <data name="Augmentation.Working" xml:space="preserve"><value>Comprobando la compra…</value></data>
   <data name="Augmentation.Pending" xml:space="preserve"><value>Esta compra se ha enviado. Comprueba si se guardó antes de realizar otra compra.</value></data>
   <data name="Augmentation.Recover" xml:space="preserve"><value>Comprobar compra guardada</value></data>
@@ -2493,8 +2498,8 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Augmentation.Previous" xml:space="preserve"><value>Resultados anteriores</value></data>
   <data name="Augmentation.More" xml:space="preserve"><value>Más resultados</value></data>
   <data name="Augmentation.Unknown" xml:space="preserve"><value>Se desconoce el resultado de la compra. Comprueba si se guardó; no la repitas.</value></data>
-  <data name="Augmentation.Saved" xml:space="preserve"><value>Implante guardado. Se instalará al terminar la creación. Vuelve a abrir Equipo para actualizar los fondos compartidos.</value></data>
-  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Elige ciberware o bioware compatibles y revisa los fondos compartidos y la Esencia. Guarda primero las nuevas elecciones de equipo, armas o armadura.</value></data>
+  <data name="Augmentation.Saved" xml:space="preserve"><value>Guardado. El implante se instalará al terminar la creación.</value></data>
+  <data name="Augmentation.EntryHelp" xml:space="preserve"><value>Revisa los costes de los implantes y la Esencia. Guarda primero las nuevas elecciones de equipo, armas o armadura.</value></data>
   <data name="Augmentation.Open" xml:space="preserve"><value>Elegir implantes</value></data>
   <data name="Augmentation.EntryUnsaved" xml:space="preserve"><value>Guarda o descarta las nuevas elecciones de equipo antes de abrir los implantes.</value></data>
   <data name="Augmentation.EntryUnavailable" xml:space="preserve"><value>Los implantes no están disponibles en esta instalación.</value></data>
@@ -2561,7 +2566,7 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Contacts.Rebase.Recovery" xml:space="preserve"><value>No se pudo verificar el guardado. Abre la recuperación del borrador de este runner antes de hacer otro cambio.</value></data>
   <data name="Contacts.Rebase.ContextChanged" xml:space="preserve"><value>Tu runner o cuenta ha cambiado. Vuelve a abrir este runner y Contactos para continuar.</value></data>
   <data name="Augmentation.EntryEmpty" xml:space="preserve"><value>Se permite una cesta de equipo vacía. Pulsa {0} y después {1}. Tras guardar, vuelve a {2} y pulsa {3}.</value></data>
-  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Completa o recupera la revisión de armas y armadura de arriba antes de abrir los aumentos.</value></data>
+  <data name="Augmentation.EntryPending" xml:space="preserve"><value>Completa la revisión de armas y armadura antes de abrir los aumentos.</value></data>
   <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Es necesario actualizar las opciones de equipo. Vuelve a abrir este runner antes de revisar el equipo o abrir los aumentos.</value></data>
   <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Selecciona «Solucionar» para volver a cargar las opciones guardadas. Después, abre de nuevo este paso.</value></data>
   <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Espera a que termine la operación en curso. Selecciona «Solucionar» para volver a cargar las opciones. Si el paso sigue bloqueado, vuelve a abrir el runner.</value></data>
@@ -2572,10 +2577,16 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Completion.SourceRecovery.FreshReview" xml:space="preserve"><value>Vuelve a Finish tras sincronizar para cargar opciones nuevas. No se reutilizan aprobaciones ni propuestas anteriores. Comprueba o cancela cualquier solicitud de IA original pendiente antes de iniciar otra. La sincronización nunca inicia la IA.</value></data>
   <data name="Completion.SourceRecovery.Save" xml:space="preserve"><value>Guardar y sincronizar este personaje</value></data>
   <data name="Completion.SourceRecovery.CheckSave" xml:space="preserve"><value>Comprobar el guardado local</value></data>
-  <data name="Completion.SourceRecovery.CheckUpload" xml:space="preserve"><value>Comprobar si se guardó la última carga</value></data>
   <data name="Completion.SourceRecovery.Online" xml:space="preserve"><value>Personajes en línea y recuperación de reglas</value></data>
   <data name="Completion.SourceRecovery.Return" xml:space="preserve"><value>Volver a Finish para una nueva revisión</value></data>
   <data name="Completion.Ai.SourceSyncRequired" xml:space="preserve"><value>Finish no pudo verificar que este dispositivo y chummer.run tengan el mismo personaje guardado y las mismas reglas. Sincroniza este personaje con sus reglas activadas, ajustes y modificaciones y vuelve para una nueva revisión. Tu personaje no ha cambiado.</value></data>
   <data name="Completion.Ai.OpenSourceSync" xml:space="preserve"><value>Sincronizar este personaje y sus reglas</value></data>
   <data name="Finalization.ReviewAttributes" xml:space="preserve"><value>Abre Atributos, revisa la distribución y guarda tus elecciones.</value></data>
+  <data name="Basics.SourceBooksReadOnly" xml:space="preserve"><value>Los libros de reglas siguen el perfil de reglas guardado de este runner.</value></data>
+  <data name="Augmentation.Loading" xml:space="preserve"><value>Cargando aumentos…</value></data>
+  <data name="Augmentation.LoadFailed" xml:space="preserve"><value>No se pudieron cargar los aumentos. Vuelve a intentarlo o abre de nuevo el personaje.</value></data>
+  <data name="Augmentation.Retry" xml:space="preserve"><value>Reintentar</value></data>
+  <data name="Augmentation.Prerequisites" xml:space="preserve"><value>Guarda primero tus decisiones de creación y los recursos. Puedes dejar las armas y la armadura en blanco.</value></data>
+  <data name="Augmentation.Existing" xml:space="preserve"><value>Este personaje ya tiene implantes importados. Puedes conservarlos, pero no añadir más aquí.</value></data>
+  <data name="Augmentation.Empty" xml:space="preserve"><value>Sin resultados. Prueba otro tipo de implante u otro término de búsqueda.</value></data>
 </root>

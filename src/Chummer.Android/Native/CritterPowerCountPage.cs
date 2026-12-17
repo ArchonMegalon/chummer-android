@@ -30,7 +30,7 @@ public sealed class CritterPowerCountPage : NativePageBase
         _contentRevision = contentRevision;
         _state = state;
         string targetToken = state.CritterPowerId.ToString("N");
-        Title = "Critter Power Count";
+        Title = PhoneStrings.Get("EditorUXCritterPowerLimitTitle", "Critter power limit");
         AutomationId = $"critter-power-count-page-{targetToken}";
 
         VerticalStackLayout body = new()
@@ -41,7 +41,7 @@ public sealed class CritterPowerCountPage : NativePageBase
         body.Add(NativeTheme.Eyebrow("Selected critter power"));
         body.Add(NativeTheme.Title(string.IsNullOrEmpty(critterPowerName) ? "Critter Power" : critterPowerName));
         body.Add(NativeTheme.Body(
-            "Match Chummer5's Counts towards Critter Power limit checkbox for this exact saved power.",
+            PhoneStrings.Get("EditorUXCritterCountHelp", "Choose whether this power counts towards your critter power limit."),
             NativeTheme.Muted));
 
         _countsTowardsLimit = NativeTheme.WithColors(new Switch
@@ -50,6 +50,7 @@ public sealed class CritterPowerCountPage : NativePageBase
             AutomationId = $"critter-power-count-toggle-{targetToken}",
             OnColor = NativeTheme.Signal
         }, global::Microsoft.Maui.Controls.Switch.OnColorProperty);
+        SemanticProperties.SetDescription(_countsTowardsLimit, PhoneStrings.Get("EditorUXCountsTowardsPowerLimit", "Counts towards power limit"));
         Grid row = new()
         {
             ColumnDefinitions =
@@ -58,11 +59,11 @@ public sealed class CritterPowerCountPage : NativePageBase
                 new ColumnDefinition(GridLength.Auto)
             }
         };
-        row.Add(NativeTheme.FieldLabel("Counts towards Critter Power limit"), 0, 0);
+        row.Add(NativeTheme.FieldLabel(PhoneStrings.Get("EditorUXCountsTowardsPowerLimit", "Counts towards power limit")), 0, 0);
         row.Add(_countsTowardsLimit, 1, 0);
         body.Add(NativeTheme.Card(row));
 
-        _save = NativeTheme.PrimaryButton("Save Count State");
+        _save = NativeTheme.PrimaryButton(PhoneStrings.Get("EditorUXSavePowerLimit", "Save changes"));
         _save.AutomationId = $"critter-power-count-save-{targetToken}";
         _save.Clicked += async (_, _) => await RunAsync(SaveAsync);
         body.Add(_save);

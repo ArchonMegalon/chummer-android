@@ -240,8 +240,10 @@ public sealed partial class CreationGearPage : NativePageBase
             _technicalDetails.Add(CreationResourcesPreviewPage.CreateReceiptDetails(receipt));
         AddBinding(state);
         AddPersistedBudget(state);
-        AddLoadout();
+        // Initialize the shared basket first so the entry gate sees any unreviewed changes.
+        InitializeLoadoutSelections();
         AddCreationAugmentations(state, original);
+        AddLoadout();
         if (!_ready)
         {
             AddBlockers(
@@ -561,8 +563,6 @@ public sealed partial class CreationGearPage : NativePageBase
     private void AddCreationAugmentations(CharacterCreationGearInteractionState state, CharacterOverviewState original)
     {
         var section = new VerticalStackLayout { Spacing = 10 };
-        section.Add(NativeTheme.Title(CreationFlowStrings.Get("Augmentation.Title", "Augmentations"), 20));
-        section.Add(NativeTheme.Body(CreationFlowStrings.Get("Augmentation.EntryHelp", "Choose supported cyberware or bioware and review shared funds and Essence. Save any new Gear, weapon or armor choices first."), NativeTheme.Muted));
         bool Ready() => CreationAugmentationEntryMessage(state, original) is null;
         var open = NativeTheme.SecondaryButton(CreationFlowStrings.Get("Augmentation.Open", "Choose augmentations"));
         open.AutomationId = "creation-gear-augmentations";
@@ -578,7 +578,7 @@ public sealed partial class CreationGearPage : NativePageBase
             help.AutomationId = "creation-gear-augmentations-help";
             section.Add(help);
         }
-        _body.Add(NativeTheme.Card(section));
+        _body.Add(section);
     }
 
     private string? CreationAugmentationEntryMessage(CharacterCreationGearInteractionState state, CharacterOverviewState original)
@@ -588,19 +588,16 @@ public sealed partial class CreationGearPage : NativePageBase
         if (!_ready || !Coordinator.IsCreationCatalogDisplayCurrent(original))
             return CreationFlowStrings.Get("Augmentation.EntryRefresh", "Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.");
         if (_loadoutBusy || _loadoutSubmitted)
-            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish or recover the weapon and armor review above before opening augmentations.");
+            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish the weapons and armor review before opening augmentations.");
         if (_loadoutNeedsRefresh || _loadoutState is not { } loadout || _loadoutSnapshot != loadout.Inputs.SnapshotDigest)
             return CreationFlowStrings.Get("Augmentation.EntryRefresh", "Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.");
         if (_loadoutPrepared is not null)
-            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish or recover the weapon and armor review above before opening augmentations.");
+            return CreationFlowStrings.Get("Augmentation.EntryPending", "Finish the weapons and armor review before opening augmentations.");
         if (!HasSavedLoadoutSelection())
             return CreationFlowStrings.Get("Augmentation.EntryUnsaved", "Save or discard new equipment choices before opening augmentations.");
-        // An absent Core draft needs explicit review/save even with no choices.
-        // The normal Review equipment action below already accepts an empty basket.
-        if (state.PendingDraft is null && _basket.Count == 0)
-            return CreationFlowStrings.Format("Augmentation.EntryEmpty", "An empty equipment basket is allowed. Tap {0}, then {1}. After saving, go back to {2} and tap {3}.",
-                _copy["Gear.ReviewBasket"], _copy["GearPreview.Confirm"], _copy["Gear.PageTitle"],
-                CreationFlowStrings.Get("Augmentation.Open", "Choose augmentations"));
+        // A first visit has no equipment purchase to confirm. Core still validates
+        // the saved funding and the complete runner before offering an implant.
+        if (state.PendingDraft is null && _basket.Count == 0) return null;
         if (CreationGearPhoneBasket.DiffersFromPersisted(_basket, state.PendingDraft))
             return CreationFlowStrings.Get("Augmentation.EntryUnsaved", "Save or discard new equipment choices before opening augmentations.");
         if (!CreationGearPhoneBasket.HasCurrentResourcesBinding(state.PendingDraft, state.Binding))

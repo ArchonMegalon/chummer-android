@@ -45,7 +45,7 @@ internal sealed class CreationStartingCashPage : NativePageBase
             return;
         }
         _body.Add(NativeTheme.Body(CreationAllocationStrings.Get("Finalization.StartingCashHelp",
-            "Enter the starting-cash dice total for the displayed lifestyle. Core applies the carryover limits before adding this cash. Nothing is saved until you confirm the next review."), NativeTheme.Muted));
+            "Enter your starting-cash dice total for the displayed lifestyle. Leftover creation funds are capped before starting cash is added. Nothing is saved until you confirm the next review."), NativeTheme.Muted));
         if (sources.Length > 1)
         {
             var picker = NativeTheme.WithColors(new Picker

@@ -17,7 +17,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
     internal LocalRunnerAdoptionPage(RunnerSessionCoordinator coordinator, string runnerRoute) : base(coordinator)
     {
         _runnerRoute = runnerRoute;
-        Title = PhoneStrings.Get("LocalRunnerAdoptionTitle", "Runners on this device");
+        Title = PhoneStrings.Get("LocalRunnerAdoptionTitle", "Move an unlinked runner to my account");
         Content = new ScrollView { Content = _body };
     }
 
@@ -64,7 +64,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
         bool listOwnerChanged = _runners.Any(runner => !Coordinator.IsLocalRunnerAdoptionOwnerCurrent(runner.Owner));
         if (listOwnerChanged) { _runners = []; _loaded = false; }
         _body.Clear();
-        _body.Add(NativeTheme.Title(PhoneStrings.Get("LocalRunnerAdoptionTitle", "Runners on this device")));
+        _body.Add(NativeTheme.Title(PhoneStrings.Get("LocalRunnerAdoptionTitle", "Move an unlinked runner to my account")));
         if (_busy)
         {
             _body.Add(NativeTheme.WithColors(new ActivityIndicator { AutomationId = "local-runner-adoption-progress", IsRunning = true, Color = NativeTheme.Text }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty));
@@ -74,8 +74,10 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
         if (Coordinator.HasPendingLocalRunnerAdoption)
         {
             _runners = [];
-            _body.Add(NativeTheme.Body(Coordinator.Notice ?? PhoneStrings.Get("LocalRunnerAdoptionRetry", "Finish runner transfer")));
-            var retry = NativeTheme.SecondaryButton(PhoneStrings.Get("LocalRunnerAdoptionRetry", "Finish runner transfer"));
+            if (Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer)
+                _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionPending",
+                    "Your original runner is safe. Resume the move to your account.")));
+            var retry = NativeTheme.SecondaryButton(RecoveryAction(Coordinator));
             retry.AutomationId = "local-runner-adoption-retry";
             retry.Clicked += async (_, _) => await RunAsync(async () =>
             {
@@ -98,7 +100,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             return;
         }
         _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionIntro",
-            "Choose a runner created here before linking your account. Its saved choices and book stay together. Nothing is uploaded by this step.")));
+            "Choose a runner to move with its book. You’ll review it first. This won’t upload it.")));
         if (_loaded && _runners.Count == 0)
             _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionEmpty", "No unlinked runners on this device.")));
         foreach (var runner in _runners)
@@ -150,7 +152,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             if (review is null)
             {
                 _status = PhoneStrings.Get("LocalRunnerAdoptionUnavailable",
-                    "This runner cannot be transferred safely right now. Nothing was changed.");
+                    "Retry loading runners");
                 _statusOwner = runner.Owner;
                 return;
             }
@@ -175,4 +177,9 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance)) _busy = false;
         }
     }
+
+    internal static string RecoveryAction(RunnerSessionCoordinator coordinator)
+        => coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+            ? PhoneStrings.Get("LocalRunnerAdoptionRetry", "Resume moving runner")
+            : PhoneStrings.Get("LocalRunnerAdoptionUnavailable", "Retry loading runners");
 }

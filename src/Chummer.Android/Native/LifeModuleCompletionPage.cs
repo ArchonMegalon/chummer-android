@@ -293,7 +293,7 @@ internal sealed partial class LifeModuleCompletionPage : NativePageBase
             if (_openBook is not null) Button(LifeCopy("Book", "Read your book"), "life-open-book", _openBook);
             return;
         }
-        Body(CreationKarmaCopy.Binding(_session.State!.Binding.ContentRevision, _session.State.Binding.SavedRevision), "life-completion-binding");
+        if (NativeTheme.TechnicalDetailsEnabled) Body(CreationKarmaCopy.Binding(_session.State!.Binding.ContentRevision, _session.State.Binding.SavedRevision), "life-completion-binding");
         _pending = NativeTheme.Body(_session.Saved ? LifeCopy("Saved", "Input draft saved. The runner changes only after final confirmation.")
             : LifeCopy("Pending", "Input changed; not yet checked. The runner is unchanged."));
         _pending.AutomationId = "life-completion-input-status"; _body.Add(_pending);
@@ -550,6 +550,10 @@ internal sealed partial class LifeModuleCompletionPage : NativePageBase
             Body(CreationKarmaCopy.ResourceLimit(resources.MaximumKarmaInvestment));
         Body(policy.FundingExpression);
         var amount = Text(CreationKarmaCopy.ResourceInvestment, "life-resource-investment", Input.KarmaResourceInvestment?.ToString(CultureInfo.CurrentCulture) ?? "", numeric: true);
+        long render = _render, appearance = CaptureAppearanceGeneration();
+        CreationKarmaPage.AddConversionSlider(_body, amount,
+            Quote.ResourcesQuote?.MaximumKarmaInvestment ?? policy.MaximumKarmaInvestment,
+            () => Current(render, appearance));
         ContinueButton("life-use-resources", async () =>
         {
             if (decimal.TryParse(amount.Text, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out decimal value) && value >= 0)

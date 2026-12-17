@@ -52,7 +52,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
         {
             AddBlockers(load.Blockers.Count > 0
                 ? load.Blockers
-                : ["The Foundation authority changed. Return and reload before confirming."]);
+                : ["Your choices changed. Return and reload before confirming."]);
             return;
         }
 
@@ -83,7 +83,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
             + $"snapshot {CreationNationalityViewText.ShortDigest(state.FoundationSnapshotDigest)}",
             NativeTheme.Muted);
         binding.AutomationId = "creation-nationality-preview-binding";
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(binding);
         AddBudget(state.LifeModuleBudget);
         AddSelection(module, version, evaluationCandidate, canReview);
         AddRequirements(module.Requirements.Concat(version?.Requirements ?? []).ToArray());
@@ -96,7 +96,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
         {
             AddBlockers(module.AuthorityBlockers
                 .Concat(version?.AuthorityBlockers ?? [])
-                .Append("The exact candidate is not reviewable under the current authority.")
+                .Append("This option is no longer available for your runner.")
                 .ToArray());
         }
 
@@ -117,15 +117,11 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
 
     private void AddBudget(CharacterCreationBudgetState budget)
     {
+        if (budget.IsExact && budget.Remaining == 0 && budget.Blockers.Count == 0) return;
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow("Current authoritative budget"));
-        card.Add(NativeTheme.Metric("Budget ID", budget.BudgetId));
-        card.Add(NativeTheme.Metric("Total", CreationNationalityViewText.FormatBudget(budget.Total, budget.Unit)));
-        card.Add(NativeTheme.Metric("Used", CreationNationalityViewText.FormatBudget(budget.Used, budget.Unit)));
-        card.Add(NativeTheme.Metric("Remaining", CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
-        card.Add(NativeTheme.Body(
-            budget.IsExact ? "Exact" : "Not exact",
-            budget.IsExact ? NativeTheme.Muted : NativeTheme.Danger));
+        card.Add(NativeTheme.Eyebrow(budget.Label));
+        card.Add(NativeTheme.Metric(PhoneStrings.Get("BudgetLeft", "Remaining"), CreationNationalityViewText.FormatBudget(budget.Remaining, budget.Unit)));
+        if (!budget.IsExact) card.Add(NativeTheme.Body(PhoneStrings.Get("BudgetEstimate", "Estimated budget. Check the costs before continuing."), NativeTheme.Danger));
         foreach (string blocker in budget.Blockers)
             card.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         Border border = NativeTheme.Card(card);
@@ -140,18 +136,17 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
         bool canReview)
     {
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow("Exact typed selection"));
+        card.Add(NativeTheme.Eyebrow("Your choice"));
         card.Add(NativeTheme.Title(module.Name, 22));
-        card.Add(NativeTheme.Metric("Module ID", module.ModuleId));
         card.Add(NativeTheme.Metric("Module cost", module.KarmaIsExact
             ? CreationNationalityViewText.FormatKarma(module.KarmaCost)
             : $"Not exact · {module.KarmaRaw}"));
-        card.Add(NativeTheme.Metric("Catalog enabled", module.IsEnabled.ToString().ToLowerInvariant()));
+        if (!module.IsEnabled) card.Add(NativeTheme.Body("Module unavailable", NativeTheme.Danger));
         card.Add(NativeTheme.Body(
             CreationNationalityViewText.FormatSource(module.Source, module.Page, module.PageReference)
             ?? "Source unavailable",
             NativeTheme.Muted));
-        if (module.SourceAnchorIds.Count > 0)
+        if (NativeTheme.TechnicalDetailsEnabled && module.SourceAnchorIds.Count > 0)
             card.Add(NativeTheme.Body(string.Join(" · ", module.SourceAnchorIds), NativeTheme.Muted));
         if (!string.IsNullOrWhiteSpace(module.StoryTemplate))
             card.Add(NativeTheme.Body(module.StoryTemplate, NativeTheme.Muted));
@@ -164,12 +159,12 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
             card.Add(NativeTheme.Metric("Version cost", version.KarmaIsExact
                 ? CreationNationalityViewText.FormatKarma(version.KarmaCost)
                 : $"Not exact · {version.KarmaRaw}"));
-            card.Add(NativeTheme.Metric("Catalog enabled", version.IsEnabled.ToString().ToLowerInvariant()));
+            if (!version.IsEnabled) card.Add(NativeTheme.Body("Version unavailable", NativeTheme.Danger));
             card.Add(NativeTheme.Body(
                 CreationNationalityViewText.FormatSource(version.Source, version.Page, version.PageReference)
                 ?? "Source unavailable",
                 NativeTheme.Muted));
-            if (version.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && version.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", version.SourceAnchorIds), NativeTheme.Muted));
             if (!string.IsNullOrWhiteSpace(version.StoryTemplate))
                 card.Add(NativeTheme.Body(version.StoryTemplate, NativeTheme.Muted));
@@ -217,7 +212,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
                       + ")";
                 card.Add(NativeTheme.Body(disableReason, NativeTheme.Danger));
             }
-            if (requirement.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && requirement.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", requirement.SourceAnchorIds), NativeTheme.Muted));
         }
         Border border = NativeTheme.Card(card);
@@ -245,7 +240,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
             card.Add(NativeTheme.Metric("Fully typed", effect.IsFullyTyped.ToString().ToLowerInvariant()));
             if (!string.IsNullOrWhiteSpace(effect.AuthorityBlocker))
                 card.Add(NativeTheme.Body(effect.AuthorityBlocker, NativeTheme.Danger));
-            if (effect.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && effect.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", effect.SourceAnchorIds), NativeTheme.Muted));
         }
         Border border = NativeTheme.Card(card);
@@ -268,7 +263,7 @@ public sealed class CreationNationalityPreviewPage : NativePageBase
             card.Add(NativeTheme.Metric(
                 "Enabled options",
                 prompt.Options.Count(option => option.IsEnabled).ToString(CultureInfo.InvariantCulture)));
-            if (prompt.SourceAnchorIds.Count > 0)
+            if (NativeTheme.TechnicalDetailsEnabled && prompt.SourceAnchorIds.Count > 0)
                 card.Add(NativeTheme.Body(string.Join(" · ", prompt.SourceAnchorIds), NativeTheme.Muted));
         }
         Border border = NativeTheme.Card(card);

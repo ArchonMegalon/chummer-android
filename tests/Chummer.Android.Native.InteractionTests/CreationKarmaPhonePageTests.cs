@@ -703,6 +703,11 @@ internal static partial class AfterRunAuthorityHarness
             await Back();
             await Click("karma-open-resources");
             var resourceInput = Element<Entry>("karma-resource-investment");
+            var fundingSlider = Element<Slider>("karma-resource-investment-slider");
+            fundingSlider.Value = 3;
+            Require(resourceInput.Text == "3", "The Karma slider did not set the reviewed amount.");
+            resourceInput.Text = "2";
+            Require(fundingSlider.Value == 2, "The exact Karma input did not update the slider.");
             var numberCulture = CultureInfo.CurrentCulture;
             try
             {

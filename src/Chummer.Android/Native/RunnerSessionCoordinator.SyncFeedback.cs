@@ -1,4 +1,6 @@
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Presentation.Overview;
 
@@ -40,8 +42,12 @@ public sealed partial class RunnerSessionCoordinator
             || opened.DisplayOwnerContext is not { IsValid: true } owner || opened.WorkspaceId is not { } id
             || opened.ContentRevision != opened.SavedRevision || !IsNativePersistenceOwnerCurrent(owner)
             || _continuationRoaming?.HasReopenedSyncWork(owner, id, opened.SavedRevision) != true) return;
-        var display = BeginSyncDisplay(opened, PhoneStrings.SavedRunnerOnlineUnconfirmed(
-            _continuationRoaming.ReadPendingSync(owner, id)), recovery: true);
+        if (_continuationRoaming.ReadPendingSync(owner, id) != false)
+        {
+            _ = QueueUploadLookup(automatic: false, ct);
+            return;
+        }
+        var display = BeginSyncDisplay(opened, PhoneStrings.SavedRunnerOnlineUnconfirmed(false), recovery: true);
         StartAutomaticSavedRunnerSync(display, new(owner, id, opened.SavedRevision,
             ToolbarSaveStatus.Checked, display.Text, false), ct, reopened: true);
     }
@@ -83,6 +89,7 @@ public sealed partial class RunnerSessionCoordinator
         lock (_toolbarSaveSync)
         {
             Task previous = AutomaticSavedRunnerSync;
+            _lastUploadLookup = null;
             Interlocked.Increment(ref _automaticSavedRunnerSyncBusy);
             AutomaticSavedRunnerSync = Task.Run(async () =>
             {
@@ -215,51 +222,73 @@ public sealed partial class RunnerSessionCoordinator
         }
     }
 
-    public async Task CheckPendingSyncAsync(CancellationToken ct = default)
+    // A check can finish the original receipt, never prepare or send a replacement.
+    // Share the Save tail so a new revision cannot overtake the original lookup.
+    private (OwnerContextStamp Owner, CharacterWorkspaceId Id, long Revision, long At)? _lastUploadLookup;
+
+    internal void CheckUploadInBackground()
+        => _ = QueueUploadLookup(automatic: true, _lifetime.Token);
+
+    internal Task CheckPendingSyncAsync(CancellationToken ct = default)
+        => QueueUploadLookup(automatic: false, ct);
+
+    private Task QueueUploadLookup(bool automatic, CancellationToken ct)
     {
         var original = State;
-        var display = BeginSyncDisplay(original,
-            PhoneStrings.Get("CheckingPendingSync", "Checking whether the last upload was saved…"), recovery: true);
-        // This exact delegate also identifies progress; another operation for the
-        // same runner cannot borrow this check's display.
-        Func<bool> current = () => !ct.IsCancellationRequested && IsSyncDisplayCurrent(display);
-        display.ProgressIdentity = current;
-        bool admitted = false;
-        NotifyChanged();
-        try
+        if (_continuationRoaming is null || original.IsDirty || original.SavedRevision < 1
+            || original.ContentRevision != original.SavedRevision || original.WorkspaceId is not { } id
+            || original.DisplayOwnerContext is not { IsValid: true } owner || owner.Owner.IsLocalSingleUser
+            || ct.IsCancellationRequested || !IsNativePersistenceOwnerCurrent(owner)) return Task.CompletedTask;
+        lock (_toolbarSaveSync)
         {
-            await _workspaceActivationGate.WaitAsync(ct);
-            admitted = true;
-            if (!current()) return;
-            if (display.Authority is not { IsValid: true } owner || owner.Owner.IsLocalSingleUser
-                || original.WorkspaceId is not { } id || _continuationRoaming is null)
+            if (Volatile.Read(ref _toolbarSaveBusy) != 0 || !AutomaticSavedRunnerSync.IsCompleted)
+                return AutomaticSavedRunnerSync;
+            if (automatic && _lastUploadLookup is { } recent && recent.Owner == owner && recent.Id == id
+                && recent.Revision == original.SavedRevision && Environment.TickCount64 - recent.At < 30_000)
+                return Task.CompletedTask;
+            _lastUploadLookup = (owner, id, original.SavedRevision, Environment.TickCount64);
+            var prior = _syncDisplay;
+            var priorNotice = _notice;
+            var priorSave = CurrentToolbarSaveOutcome;
+            AutomaticSavedRunnerSync = Task.Run(async () =>
             {
-                SetSyncDisplayNotice(display, PhoneStrings.Get("PendingSyncOpenRunner",
-                    "Link the original account and open the runner whose sync is pending, then check again."));
-                return;
-            }
-            var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
-                original.ContentRevision, original.SavedRevision, current, ct);
-            if (!current()) return;
-            SetSyncDisplayNotice(display, result.SourceRecoveryMessage ?? (result.Outcome switch
-            {
-                DesktopWorkspaceRoamingOutcome.Applied or DesktopWorkspaceRoamingOutcome.AlreadyCurrent
-                    => PhoneStrings.Get("PendingSyncVerified", "The last upload was saved online. This runner is synced to your account."),
-                DesktopWorkspaceRoamingOutcome.Conflict
-                    => PhoneStrings.Get("PendingSyncConflict", "The online copy conflicts with this runner. Keep both copies and review the online runner before syncing again."),
-                _ => PhoneStrings.Get("PendingSyncUnavailable", "Online saving is not confirmed for this runner. Keep your local data. When connected, open this runner with the original account and check again whether the last upload was saved. Newer edits may still need Save.")
-            }));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            if (current()) SetSyncDisplayNotice(display, PhoneStrings.Get("PendingSyncUnavailable",
-                "Online saving is not confirmed for this runner. Keep your local data. When connected, open this runner with the original account and check again whether the last upload was saved. Newer edits may still need Save."));
-        }
-        finally
-        {
-            if (admitted) _workspaceActivationGate.Release();
-            FinishSyncDisplay(display);
-            NotifyChanged();
+                try
+                {
+                    using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+                    lifetime.CancelAfter(TimeSpan.FromSeconds(30));
+                    bool Current() => !lifetime.IsCancellationRequested && ReferenceEquals(State.Session, original.Session)
+                        && ReferenceEquals(_syncDisplay, prior) && IsNativePersistenceOwnerCurrent(owner)
+                        && State.WorkspaceId == id && State.DisplayOwnerContext == owner
+                        && State.ContentRevision == original.ContentRevision && State.SavedRevision == original.SavedRevision;
+                    if (!Current() || _continuationRoaming.ReadPendingSync(owner, id) != true) return;
+                    string? attention = null;
+                    var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
+                        original.ContentRevision, original.SavedRevision, Current, lifetime.Token,
+                        message => attention = message).ConfigureAwait(false);
+                    if (!Current() || attention is null && !result.Success) return;
+                    lock (_toolbarSaveSync)
+                    {
+                        if (!Current()) return;
+                        if (priorSave is { RequiresReview: false } && ReferenceEquals(CurrentToolbarSaveOutcome, priorSave))
+                        {
+                            if (attention is null) _toolbarSaveOutcomes.Remove((owner.Owner, id));
+                            else _toolbarSaveOutcomes[(owner.Owner, id)] = priorSave with { Message = attention };
+                        }
+                        if (ReferenceEquals(_notice, priorNotice))
+                        {
+                            if (attention is not null) BeginSyncDisplay(original, attention, recovery: true).Terminal = true;
+                            else if (prior is not null && ReferenceEquals(prior.Text, priorNotice) && IsSyncDisplayCurrent(prior))
+                                _notice = null;
+                        }
+                    }
+                    NotifyChanged();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    // Unknown stays pending in the journal. Never infer rejection from a timeout.
+                }
+            });
+            return AutomaticSavedRunnerSync;
         }
     }
 }

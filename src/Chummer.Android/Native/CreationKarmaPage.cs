@@ -159,11 +159,12 @@ internal sealed partial class CreationKarmaPage : NativePageBase
         var state = _session.Authority!;
         var binding = NativeTheme.Body(CreationKarmaCopy.Binding(state.Binding.ContentRevision, state.Binding.SavedRevision), NativeTheme.Muted);
         binding.AutomationId = "creation-karma-binding";
-        _body.Add(binding);
+        if (NativeTheme.TechnicalDetailsEnabled) _body.Add(binding);
         _status = NativeTheme.Body(_session.QuoteCurrent && _session.Quote is { KarmaBudget.IsExact: true } quote
             ? CreationKarmaCopy.Budget(quote.KarmaBudget.Used, quote.KarmaBudget.Total, quote.KarmaBudget.Remaining)
             : _session.Selection is null ? CreationKarmaCopy.ChooseStepFirst(CreationKarmaCopy.Metatype) : CreationKarmaCopy.Pending, NativeTheme.Muted);
         _status.AutomationId = "creation-karma-budget";
+        _status.IsVisible = !_session.QuoteCurrent || _session.Quote is not { KarmaBudget.IsExact: true, KarmaBudget.Remaining: 0 };
         _body.Add(_status);
         switch (_step)
         {
@@ -1029,6 +1030,7 @@ internal sealed partial class CreationKarmaPage : NativePageBase
             await Navigation.PopAsync();
         });
         Validate();
+        AddConversionSlider(_body, input, policy.MaximumKarmaInvestment, () => Current(render, appearance));
         _body.Add(input);
         _body.Add(invalid);
         _body.Add(use);
@@ -1038,6 +1040,44 @@ internal sealed partial class CreationKarmaPage : NativePageBase
         static bool TryInvestment(string? text, out decimal value) => decimal.TryParse(text,
             NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite | NumberStyles.AllowDecimalPoint,
             CultureInfo.CurrentCulture, out value);
+    }
+
+    // The thumb selects whole Karma. Keep the localized field for exact fractional
+    // values and profile bonuses. Core reviews the amount before any spend.
+    internal static void AddConversionSlider(VerticalStackLayout body, Entry input, decimal maximum, Func<bool> current)
+    {
+        if (maximum < 1 || maximum > int.MaxValue) return;
+        var slider = new Slider
+        {
+            AutomationId = input.AutomationId + "-slider",
+            Minimum = 0, Maximum = (double)maximum, HeightRequest = 48
+        };
+        NativeTheme.BindColor(slider, Slider.MinimumTrackColorProperty, NativeTheme.Success);
+        NativeTheme.BindColor(slider, Slider.MaximumTrackColorProperty, NativeTheme.Muted);
+        NativeTheme.BindColor(slider, Slider.ThumbColorProperty, NativeTheme.Text);
+        SemanticProperties.SetDescription(slider, CreationKarmaCopy.ResourceInvestment);
+        bool projecting = false;
+        void SyncAmount()
+        {
+            if (!decimal.TryParse(input.Text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite
+                | NumberStyles.AllowTrailingWhite, CultureInfo.CurrentCulture, out decimal amount))
+                return;
+            projecting = true;
+            try { slider.Value = (double)Math.Clamp(amount, 0m, maximum); }
+            finally { projecting = false; }
+        }
+        SyncAmount();
+        input.TextChanged += (_, _) => { if (current()) SyncAmount(); };
+        slider.ValueChanged += (_, args) =>
+        {
+            if (projecting || !current()) return;
+            decimal amount = args.NewValue >= slider.Maximum ? maximum
+                : Math.Min(maximum, (decimal)Math.Round(args.NewValue, MidpointRounding.AwayFromZero));
+            string text = amount.ToString(CultureInfo.CurrentCulture);
+            if (input.Text == text) SyncAmount();
+            else input.Text = text;
+        };
+        body.Add(slider);
     }
 
     private void AddReview()

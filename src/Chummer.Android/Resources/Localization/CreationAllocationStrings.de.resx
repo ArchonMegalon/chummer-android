@@ -72,7 +72,7 @@
   <data name="Common.After" xml:space="preserve"><value>Nachher</value></data>
   <data name="Common.Anchors" xml:space="preserve"><value>Anker {0}</value></data>
   <data name="Common.AtomicDraftReceipt" xml:space="preserve"><value>Atomarer Entwurfsbeleg</value></data>
-  <data name="Common.AuthorityBlockers" xml:space="preserve"><value>Regelinstanz-Sperrgründe</value></data>
+  <data name="Common.AuthorityBlockers" xml:space="preserve"><value>Zu prüfen</value></data>
   <data name="Common.BackToBuild" xml:space="preserve"><value>Zurück zum Build</value></data>
   <data name="Common.Before" xml:space="preserve"><value>Vorher</value></data>
   <data name="Common.Blockers" xml:space="preserve"><value>Sperrgründe</value></data>
@@ -85,14 +85,14 @@
   <data name="Common.CharacterDocumentChanged" xml:space="preserve"><value>Charakterdokument geändert</value></data>
   <data name="Common.CharacterEffectStateUnsafe" xml:space="preserve"><value>Der Zustand der Charakterauswirkungen kann nicht sicher fortgesetzt werden.</value></data>
   <data name="Common.ContentRevision" xml:space="preserve"><value>Inhaltsrevision</value></data>
-  <data name="Common.CoreBlockers" xml:space="preserve"><value>Core-Sperrgründe</value></data>
+  <data name="Common.CoreBlockers" xml:space="preserve"><value>Bevor du fortfährst</value></data>
   <data name="Common.CurrentAuthoritativeBudget" xml:space="preserve"><value>Aktuelles verbindliches Budget</value></data>
   <data name="Common.Decrease" xml:space="preserve"><value>−</value></data>
   <data name="Common.Disabled" xml:space="preserve"><value>deaktiviert</value></data>
   <data name="Common.DraftRevision" xml:space="preserve"><value>Entwurfsrevision</value></data>
   <data name="Common.Enabled" xml:space="preserve"><value>aktiviert</value></data>
   <data name="Common.Exact" xml:space="preserve"><value>Exakt</value></data>
-  <data name="Common.ExactCoreBudget" xml:space="preserve"><value>Exaktes Core-Budget</value></data>
+  <data name="Common.ExactCoreBudget" xml:space="preserve"><value>Budget</value></data>
   <data name="Common.ExplicitReview" xml:space="preserve"><value>Ausdrückliche Prüfung</value></data>
   <data name="Common.Id" xml:space="preserve"><value>ID {0}</value></data>
   <data name="Common.Increase" xml:space="preserve"><value>+</value></data>
@@ -339,7 +339,7 @@
   <data name="Karma.LifestyleSource" xml:space="preserve"><value>{0} · Grundkosten {1:N2} ¥ pro {2}</value></data>
   <data name="Karma.LifestyleLine" xml:space="preserve"><value>{0} · {1} · gesamt {2:N2} ¥</value></data>
   <data name="Karma.LifestyleTotals" xml:space="preserve"><value>Budget: {0:N2} ¥ · Ausrüstung: {1:N2} ¥ · Lebensstile: {2:N2} ¥ · übrig: {3:N2} ¥ · Überschreitung: {4:N2} ¥</value></data>
-  <data name="Finalization.StartingCashHelp" xml:space="preserve"><value>Trage das Würfelergebnis für das Startgeld des angezeigten Lebensstils ein. Core begrenzt zuerst das Restgeld und addiert danach das Startgeld. Erst deine Bestätigung der nächsten Vorschau speichert die Änderungen.</value></data>
+  <data name="Finalization.StartingCashHelp" xml:space="preserve"><value>Trage das Würfelergebnis für das Startgeld des angezeigten Lebensstils ein. Restgeld bleibt nur bis zur Übernahmegrenze erhalten; danach kommt das Startgeld hinzu. Erst deine Bestätigung der nächsten Vorschau speichert die Änderungen.</value></data>
   <data name="Finalization.StartingLifestyle" xml:space="preserve"><value>Lebensstil für das Startgeld</value></data>
   <data name="Finalization.StartingCashTitle" xml:space="preserve"><value>Startgeld</value></data>
   <data name="Finalization.InvalidDiceTotal" xml:space="preserve"><value>Diese Summe passt nicht zu den Würfeln. Prüfe deinen Wurf und versuche es erneut.</value></data>
@@ -864,11 +864,11 @@ Angriffswert (Sehr nah / Nah / Mittel / Weit / Sehr weit): {3}</value></data>
   <data name="LifeDashboard.FinishHelp" xml:space="preserve"><value>Die Modulauswahl ist gespeichert. Prüfe kumulierte Zuwendungen und zusätzliche Verteilungen im Lebensmodule-Wizard, bevor du den Karriere-Einstieg bestätigst.</value></data>
   <data name="LifeDashboard.BudgetTitle" xml:space="preserve"><value>Budget der bestätigten Module</value></data>
   <data name="LifeDashboard.Budget" xml:space="preserve"><value>Bestätigte Module und Metatyp: {0} / {1} Karma · vor abschließenden Verteilungen übrig: {2}</value></data>
-  <data name="LifeDashboard.Unavailable" xml:space="preserve"><value>Die aktuellen Lebensmodul-Daten sind nicht verfügbar. Öffne den Runner erneut; Restbudget und Abschluss werden nicht geschätzt.</value></data>
+  <data name="LifeDashboard.Unavailable" xml:space="preserve"><value>Öffne den Runner erneut, um Lebensmodule zu laden.</value></data>
   <data name="LifeDashboard.Complete" xml:space="preserve"><value>Deinen Runner fertigstellen</value></data>
   <data name="LifeDashboard.Start" xml:space="preserve"><value>Deine Geschichte beginnen</value></data>
   <data name="LifeDashboard.Continue" xml:space="preserve"><value>Deine Geschichte fortsetzen</value></data>
-  <data name="LifeDashboard.Review" xml:space="preserve"><value>Prüfe die exakten Core-Auswirkungen, bevor du eine Änderung bestätigst.</value></data>
+  <data name="LifeDashboard.Review" xml:space="preserve"><value>Prüfe die Änderungen vor der Bestätigung.</value></data>
   <data name="LifeCompletion.ShowDetails" xml:space="preserve"><value>Berechnungsdetails und Quellen anzeigen</value></data>
   <data name="LifeCompletion.HideDetails" xml:space="preserve"><value>Berechnungsdetails und Quellen ausblenden</value></data>
   <data name="LifeCompletion.QualityKarma" xml:space="preserve"><value>Karma-Anpassung durch Vor- und Nachteile</value></data>

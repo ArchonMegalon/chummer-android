@@ -122,12 +122,7 @@ public sealed class PhonePlayPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow("Phone beta"));
-        _body.Add(NativeTheme.Title("Play is not enabled"));
-        _body.Add(NativeTheme.Body(
-            "This candidate has no proven replayable event overlay. Dice, condition, ammo, effects, and notes "
-            + "remain unavailable here instead of being stored as unaudited scratch values.",
-            NativeTheme.Muted));
+        _body.Add(NativeTheme.Title(PhoneStrings.Get("PlayUnavailable", "Play is unavailable here")));
     }
 }
 
@@ -178,11 +173,7 @@ public sealed class PhoneTablePage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("SR5 Table")));
-        _body.Add(NativeTheme.Title(Text("Choose a governed table flow")));
-        _body.Add(NativeTheme.Body(
-            Text("Each enabled route is backed by a typed Core/Presentation authority and exact saved-runner revision."),
-            NativeTheme.Muted));
+        _body.Add(NativeTheme.Title(Title));
         bool hasExactSr5CareerAuthority = Coordinator.State.Profile?.Created == true
             && Sr5CareerWizardCatalog.IsSr5CareerRunner(
                 characterCreated: true,
@@ -195,7 +186,7 @@ public sealed class PhoneTablePage : NativePageBase
 
         View beforeRun = NativeTheme.NavigationRow(
             Text("Before Run"),
-            Text("Review saved wounds and this runner’s supported gear, loadout, Edge and contact actions. Where supported, open Natural recovery for healing or Sustained spells to track spells already being sustained."),
+            PhoneStrings.Get("TableBeforeRun", "Prepare gear, check wounds and review contacts."),
             () => Navigation.PushAsync(new Sr5TableWizardPage(
                 Coordinator,
                 Sr5TableWizardLane.BeforeRun)),
@@ -204,7 +195,7 @@ public sealed class PhoneTablePage : NativePageBase
         _body.Add(beforeRun);
         View afterRun = NativeTheme.NavigationRow(
             Text("After Run"),
-            Text("Record local rewards or review a governed run settlement. Resolve any pending transaction first."),
+            PhoneStrings.Get("TableAfterRun", "Record rewards and settle the run."),
             async () =>
             {
                 Sr5AfterRunSettlementCoordinator authority = new(
@@ -227,10 +218,9 @@ public sealed class PhoneTablePage : NativePageBase
             afterRun.IsEnabled = false;
             _body.Add(reload);
         }
-        AddCapabilityScope("After Run authority", Sr5CareerRunCapabilityCatalog.AfterRun);
         View downtime = NativeTheme.NavigationRow(
             Text("Downtime calendar"),
-            Text("Review, confirm and persist one exact SR5 Calendar add, edit or delete with restart recovery"),
+            PhoneStrings.Get("TableDowntime", "Plan, edit or remove calendar entries."),
             () => Navigation.PushAsync(new Sr5DowntimeCalendarWizardPage(Coordinator)),
             automationId: "phone-table-downtime");
         downtime.IsEnabled = hasExactSr5CareerAuthority;
@@ -244,39 +234,18 @@ public sealed class PhoneTablePage : NativePageBase
             automationId: "phone-table-playtime");
         playtime.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(playtime);
-        Label blocker = NativeTheme.Body(
-            Text("Where available, open Buy gear, Owned gear, Loadout presets or Contacts in Before Run; each route checks this runner’s Core authorities. Buy gear uses the Career shop with cost review and confirmation. Contacts uses the Career contact editor. Selecting contacts for a run and saved run commitments are unavailable here. Downtime calendar manages calendar entries; use Natural recovery · Downtime for supported healing."),
-            NativeTheme.Danger);
-        blocker.AutomationId = "phone-table-unavailable-authorities";
-        _body.Add(NativeTheme.Card(blocker));
-    }
-
-    private void AddCapabilityScope(
-        string title,
-        IReadOnlyList<Sr5CareerRunCapability> capabilities)
-    {
-        VerticalStackLayout card = new() { Spacing = 5 };
-        card.Add(NativeTheme.Eyebrow(title));
-        foreach (Sr5CareerRunCapability capability in capabilities)
+        if (!hasExactSr5CareerAuthority)
         {
-            string status = capability.Status switch
-            {
-                Sr5CareerRunCapabilityStatus.Available => "available",
-                Sr5CareerRunCapabilityStatus.ReadOnly => "read-only",
-                Sr5CareerRunCapabilityStatus.Unavailable => "unavailable",
-                _ => throw new ArgumentOutOfRangeException()
-            };
-            Label row = NativeTheme.Body(
-                $"{capability.Label} · {status} · {capability.Authority}",
-                capability.Status == Sr5CareerRunCapabilityStatus.Unavailable
-                    ? NativeTheme.Danger
-                    : NativeTheme.Muted);
-            row.AutomationId = "phone-table-capability-" + capability.Id;
-            card.Add(row);
+            string reason = Coordinator.State.Profile?.Created != true
+                || !Sr5CareerWizardCatalog.IsSr5CareerRunner(true, Coordinator.State.Rules?.GameEdition)
+                ? PhoneStrings.Get("TableNeedsCareer", "Open an SR5 runner in Career to use the table.")
+                : Coordinator.State.IsDirty
+                    ? PhoneStrings.Get("TableSaveRunner", "Save your runner to continue.")
+                    : PhoneStrings.Get("TableReopenRunner", "Reopen your saved runner to continue.");
+            Label blocker = NativeTheme.Body(reason, NativeTheme.Muted);
+            blocker.AutomationId = "phone-table-unavailable-authorities";
+            _body.Add(blocker);
         }
-        View border = NativeTheme.Card(card);
-        border.AutomationId = "phone-table-after-run-capability-scope";
-        _body.Add(border);
     }
 }
 

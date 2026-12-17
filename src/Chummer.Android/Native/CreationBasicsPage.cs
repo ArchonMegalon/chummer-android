@@ -70,8 +70,8 @@ public sealed class CreationBasicsPage : NativePageBase
         // There is no typed creation settings-profile/sourcebook selection contract.
         // Do not infer an enabled-book list or expose an ineffective editor.
         Label blocker = NativeTheme.Body(
-            CreationAllocationStrings.Get("Basics.SourceBooksReadOnly",
-                "Source books follow this runner's saved profile. You cannot change them on this screen yet."),
+            CreationFlowStrings.Get("Basics.SourceBooksReadOnly",
+                "Source books follow this runner's saved rules profile."),
             NativeTheme.Muted);
         blocker.AutomationId = "creation-basics-sourcebooks-contract-unavailable";
         books.Add(blocker);

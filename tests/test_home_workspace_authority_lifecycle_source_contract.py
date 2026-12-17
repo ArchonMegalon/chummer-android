@@ -13,7 +13,12 @@ class HomeWorkspaceAuthorityLifecycleSourceContractTests(unittest.TestCase):
             "protected override async void OnAppearing()", maxsplit=1
         )[1].split("protected override void OnDisappearing()", maxsplit=1)[0]
 
-        initialized = appearing.index("await Coordinator.InitializeAsync()")
+        initialized = appearing.index("await InitializeForAppearanceAsync(appearanceToken)")
+        self.assertIn("=> Coordinator.InitializeAsync();", page_base)
+        home = (NATIVE / "HomePage.cs").read_text(encoding="utf-8")
+        startup = home.split("protected override async Task InitializeForAppearanceAsync(", 1)[1]
+        self.assertLess(startup.index("Coordinator.BeginStartupInitialization()"),
+                        startup.index("await startup.Completion;"))
         prepared = appearing.index(
             "await PrepareForAppearanceRefreshAsync(appearanceToken)"
         )

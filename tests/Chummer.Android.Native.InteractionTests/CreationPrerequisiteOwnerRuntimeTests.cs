@@ -32,6 +32,22 @@ internal static partial class AfterRunAuthorityHarness
             Require(draft.Bind(state, runtime.Coordinator.State)
                 && draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A"),
                 "SETUP: heritage rank missing.");
+            const string talentCategory = CharacterCreationPriorityCategoryIds.Talent;
+            Require(draft.TrySelect(state, runtime.Coordinator.State, talentCategory, "E")
+                && draft.SelectedTalent(state, runtime.Coordinator.State) is { } mundane
+                && mundane.Value.Equals(CharacterCreationMagicResonanceKinds.Mundane, StringComparison.OrdinalIgnoreCase),
+                "Selecting the sole Mundane rank must complete Talent without a second tap.");
+            var rankE = draft.SelectedOption(state, runtime.Coordinator.State, talentCategory)!;
+            var original = draft.SelectedTalent(state, runtime.Coordinator.State)!;
+            Require(CreationPrerequisitePhoneDraft.SoleMundane(rankE with
+                    { TalentOptions = [original, original with { SelectionId = "other", Value = "Other" }] }) is null
+                && CreationPrerequisitePhoneDraft.SoleMundane(rankE with
+                    { TalentOptions = [original with { IsEnabled = false }] }) is null,
+                "Alternative or blocked choices must not be silently selected.");
+            Require(draft.TrySelect(state, runtime.Coordinator.State, talentCategory, "C")
+                && draft.SelectedTalent(state, runtime.Coordinator.State) is null
+                && draft.TryClearSelection(state, runtime.Coordinator.State, talentCategory),
+                "Changing rank carried over an automatic choice.");
             var options = draft.HeritageOptions(state, runtime.Coordinator.State);
             Require(options.Any(option => option.IsEnabled && option.MetatypeName == "Elf")
                 && options.Any(option => !option.IsEnabled && option.Blockers.Contains(
@@ -1601,6 +1617,13 @@ internal static partial class AfterRunAuthorityHarness
             Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A")
                 && draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Talent, "E"),
                 "SETUP: real prerequisite ranks were unavailable.");
+            typeof(CreationPrerequisitePage).GetMethod("Refresh",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(page, null);
+            Require(!MinimalVisible(page).Any(view => view.AutomationId == "creation-prerequisite-talent-selection")
+                && draft.SelectedTalent(state, runtime.Coordinator.State) is not null,
+                "E still requires a second Talent tap.");
+            Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Talent, "C"),
+                "SETUP: a rank with real Talent choices is required for the navigation checks.");
             typeof(CreationPrerequisitePage).GetMethod("Refresh",
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(page, null);
             Button oldTalent = FindButton("creation-prerequisite-talent-selection");

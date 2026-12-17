@@ -73,7 +73,10 @@ class CreationResourcesSourceContractTests(unittest.TestCase):
             "creation-resources-authority",
         ):
             self.assertIn(automation_id, text)
-        self.assertIn("foreach (CharacterCreationResourceAllocationOption option in state.Options", text)
+        self.assertIn("var available = state.Options.Where(", text)
+        self.assertIn('new CreationIntegerSlider("creation-resources-karma-slider"', text)
+        self.assertIn("row.KarmaInvestment == target", text)
+        self.assertIn("OpenPreviewAsync(state, option.OptionId)", text)
         self.assertIn("option.IsEnabled && option.Blockers.Count == 0", text)
         self.assertIn('"creation-resources-option-{Token(option.OptionId)}"', text)
         self.assertNotIn("new CharacterCreationResourcesBudget(", text)
@@ -92,7 +95,10 @@ class CreationResourcesSourceContractTests(unittest.TestCase):
         self.assertIn("_resources.Prepare(", text)
         coordinator = source(ROOT / "src/Chummer.Android/Native/RunnerSessionCoordinator.CreationPurchases.cs")
         self.assertIn("ExplicitlyConfirmed: true", coordinator)
-        self.assertIn("ConfirmCreationResourcesPurchaseAsync(_resources, _original, _prepared)", text)
+        self.assertIn(
+            "ConfirmCreationResourcesPurchaseAsync(_resources,_original,_prepared,refreshAfterCommit:refreshForProof)",
+            "".join(text.split()),
+        )
         self.assertIn("await bound.LoadBeforeShellSyncAsync(owner, workspaceId, ct)", coordinator)
         self.assertNotIn("await bound.LoadAsync(owner, workspaceId, ct)", coordinator)
         self.assertNotIn("await _overview.LoadAsync(", text)
@@ -216,7 +222,9 @@ class CreationResourcesSourceContractTests(unittest.TestCase):
 
     def test_starting_cash_input_keeps_theme_contrast_and_explicit_numeric_choice(self) -> None:
         text = source(ROOT / "src/Chummer.Android/Native/CreationFinalizationPage.cs")
-        entry = text.split("var input = new Entry", 1)[1].split("};", 1)[0]
+        entry = text.split("var input = NativeTheme.WithColors(new Entry", 1)[1].split(");", 1)[0]
+        self.assertIn("Entry.TextColorProperty", entry)
+        self.assertIn("VisualElement.BackgroundColorProperty", entry)
         self.assertIn("TextColor = NativeTheme.Text", entry)
         self.assertIn("BackgroundColor = NativeTheme.Surface", entry)
         self.assertIn("Keyboard = Keyboard.Numeric", entry)

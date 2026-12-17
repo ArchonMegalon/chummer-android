@@ -31,9 +31,6 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Typed commerce")));
         _body.Add(NativeTheme.Title(Text("Gear and implants")));
         _body.Add(NativeTheme.Body(
-            Text("Buy, sell or remove supported gear, purchase cyberware, define a custom drug or buy more doses, or use the vehicle and drone workshop."),
-            NativeTheme.Muted));
-        _body.Add(NativeTheme.Body(
             Text("Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged."),
             NativeTheme.Muted));
 
