@@ -93,23 +93,34 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             string outcome = saved ? "Original purchase saved. Checking has changed nothing."
                 : missing ? "Original purchase not recorded in this saved runner. Checking has changed nothing."
                 : "Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.";
-            _status.Text = Text(outcome) + "\n" + Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
+            string details = Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
                 current.DisplayName, current.EffectiveValue, current.AvailableKarma);
             if (saved)
             {
-                _status.Text += "\n" + Format("Original expense amount: {0} Karma\nExpense and receipt: {1}\nPurchase revision: {2}",
-                    lookup!.Receipt!.AttributeReceipt!.ExpenseAmount,
-                    lookup.Receipt.AttributeReceipt.ExpenseId.ToString("D"), lookup.Receipt.CommittedRevision);
-                _status.Text += "\n" + Text(matchingExpense
+                if (NativeTheme.TechnicalDetailsEnabled)
+                    details += "\n" + Format("Original expense amount: {0} Karma\nExpense and receipt: {1}\nPurchase revision: {2}",
+                        lookup!.Receipt!.AttributeReceipt!.ExpenseAmount,
+                        lookup.Receipt.AttributeReceipt.ExpenseId.ToString("D"), lookup.Receipt.CommittedRevision);
+                details += "\n" + Text(matchingExpense
                     ? "One matching saved expense verified."
                     : "The receipt records the original purchase. Its current expense could not be verified; later changes may differ.");
             }
+            _status.Text = Text(outcome) + "\n" + details;
             // The visible recovery action must finish the local association after a
             // process died between the atomic character save and receipt linking.
             // Require the exact authoritative lookup first; the existing recovery
             // also checks the local owner, checkpoint and original saved revision.
             if (recover && !_receiptOnly && ((saved && matchingExpense) || missing))
+            {
                 await RecoverAttributeAsync();
+                // Only join the verified amounts to a successful link for this same purchase.
+                // Keep recovery failures and unknown outcomes visible.
+                if (matchingExpense && !token.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance)
+                    && EntryCurrent() && Coordinator.IsWizardRecoveryContextCurrent(captured)
+                    && _plan.OperationId == plan.OperationId
+                    && _plan.AttributeAdvancement?.Receipt == lookup!.Receipt!.AttributeReceipt)
+                    _status.Text = Text("Purchase saved and linked to this training plan.") + "\n" + details;
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)

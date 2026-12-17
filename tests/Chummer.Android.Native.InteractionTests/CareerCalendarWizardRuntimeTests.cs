@@ -723,6 +723,45 @@ internal static partial class AfterRunAuthorityHarness
                     && runtime.Coordinator.State.SavedRevision == saved.ContentRevision
                     && !apply.IsEnabled,
                     "Confirm must save the corrected-date advancement once and retain its receipt.");
+                var linkedPlan = plans.Read(owner, runtime.Id.Value).Single();
+                var draft = linkedPlan.AttributeAdvancement!.Checkpoint.Draft;
+                var technical = NativeTheme.TechnicalDetailsEnabled;
+                try
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    NativeTheme.TechnicalDetailsEnabled = false;
+                    page = new Sr5DowntimeTrainingCompletionPage(runtime.Coordinator, plans, linkedPlan);
+                    _ = new Window(new NavigationPage(page));
+                    IssuedPageLifecycle(page, "OnAppearing");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    var summary = Find<Label>("summary").Text;
+                    var status = Find<Label>("status");
+                    string expected = Sr5CareerFlowStrings.Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
+                        draft.Quote.DisplayName, draft.Quote.TargetValue, draft.Plan.SavedCharacterKarma);
+                    Require(summary.Contains(Sr5CareerFlowStrings.Format("Reviewed {0} {1} → {2}\nCost {3} Karma · Expected balance {4} Karma",
+                            draft.Quote.DisplayName, draft.Quote.EffectiveValue, draft.Quote.TargetValue,
+                            draft.Quote.KarmaCost, draft.Plan.SavedCharacterKarma))
+                        && !summary.Contains(plan.OperationId.ToString("D"))
+                        && !summary.Contains(draft.Plan.ExpenseId.ToString("D"))
+                        && status.Text.Contains(expected), "Reopening training must distinguish the quote from current values.");
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        var recover = Find<Button>("recover");
+                        Require(recover.IsVisible && recover.IsEnabled, "The original purchase must remain checkable.");
+                        await ui.BeginAsyncVoid(() => ((IButtonController)recover).SendClicked());
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                        Require(status.Text.Contains(Sr5CareerFlowStrings.Text("Purchase saved and linked to this training plan."))
+                            && status.Text.Contains(expected)
+                            && status.Text.Contains(Sr5CareerFlowStrings.Text("One matching saved expense verified."))
+                            && !status.Text.Contains(draft.Plan.ExpenseId.ToString("D"))
+                            && !Find<Button>("apply").IsVisible && !Find<Button>("review").IsVisible,
+                            "Checking training lost the saved amounts, exposed receipt details or offered another purchase.");
+                        RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                        Require(plans.Read(owner, runtime.Id.Value).Single().Digest == linkedPlan.Digest,
+                            "Reading an already linked purchase changed the plan.");
+                    }
+                }
+                finally { NativeTheme.TechnicalDetailsEnabled = technical; }
                 Console.WriteLine("PASS training completion dates: suffixes and malformed/order dates rejected without plan/runner writes; corrected full date preview, cancel and one confirmed saved advancement.");
             }
             finally { IssuedPageLifecycle(page, "OnDisappearing"); }
