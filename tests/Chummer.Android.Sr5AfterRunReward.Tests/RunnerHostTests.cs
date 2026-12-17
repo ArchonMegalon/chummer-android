@@ -13,6 +13,7 @@ internal static partial class RewardPhoneTests
         (nameof(RealHostPartialReloadsCommittedRewardWithoutChangingSelection), RealHostPartialReloadsCommittedRewardWithoutChangingSelection),
         (nameof(RealHostPreparedRewardKeepsIdentityThroughSave), RealHostPreparedRewardKeepsIdentityThroughSave),
         (nameof(RealHostOwnerBoundRefreshKeepsOriginalContext), RealHostOwnerBoundRefreshKeepsOriginalContext),
+        (nameof(RealHostReloadNeedsCurrentCareerEntry), RealHostReloadNeedsCurrentCareerEntry),
         (nameof(RealHostDisplayOwnerChangePreventsHandoff), RealHostDisplayOwnerChangePreventsHandoff),
         (nameof(RealHostReloadErrorStillAllowsReadOnlyRecovery), RealHostReloadErrorStillAllowsReadOnlyRecovery),
         (nameof(RealHostCancelledReloadKeepsReadOnlyRecoveryAvailable), RealHostCancelledReloadKeepsReadOnlyRecoveryAvailable),
@@ -99,6 +100,32 @@ internal static partial class RewardPhoneTests
         session.CurrentPersistenceOwner = () => context with { TransitionRevision = 2 };
         Require(session.AfterRunSavedSyncHint(fixture.WorkspaceId, context) is null,
             "The saved hint crossed a persistence-owner transition.");
+    }
+
+    private static async Task RealHostReloadNeedsCurrentCareerEntry()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var context = new OwnerContextStamp(OwnerScope.LocalSingleUser, "reward-host-test", 1);
+        using var session = RewardSession(host, out var presenter, out var owner, context);
+        CareerSocialEntry Current() => new(context, session.CaptureAfterRunRewardBinding(owner.CurrentOwnerId));
+        session.CurrentCareerNavigation = Current;
+        Require(session.CaptureAfterRunReload() is null, "A fresh page offered to reload a reward.");
+        var model = await SessionReview(session, owner);
+        presenter.BeforeLoad = _ => throw new IOException("Unable to refresh this runner.");
+        await model.ConfirmAsync();
+        Equal(1, host.Service.CommitCalls);
+        var original = session.CaptureAfterRunReload() ?? throw new InvalidOperationException("Missing reload action.");
+        presenter.BeforeLoad = null;
+        int reads = presenter.Loads;
+        session.CurrentCareerNavigation = null;
+        await MustReject(() => session.ReloadAfterRunRewardWorkspaceAsync(original.Runner, default, original));
+        Equal(reads, presenter.Loads);
+        session.CurrentCareerNavigation = Current;
+        await session.ReloadAfterRunRewardWorkspaceAsync(original.Runner, default, original);
+        Equal(reads + 1, presenter.Loads);
+        Require(session.CaptureAfterRunReload() is null, "Reload stayed visible after a successful refresh.");
+        Equal(1, host.Service.CommitCalls);
     }
 
     private static async Task RealHostDisplayOwnerChangePreventsHandoff()
