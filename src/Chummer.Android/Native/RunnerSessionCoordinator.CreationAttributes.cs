@@ -189,6 +189,11 @@ public sealed partial class RunnerSessionCoordinator
             || issued.Load.Display.DisplayOwnerContext is not { } owner)
             return RejectedAttributes(CharacterCreationAttributesBlockers.StaleWorkspaceRevision);
         var original = issued.Load.Display;
+        Task<T> SaveStepAsync<T>(Func<T> step)
+            => _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+                ? androidOwner.RunAttributeSaveStepAsync(owner, step, ct)
+                : Task.Run(step, ct);
+
         CharacterCreationFoundationResult<CharacterCreationAttributesReceipt> result;
         CharacterCreationAttributesPreview canonical;
         // A background projection can hold the phone's non-blocking owner lease.
@@ -199,13 +204,13 @@ public sealed partial class RunnerSessionCoordinator
             ct.ThrowIfCancellationRequested();
             if (!IsCreationAttributesPreviewCurrent(preview))
                 return RejectedAttributes(CharacterCreationAttributesBlockers.StaleWorkspaceRevision);
-            var live = await Task.Run(() => service.Load(owner, new(preview.Binding.WorkspaceId)), ct);
+            var live = await SaveStepAsync(() => service.Load(owner, new(preview.Binding.WorkspaceId)));
             if (!IsCreationAttributesPreviewCurrent(preview) || live.Value is not { } state
                 || !CreationAttributesPhoneAuthority.CanConfirmPreview(state, original, preview, allocations,
                     issued.PlayerChosenAttributeIds))
                 return RejectedAttributes(CharacterCreationAttributesBlockers.PreviewDigestMismatch);
-            var reprojection = await Task.Run(() => service.Preview(owner, new(preview.Binding, allocations)
-                { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() }), ct);
+            var reprojection = await SaveStepAsync(() => service.Preview(owner, new(preview.Binding, allocations)
+                { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() }));
             if (!IsCreationAttributesPreviewCurrent(preview)
                 || !CreationAttributesPhoneAuthority.CanAdoptPreview(state, original, reprojection, allocations,
                     issued.PlayerChosenAttributeIds)
@@ -220,12 +225,12 @@ public sealed partial class RunnerSessionCoordinator
             {
                 // Core acquires and releases the exact original owner's lease on this
                 // worker, including the atomic checkpoint; no lease crosses an await.
-                result = await Task.Run(() =>
+                result = await SaveStepAsync(() =>
                 {
                     Interlocked.Exchange(ref entered, 1);
                     return service.Confirm(owner, new(canonical.Binding, allocations, canonical.PreviewDigest, true)
                         { PlayerChosenAttributeIds = issued.PlayerChosenAttributeIds?.ToArray() });
-                }, ct);
+                });
             }
             catch (OperationCanceledException) when (Volatile.Read(ref entered) == 0)
             { issued.ConfirmationStarted = false; throw; }

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
 
@@ -9,6 +10,9 @@ internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunCreationAutosaveAsync(string contentRoot)
     {
+        await VerifyMundaneEdgeAutosave496Async(contentRoot);
+        await VerifyAttributeWriterContentionAsync(contentRoot, changeOwner: false);
+        await VerifyAttributeWriterContentionAsync(contentRoot, changeOwner: true);
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -276,6 +280,224 @@ internal static partial class AfterRunAuthorityHarness
             }
             Console.WriteLine("PASS fixed allocation footer: refusal, saving precedence, saved draft, failure and uncertain write");
         });
+    }
+
+    internal static async Task VerifyMundaneEdgeAutosave496Async(string contentRoot)
+    {
+        string directory = Directory.CreateTempSubdirectory("chummer-496-edge-autosave-").FullName;
+        try
+        {
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                CharacterWorkspaceId id;
+                var expected = new Dictionary<string, int>(StringComparer.Ordinal)
+                {
+                    ["BOD"] = 1, ["AGI"] = 1, ["REA"] = 1, ["STR"] = 1,
+                    ["CHA"] = 1, ["INT"] = 1, ["LOG"] = 1, ["WIL"] = 1, ["EDG"] = 2
+                };
+                AttributesCommitProbe? probe = null;
+                await using (var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: LocalOwners(),
+                    creationPrerequisite: true, creationFinalization: true, creationAttributes: true, creationSkills: true,
+                    productionCreationOverview: true, retainedStateDirectory: directory,
+                    attributesDecorator: inner => probe = new(inner)))
+                {
+                    var coordinator = runtime.Coordinator;
+                    await coordinator.InitializeAsync();
+                    await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                    var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+                        fixtureAlias: "MundaneEdge496", mundaneEdge496: true);
+                    id = before.Id;
+                    await runtime.Shell.InitializeAsync(default);
+                    await runtime.Presenter.InitializeAsync(default);
+                    await runtime.Presenter.LoadAsync(id, default);
+                    var loaded = coordinator.LoadCreationAttributes();
+                    Require(loaded is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: { } }
+                            && CreationAttributesPhoneAuthority.IsReady(loaded.Value, coordinator.State),
+                        "496 stage=initial-authority; outcome=" + loaded.Outcome + "; blockers=" + string.Join(",", loaded.Blockers));
+                    var state = loaded.Value!;
+                    Require(state.PendingDraft is null && state.NormalPointBudget.Total == 20 && state.NormalPointBudget.Remaining == 20
+                            && state.SpecialPointBudget.Total == 3 && state.SpecialPointBudget.Remaining == 3
+                            && expected.All(choice => state.Attributes.Any(a => a.AttributeId == choice.Key && a.Current == choice.Value)),
+                        "496 stage=fixture; code=unexpected-human-baselines-or-priority-budgets");
+                    var page = new CreationAttributesPage(coordinator, state);
+                    var window = new Window(new NavigationPage(page));
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    var revision = before.ContentRevision;
+                    int gestures = 0;
+                    foreach (var (attributeId, target) in new (string, int)[]
+                    {
+                        ("BOD", 4), ("AGI", 3), ("REA", 4), ("STR", 3), ("CHA", 2),
+                        ("INT", 5), ("LOG", 4), ("WIL", 3), ("EDG", 5)
+                    })
+                    {
+                        string stage = "496 stage=gesture-" + attributeId;
+                        var slider = MinimalVisible(page).OfType<Slider>().SingleOrDefault(x =>
+                            x.AutomationId == "creation-attributes-slider-" + attributeId.ToLowerInvariant())
+                            ?? throw new InvalidOperationException(stage + "; code=slider-missing");
+                        Require(slider.IsEnabled && slider.Value == expected[attributeId],
+                            stage + "; code=slider-unavailable-or-wrong-start");
+                        ((ISliderController)slider).SendDragStarted();
+                        if (attributeId == "EDG")
+                        {
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = 3));
+                            typeof(RunnerSessionCoordinator).GetMethod("NotifyChanged",
+                                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(coordinator, null);
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            Require(MinimalVisible(page).Contains(slider), stage + "; code=slider-detached-during-drag");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = 4));
+                        }
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => slider.Value = target));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(probe!.ConfirmCalls == gestures, stage + "; code=write-before-drag-ended");
+                        ((ISliderController)slider).SendDragCompleted();
+                        bool saved;
+                        if (attributeId == "EDG")
+                        {
+                            // Join the real idle save. A manual flush could hide a dropped gesture.
+                            var status = MinimalVisible(page).OfType<Label>().Single(x =>
+                                x.AutomationId == "creation-attributes-save-status");
+                            string pending = PhoneStrings.Get("CreationAutosavePending", "Not saved yet…");
+                            string saving = PhoneStrings.Get("CreationAutosaveSaving", "Saving…");
+                            for (int wait = 0; wait < 400 && (status.Text == pending || status.Text == saving); wait++)
+                                await Task.Delay(50);
+                            saved = status.Text == PhoneStrings.Get("CreationAutosaveSaved", "Saved");
+                        }
+                        else saved = await page.FlushAutosaveAsync();
+                        gestures++;
+                        expected[attributeId] = target;
+                        var authority = coordinator.LoadCreationAttributes();
+                        Require(saved && probe!.ConfirmCalls == gestures
+                                && authority is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: { } },
+                            stage + "; code=autosave-result; saved=" + saved + "; confirms=" + probe!.ConfirmCalls
+                                + "; outcome=" + authority.Outcome + "; blockers=" + string.Join(",", authority.Blockers));
+                        var fresh = authority.Value!;
+                        Require(coordinator.IsCreationAttributesStateCurrent(fresh)
+                                && expected.All(choice => fresh.Attributes.Any(a => a.AttributeId == choice.Key && a.Current == choice.Value))
+                                && fresh.NormalPointBudget.Remaining == 20 - expected.Where(x => x.Key != "EDG").Sum(x => x.Value - 1)
+                                && fresh.SpecialPointBudget.Remaining == 3 - (expected["EDG"] - 2),
+                            stage + "; code=authority-values-or-budgets");
+                        var read = new FileWorkspaceStore(directory).Get(id);
+                        Require(read.Success && read.Value is not null, stage + "; code=file-store-reopen-failed");
+                        var cold = read.Value!;
+                        Require(cold.ContentRevision > revision && cold.SavedRevision == cold.ContentRevision
+                                && cold.Document.AuxiliaryState.CharacterCreationAttributesDraft is { } draft
+                                && expected.All(choice => draft.Attributes.Any(a => a.AttributeId == choice.Key && a.Current == choice.Value)),
+                            stage + "; code=persisted-revision-or-values");
+                        revision = cold.ContentRevision;
+                    }
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                }
+
+                var checkpoint = new FileWorkspaceStore(directory).Get(id);
+                Require(checkpoint.Success && checkpoint.Value is not null, "496 stage=restart; code=checkpoint-missing");
+                await using var reopened = new NativeRewardRuntime(contentRoot, linkedOwners: LocalOwners(),
+                    creationPrerequisite: true, creationFinalization: true, creationAttributes: true, creationSkills: true,
+                    productionCreationOverview: true, retainedStateDirectory: directory);
+                reopened.Id = id;
+                await reopened.Coordinator.InitializeAsync();
+                await AccountStartupTask(reopened.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await reopened.Shell.InitializeAsync(default);
+                await reopened.Presenter.InitializeAsync(default);
+                await reopened.Presenter.LoadAsync(id, default);
+                var reloaded = reopened.Coordinator.LoadCreationAttributes();
+                Require(reloaded is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: { } }
+                        && reopened.Coordinator.IsCreationAttributesStateCurrent(reloaded.Value),
+                    "496 stage=fresh-authority; outcome=" + reloaded.Outcome + "; blockers=" + string.Join(",", reloaded.Blockers));
+                var restored = reloaded.Value!;
+                Require(expected["EDG"] == 5 && expected.All(choice =>
+                            restored.Attributes.Any(a => a.AttributeId == choice.Key && a.Current == choice.Value))
+                        && restored.NormalPointBudget.Remaining == 0 && restored.SpecialPointBudget.Remaining == 0,
+                    "496 stage=fresh-authority; code=edge-or-normal-values-or-exhausted-budgets");
+                var afterReload = new FileWorkspaceStore(directory).Get(id);
+                Require(afterReload.Success && afterReload.Value is { } unchanged
+                        && unchanged.ContentRevision == checkpoint.Value!.ContentRevision,
+                    "496 stage=fresh-authority; code=reload-rewrote-checkpoint");
+                Console.WriteLine("PASS 496 Mundane Edge autosave: nine gestures, cold reads, fresh authority, Edge 5 and no remaining points");
+            });
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+
+        static AndroidAccountOwnerContextAccessor LocalOwners()
+        {
+            var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+            var owners = new AndroidAccountOwnerContextAccessor(account);
+            var credentials = (SemaphoreSlim)account.GetType()
+                .GetField("_credentialCommitGate", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(account)!;
+            credentials.Wait();
+            try { account.OwnerAuthority.PublishLocal(); }
+            finally { credentials.Release(); }
+            return owners;
+        }
+    }
+
+    internal static async Task VerifyAttributeWriterContentionAsync(string contentRoot, bool changeOwner)
+    {
+        var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+        var owners = new AndroidAccountOwnerContextAccessor(account);
+        var credentials = (SemaphoreSlim)account.GetType()
+            .GetField("_credentialCommitGate", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(account)!;
+        credentials.Wait();
+        try { account.OwnerAuthority.PublishLocal(); }
+        finally { credentials.Release(); }
+        AttributesCommitProbe? probe = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            creationPrerequisite: true, creationFinalization: true, creationAttributes: true, creationSkills: true,
+            productionCreationOverview: true, attributesDecorator: inner => probe = new(inner));
+        var coordinator = runtime.Coordinator;
+        await coordinator.InitializeAsync();
+        await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true, mundaneEdge496: true);
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(before.Id, default);
+        var state = coordinator.LoadCreationAttributes().Value!;
+        var allocations = state.Attributes.Select(a => new CharacterCreationAttributeAllocation(a.AttributeId,
+            a.AttributeId == "EDG" ? 3 : 0, 0)).ToArray();
+        var preview = coordinator.PreviewCreationAttributes(state.Binding, allocations).Value!;
+        Require(preview is { CanConfirm: true }, "Expected a legal Edge preview.");
+
+        // Simulate account metadata work in the gap between the last preview
+        // and Core taking the owner lease for its single atomic confirmation.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        probe!.BeforeConfirm = () =>
+        {
+            Require(credentials.Wait(0), "Expected an idle credential gate before confirmation.");
+            entered.SetResult();
+        };
+        var confirmation = coordinator.ConfirmCreationAttributesAsync(preview, allocations);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        try
+        {
+            await Task.WhenAny(confirmation, Task.Delay(150));
+            if (changeOwner)
+            {
+                account.OwnerAuthority.Invalidate();
+                account.OwnerAuthority.PublishLocal();
+            }
+        }
+        finally { credentials.Release(); }
+
+        var result = await confirmation.WaitAsync(TimeSpan.FromSeconds(60));
+        var read = new FileWorkspaceStore(runtime.StateDirectory).Get(before.Id).Value!;
+        Require(probe.ConfirmCalls == 1, "The original confirmation was repeated.");
+        if (changeOwner)
+        {
+            Require(result.Receipt is null && result.RefreshedState is null
+                && read.ContentRevision == before.ContentRevision
+                && read.Document.AuxiliaryState.CharacterCreationAttributesDraft is null,
+                "A new owner generation must invalidate a waiting Edge confirmation.");
+        }
+        else
+        {
+            Require(result.Receipt is not null && result.RefreshedState is not null
+                && read.ContentRevision == result.Receipt.ContentRevision
+                && read.Document.AuxiliaryState.CharacterCreationAttributesDraft?.Attributes
+                    .Single(a => a.AttributeId == "EDG").Current == 5,
+                "Same-owner credential work dropped the Edge edit: " + result.Outcome
+                    + "; blockers=" + string.Join(",", result.Blockers));
+        }
+        Console.WriteLine("PASS Edge save during credential work, changed owner=" + changeOwner);
     }
 
     private static async Task VerifyAttributeReadContentionAsync(string contentRoot)
