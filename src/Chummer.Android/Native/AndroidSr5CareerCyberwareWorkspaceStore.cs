@@ -13,6 +13,17 @@ public sealed class AndroidSr5CareerCyberwareWorkspaceStore(
     IWorkspaceStore store, CareerCommerceOwnerAdmission admission)
     : ISr5CareerCyberwareWorkspaceStore, ISr5CareerAugmentationWorkspaceStore
 {
+    public bool TryFinalizeUnappliedAugmentation(
+        Sr5CareerCyberwareWorkspaceSnapshot expected, CharacterAugmentationPurchaseCommand command,
+        ICharacterAugmentationPurchaseAuthority authority)
+    {
+        admission.RequireSnapshot(expected.WorkspaceId, expected);
+        var owner = admission.RequireOwner(expected.WorkspaceId);
+        return expected.WorkspaceIncarnationId is { } incarnation
+            && store is ICharacterAugmentationPurchaseResolutionCapability recovery
+            && recovery.TryFinalizeUnappliedAugmentationPurchase(owner, expected.WorkspaceId, incarnation, command, authority);
+    }
+
     public CharacterAugmentationPurchaseCommitResult CommitAugmentation(
         Sr5CareerCyberwareWorkspaceSnapshot expected,
         CharacterAugmentationPurchaseCommand command,
@@ -21,6 +32,13 @@ public sealed class AndroidSr5CareerCyberwareWorkspaceStore(
     {
         admission.RequireSnapshot(expected.WorkspaceId, expected);
         var owner = admission.RequireOwner(expected.WorkspaceId);
+        if (store is ICharacterAugmentationPurchaseResolutionCapability guarded)
+        {
+            if (expected.WorkspaceIncarnationId is not { } incarnation)
+                throw new InvalidOperationException("Reopen the saved runner before buying an implant.");
+            return guarded.CommitAugmentationPurchaseForIncarnation(
+                owner, expected.WorkspaceId, incarnation, command, authority, cancellationToken);
+        }
         if (store is not ICharacterAugmentationPurchaseCommitCapability atomic)
             throw new InvalidOperationException("The saved runner store cannot commit this purchase.");
         return atomic.CommitAugmentationPurchase(owner, expected.WorkspaceId, command, authority, cancellationToken);
@@ -35,7 +53,7 @@ public sealed class AndroidSr5CareerCyberwareWorkspaceStore(
                 workspaceId,
                 value.ContentRevision,
                 value.SavedRevision,
-                value.Document))
+                value.Document) { WorkspaceIncarnationId = value.LocalHistory?.IncarnationId })
             : null;
     }
 

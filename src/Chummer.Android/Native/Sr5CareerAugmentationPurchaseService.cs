@@ -60,7 +60,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         if (!SameWorkspace(current, captured.Workspace)) throw Stale();
         var pending = journal.Read(owners.RequireOwner(workspace), workspace);
         if (!Sr5CareerAugmentationIdentity.Same(pending, captured.Pending)) throw Stale();
-        if (pending is not null) return Recover(current, pending);
+        if (pending is not null) return Recover(current, pending, resolveInterrupted: true);
         if (PurchaseBlocker(workspace, ordinary: false) is { } blocker)
             return Bind(Sr5CareerAugmentationPurchaseSnapshot.Blocked(workspace, blocker));
         if (preparation is null || preparation.Kind != captured.Kind || preparation.ContentRevision != current.ContentRevision
@@ -127,7 +127,8 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             || command.ExpectedCharacterDigest != preparation.CharacterDigest
             || command.ExpectedCatalogDigest != preparation.CatalogDigest
             || command.ExpectedSettingsProfileId != preparation.SettingsProfileId) throw Stale();
-        var pending = new Sr5CareerAugmentationPending(command, owner.IsLocalSingleUser);
+        var pending = new Sr5CareerAugmentationPending(command, owner.IsLocalSingleUser)
+        { WorkspaceIncarnationId = current.WorkspaceIncarnationId };
         if (!pending.Matches(owner, current.WorkspaceId)) throw Stale();
         cancellationToken.ThrowIfCancellationRequested();
         journal.Create(pending); // Full command, fsync, atomic rename, directory fsync, exact readback.
@@ -165,8 +166,8 @@ public sealed class Sr5CareerAugmentationPurchaseService(
         if (!expected.CanAcknowledge || expected.Pending is null) throw Stale();
         var pending = journal.Read(owners.RequireOwner(expected.WorkspaceId), expected.WorkspaceId);
         if (!Sr5CareerAugmentationIdentity.Same(pending, expected.Pending)) throw Stale();
-        var resolved = Recover(ReadClean(expected.WorkspaceId), pending!);
-        if (!resolved.CanAcknowledge) return resolved;
+        var resolved = Recover(ReadClean(expected.WorkspaceId), pending!, resolveInterrupted: true);
+        if (!resolved.CanAcknowledge || resolved.Status != expected.Status) return resolved;
         journal.ClearResolved(pending!);
         return Load(expected.WorkspaceId, kind);
     }
@@ -180,7 +181,8 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             || expected.Preparation is not { Exact: true } original
             || journal.Read(owners.RequireOwner(expected.WorkspaceId), expected.WorkspaceId) is not null) throw Stale();
         var current = ReadClean(expected.WorkspaceId);
-        if (current.ContentRevision != expected.ContentRevision || current.SavedRevision != expected.SavedRevision
+        if (current.WorkspaceIncarnationId != expected.WorkspaceIncarnationId
+            || current.ContentRevision != expected.ContentRevision || current.SavedRevision != expected.SavedRevision
             || current.Document.Content != original.CharacterXml) throw Stale();
         var preparation = authority.PrepareAugmentation(current.Document.Content, current.ContentRevision, original.Kind);
         if (!preparation.Exact || preparation.Kind != original.Kind
@@ -192,20 +194,36 @@ public sealed class Sr5CareerAugmentationPurchaseService(
     }
 
     private Sr5CareerAugmentationPurchaseSnapshot Recover(Sr5CareerCyberwareWorkspaceSnapshot current,
-        Sr5CareerAugmentationPending pending)
+        Sr5CareerAugmentationPending pending, bool resolveInterrupted = false)
     {
         if (!pending.Matches(owners.RequireOwner(current.WorkspaceId), current.WorkspaceId)) throw Stale();
+        if (pending.WorkspaceIncarnationId is { } reviewed && reviewed != current.WorkspaceIncarnationId)
+            return Pending(current, pending, "This runner was replaced. Check the original runner for this purchase.");
         var result = authority.LookupAugmentation(current.Document.Content, pending.Command);
         if (result.AlreadyApplied && ReceiptMatches(result.Receipt, pending.Command)
             && current.ContentRevision >= result.Receipt!.NewContentRevision)
             return Bind(new(current.WorkspaceId, current.ContentRevision, current.SavedRevision, null,
                 pending.Command.Selection, null, pending.Command, pending, result.Receipt,
                 Sr5CareerAugmentationPurchaseStatus.Applied, "Implant purchase verified in the saved runner.", []));
-        if (pending.Rejection is not null && !result.Applied && !result.AlreadyApplied)
-            return Bind(new(current.WorkspaceId, current.ContentRevision, current.SavedRevision, null,
-                pending.Command.Selection, null, pending.Command, pending, null,
-                Sr5CareerAugmentationPurchaseStatus.NotApplied, "The purchase was not saved.", [pending.Rejection]));
+        if (!result.Applied && !result.AlreadyApplied && result.Receipt is null)
+        {
+            if (pending.Rejection is { } rejection)
+                return NotApplied(rejection);
+
+            // Missing receipts alone say nothing about a delayed writer. Only a
+            // fresh recovery or acknowledgement may ask Core to exclude it.
+            // Recheck the decision on acknowledgement, retaining the original
+            // journal until that second read succeeds. Never reissue a purchase.
+            if (resolveInterrupted && pending.WorkspaceIncarnationId is not null
+                && workspaces.TryFinalizeUnappliedAugmentation(current, pending.Command, authority))
+                return NotApplied("No payment was taken. You can review a new purchase.");
+        }
         return Pending(current, pending, "The purchase result is unknown. Check the saved result again. The purchase will not be repeated.");
+
+        Sr5CareerAugmentationPurchaseSnapshot NotApplied(string detail) => Bind(new(
+            current.WorkspaceId, current.ContentRevision, current.SavedRevision, null,
+            pending.Command.Selection, null, pending.Command, pending, null,
+            Sr5CareerAugmentationPurchaseStatus.NotApplied, "The purchase was not saved.", [detail]));
     }
 
     private Sr5CareerAugmentationPurchaseSnapshot Pending(Sr5CareerCyberwareWorkspaceSnapshot current,
@@ -221,7 +239,8 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             ? authority.QuoteAugmentation(preparation, selection) : null;
         return Bind(new(current.WorkspaceId, current.ContentRevision, current.SavedRevision, preparation,
             selection, quote, null, null, null, Sr5CareerAugmentationPurchaseStatus.Editing,
-            string.Empty, preparation.Blockers));
+            string.Empty, preparation.Blockers)
+        { WorkspaceIncarnationId = current.WorkspaceIncarnationId });
     }
 
     private Sr5CareerAugmentationPurchaseSnapshot Bind(Sr5CareerAugmentationPurchaseSnapshot snapshot)
@@ -253,7 +272,8 @@ public sealed class Sr5CareerAugmentationPurchaseService(
     }
 
     private static bool SameWorkspace(Sr5CareerCyberwareWorkspaceSnapshot left, Sr5CareerCyberwareWorkspaceSnapshot right)
-        => left.WorkspaceId == right.WorkspaceId && left.ContentRevision == right.ContentRevision
+        => left.WorkspaceId == right.WorkspaceId && left.WorkspaceIncarnationId == right.WorkspaceIncarnationId
+            && left.ContentRevision == right.ContentRevision
             && left.SavedRevision == right.SavedRevision && left.Document.Content == right.Document.Content;
 
     private static bool ReceiptMatches(CharacterAugmentationPurchaseReceipt? receipt, CharacterAugmentationPurchaseCommand command)

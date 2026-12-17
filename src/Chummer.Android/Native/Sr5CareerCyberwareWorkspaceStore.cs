@@ -6,7 +6,10 @@ public sealed record Sr5CareerCyberwareWorkspaceSnapshot(
     CharacterWorkspaceId WorkspaceId,
     long ContentRevision,
     long SavedRevision,
-    WorkspaceDocument Document);
+    WorkspaceDocument Document)
+{
+    internal string? WorkspaceIncarnationId { get; init; }
+}
 
 public sealed record Sr5CareerCyberwareWorkspaceWriteResult(
     bool Applied,
