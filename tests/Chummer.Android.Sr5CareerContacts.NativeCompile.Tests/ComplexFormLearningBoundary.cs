@@ -17,9 +17,18 @@ public sealed partial class RunnerSessionCoordinator
     internal bool IsCareerComplexFormLearningIdentityCurrent(CareerSocialEntry entry)
         => IsCareerSocialEntryCurrent(entry);
 
+    internal int ComplexFormReadFailures { get; set; }
+
     internal Task<CareerComplexFormLearningScreen?> LoadCareerComplexFormLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
-        => Task.FromResult<CareerComplexFormLearningScreen?>(new(entry, null, ComplexFormCatalog));
+    {
+        if (ComplexFormReadFailures > 0)
+        {
+            ComplexFormReadFailures--;
+            throw new IOException("Unavailable source list");
+        }
+        return Task.FromResult<CareerComplexFormLearningScreen?>(new(entry, null, ComplexFormCatalog));
+    }
 
     internal Task<CareerComplexFormLearningPreviewState?> PreviewCareerComplexFormLearningAsync(
         CareerComplexFormLearningScreen screen, CharacterCareerComplexFormLearningCatalogEntry selection,

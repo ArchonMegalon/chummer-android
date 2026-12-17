@@ -40,6 +40,21 @@ internal static partial class Program
     private static string ComplexFormRowId(CharacterCareerComplexFormLearningCatalogEntry entry)
         => ComplexFormPrefix + "review-" + entry.SourceId.ToString("D");
 
+    private static async Task ComplexFormReadRetryAsync()
+    {
+        var coordinator = ComplexFormCoordinator();
+        coordinator.ComplexFormReadFailures = 1;
+        var page = await OpenComplexFormAsync(coordinator);
+        Check(!Button(page, ComplexFormPrefix + "select").IsEnabled, "failed read disables the chooser");
+        var retry = Button(page, ComplexFormPrefix + "reload");
+        await ClickAsync(page, retry);
+        Check(ComplexFormRows(page).Any(row => row.IsEnabled), "retry restores available sources");
+        var fresh = await OpenComplexFormAsync(ComplexFormCoordinator());
+        Equal(VisibleText(fresh), VisibleText(page), "retry removes obsolete learning instructions");
+        Equal(0, coordinator.ComplexFormPreviews.Count + coordinator.ComplexFormConfirmations.Count,
+            "retry must only read sources");
+    }
+
     private static async Task ComplexFormChooserAsync()
     {
         var coordinator = ComplexFormCoordinator();

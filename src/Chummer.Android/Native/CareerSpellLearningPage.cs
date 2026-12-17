@@ -51,13 +51,10 @@ public sealed class CareerSpellLearningPage : NativePageBase
         close.Clicked += async (_, _) => { if (Current()) await Navigation.PopAsync(); };
         _body.Add(close);
         try { await LoadAsync(Current, load.Token); }
-        catch (OperationCanceledException) when (load.IsCancellationRequested)
-        {
-            if (Current()) _notice = Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.");
-        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _notice = Sr5CareerFlowStrings.Text("The learning result could not be checked. Reopen this page before starting another operation.");
+            // An interrupted initial read has no purchase outcome. Show Retry only while the list is unavailable.
+            if (Current()) _screen = null;
         }
     }
 
@@ -168,9 +165,7 @@ public sealed class CareerSpellLearningPage : NativePageBase
         }
         else
         {
-            AddNotice(Sr5CareerFlowStrings.Text(_screen is null
-                ? "Spell learning is unavailable. Reopen this page for the current saved SR5 Career runner."
-                : "The available spell and ritual list cannot be loaded. New learning is unavailable."),
+            AddNotice(Sr5CareerFlowStrings.Text("The available spell and ritual list cannot be loaded. New learning is unavailable."),
                 "sr5-career-spell-learning-unavailable");
             AddNotice(Sr5CareerFlowStrings.Text("Limited, extended, alchemical, and free learning are unavailable here."),
                 "sr5-career-spell-learning-variants");

@@ -171,6 +171,27 @@ internal static partial class Program
         Equal(1, coordinator.PaymentListReads, "pending state never refreshes the lifestyle list");
     }
 
+    private static async Task PaymentPreparationFailureAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator { FailNextPaymentPreparation = true };
+        int revision = coordinator.Current.Revision;
+        var page = await OpenPaymentPageAsync(coordinator);
+        await ClickAsync(page, Button(page, ReviewPaymentId(coordinator)));
+        var confirm = Button(page, Payment + "confirm");
+        await ClickAsync(page, confirm);
+
+        Equal((2, 2, 1, 1, 0, 0), PaymentActivity(coordinator), "check the payment state and list without a write");
+        Equal(revision, coordinator.Current.Revision, "failed preparation must keep the original revision");
+        PaymentResult(page, null);
+        Check(Button(page, ReviewPaymentId(coordinator)).IsEnabled, "fresh review is available");
+        Check(VisibleText(page).Contains(Sr5CareerFlowStrings.Format("Saved intervals: {0} {1}", "0", Sr5CareerFlowStrings.Text("months"))),
+            "unchanged saved intervals after failed preparation");
+        Check(!VisibleText(page).Contains(Sr5CareerFlowStrings.Text(UnknownPayment)),
+            "successful journal read must clear obsolete instructions to reopen the page");
+        await ClickAsync(page, confirm);
+        Equal((2, 2, 1, 1, 0, 0), PaymentActivity(coordinator), "old confirmation cannot dispatch");
+    }
+
     private static async Task PaymentInitialReadFailureAsync()
     {
         var coordinator = new RunnerSessionCoordinator();

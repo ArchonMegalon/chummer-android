@@ -203,6 +203,12 @@ internal static partial class Checks
         button.Tap();
         bool busy = !button.IsEnabled && button.Text == Sr5QuickActionsText.Text("Checking dice pool…")
             && button.Description == button.Text && projections == 1;
+        string initial = button.Text;
+        for (int i = 0; i < 150 && button.Description == initial; i++) await Task.Delay(100);
+        button.Tap();
+        Check(button.Text != initial && button.Description == button.Text && button.Text.EndsWith(" s", StringComparison.Ordinal)
+            && !button.IsEnabled && projections == 1 && Sr5QuickDiceRollView.Calls == 0,
+            "A slow roll reports elapsed time without repeating the read or rolling before admission.");
         held.SetResult();
         await Wait(() => panel.Button(id) != button);
         Check(reads == 0 && projections == 2 && Sr5QuickDiceRollView.Calls == 1 && Sr5QuickDiceRollView.Pool == 4,
@@ -511,7 +517,7 @@ internal static partial class Checks
         Check(Sr5QuickActionsText.Text("Perception", new("es")) == "Percepción", "Spanish action label");
         Check(Sr5QuickActionsText.Text("Perception", new("en")) == "Perception", "English action label");
         foreach (var source in new[] { "Favorites", "Choose primary weapon", "Why {0}?", "Pin {0}", "Unpin {0}",
-            "Loading equipment…", "Checking dice pool…", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
+            "Loading equipment…", "Checking dice pool…", "Checking dice pool… {0} s", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
             "The current pool is unknown.", "The current pool is zero. Use the advanced dice and Edge flow.",
             "A current attack pool is unavailable for this weapon.", "The runner or rules changed. Reload Play before rolling." })
             foreach (var culture in new[] { "de", "es" })

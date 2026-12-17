@@ -996,6 +996,8 @@ Vista previa: {3}…</value></data>
   <data name="Change a quality" xml:space="preserve"><value>Cambiar una cualidad</value></data>
   <data name="Choose a quality, then check its Karma cost before applying the change." xml:space="preserve"><value>Elige una cualidad y revisa su coste de Karma antes de aplicar el cambio.</value></data>
   <data name="Apply quality change" xml:space="preserve"><value>Aplicar cambio</value></data>
+  <data name="Your change hasn’t been sent. Tap Apply to try again." xml:space="preserve"><value>No se envió el cambio. Toca Aplicar para volver a intentarlo.</value></data>
+  <data name="Go back to Qualities to check the saved change." xml:space="preserve"><value>Vuelve a Cualidades para comprobar el cambio guardado.</value></data>
   <data name="Saving your quality change…" xml:space="preserve"><value>Guardando el cambio…</value></data>
   <data name="Quality saved" xml:space="preserve"><value>Cambio guardado</value></data>
   <data name="Back to Career" xml:space="preserve"><value>Volver a Carrera</value></data>

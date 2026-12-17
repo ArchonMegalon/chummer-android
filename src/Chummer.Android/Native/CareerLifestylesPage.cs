@@ -102,11 +102,13 @@ public sealed class CareerLifestylesPage : NativePageBase
             var payment = await Coordinator.LoadCareerLifestylePaymentAsync(entry, currentPage, token);
             if (!StillCurrent()) return;
             _payment = payment;
+            // A successful journal read replaces stale guidance, even when
+            // there is no pending command. It does not prove a payment outcome.
+            if (payment is not null) _notice = null;
             // Pending recovery does not depend on a source/section read being available.
             if (payment?.Pending is not null)
             {
                 _paymentOutcome = null;
-                _notice = null;
                 return;
             }
             var screen = await Coordinator.LoadCareerLifestylesAsync(entry, token);

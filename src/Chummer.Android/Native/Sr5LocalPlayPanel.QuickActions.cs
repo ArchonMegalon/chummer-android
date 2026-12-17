@@ -229,6 +229,8 @@ internal sealed partial class Sr5LocalPlayPanel
                 roll.IsEnabled = false;
                 roll.Text = Q.Text("Checking dice pool…");
                 SemanticProperties.SetDescription(roll, roll.Text);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(read.Token);
+                var feedback = ShowRollWaitAsync(roll, () => ReferenceEquals(_quickRollRead, read) && OwnsView(), wait.Token);
                 string? refusal = null;
                 try
                 {
@@ -256,8 +258,12 @@ internal sealed partial class Sr5LocalPlayPanel
                         var resolved = fresh.Resolve(kind, latest, reviewed?.Choice);
                         refusal = resolved.Block;
                         return resolved.Identity == action.Identity ? resolved : null;
-                    }, (fresh, current) => Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label),
-                        () => current() && (reviewed is null || _quickRangedReview == reviewed)));
+                    }, (fresh, current) =>
+                    {
+                        wait.Cancel();
+                        return Sr5QuickDiceRollView.ShowAsync(coordinator, fresh.Pool!.Value, Q.Text(fresh.Label),
+                            () => current() && (reviewed is null || _quickRangedReview == reviewed));
+                    });
                     if (!read.IsCancellationRequested && OwnsView())
                         _quickNotice = rolled ? null : refusal ?? "The runner or rules changed. Reload Play before rolling.";
                 }
@@ -266,10 +272,12 @@ internal sealed partial class Sr5LocalPlayPanel
                 { if (!read.IsCancellationRequested && OwnsView()) _quickNotice = "The runner or rules changed. Reload Play before rolling."; }
                 finally
                 {
+                    wait.Cancel();
                     if (ReferenceEquals(_quickRollRead, read)) _quickRollRead = null;
                     var release = _quickRollReleased;
                     _quickRollReleased = null;
                     release?.Invoke();
+                    await feedback;
                 }
                 // Retire this button even if the shared UI completed synchronously.
                 if (!read.IsCancellationRequested && OwnsView()) Render();
@@ -339,6 +347,23 @@ internal sealed partial class Sr5LocalPlayPanel
                 body.Add(input);
             }
         }
+    }
+
+    private static async Task ShowRollWaitAsync(Button roll, Func<bool> ownsButton, CancellationToken token)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                // Only check the view here. The pending read can hold the runner's authority lock.
+                if (token.IsCancellationRequested || !ownsButton()) return;
+                roll.Text = Q.Format("Checking dice pool… {0} s", (long)elapsed.Elapsed.TotalSeconds);
+                SemanticProperties.SetDescription(roll, roll.Text);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private static Button QuickButton(string label, string id)
