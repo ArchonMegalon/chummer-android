@@ -31,6 +31,20 @@ public sealed partial class RunnerSessionCoordinator
         CharacterOverviewState? Display = null, CharacterCreationGearInteractionLoadResult? Gear = null,
         CharacterCreationLoadoutState? Loadout = null, CharacterCreationResourcesBudget? Budget = null);
 
+    // A confirmed purchase may have been saved even when refreshing the
+    // displayed revision failed. Reload the exact result without confirming again.
+    internal Task<bool> RefreshSavedLoadoutDisplayAsync(
+        CharacterOverviewState original, CharacterCreationLoadoutReceipt receipt, CancellationToken ct)
+        => WithWorkspaceActivationGateAsync(async () =>
+        {
+            if (!CanDisplayCreationPurchase(original) || original.WorkspaceId != receipt.WorkspaceId)
+                return false;
+            if (State.ContentRevision == receipt.ContentRevision && State.SavedRevision == receipt.SavedRevision
+                && State.Error is null) return true;
+            return await RefreshCreationPurchaseAsync(original, receipt.WorkspaceId,
+                receipt.ContentRevision, receipt.SavedRevision, ct);
+        }, ct);
+
     internal Task<CreationLoadoutPurchaseResult> ConfirmCreationLoadoutPurchaseAsync(
         CharacterOverviewState original, CharacterCreationLoadoutPreparedPreview prepared, bool lookupOnly, CancellationToken ct)
         => WithWorkspaceActivationGateAsync(async () =>

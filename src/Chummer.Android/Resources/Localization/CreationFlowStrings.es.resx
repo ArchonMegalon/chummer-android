@@ -2345,6 +2345,8 @@
   <data name="Loadout.NoResults" xml:space="preserve"><value>No hay armas ni armaduras que coincidan con esta selección.</value></data>
   <data name="Loadout.Changed" xml:space="preserve"><value>No se pudo revisar esta selección. Vuelve a abrir este personaje.</value></data>
   <data name="Loadout.SavedReopen" xml:space="preserve"><value>Guardado. Vuelve a abrir el personaje para actualizar ambas cestas.</value></data>
+  <data name="Loadout.SavedRefresh" xml:space="preserve"><value>Compra guardada. Actualiza la lista para ver tu equipo.</value></data>
+  <data name="Loadout.RefreshEquipment" xml:space="preserve"><value>Actualizar equipo</value></data>
   <data name="Loadout.Saved" xml:space="preserve"><value>Armas y armadura guardadas. Puedes seguir eligiendo equipo.</value></data>
   <data name="Loadout.Unknown" xml:space="preserve"><value>La compra no está verificada. Comprueba la compra guardada antes de volver a intentarlo.</value></data>
   <data name="Loadout.BudgetUnavailable" xml:space="preserve"><value>Revisa una compra para ver los fondos restantes.</value></data>
