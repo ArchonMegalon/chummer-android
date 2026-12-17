@@ -309,16 +309,19 @@ public sealed class CreationQualitiesPage : NativePageBase
         AddDigest("creation-qualities-runtime-digest", state.Binding.RuntimeDigest);
     }
 
-    internal static Border? BudgetCard(CharacterCreationQualitiesPreview preview)
+    internal static Border? BudgetCard(CharacterCreationQualitiesPreview preview,
+        CharacterCreationQualityType? configuring = null)
     {
         VerticalStackLayout budgets = new() { Spacing = 6 };
         var positive = preview.PositiveQualityBudget;
-        if (positive.Remaining != 0 || positive.Blockers.Count > 0)
+        if (positive.Blockers.Count > 0 || positive.Remaining < 0
+            || (positive.Remaining > 0 && configuring != CharacterCreationQualityType.Negative))
             budgets.Add(BudgetRow(
                 CreationFlowStrings.Get("Qualities.Positive", "Positive qualities"),
                 positive, "creation-qualities-budget-positive"));
         var negative = preview.NegativeQualityBudget;
-        if (negative.Remaining != 0 || negative.Blockers.Count > 0)
+        if (negative.Blockers.Count > 0 || negative.Remaining < 0
+            || (negative.Remaining > 0 && configuring != CharacterCreationQualityType.Positive))
             budgets.Add(BudgetRow(
                 CreationFlowStrings.Get("Qualities.Negative", "Negative qualities"),
                 negative, "creation-qualities-budget-negative"));
@@ -338,9 +341,9 @@ public sealed class CreationQualitiesPage : NativePageBase
             Label metagenic = NativeTheme.Body(
                 CreationFlowStrings.Format(
                     "Qualities.Metagenic",
-                    "Metagenic: +{0} / -{1}",
-                    preview.MetagenicPositiveKarma.ToString(CultureInfo.InvariantCulture),
-                    preview.MetagenicNegativeKarma.ToString(CultureInfo.InvariantCulture)),
+                    "Metagenic: {0} / {1}",
+                    Signed(preview.MetagenicPositiveKarma),
+                    Signed(-preview.MetagenicNegativeKarma)),
                 NativeTheme.Muted);
             metagenic.AutomationId = "creation-qualities-budget-metagenic";
             budgets.Add(metagenic);
@@ -1896,14 +1899,7 @@ public sealed class CreationQualityConfigurePage : NativePageBase
                 "creation-quality-configure", () => Coordinator.IsCreationCatalogDisplayCurrent(_original));
 
         CharacterCreationQualitiesPreview preview = _draft.Preview ?? _state.Preview;
-        _details.Add(NativeTheme.Body(
-            CreationFlowStrings.Format(
-                "Qualities.Configure.Preview",
-                "Selected: +{0} positive · -{1} negative · {2} Karma remaining",
-                preview.PositiveQualityBudget.Used.ToString(CultureInfo.InvariantCulture),
-                preview.NegativeQualityBudget.Used.ToString(CultureInfo.InvariantCulture),
-                CreationQualitiesPage.Signed(preview.KarmaRemaining)),
-            preview.Blockers.Count == 0 ? NativeTheme.Muted : NativeTheme.Danger));
+        if (CreationQualitiesPage.BudgetCard(preview, _option.Type) is { } budgets) _details.Add(budgets);
 
         foreach (string blocker in preview.Blockers.Concat(_blockers).Distinct(StringComparer.Ordinal))
             _details.Add(NativeTheme.Body($"• {blocker}", NativeTheme.Danger));
@@ -2134,18 +2130,7 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
         AddDigest(technical, "creation-qualities-review-raw-digest", preview.Binding.RawCharacterXmlDigest);
         AddDigest(technical, "creation-qualities-review-auxiliary-digest", preview.Binding.AuxiliaryStateDigest);
 
-        VerticalStackLayout budgets = new() { Spacing = 6 };
-        budgets.Add(NativeTheme.Eyebrow(CreationFlowStrings.Get("Qualities.CoreLedgers", "Quality budgets")));
-        budgets.Add(NativeTheme.Metric(
-            CreationFlowStrings.Get("Qualities.PositiveKarma", "Positive quality Karma"),
-            $"{preview.PositiveQualityBudget.Used.ToString(CultureInfo.InvariantCulture)} / {preview.PositiveQualityBudget.Total.ToString(CultureInfo.InvariantCulture)}"));
-        budgets.Add(NativeTheme.Metric(
-            CreationFlowStrings.Get("Qualities.NegativeKarma", "Negative quality Karma"),
-            $"-{preview.NegativeQualityBudget.Used.ToString(CultureInfo.InvariantCulture)} / -{preview.NegativeQualityBudget.Total.ToString(CultureInfo.InvariantCulture)}"));
-        budgets.Add(NativeTheme.Metric(
-            CreationFlowStrings.Get("Common.CreationKarmaRemaining", "Creation Karma remaining"),
-            CreationQualitiesPage.Signed(preview.KarmaRemaining)));
-        _body.Add(NativeTheme.Card(budgets));
+        AddReviewBudgets(_body, preview);
 
         if (preview.Selections.Count == 0)
             _body.Add(NativeTheme.Body(CreationFlowStrings.Get("Qualities.Review.Empty", "No additional qualities selected.")));
@@ -2205,6 +2190,11 @@ public sealed class CreationQualitiesReviewPage : NativePageBase
         boundary.AutomationId = "creation-qualities-review-preview-only";
         _body.Add(boundary);
         _body.Add(NativeTheme.TechnicalDetails(technical, "creation-qualities-review-technical-details"));
+    }
+
+    internal static void AddReviewBudgets(VerticalStackLayout body, CharacterCreationQualitiesPreview preview)
+    {
+        if (CreationQualitiesPage.BudgetCard(preview) is { } budgets) body.Add(budgets);
     }
 
     private void UpdateConfirmationFeedback()
@@ -2567,7 +2557,7 @@ public sealed class CreationQualitiesReceiptPage : NativePageBase
         technical.Add(NativeTheme.Metric(CreationFlowStrings.Get("Common.ContentRevision", "Content revision"), _receipt.ContentRevision.ToString(CultureInfo.InvariantCulture)));
         technical.Add(NativeTheme.Metric(CreationFlowStrings.Get("Common.SavedRevision", "Saved revision"), _receipt.SavedRevision.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Qualities.PositiveKarmaUsed", "Positive Karma used"), _checkpoint.Preview.PositiveQualityBudget.Used.ToString(CultureInfo.InvariantCulture)));
-        card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Qualities.NegativeKarmaUsed", "Negative Karma used"), $"-{_checkpoint.Preview.NegativeQualityBudget.Used.ToString(CultureInfo.InvariantCulture)}"));
+        card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Qualities.NegativeKarmaUsed", "Negative Karma used"), CreationQualitiesPage.Signed(-_checkpoint.Preview.NegativeQualityBudget.Used)));
         card.Add(NativeTheme.Metric(CreationFlowStrings.Get("Common.KarmaRemaining", "Karma remaining"), CreationQualitiesPage.Signed(_checkpoint.Preview.KarmaRemaining)));
         technical.Add(NativeTheme.Metric(CreationFlowStrings.Get("Common.DocumentChanged", "Character document changed"), _receipt.CharacterDocumentChanged.ToString().ToLowerInvariant()));
         AddDigest(technical, "creation-qualities-receipt-digest", _receipt.ReceiptDigest);

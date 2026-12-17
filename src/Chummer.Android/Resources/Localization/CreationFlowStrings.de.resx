@@ -408,7 +408,7 @@
   <data name="Qualities.Info.Stale" xml:space="preserve"><value>Öffne Vor- und Nachteile für den aktuellen Runner erneut.</value></data>
   <data name="Qualities.KarmaRemainingInline" xml:space="preserve"><value>{0} verbleibend</value></data>
   <data name="Qualities.Left" xml:space="preserve"><value>{0} verbleibend</value></data>
-  <data name="Qualities.Metagenic" xml:space="preserve"><value>Metagenisch: +{0} / -{1}</value></data>
+  <data name="Qualities.Metagenic" xml:space="preserve"><value>Metagenisch: {0} / {1}</value></data>
   <data name="Qualities.MetagenicLabel" xml:space="preserve"><value>Metagenisch</value></data>
   <data name="Qualities.Negative" xml:space="preserve"><value>Nachteile</value></data>
   <data name="Qualities.NegativeKarma" xml:space="preserve"><value>Karma für Nachteile</value></data>
