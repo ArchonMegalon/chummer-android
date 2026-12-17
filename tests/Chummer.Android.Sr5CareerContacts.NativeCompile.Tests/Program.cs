@@ -91,6 +91,9 @@ internal static partial class Program
             foreach (bool failure in new[] { false, true })
                 await Case($"gear {kind} owner switch during reload (failure={failure})",
                     () => GearOwnerSwitchAsync(kind, failure));
+        foreach (var kind in GearKinds)
+            await Case($"{kind} reopens without a damaged selection and retains pending work",
+                () => DamagedGearSelectionAsync(kind));
         Console.WriteLine($"RESULT: {count - failures}/{count} passed; {failures} failed.");
         return failures == 0 ? 0 : 1;
 
