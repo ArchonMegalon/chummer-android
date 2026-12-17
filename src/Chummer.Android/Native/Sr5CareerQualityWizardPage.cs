@@ -711,7 +711,9 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
     private readonly ISr5CareerQualityCheckpointAuthority _checkpointAuthority;
     private readonly Button _apply;
     private readonly Label _blocker;
-    private int _attempted;
+    private bool _saving;
+    private bool _locked;
+    private bool _retryRead;
 
     internal Sr5CareerQualityReviewPage(
         RunnerSessionCoordinator coordinator,
@@ -752,14 +754,22 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
         body.Add(_blocker);
         _apply = NativeTheme.PrimaryButton(Text("Apply quality change"));
         _apply.AutomationId = "sr5-career-quality-apply";
-        _apply.Clicked += async (_, _) =>
+        _apply.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
+            if (_locked || !_apply.IsEnabled) return;
+            _locked = true;
+            _saving = true;
+            _retryRead = false;
+            try
             {
                 Refresh();
-                await RunAsync(ApplyAsync);
+                await ApplyAsync();
             }
-        };
+            finally
+            {
+                _saving = false;
+            }
+        });
         body.Add(_apply);
         Content = new ScrollView { Content = body };
         Refresh();
@@ -773,13 +783,13 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
                 Coordinator.State.SavedRevision)
             && _checkpoint.MatchesActionDraft(_draft)
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
-        bool attempted = Volatile.Read(ref _attempted) != 0;
-        _apply.IsEnabled = current && !attempted;
+        _apply.IsEnabled = current && !_locked;
         _blocker.Text = !current
-            ? Text("Owner, revision, source, rule, effects, runtime, content or durable checkpoint changed.")
-            : attempted
-                ? Text("Saving your quality change…")
-                : string.Empty;
+            ? Text("These choices are out of date. Reopen the quality list for the runner you want to change.")
+            : _saving ? Text("Saving your quality change…")
+            : _locked ? Text("Go back to Qualities to check the saved change.")
+            : _retryRead ? Text("Your change hasn’t been sent. Tap Apply to try again.")
+            : string.Empty;
     }
 
     private async Task ApplyAsync()
@@ -791,13 +801,17 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
         // while durable ownership and the exact runner still gate dispatch.
         var transition = await Task.Run(() =>
         {
-            bool success = _store.TryBeginApply(expected, out var saved, out var failure);
-            return (Success: success, Saved: saved, Blocker: failure);
+            bool success = _store.TryBeginApply(expected, out var saved, out var failure, out var canRetryRead);
+            return (Success: success, Saved: saved, CanRetryRead: canRetryRead);
         });
         if (!transition.Success)
         {
-            if (IsCurrentAppearanceGeneration(appearance) && _checkpointAuthority.OwnsCurrentRunner(_checkpoint))
-                await DisplayAlertAsync(Text("Commit blocked"), transition.Blocker, Text("OK"));
+            if (transition.CanRetryRead && IsCurrentAppearanceGeneration(appearance)
+                && _checkpointAuthority.OwnsReviewed(_checkpoint) && _checkpoint.MatchesActionDraft(_draft))
+            {
+                _retryRead = true;
+                _locked = false;
+            }
             return;
         }
         Sr5CareerQualityCheckpoint applying = transition.Saved;

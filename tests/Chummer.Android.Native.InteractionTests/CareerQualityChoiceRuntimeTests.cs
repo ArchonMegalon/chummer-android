@@ -277,7 +277,7 @@ internal static partial class AfterRunAuthorityHarness
             var delayed = new DelayedCareerQualityReviewPresenter(presenter);
             var authority = new Sr5CareerQualityCoordinator(delayed, presenter);
             var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
-            var backend = new MemoryBackend();
+            var backend = new QualityReadFaultBackend();
             var ownerBackend = new MemoryBackend();
             var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
             var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
@@ -360,6 +360,26 @@ internal static partial class AfterRunAuthorityHarness
                     && review.Text == Sr5CareerFlowStrings.Text("Review quality"),
                     "Successful retry lost the exact operation, failed to checkpoint/navigate or retained busy feedback.");
                 Require(journal.TryRead(out var reviewed, out var blocker), blocker);
+                var reviewPage = (Sr5CareerQualityReviewPage)navigation.CurrentPage;
+                IssuedPageLifecycle(page, "OnDisappearing");
+                using (var confirmationAlerts = new IssuedPageAlerts(reviewPage, window))
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+                    var apply = MinimalVisible(reviewPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-apply");
+                    var feedback = (Label)typeof(Sr5CareerQualityReviewPage)
+                        .GetField("_blocker", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(reviewPage)!;
+                    string retained = backend.Read();
+                    Require(apply.IsEnabled, "SETUP: quality change unavailable before the injected read failure.");
+                    backend.ReadFailures = returnDuringReview ? 2 : 1;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                    Require(backend.ReadFailures == 0 && backend.Read() == retained && string.IsNullOrEmpty(ownerBackend.Read())
+                        && delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
+                        "A failed checkpoint read changed the quality review, claimed its mutation owner or dispatched.");
+                    Require(apply.IsEnabled == !returnDuringReview && feedback.Text == Sr5CareerFlowStrings.Text(
+                        returnDuringReview ? "Go back to Qualities to check the saved change." : "Your change hasn’t been sent. Tap Apply to try again."),
+                        "The review must stop showing Saving and only allow a fresh tap after rechecking the same review.");
+                    Require(confirmationAlerts.Titles.Count == 0, "A failed read should show the next step inline.");
+                }
                 Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(reviewed), out blocker), blocker);
                 RequireSameRewardDocument(before, files.Get(runtime.Id).Value!);
                 Require(delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
@@ -395,6 +415,20 @@ internal static partial class AfterRunAuthorityHarness
         }
         ui.AssertHealthy();
         Console.WriteLine("PASS Career quality review feedback: immediate busy UI, exact captured operation, duplicate/selector rejection, failure retry, away/back rejects old result, fresh retry checkpoint, no runner write");
+    }
+
+    private sealed class QualityReadFaultBackend : ISr5CareerCheckpointBackend
+    {
+        private string _value = string.Empty;
+        public int ReadFailures { get; set; }
+        public string Read()
+        {
+            if (ReadFailures == 0) return _value;
+            ReadFailures--;
+            throw new IOException("Synthetic quality checkpoint read failure.");
+        }
+        public void Write(string payload) => _value = payload;
+        public void Remove() => _value = string.Empty;
     }
 
     private sealed class DelayedCareerQualityReviewPresenter(ISr5CareerQualityPresenter inner) : ISr5CareerQualityPresenter

@@ -17,9 +17,18 @@ public sealed partial class RunnerSessionCoordinator
     internal bool IsCareerSpellLearningIdentityCurrent(CareerSocialEntry entry)
         => IsCareerSocialEntryCurrent(entry);
 
+    internal int SpellReadFailures { get; set; }
+
     internal Task<CareerSpellLearningScreen?> LoadCareerSpellLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
-        => Task.FromResult<CareerSpellLearningScreen?>(new(entry, null, SpellCatalog));
+    {
+        if (SpellReadFailures > 0)
+        {
+            SpellReadFailures--;
+            throw new IOException("Unavailable source list");
+        }
+        return Task.FromResult<CareerSpellLearningScreen?>(new(entry, null, SpellCatalog));
+    }
 
     internal Task<CareerSpellLearningPreviewState?> PreviewCareerSpellLearningAsync(
         CareerSpellLearningScreen screen, CharacterCareerSpellLearningCatalogEntry selection,

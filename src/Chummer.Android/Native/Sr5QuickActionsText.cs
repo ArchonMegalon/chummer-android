@@ -16,6 +16,7 @@ internal static class Sr5QuickActionsText
             "Manage favorites" => ("Favoriten verwalten", "Gestionar favoritos"),
             "Loading equipment…" => ("Ausrüstung wird geladen…", "Cargando equipo…"),
             "Checking dice pool…" => ("Würfelpool wird geprüft…", "Comprobando la reserva de dados…"),
+            "Checking dice pool… {0} s" => ("Würfelpool wird geprüft… {0} s", "Comprobando la reserva de dados… {0} s"),
             "Equipment could not be loaded. Try again." => ("Ausrüstung konnte nicht geladen werden. Versuche es erneut.", "No se pudo cargar el equipo. Vuelve a intentarlo."),
             "No equipped weapons available." => ("Keine Waffen ausgerüstet.", "No hay armas equipadas."),
             "Done" => ("Fertig", "Listo"),

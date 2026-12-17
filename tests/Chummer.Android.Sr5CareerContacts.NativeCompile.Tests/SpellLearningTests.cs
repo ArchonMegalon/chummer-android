@@ -42,6 +42,21 @@ internal static partial class Program
     private static string SpellRowId(CharacterCareerSpellLearningCatalogEntry entry)
         => SpellPrefix + "review-" + entry.SourceId.ToString("D");
 
+    private static async Task SpellReadRetryAsync()
+    {
+        var coordinator = SpellCoordinator();
+        coordinator.SpellReadFailures = 1;
+        var page = await OpenSpellAsync(coordinator);
+        Check(!Button(page, SpellPrefix + "select").IsEnabled, "failed read disables the chooser");
+        var retry = Button(page, SpellPrefix + "reload");
+        await ClickAsync(page, retry);
+        Check(SpellRows(page).Any(row => row.IsEnabled), "retry restores available sources");
+        var fresh = await OpenSpellAsync(SpellCoordinator());
+        Equal(VisibleText(fresh), VisibleText(page), "retry removes obsolete learning instructions");
+        Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count,
+            "retry must only read sources");
+    }
+
     private static async Task SpellChooserAsync()
     {
         var coordinator = SpellCoordinator();

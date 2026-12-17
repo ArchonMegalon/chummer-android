@@ -10,6 +10,7 @@ public sealed record CareerLifestylePaymentPending(CharacterCareerLifestylePayme
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal bool FailNextPaymentPreparation;
     internal int PaymentStateReads, PaymentListReads, PaymentPreviews, PaymentConfirms, PaymentRecoveries;
     internal readonly List<CharacterCareerLifestylePaymentCommand> PaymentWrites = [];
     internal readonly Queue<Func<Task<CareerLifestylePaymentScreen?>>> PaymentStateResults = [];
@@ -74,6 +75,11 @@ public sealed partial class RunnerSessionCoordinator
         Func<bool> currentPage, CancellationToken token)
     {
         ++PaymentConfirms;
+        if (FailNextPaymentPreparation)
+        {
+            FailNextPaymentPreparation = false;
+            throw new IOException("private payment preparation failed");
+        }
         var command = review.Preview.Command with { ExplicitlyConfirmed = true };
         PaymentWrites.Add(command);
         _paymentPendingEntry = Current;

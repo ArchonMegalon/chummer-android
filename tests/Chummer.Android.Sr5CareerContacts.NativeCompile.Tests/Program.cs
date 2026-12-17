@@ -50,6 +50,7 @@ internal static partial class Program
             foreach (string read in new[] { "payment", "list" })
                 await Case($"{culture}: refused payment survives {read} refresh failure", () => PaymentNotAppliedAsync(read));
             await Case($"{culture}: uncertain payment stays pending without another write", PaymentPendingAsync);
+            await Case($"{culture}: failed payment preparation followed by fresh journal read", PaymentPreparationFailureAsync);
             await Case($"{culture}: unknown payment state clears after read-only reload", PaymentInitialReadFailureAsync);
             foreach (var kind in GearKinds)
             {
@@ -74,8 +75,10 @@ internal static partial class Program
                 await Case($"{change} switch then failing {read} reload", () => IdentityChangeAsync(change, true, actionsRead));
             }
         }
+        await Case("spell read failure and retry", SpellReadRetryAsync);
         await Case("spell chooser paging, filters and detached rows", SpellChooserAsync);
         await Case("spell review date, cancellation and exact confirmation", SpellReviewAsync);
+        await Case("complex form read failure and retry", ComplexFormReadRetryAsync);
         await Case("complex form chooser paging, filters and detached rows", ComplexFormChooserAsync);
         await Case("complex form review date, retained input, cancellation and exact confirmation", ComplexFormReviewAsync);
         await Case("departure during reload rejects late completion", DepartureAsync);

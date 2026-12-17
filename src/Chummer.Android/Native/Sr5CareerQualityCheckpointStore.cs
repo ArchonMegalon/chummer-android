@@ -326,17 +326,33 @@ public sealed class Sr5CareerQualityCheckpointStore
         out Sr5CareerQualityCheckpoint stored,
         out string blocker)
     {
+        return TryBeginApply(expected, out stored, out blocker, out _);
+    }
+
+    internal bool TryBeginApply(
+        Sr5CareerQualityCheckpointCas expected,
+        out Sr5CareerQualityCheckpoint stored,
+        out string blocker,
+        out bool canRetryRead)
+    {
         ArgumentNullException.ThrowIfNull(expected);
         stored = null!;
         blocker = string.Empty;
+        canRetryRead = false;
         Sr5CareerMutationOwner owner;
         lock (Gate)
         {
+            bool readUnavailable = false;
             if (expected.Phase != Sr5CareerCheckpointPhase.Reviewed
-                || !TryRequireCasLocked(expected, out Sr5CareerQualityCheckpoint current, out blocker)
+                || !TryRequireCasLocked(expected, out Sr5CareerQualityCheckpoint current, out blocker, out readUnavailable)
                 || _authority is null
                 || !_authority.OwnsReviewed(current))
             {
+                // A failed initial read precedes both owner acquisition and the
+                // Applying write. Recheck the exact review without starting it.
+                canRetryRead = readUnavailable && _authority is not null
+                    && TryRequireCasLocked(expected, out var retained, out _)
+                    && _authority.OwnsReviewed(retained);
                 blocker = string.IsNullOrWhiteSpace(blocker)
                     ? "Only the exact authenticated Reviewed quality action may begin apply."
                     : blocker;
@@ -584,7 +600,16 @@ public sealed class Sr5CareerQualityCheckpointStore
         out Sr5CareerQualityCheckpoint current,
         out string blocker)
     {
-        if (!TryReadLocked(out current, out blocker))
+        return TryRequireCasLocked(expected, out current, out blocker, out _);
+    }
+
+    private bool TryRequireCasLocked(
+        Sr5CareerQualityCheckpointCas expected,
+        out Sr5CareerQualityCheckpoint current,
+        out string blocker,
+        out bool readUnavailable)
+    {
+        if (!TryReadLocked(out current, out blocker, out readUnavailable))
         {
             blocker = string.IsNullOrWhiteSpace(blocker)
                 ? "The expected quality checkpoint no longer exists."
@@ -623,6 +648,15 @@ public sealed class Sr5CareerQualityCheckpointStore
         out Sr5CareerQualityCheckpoint checkpoint,
         out string blocker)
     {
+        return TryReadLocked(out checkpoint, out blocker, out _);
+    }
+
+    private bool TryReadLocked(
+        out Sr5CareerQualityCheckpoint checkpoint,
+        out string blocker,
+        out bool readUnavailable)
+    {
+        readUnavailable = false;
         checkpoint = null!;
         string payload;
         try
@@ -631,6 +665,7 @@ public sealed class Sr5CareerQualityCheckpointStore
         }
         catch (Exception exception)
         {
+            readUnavailable = true;
             blocker = $"The quality checkpoint could not be read: {exception.Message}";
             return false;
         }
