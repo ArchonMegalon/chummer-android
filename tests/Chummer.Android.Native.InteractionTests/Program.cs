@@ -29,6 +29,11 @@ internal static class Program
 
         NativeTheme.TechnicalDetailsEnabled = true;
 
+        if (args is ["--career-martial-wait-feedback", var martialContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunCareerMartialWaitFeedbackAsync(martialContentRoot);
+            return;
+        }
         if (args is ["--sr5-career-adapsin", var adapsinRoot])
         {
             await AfterRunAuthorityHarness.RunCareerAdapsinAsync(adapsinRoot);
