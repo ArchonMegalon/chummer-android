@@ -20,6 +20,7 @@ internal static class TabletInspectorBindingTests
     private static readonly OwnerContextStamp SkillDisplayOwner = new(new OwnerScope("tablet-skill-owner-a"), "controlled-tablet-skill-host", 1);
     private static readonly OwnerContextStamp LinkedDisplayOwner = new(OwnerScope.LocalSingleUser, "controlled-tablet-host", 0);
     private static readonly OwnerContextStamp ConditionDisplayOwner = new(new OwnerScope("tablet-condition-a"), "controlled-tablet-condition-host", 1);
+    private static readonly OwnerContextStamp CreationDisplayOwner = new(new OwnerScope("tablet-creation-a"), "controlled-tablet-creation-host", 1);
     public static async Task RunAsync()
     {
         UnsavedCollectionDraftSurvivesSelectionAndRefresh();
@@ -49,6 +50,9 @@ internal static class TabletInspectorBindingTests
         await DeleteConfirmationStaysBoundToTheReviewedItemAsync();
         await DeleteWaitRechecksAuthorityAfterConfirmationAsync();
         NestedChooserKeepsTheCurrentParent();
+        CreationEntryUsesSharedPageAndRetainsDraft();
+        CreationEntryRejectsStaleTaps();
+        CreationEntryRequiresLoadedSr5Draft();
         await RejectedNestedAddRetainsDraftAsync();
         await LinkedPickerAndUnknownOutcomeRemainSafeAsync();
         await SelectedCareerSkillKeepsExactTypedIdentityAsync();
@@ -744,6 +748,110 @@ internal static class TabletInspectorBindingTests
         Require(fixture.Requests.Count == 0, "Opening the nested chooser mutated the runner.");
     }
 
+    private static void CreationEntryUsesSharedPageAndRetainsDraft()
+    {
+        foreach (bool dirty in new[] { false, true })
+        {
+            using var fixture = new Fixture(creation: true);
+            if (dirty) SetCreationRevisions(fixture, 6, 5);
+            // Host projection only: a fresh inspector over an already loaded saved/dirty draft.
+            fixture.Recreate();
+            fixture.Click($"tablet-collection-item-{ItemBId}");
+            fixture.Notes.Text = "unapplied creation inspection";
+            CharacterOverviewState original = fixture.State;
+            var navigation = new NavigationPage(fixture.Page);
+            Button open = fixture.Button("tablet-build-creation");
+            Require(open.IsEnabled && SemanticProperties.GetDescription(open).Contains(
+                PhoneStrings.Get("RunnerCreate", "Create"), StringComparison.Ordinal),
+                "Loaded SR5 draft lost its accessible localized creation entry.");
+            Require(!fixture.Has("creation-completion-open"), "Tablet introduced a direct Starter entry.");
+            ((IButtonController)open).SendClicked();
+            ((IButtonController)open).SendClicked();
+            Require(navigation.CurrentPage is BuildPage && fixture.CreationPageCalls == 1
+                && navigation.Navigation.NavigationStack.Count == 2,
+                "Creation did not push exactly one shared BuildPage onto the regular stack.");
+            Require(ReferenceEquals(fixture.State, original) && fixture.Requests.Count == 0,
+                "Opening creation saved, discarded or changed the runner.");
+            fixture.Recreate();
+            Require(fixture.Notes.Text == "unapplied creation inspection",
+                "Returning to a recreated tablet inspector lost its selected draft.");
+            SetCreationRevisions(fixture, original.ContentRevision + 1, original.SavedRevision);
+            fixture.Refresh();
+            Require(fixture.Has("tablet-inspector-draft-conflict")
+                && fixture.Label("tablet-retained-tablet-field-notes").Text.Contains(
+                    "unapplied creation inspection", StringComparison.Ordinal),
+                "Creation revision drift silently rebound or discarded retained inspector input.");
+        }
+    }
+
+    private static void CreationEntryRejectsStaleTaps()
+    {
+        foreach (string change in new[] { "refresh", "workspace", "revision", "saved revision",
+            "owner", "grant", "session owner", "profile", "edition", "busy", "error", "departure" })
+        {
+            using var fixture = new Fixture(creation: true);
+            var navigation = new NavigationPage(fixture.Page);
+            Button old = fixture.Button("tablet-build-creation");
+            switch (change)
+            {
+                case "refresh": fixture.Refresh(); break;
+                case "workspace":
+                    fixture.State = fixture.State with { WorkspaceId = new("another-creation-draft") };
+                    break;
+                case "revision": SetCreationRevisions(fixture, 6, 5); break;
+                case "saved revision": SetCreationRevisions(fixture, 5, 4); break;
+                case "owner":
+                    fixture.LiveCreationOwner = CreationDisplayOwner with { Owner = new("tablet-creation-b") };
+                    fixture.State = fixture.State with
+                    {
+                        DisplayOwnerContext = fixture.LiveCreationOwner,
+                        Session = fixture.State.Session with { OwnerContext = fixture.LiveCreationOwner }
+                    };
+                    break;
+                case "grant": fixture.LiveCreationOwner = CreationDisplayOwner with { TransitionRevision = 2 }; break;
+                case "session owner":
+                    fixture.State = fixture.State with { Session = fixture.State.Session with { OwnerContext = null } };
+                    break;
+                case "profile": fixture.State = fixture.State with { Profile = fixture.State.Profile! with { Created = true } }; break;
+                case "edition": fixture.State = fixture.State with { Rules = fixture.State.Rules! with { GameEdition = "SR6" } }; break;
+                case "busy": fixture.State = fixture.State with { IsBusy = true }; break;
+                case "error": fixture.State = fixture.State with { Error = "display unavailable" }; break;
+                case "departure": fixture.Depart(); break;
+            }
+            ((IButtonController)old).SendClicked();
+            Require(fixture.CreationPageCalls == 0 && navigation.CurrentPage == fixture.Page
+                && fixture.Requests.Count == 0, $"Stale creation entry navigated after {change} changed.");
+        }
+    }
+
+    private static void CreationEntryRequiresLoadedSr5Draft()
+    {
+        foreach (string change in new[] { "profile", "workspace", "career", "sr6", "unknown edition" })
+        {
+            using var fixture = new Fixture(creation: true);
+            fixture.State = change switch
+            {
+                "profile" => fixture.State with { Profile = null },
+                "workspace" => fixture.State with { WorkspaceId = null },
+                "career" => fixture.State with { Profile = fixture.State.Profile! with { Created = true } },
+                "sr6" => fixture.State with { Rules = fixture.State.Rules! with { GameEdition = "SR6" } },
+                _ => fixture.State with { Rules = null }
+            };
+            fixture.Refresh();
+            Require(!fixture.Has("tablet-build-creation"), $"Creation entry leaked into {change} state.");
+        }
+    }
+
+    private static void SetCreationRevisions(Fixture fixture, long content, long saved)
+    {
+        var changed = fixture.State.ActiveWorkspace! with { ContentRevision = content, SavedRevision = saved };
+        fixture.State = fixture.State with
+        {
+            OpenWorkspaces = [changed],
+            Session = new(changed.Id, [changed], [changed.Id]) { OwnerContext = fixture.State.Session.OwnerContext }
+        };
+    }
+
     private static void DelayedApplyCannotMixTargetsAndControls()
     {
         using var fixture = new Fixture();
@@ -1392,6 +1500,8 @@ internal static class TabletInspectorBindingTests
         public bool IsActiveSkillFixture;
         // Controlled host inputs only. The separate real Core/native suite proves storage effects.
         public OwnerContextStamp LiveConditionOwner = ConditionDisplayOwner;
+        public OwnerContextStamp LiveCreationOwner = CreationDisplayOwner;
+        public int CreationPageCalls;
         public OwnerContextStamp ConditionShellOwner = ConditionDisplayOwner;
         public int ConditionOwnerCaptureCalls;
         public readonly RunnerSessionCoordinator Coordinator;
@@ -1407,9 +1517,16 @@ internal static class TabletInspectorBindingTests
             IAndroidLinkedCharacterFileService? linkedFiles = null, IAndroidAccountLinkService? account = null,
             IAndroidLinkedWorkspaceReader? linkedReader = null,
             Func<IAndroidLinkedWorkspaceReader, IAndroidLinkedWorkspaceReader>? linkedReaderDecorator = null,
-            bool activeSkill = false)
+            bool activeSkill = false, bool creation = false)
         {
             IsActiveSkillFixture = activeSkill;
+            if (creation)
+                State = State with
+                {
+                    DisplayOwnerContext = CreationDisplayOwner,
+                    Session = State.Session with { OwnerContext = CreationDisplayOwner },
+                    Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, [])
+                };
             if (activeSkill)
             {
                 State = State with
@@ -1496,14 +1613,16 @@ internal static class TabletInspectorBindingTests
             linkedReader ??= new ControlledLinkedReader(() => State);
             if (linkedReaderDecorator is not null) linkedReader = linkedReaderDecorator(linkedReader);
             Coordinator = new RunnerSessionCoordinator(presenter,
-                activeSkill ? TabletOwnerCaptureProxy.Create(() => LiveSkillOwner)
+                creation ? TabletOwnerCaptureProxy.Create(() => LiveCreationOwner)
+                : activeSkill ? TabletOwnerCaptureProxy.Create(() => LiveSkillOwner)
                 : condition ? TabletOwnerCaptureProxy.Create(() =>
                 {
                     ConditionOwnerCaptureCalls++;
                     return LiveConditionOwner;
                 }) : null!,
                 null!, null!, null!, null!, null!,
-                activeSkill ? StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with
+                creation ? StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with { OwnerContext = LiveCreationOwner })
+                : activeSkill ? StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with
                     { OwnerContext = LiveSkillOwner })
                 : condition ? StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with
                     { OwnerContext = ConditionShellOwner }) : StrictPageProxy.Create<IShellPresenter>(),
@@ -1529,7 +1648,8 @@ internal static class TabletInspectorBindingTests
             IsActiveSkillFixture ? authority => new Sr5CareerDraftCheckpointStore(
                 ActiveSkillBackend, authority, new Sr5CareerMutationOwnerStore(ActiveSkillMutationBackend)) : null,
             IsActiveSkillFixture ? ActiveSkillOwner : null,
-            IsActiveSkillFixture ? action => action() : null);
+            IsActiveSkillFixture ? action => action() : null,
+            creationPageFactory: () => { CreationPageCalls++; return new BuildPage(Coordinator); });
 
         public object? ActiveSkillReview => typeof(TabletBuildPage).GetField("_activeSkillReview",
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Page);
