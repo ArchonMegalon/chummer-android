@@ -5664,4 +5664,7 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Add lifestyle" xml:space="preserve"><value>Añadir estilo de vida</value></data>
   <data name="Checking saved contact selection…" xml:space="preserve"><value>Comprobando la selección de contactos guardada…</value></data>
   <data name="Couldn’t confirm the contact selection. Check again before making changes." xml:space="preserve"><value>No se pudo confirmar la selección de contactos. Vuelve a comprobarla antes de hacer cambios.</value></data>
+  <data name="Reviewed {0} {1} → {2}&#10;Cost {3} Karma · Expected balance {4} Karma" xml:space="preserve"><value>Revisión de {0} de {1} a {2}
+Coste de {3} de Karma · Saldo previsto de {4} de Karma</value></data>
+  <data name="Purchase saved and linked to this training plan." xml:space="preserve"><value>Compra guardada y vinculada a este plan de entrenamiento.</value></data>
 </root>

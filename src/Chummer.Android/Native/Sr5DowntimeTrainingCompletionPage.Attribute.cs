@@ -288,9 +288,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         {
             var d = link.Checkpoint.Draft;
             var q = d.Quote;
-            _summary.Text += "\n" + Format("Original review: {0} {1} → {2}\nQuoted cost: {3} Karma; expected balance after purchase: {4} Karma\nExpected expense amount: {5} Karma\nTraining plan: {6}\nOriginal expense: {7}",
-                q.DisplayName, q.EffectiveValue, q.TargetValue, q.KarmaCost, d.Plan.SavedCharacterKarma,
-                d.Plan.ExpenseAmount, _plan.OperationId.ToString("D"), d.Plan.ExpenseId.ToString("D"));
+            _summary.Text += "\n" + (NativeTheme.TechnicalDetailsEnabled
+                ? Format("Original review: {0} {1} → {2}\nQuoted cost: {3} Karma; expected balance after purchase: {4} Karma\nExpected expense amount: {5} Karma\nTraining plan: {6}\nOriginal expense: {7}",
+                    q.DisplayName, q.EffectiveValue, q.TargetValue, q.KarmaCost, d.Plan.SavedCharacterKarma,
+                    d.Plan.ExpenseAmount, _plan.OperationId.ToString("D"), d.Plan.ExpenseId.ToString("D"))
+                : Format("Reviewed {0} {1} → {2}\nCost {3} Karma · Expected balance {4} Karma",
+                    q.DisplayName, q.EffectiveValue, q.TargetValue, q.KarmaCost, d.Plan.SavedCharacterKarma));
             _summary.Text += "\n" + Format("Completion game date: {0}\nGM decision: {1}",
                 link.CompletedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), link.GmDecision);
         }
