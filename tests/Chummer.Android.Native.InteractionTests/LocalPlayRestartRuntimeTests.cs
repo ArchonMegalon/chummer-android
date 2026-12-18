@@ -685,6 +685,15 @@ internal static partial class AfterRunAuthorityHarness
                                 && repainted.Text == Sr5CareerFlowStrings.Text("Checking the saved result…")
                                 && !heldJournal.IsCompleted && !recoveryClick.IsCompleted,
                                 "A repaint exposed an idle recovery button during the pending lookup.");
+                            injuryView.Refresh();
+                            var repeated = Find(play, recoveryId);
+                            Require(!repeated.IsEnabled && repeated.Text == repainted.Text
+                                && !Find(play, "sr5-table-playtime-damage-physical").IsEnabled
+                                && !Find(play, "sr5-table-playtime-damage-stun").IsEnabled
+                                && !IssuedElements(play).OfType<Label>().Any(l =>
+                                    l.AutomationId is "sr5-after-run-injuries-notice" or "sr5-after-run-injuries-blocked")
+                                && !heldJournal.IsCompleted && !recoveryClick.IsCompleted,
+                                "A repeated refresh treated the active journal read as an error or allowed a correction.");
                         }
                         finally
                         {
