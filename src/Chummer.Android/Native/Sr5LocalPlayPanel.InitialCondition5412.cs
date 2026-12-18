@@ -51,13 +51,21 @@ internal sealed partial class Sr5LocalPlayPanel
         long generation = _renderGeneration;
         bool ContextCurrent() => ConditionReceiptFormCurrent5412(presenter, form);
         bool InputCurrent() => generation == _renderGeneration && ContextCurrent() && !_working && !presenter.IsBusy;
+        var inputError = NativeTheme.Body("", NativeTheme.Danger);
+        inputError.AutomationId = "sr5-condition5412-input-error";
+        inputError.IsVisible = false;
         var kind = new Picker { Title = PlayText("Receipt kind"), AutomationId = "sr5-condition5412-kind" };
         foreach (var value in new[] { "Actual stabilization fact", "Stabilization treatment", "Healing result", "Unattended interval" }) kind.Items.Add(PlayText(value));
         var stable = new Picker { Title = PlayText("Actual stabilization after this receipt"), AutomationId = "sr5-condition5412-stable" };
         stable.Items.Add(PlayText("Stable")); stable.Items.Add(PlayText("Not stable"));
         kind.SelectedIndex = form.Kind;
         stable.SelectedIndex = form.Stable;
-        stable.SelectedIndexChanged += (_, _) => { if (InputCurrent()) form.Stable = stable.SelectedIndex; };
+        stable.SelectedIndexChanged += (_, _) =>
+        {
+            if (!InputCurrent()) return;
+            form.Stable = stable.SelectedIndex;
+            inputError.IsVisible = false;
+        };
         body.Add(kind); body.Add(stable);
         Entry Input(string label, string id, bool number = false)
         {
@@ -65,7 +73,12 @@ internal sealed partial class Sr5LocalPlayPanel
                 MaxLength = number ? int.MaxValue : 512, Keyboard = number ? Keyboard.Numeric : Keyboard.Default };
             input.Text = form.Values.GetValueOrDefault(id, id == "excess-stun"
                 ? current.ExcessStunRemainder.ToString(CultureInfo.InvariantCulture) : "");
-            input.TextChanged += (_, e) => { if (InputCurrent()) form.Values[id] = e.NewTextValue ?? ""; };
+            input.TextChanged += (_, e) =>
+            {
+                if (!InputCurrent()) return;
+                form.Values[id] = e.NewTextValue ?? "";
+                inputError.IsVisible = false;
+            };
             body.Add(input); return input;
         }
         var physical = Input("Physical boxes after treatment (within monitor)", "physical", true);
@@ -84,11 +97,39 @@ internal sealed partial class Sr5LocalPlayPanel
         {
             if (!InputCurrent()) return;
             form.Kind = kind.SelectedIndex;
+            inputError.IsVisible = false;
             UpdateTreatmentFields();
         };
         var table = Input("Unique table action reference", "table-action");
         var adjudicator = Input("Adjudicator", "adjudicator");
         var evidence = Input("Actual result evidence", "evidence");
+        body.Add(inputError);
+
+        // A bad form is local to this frame. Keep the saved injuries and draft in place.
+        static bool TryNumber(Entry field, out int value) =>
+            int.TryParse(field.Text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        bool ValidateInputs()
+        {
+            if (!InputCurrent()) return false;
+            string? missing = kind.SelectedIndex < 0 ? kind.Title : stable.SelectedIndex < 0 ? stable.Title : null;
+            if (missing is null && kind.SelectedIndex != 0)
+            {
+                foreach (var field in new[] { physical, stun, overflow, carry, minutes })
+                {
+                    if (field == minutes && kind.SelectedIndex != 3) continue;
+                    if (TryNumber(field, out _)) continue;
+                    missing = field.Placeholder;
+                    break;
+                }
+            }
+            missing ??= new[] { table, adjudicator, evidence }.FirstOrDefault(field =>
+                string.IsNullOrWhiteSpace(field.Text))?.Placeholder;
+            if (missing is null) return true;
+            inputError.Text = missing + "\n" + PlayText("Choose all required inputs and enter actual numeric results before review.");
+            inputError.IsVisible = true;
+            return false;
+        }
+
         ButtonAction("Review condition receipt", "sr5-condition5412-review", async () =>
         {
             if (!ContextCurrent()) return;
@@ -98,7 +139,7 @@ internal sealed partial class Sr5LocalPlayPanel
                     throw new InvalidOperationException("Choose the receipt kind and actual stabilization explicitly.");
                 int Number(Entry entry)
                 {
-                    if (!int.TryParse(entry.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value))
+                    if (!TryNumber(entry, out int value))
                         throw new InvalidOperationException("Enter each actual numeric treatment result.");
                     return value;
                 }
@@ -123,6 +164,6 @@ internal sealed partial class Sr5LocalPlayPanel
             }
             catch (SessionPlayException) { _notice = PlayText("The receipt does not match the current condition or treatment rules. Review the actual results."); }
             catch (InvalidOperationException) { _notice = PlayText("Choose all required inputs and enter actual numeric results before review."); }
-        });
+        }, validateInputs: ValidateInputs);
     }
 }
