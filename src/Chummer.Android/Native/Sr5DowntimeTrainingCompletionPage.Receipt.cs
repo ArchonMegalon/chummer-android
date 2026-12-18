@@ -80,6 +80,13 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 && Sr5WizardReceiptRecovery.Matches(lookup.Receipt, request, plan.OwnerId, original.WorkspaceId, editor.ContentRevision)
                 && Sr5CareerAttributeCoordinator.ReceiptMatchesDraft(draft, receipt);
             bool matchingExpense = saved && receipts.Length == 1 && receipts[0] == lookup!.Receipt!.AttributeReceipt;
+            // A legacy runner has no typed operation ledger. Show a historical match
+            // only for an already linked plan and its single exact expense. Never use
+            // this observation to acknowledge, relink or retry an advancement.
+            bool historicalMatch = lookup is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                && link.Receipt is { } linked && editor.OmittedReceiptCount == 0
+                && receipts.Length == 1 && receipts[0] == linked
+                && Sr5CareerAttributeCoordinator.ReceiptMatchesDraft(draft, linked);
             bool missing = lookup?.Outcome == WorkspaceWizardOutcome.NotFound
                 && receipts.Length == 0 && editor.OmittedReceiptCount == 0 && link.Receipt is null;
             _attributePurchaseSaved = saved;
@@ -95,6 +102,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 : "Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.";
             string details = Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
                 current.DisplayName, current.EffectiveValue, current.AvailableKarma);
+            if (historicalMatch)
+            {
+                _status.Text = Text("This training plan matches a past purchase.") + "\n" + details
+                    + "\n" + Text("One matching saved expense verified.");
+                return;
+            }
             if (saved)
             {
                 if (NativeTheme.TechnicalDetailsEnabled)
