@@ -22,6 +22,20 @@ public sealed record CareerContactsPending(CharacterCareerContactsCommand Comman
 
 public sealed partial class RunnerSessionCoordinator
 {
+    private TaskCompletionSource? _nextLearningResponse;
+    internal CancellationToken LearningWait { get; private set; }
+
+    internal TaskCompletionSource PauseLearningResponse()
+        => _nextLearningResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private Task WaitForLearningResponseAsync(CancellationToken token)
+    {
+        if (_nextLearningResponse is not { } response) return Task.CompletedTask;
+        _nextLearningResponse = null;
+        LearningWait = token;
+        return response.Task.WaitAsync(token);
+    }
+
     internal CareerSocialEntry Current { get; set; } = new("owner-a", "workspace-a", 1);
     internal List<string> Calls { get; } = [];
     internal List<CharacterCareerContactsCommand> Writes { get; } = [];

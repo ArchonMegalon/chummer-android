@@ -19,22 +19,24 @@ public sealed partial class RunnerSessionCoordinator
 
     internal int ComplexFormReadFailures { get; set; }
 
-    internal Task<CareerComplexFormLearningScreen?> LoadCareerComplexFormLearningAsync(CareerSocialEntry entry,
+    internal async Task<CareerComplexFormLearningScreen?> LoadCareerComplexFormLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
     {
+        await WaitForLearningResponseAsync(token);
         if (ComplexFormReadFailures > 0)
         {
             ComplexFormReadFailures--;
             throw new IOException("Unavailable source list");
         }
-        return Task.FromResult<CareerComplexFormLearningScreen?>(new(entry, null, ComplexFormCatalog));
+        return new(entry, null, ComplexFormCatalog);
     }
 
-    internal Task<CareerComplexFormLearningPreviewState?> PreviewCareerComplexFormLearningAsync(
+    internal async Task<CareerComplexFormLearningPreviewState?> PreviewCareerComplexFormLearningAsync(
         CareerComplexFormLearningScreen screen, CharacterCareerComplexFormLearningCatalogEntry selection,
         DateTime expenseDateLocal, Func<bool> currentPage, CancellationToken token)
     {
         ComplexFormPreviews.Add((screen, selection, expenseDateLocal));
+        await WaitForLearningResponseAsync(token);
         var request = new CharacterCareerComplexFormLearningRequest(screen.Entry.Runner.WorkspaceId,
             Guid.NewGuid(), selection.SourceId, expenseDateLocal, CatalogBinding: screen.Catalog!.Binding);
         var binding = new CharacterCareerComplexFormLearningBinding("owner-a", request.WorkspaceId,
@@ -44,19 +46,18 @@ public sealed partial class RunnerSessionCoordinator
         var quote = new CharacterCareerComplexFormLearningQuote(selection.SourceId, selection.Name,
             selection.Book, selection.Page, 5, [], 5, 20, 15, 6, 1, 12m, false, "<complexform />");
         LastComplexFormReview = new(screen, new(command, quote, "preview"));
-        return Task.FromResult<CareerComplexFormLearningPreviewState?>(
-            new(CharacterCareerComplexFormLearningOutcome.Available, LastComplexFormReview));
+        return new(CharacterCareerComplexFormLearningOutcome.Available, LastComplexFormReview);
     }
 
     internal void CancelCareerComplexFormLearning(CareerComplexFormLearningReview review)
         => ComplexFormCancellations.Add(review);
 
-    internal Task<CareerComplexFormLearningResolution?> ConfirmCareerComplexFormLearningAsync(
+    internal async Task<CareerComplexFormLearningResolution?> ConfirmCareerComplexFormLearningAsync(
         CareerComplexFormLearningReview review, Func<bool> currentPage, CancellationToken token)
     {
         ComplexFormConfirmations.Add(review);
-        return Task.FromResult<CareerComplexFormLearningResolution?>(
-            new(CareerComplexFormLearningStatus.NotApplied, Current, null));
+        await WaitForLearningResponseAsync(token);
+        return new(CareerComplexFormLearningStatus.NotApplied, Current, null);
     }
 
     internal Task<CareerComplexFormLearningResolution?> RecoverCareerComplexFormLearningAsync(

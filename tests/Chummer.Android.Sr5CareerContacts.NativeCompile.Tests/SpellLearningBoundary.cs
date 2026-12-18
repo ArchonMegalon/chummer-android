@@ -19,22 +19,24 @@ public sealed partial class RunnerSessionCoordinator
 
     internal int SpellReadFailures { get; set; }
 
-    internal Task<CareerSpellLearningScreen?> LoadCareerSpellLearningAsync(CareerSocialEntry entry,
+    internal async Task<CareerSpellLearningScreen?> LoadCareerSpellLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
     {
+        await WaitForLearningResponseAsync(token);
         if (SpellReadFailures > 0)
         {
             SpellReadFailures--;
             throw new IOException("Unavailable source list");
         }
-        return Task.FromResult<CareerSpellLearningScreen?>(new(entry, null, SpellCatalog));
+        return new(entry, null, SpellCatalog);
     }
 
-    internal Task<CareerSpellLearningPreviewState?> PreviewCareerSpellLearningAsync(
+    internal async Task<CareerSpellLearningPreviewState?> PreviewCareerSpellLearningAsync(
         CareerSpellLearningScreen screen, CharacterCareerSpellLearningCatalogEntry selection,
         DateTime expenseDateLocal, Func<bool> currentPage, CancellationToken token)
     {
         SpellPreviews.Add((screen, selection, expenseDateLocal));
+        await WaitForLearningResponseAsync(token);
         var request = new CharacterCareerSpellLearningRequest(screen.Entry.Runner.WorkspaceId,
             Guid.NewGuid(), selection.SourceId, selection.Kind!.Value, expenseDateLocal,
             CatalogBinding: screen.Catalog!.Binding);
@@ -46,19 +48,18 @@ public sealed partial class RunnerSessionCoordinator
             selection.Category, selection.Book, selection.Page, 5, [], 5, 20, 15, 6,
             Guid.Empty, "<spell />", "<tradition />");
         LastSpellReview = new(screen, new(command, quote, "preview"));
-        return Task.FromResult<CareerSpellLearningPreviewState?>(
-            new(CharacterCareerSpellLearningOutcome.Available, LastSpellReview));
+        return new(CharacterCareerSpellLearningOutcome.Available, LastSpellReview);
     }
 
     internal void CancelCareerSpellLearning(CareerSpellLearningReview review)
         => SpellCancellations.Add(review);
 
-    internal Task<CareerSpellLearningResolution?> ConfirmCareerSpellLearningAsync(
+    internal async Task<CareerSpellLearningResolution?> ConfirmCareerSpellLearningAsync(
         CareerSpellLearningReview review, Func<bool> currentPage, CancellationToken token)
     {
         SpellConfirmations.Add(review);
-        return Task.FromResult<CareerSpellLearningResolution?>(
-            new(CareerSpellLearningStatus.NotApplied, Current, null));
+        await WaitForLearningResponseAsync(token);
+        return new(CareerSpellLearningStatus.NotApplied, Current, null);
     }
 
     internal Task<CareerSpellLearningResolution?> RecoverCareerSpellLearningAsync(

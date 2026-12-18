@@ -29,6 +29,7 @@ internal static partial class Program
         _ = new NavigationPage(page);
         Lifecycle(page, "OnAppearing");
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        LearningFooterIdle(page, SpellPrefix);
         return page;
     }
 
@@ -50,6 +51,7 @@ internal static partial class Program
         Check(!Button(page, SpellPrefix + "select").IsEnabled, "failed read disables the chooser");
         var retry = Button(page, SpellPrefix + "reload");
         await ClickAsync(page, retry);
+        Equal(Sr5CareerFlowStrings.Text("Checking spell learning…"), retry.Text, "retry shows localized progress on itself");
         Check(SpellRows(page).Any(row => row.IsEnabled), "retry restores available sources");
         var fresh = await OpenSpellAsync(SpellCoordinator());
         Equal(VisibleText(fresh), VisibleText(page), "retry removes obsolete learning instructions");
@@ -100,6 +102,8 @@ internal static partial class Program
         Equal(12, SpellRows(page).Length, "changing filter resets paging");
         await ClickAsync(page, Button(page, SpellPrefix + "next"));
         Equal(2, SpellRows(page).Length, "availability filter retains all fourteen eligible identities");
+        await LearningActionProgressAsync(page, SpellPrefix, SpellRows(page).First(), coordinator,
+            "Checking spell learning…", () => coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count);
     }
 
     private static async Task SpellReviewAsync()
@@ -110,7 +114,12 @@ internal static partial class Program
         SpellSearch(page, "SpecialBook");
         var date = new DateTime(2042, 3, 17);
         Find<DatePicker>(page, SpellPrefix + "expense-date").Date = date;
-        await ClickAsync(page, Button(page, SpellRowId(selected)));
+        var selectedRow = Button(page, SpellRowId(selected));
+        await ClickAsync(page, selectedRow);
+        Equal(Sr5CareerFlowStrings.Text("Checking eligibility and Karma cost…"), selectedRow.Text,
+            "review shows localized progress on the tapped row");
+        Check(!selectedRow.IsEnabled, "submitted row remains disabled");
+        LearningFooterIdle(page, SpellPrefix);
         var capture = coordinator.SpellPreviews.Single();
         Check(ReferenceEquals(selected, capture.Selection), "preview receives exact catalog entry");
         Check(ReferenceEquals(coordinator.SpellCatalog, capture.Screen.Catalog), "preview retains catalog");
@@ -131,12 +140,77 @@ internal static partial class Program
         await ClickAsync(page, Button(page, SpellRowId(selected)));
         var confirmed = coordinator.LastSpellReview!;
         Check(!ReferenceEquals(canceled, confirmed), "new selection creates a fresh review");
-        await ClickAsync(page, Button(page, SpellPrefix + "confirm"));
+        await CheckLearningConfirmationAsync(page, SpellPrefix, coordinator, () => coordinator.SpellConfirmations.Count);
         Check(ReferenceEquals(confirmed, coordinator.SpellConfirmations.Single()),
             "confirm dispatches exact current review");
         Equal(selected.SourceId, confirmed.Preview.Command.Request.SourceId, "confirm preserves source identity");
         Equal(date, confirmed.Preview.Command.Request.ExpenseDateLocal, "confirm preserves expense date");
         Equal(1, coordinator.SpellCancellations.Count, "confirmation does not cancel the fresh review");
         Equal(2, coordinator.SpellPreviews.Count, "only the two explicit selections preview");
+    }
+
+    private static void LearningFooterIdle(NativePageBase page, string prefix)
+    {
+        Check(!Find<Label>(page, prefix + "progress").IsVisible, "idle learning progress is hidden");
+        var stop = Button(page, prefix + "stop");
+        Check(!stop.IsVisible && !stop.IsEnabled, "inactive Stop waiting is hidden and disabled");
+    }
+
+    private static async Task LearningActionProgressAsync(NativePageBase page, string prefix, Button review,
+        RunnerSessionCoordinator coordinator, string reloadProgress, Func<int> requests)
+    {
+        coordinator.PauseLearningResponse();
+        var pending = ClickAsync(page, review);
+        Check(!pending.IsCompleted, "review waits for the selected source");
+        Equal(Sr5CareerFlowStrings.Text("Checking eligibility and Karma cost…"), review.Text,
+            "waiting progress appears on the tapped row immediately");
+        Check(!review.IsEnabled && Find<Label>(page, prefix + "progress").IsVisible, "waiting row and progress");
+        var stop = Button(page, prefix + "stop");
+        Check(stop.IsVisible && stop.IsEnabled, "Stop waiting is available during the operation");
+        var admitted = page.LastAction;
+        ((Microsoft.Maui.Controls.IButtonController)review).SendClicked();
+        ((Microsoft.Maui.Controls.IButtonController)Button(page, prefix + "reload")).SendClicked();
+        Check(ReferenceEquals(admitted, page.LastAction), "repeated taps do not schedule an extra page action");
+        Equal(1, requests(), "only the requested preview is sent");
+        ((Microsoft.Maui.Controls.IButtonController)stop).SendClicked();
+        Check(coordinator.LearningWait.IsCancellationRequested, "Stop waiting cancels the preview");
+        await pending;
+        LearningFooterIdle(page, prefix);
+
+        var reload = Button(page, prefix + "reload");
+        coordinator.PauseLearningResponse();
+        pending = ClickAsync(page, reload);
+        Check(!pending.IsCompleted && !reload.IsEnabled, "reload awaits the actual source read");
+        Equal(Sr5CareerFlowStrings.Text(reloadProgress), reload.Text, "reload shows progress on itself");
+        ((Microsoft.Maui.Controls.IButtonController)Button(page, prefix + "stop")).SendClicked();
+        Check(coordinator.LearningWait.IsCancellationRequested, "Stop waiting cancels an explicit reload");
+        await pending;
+        LearningFooterIdle(page, prefix);
+        Check(Button(page, prefix + "reload").IsEnabled, "canceled read allows a retry");
+
+        coordinator.PauseLearningResponse();
+        pending = ClickAsync(page, Button(page, prefix + "reload"));
+        Lifecycle(page, "OnDisappearing");
+        Check(coordinator.LearningWait.IsCancellationRequested, "disappearance cancels waiting");
+        await pending;
+        Equal(1, requests(), "cancellation and retries never submit learning");
+    }
+
+    private static async Task CheckLearningConfirmationAsync(NativePageBase page, string prefix,
+        RunnerSessionCoordinator coordinator, Func<int> confirmations)
+    {
+        var confirm = Button(page, prefix + "confirm");
+        var response = coordinator.PauseLearningResponse();
+        var pending = ClickAsync(page, confirm);
+        Check(!pending.IsCompleted && !confirm.IsEnabled, "confirmation waits for the submitted operation");
+        Equal(Sr5CareerFlowStrings.Text("Saving learning and checking its result…"), confirm.Text,
+            "confirmation shows localized progress on itself");
+        ((Microsoft.Maui.Controls.IButtonController)confirm).SendClicked();
+        Equal(1, confirmations(), "a second tap cannot purchase twice while waiting");
+        response.SetResult();
+        await pending;
+        await ClickAsync(page, confirm);
+        Equal(1, confirmations(), "the previous confirmation cannot be reused");
+        LearningFooterIdle(page, prefix);
     }
 }

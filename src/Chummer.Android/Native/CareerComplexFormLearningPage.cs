@@ -234,16 +234,19 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
 
         _progress = NativeTheme.Body("", NativeTheme.Muted);
         _progress.AutomationId = "sr5-career-complex-form-learning-progress";
+        _progress.IsVisible = false;
         _body.Add(_progress);
         _cancel = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         _cancel.AutomationId = "sr5-career-complex-form-learning-stop";
         _cancel.IsEnabled = false;
+        _cancel.IsVisible = false;
         _cancel.Clicked += (_, _) =>
         {
             if (!currentPage() || _operation is null) return;
-            _operation.Cancel();
             _cancel.IsEnabled = false;
+            _cancel.IsVisible = false;
             _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
+            _operation.Cancel();
         };
         _body.Add(_cancel);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
@@ -367,7 +370,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text(available ? "Review learning" : "Learning unavailable"));
         button.AutomationId = "sr5-career-complex-form-learning-review-" + selection.SourceId.ToString("D");
         button.IsEnabled = available;
-        if (available) button.Clicked += async (_, _) => await ExecuteAsync("Checking eligibility and Karma cost…", currentPage, async token =>
+        if (available) button.Clicked += async (_, _) => await ExecuteAsync(button, "Checking eligibility and Karma cost…", currentPage, async token =>
         {
             if (_expenseDate is not DateTime selected)
             {
@@ -390,46 +393,59 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
     {
         var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text(text));
         button.AutomationId = id;
-        button.Clicked += async (_, _) => await ExecuteAsync(progress, currentPage, action);
+        button.Clicked += async (_, _) => await ExecuteAsync(button, progress, currentPage, action);
         _actions.Add(button);
         _body.Add(button);
     }
 
-    private Task ExecuteAsync(string progress, Func<bool> currentPage, Func<CancellationToken, Task> action)
+    private async Task ExecuteAsync(Button button, string progress, Func<bool> currentPage, Func<CancellationToken, Task> action)
     {
-        if (!currentPage() || _lifetime is null || _operation is not null) return Task.CompletedTask;
-        return RunAsync(async () =>
+        if (!currentPage() || !button.IsEnabled || _lifetime is null || _operation is not null) return;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _operation = operation;
+        try
         {
-            if (!currentPage() || _lifetime is null) return;
-            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-            _operation = operation;
-            foreach (var control in _actions) control.IsEnabled = false;
-            if (_cancel is not null) _cancel.IsEnabled = true;
-            if (_progress is not null) _progress.Text = Sr5CareerFlowStrings.Text(progress);
-            try { await action(operation.Token); }
-            catch (OperationCanceledException)
+            await RunAsync(async () =>
             {
-                if (currentPage()) _notice = Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.");
-            }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                if (currentPage()) _notice = Sr5CareerFlowStrings.Text("The learning result could not be checked. Reopen this page before starting another operation.");
-            }
-            finally
-            {
-                // A cancellation/write failure may have left durable intent. Reload that exact journal,
-                // using the still-live page token, before enabling any new attempt.
-                if (currentPage() && _lifetime is { IsCancellationRequested: false } lifetime && _review is null)
+                if (!currentPage() || operation.IsCancellationRequested) return;
+                button.Text = Sr5CareerFlowStrings.Text(progress);
+                button.IsEnabled = false;
+                foreach (var control in _actions) control.IsEnabled = false;
+                if (_cancel is not null) _cancel.IsVisible = _cancel.IsEnabled = true;
+                if (_progress is not null)
                 {
-                    try { await LoadAsync(currentPage, lifetime.Token); }
-                    catch (Exception error) when (error is not OutOfMemoryException)
+                    _progress.Text = button.Text;
+                    _progress.IsVisible = true;
+                }
+                try { await action(operation.Token); }
+                catch (OperationCanceledException)
+                {
+                    if (currentPage()) _notice = Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.");
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    if (currentPage()) _notice = Sr5CareerFlowStrings.Text("The learning result could not be checked. Reopen this page before starting another operation.");
+                }
+                finally
+                {
+                    // Reconcile an interrupted write with the live page token. Otherwise
+                    // let Stop waiting cancel the read. A failed read offers only a retry.
+                    if (currentPage() && _lifetime is { IsCancellationRequested: false } lifetime && _review is null)
                     {
-                        if (currentPage()) _screen = null;
+                        var readToken = operation.IsCancellationRequested ? lifetime.Token : operation.Token;
+                        try { await LoadAsync(currentPage, readToken); }
+                        catch (Exception error) when (error is not OutOfMemoryException)
+                        {
+                            if (currentPage()) _screen = null;
+                        }
                     }
                 }
-                if (ReferenceEquals(_operation, operation)) _operation = null;
-            }
-        });
+            });
+        }
+        finally
+        {
+            if (ReferenceEquals(_operation, operation)) _operation = null;
+        }
     }
 
     private Task CompleteAsync(CareerComplexFormLearningResolution? result, Func<bool> currentPage, CancellationToken token)

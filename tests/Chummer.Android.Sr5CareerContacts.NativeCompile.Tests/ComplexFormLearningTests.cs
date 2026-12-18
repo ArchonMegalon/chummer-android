@@ -27,6 +27,7 @@ internal static partial class Program
         _ = new NavigationPage(page);
         Lifecycle(page, "OnAppearing");
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        LearningFooterIdle(page, ComplexFormPrefix);
         return page;
     }
 
@@ -48,6 +49,8 @@ internal static partial class Program
         Check(!Button(page, ComplexFormPrefix + "select").IsEnabled, "failed read disables the chooser");
         var retry = Button(page, ComplexFormPrefix + "reload");
         await ClickAsync(page, retry);
+        Equal(Sr5CareerFlowStrings.Text("Checking complex form learning…"), retry.Text,
+            "retry shows localized progress on itself");
         Check(ComplexFormRows(page).Any(row => row.IsEnabled), "retry restores available sources");
         var fresh = await OpenComplexFormAsync(ComplexFormCoordinator());
         Equal(VisibleText(fresh), VisibleText(page), "retry removes obsolete learning instructions");
@@ -119,6 +122,8 @@ internal static partial class Program
         Equal(12, ComplexFormRows(page).Length, "changing search resets paging");
         Equal(0, coordinator.ComplexFormPreviews.Count, "picker navigation and filtering never submit learning");
         Equal(0, coordinator.ComplexFormConfirmations.Count, "picker cannot confirm learning");
+        await LearningActionProgressAsync(page, ComplexFormPrefix, ComplexFormRows(page).First(), coordinator,
+            "Checking complex form learning…", () => coordinator.ComplexFormPreviews.Count + coordinator.ComplexFormConfirmations.Count);
     }
 
     private static async Task ComplexFormReviewAsync()
@@ -135,6 +140,10 @@ internal static partial class Program
         Find<DatePicker>(page, ComplexFormPrefix + "expense-date").Date = date;
         var selectedRow = Button(page, ComplexFormRowId(selected));
         await ClickAsync(page, selectedRow);
+        Equal(Sr5CareerFlowStrings.Text("Checking eligibility and Karma cost…"), selectedRow.Text,
+            "review shows localized progress on the tapped row");
+        Check(!selectedRow.IsEnabled, "submitted row remains disabled");
+        LearningFooterIdle(page, ComplexFormPrefix);
         var capture = coordinator.ComplexFormPreviews.Single();
         Check(ReferenceEquals(selected, capture.Selection), "preview receives exact catalog entry");
         Check(ReferenceEquals(coordinator.ComplexFormCatalog, capture.Screen.Catalog), "preview retains catalog");
@@ -176,9 +185,7 @@ internal static partial class Program
         Equal(date, coordinator.ComplexFormPreviews[1].Date, "re-review uses the retained expense date");
         await ClickAsync(page, canceledConfirm);
         Equal(0, coordinator.ComplexFormConfirmations.Count, "old confirmation cannot dispatch the fresh review");
-        var confirm = Button(page, ComplexFormPrefix + "confirm");
-        await ClickAsync(page, confirm);
-        await ClickAsync(page, confirm);
+        await CheckLearningConfirmationAsync(page, ComplexFormPrefix, coordinator, () => coordinator.ComplexFormConfirmations.Count);
         Check(ReferenceEquals(confirmed, coordinator.ComplexFormConfirmations.Single()),
             "confirmation dispatches exactly the current review once");
         Equal(selected.SourceId, confirmed.Preview.Command.Request.SourceId, "confirm preserves source identity");
