@@ -5668,4 +5668,5 @@ Keine Spezialisierung hinzugefügt. Kein Karma ausgegeben.</value></data>
   <data name="Reviewed {0} {1} → {2}&#10;Cost {3} Karma · Expected balance {4} Karma" xml:space="preserve"><value>Geprüft: {0} {1} → {2}
 Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Purchase saved and linked to this training plan." xml:space="preserve"><value>Kauf gespeichert und mit diesem Trainingsplan verknüpft.</value></data>
+  <data name="This training plan matches a past purchase." xml:space="preserve"><value>Dieser Trainingsplan passt zu einem früheren Kauf.</value></data>
 </root>
