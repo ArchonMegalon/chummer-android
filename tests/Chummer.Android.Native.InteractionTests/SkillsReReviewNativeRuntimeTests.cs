@@ -332,16 +332,18 @@ internal static partial class AfterRunAuthorityHarness
                     .GetField("_confirmation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
                 Require(result is not null && alerts.Titles.Count == 1,
                     "Skills review did not obtain one explicit confirmation and retain its outcome.");
+                var nextAction = page.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                var command = nextAction.Command ?? throw new InvalidOperationException("Missing Skills continuation command.");
                 if (departAfterCommit is not null)
                 {
                     departAfterCommit.AfterConfirm = null;
                     Require(ReferenceEquals(nav.Navigation.NavigationStack.Last(), page),
                         "A completed save stole navigation after the review departed.");
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => SkillsReReviewPageLifecycle(page, "OnAppearing")));
-                    var next = MinimalVisible(page).OfType<Button>()
-                        .Single(x => x.AutomationId == "creation-skills-rereview-continue");
-                    Require(next.IsEnabled, "A fresh appearance cannot continue the already-saved exact review.");
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked()));
+                    Require(nextAction.IsEnabled && command.CanExecute(nextAction.CommandParameter)
+                        && nextAction.Text == PhoneStrings.Get("CreationAutosaveContinue", "Continue"),
+                        "A fresh appearance cannot continue the already-saved exact review.");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => command.Execute(nextAction.CommandParameter)));
                 }
                 if (expectForward)
                 {
@@ -378,6 +380,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 else
                     Require(ReferenceEquals(nav.Navigation.NavigationStack.Last(), page)
+                        && !command.CanExecute(nextAction.CommandParameter)
                         && !MinimalVisible(page).OfType<Button>().Any(x =>
                             x.AutomationId == "creation-skills-rereview-continue" && x.IsEnabled),
                         "An uncertain or unrefreshed save allowed forward editing.");
@@ -474,7 +477,7 @@ internal static partial class AfterRunAuthorityHarness
                     new CreationDashboardRenderReadiness(() => false, () => false, () => false,
                         () => false, () => false, () => false),
                     new Dictionary<string, CreationBudgetRoute>(),
-                    new CreationBudgetRoute("Method", "Blocked", false, () => Task.CompletedTask, []), 0]);
+                    new CreationBudgetRoute("Method", "Blocked", false, () => Task.CompletedTask, [])]);
             var body = (VerticalStackLayout)((ScrollView)build.Content!).Content;
             var recovery = body.Children.OfType<Border>().SelectMany(border => border.Content is Grid grid
                     ? grid.Children.OfType<Button>() : Enumerable.Empty<Button>())
@@ -533,65 +536,77 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             var page = new BuildPage(coordinator);
-            var nav = new NavigationPage(page);
-            _ = new Window(nav);
-            using var lifetime = new CancellationTokenSource();
-            typeof(BuildPage).GetField("_creationDashboardRouteReadyLifetime", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(page, lifetime);
-            typeof(BuildPage).GetField("_creationDashboardAppearanceGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(page, 1L);
+            var previous = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
             try
             {
-                var snapshot = coordinator.State.CreationWizard!;
-                // Isolate the actual Skills rows for this managed route test;
-                // no ordinary Skills state or exact budget is manufactured.
-                string[] ids = [CharacterCreationBudgetIds.ActiveSkills,
-                    CharacterCreationBudgetIds.SkillGroups, CharacterCreationBudgetIds.KnowledgeSkills];
-                snapshot = snapshot with
+                var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+                var nav = new Shell();
+                var scroll = (IScrollViewController)(ScrollView)page.Content!;
+                scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+                nav.Items.Add(new ShellContent { Content = page });
+                window.Page = nav;
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+
+                // Returning from each comparison renders a new dashboard. Tap a current row each time.
+                for (int index = 0; index < 3; index++)
                 {
-                    Steps = snapshot.Steps.Where(row => row.StepId == CharacterCreationWizardStepIds.Skills).ToArray(),
-                    Budgets = snapshot.Budgets.Where(row => ids.Contains(row.BudgetId)).ToArray()
-                };
-                Require(snapshot.Budgets.Count == 3 && snapshot.Budgets.All(row => !row.IsExact),
-                    "SETUP: historical Skills must have three inexact budget rows.");
-                var stages = typeof(BuildPage).GetMethod("AddWizardStages", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var pending = new CreationDashboardRenderReadiness(
-                    () => false, () => false, () => false, () => false, () => false, () => false);
-                var blocked = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
-                    [snapshot, null, null, null, null, null, null, pending])!;
-                Require(!blocked[CharacterCreationWizardStepIds.Skills].CanOpen,
-                    "Skills stage opened without current Attributes readiness.");
-                var readiness = new CreationDashboardRenderReadiness(
-                    () => true, () => false, () => false, () => false, () => false, () => false);
-                var routes = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
-                    [snapshot, null, null, null, null, null, null, readiness])!;
-                Require(routes[CharacterCreationWizardStepIds.Skills].CanOpen && !readiness.Skills,
-                    "Blocked Skills did not expose a separate re-review route or falsely became ready.");
-                typeof(BuildPage).GetMethod("AddLegalNextSteps", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
-                    [snapshot, readiness, routes, new CreationBudgetRoute("Method", "Blocked", false, () => Task.CompletedTask, []), 0]);
-                typeof(BuildPage).GetMethod("AddBudgetRibbon", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
-                    [snapshot, null, null, readiness, routes, null, null]);
-                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
-                Require(!body.Children.OfType<Border>().SelectMany(border => border.Content is Grid grid
-                    ? grid.Children.OfType<Button>() : Enumerable.Empty<Button>())
-                    .Any(button => button.AutomationId == "creation-skills-rereview-open"),
-                    "Dashboard duplicated the recovery action despite its canonical Skills route.");
-                var budgetRows = CreationBudgetRows(body).ToArray();
-                Require(budgetRows.Length == 3, "Historical Skills lost an inexact budget recovery row.");
-                foreach (var card in budgetRows)
-                {
-                    var grid = (Grid)card.Content!;
+                    var snapshot = coordinator.State.CreationWizard!;
+                    // Isolate the actual Skills rows for this managed route test;
+                    // no ordinary Skills state or exact budget is manufactured.
+                    string[] ids = [CharacterCreationBudgetIds.ActiveSkills,
+                        CharacterCreationBudgetIds.SkillGroups, CharacterCreationBudgetIds.KnowledgeSkills];
+                    snapshot = snapshot with
+                    {
+                        Steps = snapshot.Steps.Where(row => row.StepId == CharacterCreationWizardStepIds.Skills).ToArray(),
+                        Budgets = snapshot.Budgets.Where(row => ids.Contains(row.BudgetId)).ToArray()
+                    };
+                    Require(snapshot.Budgets.Count == 3 && snapshot.Budgets.All(row => !row.IsExact),
+                        "SETUP: historical Skills must have three inexact budget rows.");
+                    var stages = typeof(BuildPage).GetMethod("AddWizardStages", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var pending = new CreationDashboardRenderReadiness(
+                        () => false, () => false, () => false, () => false, () => false, () => false);
+                    var blocked = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
+                        [snapshot, null, null, null, null, null, null, pending])!;
+                    Require(!blocked[CharacterCreationWizardStepIds.Skills].CanOpen,
+                        "Skills stage opened without current Attributes readiness.");
+                    var readiness = new CreationDashboardRenderReadiness(
+                        () => true, () => false, () => false, () => false, () => false, () => false);
+                    var routes = (IReadOnlyDictionary<string, CreationBudgetRoute>)stages.Invoke(page,
+                        [snapshot, null, null, null, null, null, null, readiness])!;
+                    Require(routes[CharacterCreationWizardStepIds.Skills].CanOpen && !readiness.Skills,
+                        "Blocked Skills did not expose a separate re-review route or falsely became ready.");
+                    typeof(BuildPage).GetMethod("AddLegalNextSteps", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                        [snapshot, readiness, routes, new CreationBudgetRoute("Method", "Blocked", false, () => Task.CompletedTask, [])]);
+                    typeof(BuildPage).GetMethod("AddBudgetRibbon", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                        [snapshot, null, null, readiness, routes, null, null]);
+                    var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                    Require(!body.Children.OfType<Border>().SelectMany(border => border.Content is Grid grid
+                        ? grid.Children.OfType<Button>() : Enumerable.Empty<Button>())
+                        .Any(button => button.AutomationId == "creation-skills-rereview-open"),
+                        "Dashboard duplicated the recovery action despite its canonical Skills route.");
+                    var budgetRows = CreationBudgetRows(body).ToArray();
+                    Require(budgetRows.Length == 3, "Historical Skills lost an inexact budget recovery row.");
+                    var grid = (Grid)budgetRows[index].Content!;
                     var label = grid.Children.OfType<VerticalStackLayout>().Single().Children.OfType<Label>().First();
                     Require(label.Text.EndsWith("Not exact", StringComparison.Ordinal),
                         "A recovery link fabricated an exact budget.");
                     await ui.BeginAsyncVoid(() => ((IButtonController)grid.Children.OfType<Button>().Single()).SendClicked());
                     Require(nav.Navigation.NavigationStack.Last() is CreationSkillsReReviewPage,
                         "Not exact Skills tap failed to open the actual comparison page.");
-                    await nav.PopAsync(false);
+                    await nav.Navigation.PopAsync(false);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(30));
                 }
                 ui.AssertHealthy();
             }
-            finally { typeof(BuildPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null); }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Application.Current = previous;
+            }
         });
         Console.WriteLine("PASS actual inexact Skills budget taps → guarded read-only comparison; no false readiness or duplicate recovery link");
     }
@@ -670,9 +685,13 @@ internal static partial class AfterRunAuthorityHarness
         var historicalRows = rows.OrderBy(row => row.Kind, StringComparer.Ordinal).ThenBy(row => row.SourceSkillId, StringComparer.Ordinal).ToArray();
         var choices = historicalRows.Select(row => new CharacterCreationSkillAllocation(row.SourceSkillId, row.Kind, row.Rating,
             row.SpecializationOptionId, row.IsNativeLanguage)).ToArray();
+        // Pre-policy history has no later choice-provenance metadata. Keeping the
+        // current ChoiceCommand would bind this receipt to the wrong authority
+        // and command, even after recomputing the historical receipt digest.
         var historicalPreview = preview with { Binding = preview.Binding with { SkillsAuthorityDigest = catalog.AuthorityDigest },
             Skills = historicalRows, ActiveSkillPointBudget = preview.ActiveSkillPointBudget with
-            { Used = preview.ActiveSkillPointBudget.Used + (obsolete ? 2 : 0), Remaining = preview.ActiveSkillPointBudget.Remaining - (obsolete ? 2 : 0) }, PreviewDigest = string.Empty };
+            { Used = preview.ActiveSkillPointBudget.Used + (obsolete ? 2 : 0), Remaining = preview.ActiveSkillPointBudget.Remaining - (obsolete ? 2 : 0) },
+            ChoiceOriginsDigest = null, PreviewDigest = string.Empty };
         historicalPreview = historicalPreview with { PreviewDigest = CharacterCreationSkillsDigest.Compute(historicalPreview) };
         string command = CharacterCreationSkillsDigest.Compute(new
         {
@@ -681,6 +700,7 @@ internal static partial class AfterRunAuthorityHarness
             historicalPreview.PreviewDigest, ExplicitlyConfirmed = true
         });
         old = old with { SkillsAuthorityDigest = catalog.AuthorityDigest, Skills = historicalRows, Allocations = choices,
+            ChoiceOrigins = null,
             ActivePointUsed = (int)historicalPreview.ActiveSkillPointBudget.Used,
             SourceAnchorIds = state.PrerequisiteDraft!.SourceAnchorIds.Concat(catalog.SourceAnchorIds).Distinct(StringComparer.Ordinal)
                 .OrderBy(value => value, StringComparer.Ordinal).ToArray(), LastPreviewDigest = historicalPreview.PreviewDigest,
@@ -688,12 +708,17 @@ internal static partial class AfterRunAuthorityHarness
         old = old with { DraftDigest = CharacterCreationSkillsDraftIntegrity.ComputeDigest(old) };
         var receipt = saved with { SkillsAuthorityDigest = catalog.AuthorityDigest, DraftDigest = old.DraftDigest,
             PreviewDigest = old.LastPreviewDigest, CommandDigest = command, ActivePointsRemaining = old.ActivePointTotal - old.ActivePointUsed,
-            ReceiptDigest = string.Empty };
+            ChoiceCommand = null, ReceiptDigest = string.Empty };
         receipt = receipt with { ReceiptDigest = CharacterCreationSkillsDigest.ComputeReceipt(receipt) };
+        Require(CharacterCreationSkillsDraftIntegrity.IsValidReceiptLedger([receipt], id, workspace.ContentRevision),
+            "Historical Skills fixture receipt ledger is invalid.");
+        var historicalState = workspace.Document.AuxiliaryState with
+            { CharacterCreationSkillsDraft = old, CharacterCreationSkillsReceipts = [receipt] };
+        Require(WorkspaceAuxiliaryStateIntegrity.IsValidShape(id, workspace.ContentRevision, historicalState),
+            "Historical Skills fixture auxiliary state is invalid.");
         string sourcePath = Directory.GetFiles(sourceDirectory, id.Value + ".json", SearchOption.AllDirectories).Single();
         var record = JsonNode.Parse(File.ReadAllText(sourcePath))!.AsObject();
-        record["AuxiliaryState"] = JsonSerializer.SerializeToNode(workspace.Document.AuxiliaryState with
-            { CharacterCreationSkillsDraft = old, CharacterCreationSkillsReceipts = [receipt] });
+        record["AuxiliaryState"] = JsonSerializer.SerializeToNode(historicalState);
         var targetStore = new FileWorkspaceStore(target);
         // Create only the secured partition; the controlled historical fixture
         // is installed below, not admitted through a production import shortcut.
@@ -707,6 +732,9 @@ internal static partial class AfterRunAuthorityHarness
         string path = Path.Combine(ownerDirectory, id.Value + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, record.ToJsonString());
+        var coldStore = new FileWorkspaceStore(target);
+        var reopened = owner.IsLocalSingleUser ? coldStore.Get(id) : coldStore.Get(owner, id);
+        Require(reopened.Success, "Historical Skills fixture failed cold read: " + reopened.Error);
         return path;
     }
 }

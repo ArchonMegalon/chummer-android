@@ -1802,6 +1802,8 @@ internal static partial class AfterRunAuthorityHarness
         Require(sharedHints.Children.Count == 2 && exactCodes.Children.Count == 3
             && codes.All(code => exactCodes.Children.OfType<Label>().Any(label => label.Text == code)),
             "Shared readable guidance must retain every distinct exact code without repeating hints.");
+        // The managed host does not run App.xaml. Resolve the real dynamic styles for these detached buttons.
+        using (var resources = new ProductionApplicationResources())
         foreach (Button button in new[] { NativeTheme.PrimaryButton("Select"), NativeTheme.SecondaryButton("Previous") })
         {
             var background = button.BackgroundColor;
