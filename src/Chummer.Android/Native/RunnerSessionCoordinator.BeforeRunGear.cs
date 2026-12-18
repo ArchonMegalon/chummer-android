@@ -46,15 +46,8 @@ public sealed partial class RunnerSessionCoordinator
             throw new InvalidOperationException("Open a clean, saved, owned SR5 Career runner.");
         var frame = new Sr5BeforeRunGearFrame(owner, selection, null, null, null);
         if (!IsBeforeRunGearCurrent(frame)) throw new InvalidOperationException("The displayed owner changed.");
-        // A cancelled page can return before its synchronous Core read releases
-        // the owner/workspace lease. Share the presenter's existing queue so the
-        // returning Before Run page does not race that cleanup or fail admission.
-        var execution = await _workspaceOperationCoordinator.RunCurrentAsync(
-            selection.WorkspaceId, current => Task.Run(() =>
+        var result = await ReadBeforeRunGearAsync(frame, current =>
         {
-            current.ThrowIfCancellationRequested();
-            if (!IsBeforeRunGearCurrent(frame))
-                throw new InvalidOperationException("The runner changed before loading Gear.");
             if (!_beforeRunGearJournal!.TryInspect(owner, selection.WorkspaceId, out var retained, out var saved, out string error))
                 return frame with { Blocker = error };
             if (retained is not null) return frame with { Retained = retained };
@@ -66,16 +59,38 @@ public sealed partial class RunnerSessionCoordinator
                     LastSavedEquipment = Sr5BeforeRunGearFrame.MatchSavedEquipment(read.Catalog, saved)
                 }
                 : frame with { Blocker = "Equipped gear is unavailable for this runner." };
-        }, current), token);
-        token.ThrowIfCancellationRequested();
-        if (!execution.CanPublish || !execution.HasValue || !IsBeforeRunGearCurrent(frame))
-            throw new InvalidOperationException("The runner changed while loading Gear.");
-        var result = execution.Value;
+        }, token);
         if (result.Catalog is { } catalog && (!CharacterCareerGearEquipmentTransaction.MatchesOwner(owner.Owner, catalog.Binding)
             || catalog.Binding.WorkspaceId != selection.WorkspaceId || catalog.Binding.ContentRevision != selection.ContentRevision
             || catalog.Binding.SavedRevision != selection.SavedRevision))
             return frame with { Blocker = "Reload the saved runner before reviewing Gear." };
         return result;
+    }
+
+    // A previous page can leave while Core still holds its owner lease. Queue only
+    // display reads and previews. Each Core call still acquires its own exact lease.
+    private async Task<T> ReadBeforeRunGearAsync<T>(Sr5BeforeRunGearFrame frame,
+        Func<CancellationToken, T> read, CancellationToken token)
+    {
+        var execution = await _workspaceOperationCoordinator.RunCurrentAsync(
+            frame.Selection.WorkspaceId, current =>
+            {
+                T Observe()
+                {
+                    current.ThrowIfCancellationRequested();
+                    if (!IsBeforeRunGearCurrent(frame))
+                        throw new InvalidOperationException("The runner changed before loading Gear.");
+                    return read(current);
+                }
+
+                return _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+                    ? androidOwner.RunReadAsync(frame.Owner, Observe, current)
+                    : Task.Run(Observe, current);
+            }, token);
+        token.ThrowIfCancellationRequested();
+        if (!execution.CanPublish || !execution.HasValue || !IsBeforeRunGearCurrent(frame))
+            throw new InvalidOperationException("The runner changed while loading Gear.");
+        return execution.Value;
     }
 
     internal async Task<CharacterCareerGearEquipmentCommand> ReviewBeforeRunGearAsync(Sr5BeforeRunGearFrame frame,
@@ -91,7 +106,8 @@ public sealed partial class RunnerSessionCoordinator
             throw new InvalidOperationException("Choose an eligible saved Gear node with a different desired Equipped value.");
         var request = new CharacterCareerGearEquipmentRequest(frame.Selection.WorkspaceId, Guid.NewGuid(),
             node.Identity, node.Revision, desired);
-        var preview = await Task.Run(() => _careerGearEquipmentService!.Preview(frame.Owner, frame.Catalog.Binding, request), token);
+        var preview = await ReadBeforeRunGearAsync(frame,
+            _ => _careerGearEquipmentService!.Preview(frame.Owner, frame.Catalog.Binding, request), token);
         token.ThrowIfCancellationRequested();
         if (!IsBeforeRunGearCurrent(frame) || preview.Outcome != CharacterCareerGearEquipmentOutcome.Available
             || preview.Command is not { } command)

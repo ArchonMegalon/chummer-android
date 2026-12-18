@@ -4839,6 +4839,7 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Check whether this earlier change completed before making another change." xml:space="preserve"><value>Antes de hacer otro cambio, comprueba si se completó este cambio anterior.</value></data>
   <data name="This check only reads the result of that earlier change. It cannot submit the change again. You can close this page and check later." xml:space="preserve"><value>Esta comprobación solo lee el resultado del cambio anterior. No puede volver a enviar el cambio. Puedes cerrar esta página y comprobarlo más tarde.</value></data>
   <data name="Presets unavailable" xml:space="preserve"><value>Preajustes no disponibles</value></data>
+  <data name="Couldn’t review this preset. Nothing was saved. Reload presets and try again." xml:space="preserve"><value>No se pudo revisar este preajuste. No se guardó nada. Vuelve a cargar los preajustes e inténtalo de nuevo.</value></data>
   <data name="Equipment could not be loaded. Reload the presets to try again." xml:space="preserve"><value>No se pudo cargar el equipo. Recarga los preajustes para volver a intentarlo.</value></data>
   <data name="Reload presets" xml:space="preserve"><value>Recargar preajustes</value></data>
   <data name="The review or result is unavailable. Reload to inspect the original operation before trying another change." xml:space="preserve"><value>La vista previa o el resultado no están disponibles. Recarga para comprobar la operación original antes de intentar otro cambio.</value></data>

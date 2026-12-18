@@ -368,8 +368,28 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
     private async Task ReviewAsync(CharacterCareerLoadoutSelection selection)
     {
         long version = _version;
-        var review = await Coordinator.ReviewBeforeRunLoadoutAsync(_frame, selection, PageToken);
-        if (Current() && version == _version && Coordinator.IsBeforeRunGearCurrent(_frame)) { _review = review; _offset = 0; }
+        _message = null;
+        try
+        {
+            var review = await Coordinator.ReviewBeforeRunLoadoutAsync(_frame, selection, PageToken);
+            if (Current() && version == _version && Coordinator.IsBeforeRunGearCurrent(_frame))
+            {
+                _review = review;
+                _offset = 0;
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // This gesture cannot commit. Retire the failed preview without making
+            // another automatic read or replacing the user's draft with a stale one.
+            if (!Current() || version != _version || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
+            InvalidateReview();
+            _frame = _frame with
+            {
+                Catalog = null,
+                Blocker = Sr5CareerFlowStrings.Text("Couldn’t review this preset. Nothing was saved. Reload presets and try again.")
+            };
+        }
     }
     private async Task ReloadAsync()
     {

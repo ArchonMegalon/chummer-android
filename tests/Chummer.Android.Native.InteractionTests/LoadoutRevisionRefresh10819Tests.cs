@@ -4,6 +4,7 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
@@ -440,11 +441,84 @@ internal static partial class AfterRunAuthorityHarness
                 GC.KeepAlive(navigation); GC.KeepAlive(parentNavigation);
             }
         });
+        await ui.RunAsync(async () => await QueuedLoadoutReview10819(contentRoot));
         await ui.RunAsync(async () => await WrongLoadoutOwner10819(contentRoot, ui));
         await ui.RunAsync(async () => await DuplicateLoadoutNames10819(contentRoot, ui));
         await ui.RunAsync(async () => await DuplicateLoadoutGear10819(contentRoot, ui));
         await ui.RunAsync(async () => await FailedLoadoutReads10819(contentRoot, ui));
         ui.AssertHealthy();
+    }
+
+    private static async Task QueuedLoadoutReview10819(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        using var gear = new LoadoutGear10819();
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
+            accountService: account.Account, beforeRunGearService: gear, retainedRuleSources: true);
+        gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        await runtime.LoadRunnerAsync(LoadoutRunnerXml10819);
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        var owner = account.Owner.Capture();
+        Require(owner.Owner == OwnerScope.LocalSingleUser, "SETUP: queued review requires the actual device-local owner.");
+        RequireNativeAccountDisplay(runtime, account, owner, runtime.Id, "before queued preset review");
+        var prepare = typeof(RunnerSessionCoordinator).GetMethod("PrepareBeforeRunGearAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic, null, [typeof(CancellationToken)], null)!;
+        var prepared = (Task)prepare.Invoke(runtime.Coordinator, [CancellationToken.None])!;
+        await prepared;
+        object frame = prepared.GetType().GetProperty("Result")!.GetValue(prepared)!;
+        var review = typeof(RunnerSessionCoordinator).GetMethod("ReviewBeforeRunLoadoutAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var original = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+        int uiThread = Environment.CurrentManagedThreadId;
+        foreach (bool cancel in new[] { false, true })
+        {
+            using var cancellation = new CancellationTokenSource();
+            var selection = new CharacterCareerLoadoutSelection(CharacterCareerLoadoutAction.Save, Guid.NewGuid(), "Queued preset");
+            int reads = gear.Reads, previews = gear.Previews;
+            Task pending;
+            using var started = new ManualResetEventSlim();
+            using var returned = new ManualResetEventSlim();
+            gear.ReviewReadStarted = started;
+            gear.ReviewReadReturned = returned;
+            bool waited;
+            Require(account.Owner.TryAcquire(owner, out var held), "SETUP: current Android owner lease unavailable.");
+            using (held)
+            {
+                // Invoke on the issued UI context; no await spans this thread-bound lease.
+                pending = (Task)review.Invoke(runtime.Coordinator, [frame, selection, cancellation.Token])!;
+                // Observe the actual service boundary, not a continuation waiting on this UI thread.
+                waited = started.Wait(TimeSpan.FromSeconds(5))
+                    && !returned.Wait(TimeSpan.FromMilliseconds(300));
+                Require(held!.Stamp == owner && account.Owner.Capture() == owner,
+                    "Credential contention changed the current Android owner.");
+                if (cancel) cancellation.Cancel();
+            }
+            bool canceled = false;
+            try { await pending.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (OperationCanceledException) when (cancel && cancellation.IsCancellationRequested) { canceled = true; }
+            gear.ReviewReadStarted = gear.ReviewReadReturned = null;
+            Require(waited && gear.Reads == reads + 1 && gear.LastReadThread != uiThread && gear.LastReadOwner == owner,
+                "Preset review did not wait off the UI thread for the actual busy Android credential gate.");
+            Require(canceled == cancel && account.Owner.Capture() == owner && gear.Commits == 0,
+                "Queued review ignored cancellation, changed owner, or committed without explicit confirmation.");
+            if (cancel)
+                Require(gear.Previews == previews, "A canceled staged preset review reached preview.");
+            else
+            {
+                object result = pending.GetType().GetProperty("Result")!.GetValue(pending)!;
+                var command = (CharacterCareerGearEquipmentCommand?)result.GetType().GetProperty("Command")!.GetValue(result);
+                Require(command?.Loadout is not null && command.Loadout.Selection.PresetId == selection.PresetId
+                    && command.Binding.WorkspaceId == runtime.Id
+                    && CharacterCareerGearEquipmentTransaction.MatchesOwner(owner.Owner, command.Binding)
+                    && gear.Previews == previews + 1 && gear.LastPreviewThread != uiThread && gear.LastPreviewOwner == owner,
+                    "Released credential gate did not yield a real current-owner preset command awaiting confirmation.");
+            }
+            RequireSameRewardDocument(original, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+        }
+        Require(account.Requests == 0, "Device-local preset review queried the account transport.");
+        Console.WriteLine("PASS actual Android credential contention: preset review waits off UI, returns a current-owner command without committing, and refuses a canceled review.");
     }
 
     private static async Task FailedLoadoutReads10819(string contentRoot, IssuedPageUiContext ui)
@@ -474,6 +548,22 @@ internal static partial class AfterRunAuthorityHarness
         }
         try
         {
+            int priorReads = gear.Reads;
+            Name().Text = "Carry502";
+            gear.FailNextRead = true;
+            await ClickLoadout10819(ui, LoadoutButton10819(page, "save"));
+            Require(gear.Reads == priorReads + 1 && gear.Commits == 0 && gear.Previews == 0
+                && LoadoutVisible10819(page, "reload") && !LoadoutVisible10819(page, "confirm")
+                && !LoadoutVisible10819(page, "save")
+                && LoadoutFeedback10819(page).Contains(Sr5CareerFlowStrings.Text(
+                    "Couldn’t review this preset. Nothing was saved. Reload presets and try again."), StringComparison.Ordinal)
+                && !LoadoutFeedback10819(page).Contains("Private test read detail", StringComparison.Ordinal),
+                "A failed review must not silently reload, expose a stale confirmation or imply a save.");
+            await ClickLoadout10819(ui, LoadoutButton10819(page, "reload"));
+            Require(gear.Reads == priorReads + 2 && gear.Commits == 0 && gear.Previews == 0
+                && Name().Text == "Carry502" && !LoadoutVisible10819(page, "confirm"),
+                "Only an explicit reload may restore the draft, without saving or recreating a review.");
+
             foreach (string name in new[] { "First current preset", "Second current preset" })
             {
                 await ReviewLoadout10819(page, ui, name);
@@ -970,6 +1060,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         public ICharacterCareerGearEquipmentService Inner = null!;
         public int Reads, Previews, Commits, Lookups;
+        public ManualResetEventSlim? ReviewReadStarted, ReviewReadReturned;
+        public int LastReadThread, LastPreviewThread;
+        public OwnerContextStamp LastReadOwner, LastPreviewOwner;
         public CharacterCareerGearEquipmentCommand? LastCommand;
         public CharacterCareerGearEquipmentResult? LastResult;
         public string LastRead = "";
@@ -1002,9 +1095,14 @@ internal static partial class AfterRunAuthorityHarness
             => Read(owner, workspace, CancellationToken.None);
         public CharacterCareerGearEquipmentReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace, CancellationToken token)
         {
+            LastReadThread = Environment.CurrentManagedThreadId;
+            LastReadOwner = owner;
             Interlocked.Increment(ref Reads);
             if (FailNextRead) { FailNextRead = false; throw new IOException("Private test read detail"); }
-            var result = Inner.Read(owner, workspace, token);
+            CharacterCareerGearEquipmentReadResult result;
+            ReviewReadStarted?.Set();
+            try { result = Inner.Read(owner, workspace, token); }
+            finally { ReviewReadReturned?.Set(); }
             LastRead = result.Outcome + "/" + result.Error;
             var gate = Interlocked.Exchange(ref _next, null);
             if (gate is not null)
@@ -1024,6 +1122,8 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCareerGearEquipmentPreviewResult Preview(OwnerContextStamp owner,
             CharacterCareerGearEquipmentBinding binding, CharacterCareerGearEquipmentRequest request)
         {
+            LastPreviewThread = Environment.CurrentManagedThreadId;
+            LastPreviewOwner = owner;
             Interlocked.Increment(ref Previews);
             WaitForAction(ref _nextPreview);
             return Inner.Preview(owner, binding, request);
