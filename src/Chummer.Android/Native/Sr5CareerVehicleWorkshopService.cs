@@ -55,28 +55,84 @@ public sealed class Sr5CareerVehicleWorkshopService(
         lock (_gate)
         {
             Sr5CareerVehicleWorkshopSnapshot live = RequireReady(LoadLocked(workspaceId));
-            if (live.Checkpoint?.Phase is not (null or Sr5CareerVehicleWorkshopPhase.Editing))
-                throw new InvalidOperationException("The vehicle workshop is already reviewed or locked.");
-            CharacterVehicleWorkshopQuote quote = authority.Quote(live.Preparation!, live.Selection);
-            if (!quote.Exact)
-                throw new InvalidOperationException(quote.Blockers.FirstOrDefault()
-                    ?? CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
-            CharacterVehicleWorkshopCommitCommand command = NewCommand(
-                live.Preparation!, live.Selection, quote);
-            var reviewed = new Sr5CareerVehicleWorkshopCheckpoint(
-                Sr5CareerVehicleWorkshopSchemas.CheckpointV1,
-                workspaceId,
-                live.Preparation!.ContentRevision,
-                live.Preparation.CharacterDigest,
-                live.Preparation.CatalogDigest,
-                live.Selection,
-                Sr5CareerVehicleWorkshopPhase.Reviewed,
-                command,
-                null);
-            checkpoints.Write(reviewed);
-            return Snapshot(workspaceId, live.Preparation, reviewed,
-                Sr5CareerVehicleWorkshopNotices.ReviewReady);
+            return ReviewLocked(live);
         }
+    }
+
+    public Sr5CareerVehicleWorkshopSnapshot UpdateCustomName(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName)
+        => ApplyForm(displayed, customName, review: false);
+
+    public Sr5CareerVehicleWorkshopSnapshot Review(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName)
+        => ApplyForm(displayed, customName, review: true);
+
+    private Sr5CareerVehicleWorkshopSnapshot ApplyForm(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName, bool review)
+    {
+        ArgumentNullException.ThrowIfNull(displayed);
+        lock (_gate)
+        {
+            Sr5CareerVehicleWorkshopSnapshot live = LoadLocked(displayed.WorkspaceId);
+            if (!displayed.IsReady || !live.IsReady
+                || displayed.Checkpoint is not { Phase: Sr5CareerVehicleWorkshopPhase.Editing } expected
+                || live.Checkpoint?.Phase != Sr5CareerVehicleWorkshopPhase.Editing
+                || !expected.BelongsTo(live.WorkspaceId)
+                || !expected.Matches(live.Preparation!)
+                || !SameFormSelection(displayed.Selection, live.Selection)
+                || !string.Equals(displayed.Quote?.QuoteDigest, live.Quote?.QuoteDigest,
+                    StringComparison.Ordinal))
+                return live with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+
+            CharacterVehicleWorkshopSelection selection = live.Selection with
+            {
+                CustomName = (customName ?? string.Empty).Trim()
+            };
+            Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
+                live.WorkspaceId, live.Preparation!, selection);
+            Sr5CareerVehicleWorkshopSnapshot updated = Snapshot(
+                live.WorkspaceId, live.Preparation!, editing,
+                Sr5CareerVehicleWorkshopNotices.DraftRestored);
+            if (review && updated.CanReview)
+                return ReviewLocked(updated);
+            checkpoints.Write(editing);
+            return updated;
+        }
+    }
+
+    private static bool SameFormSelection(
+        CharacterVehicleWorkshopSelection left, CharacterVehicleWorkshopSelection right)
+        => Sr5CareerVehicleWorkshopSelections.Equal(
+               left with { WeaponMounts = [] }, right with { WeaponMounts = [] })
+           && left.WeaponMounts.Count == right.WeaponMounts.Count
+           && left.WeaponMounts.Zip(right.WeaponMounts).All(pair =>
+               pair.First.InstanceId == pair.Second.InstanceId
+               && pair.First.Components.SequenceEqual(pair.Second.Components));
+
+    private Sr5CareerVehicleWorkshopSnapshot ReviewLocked(Sr5CareerVehicleWorkshopSnapshot live)
+    {
+        CharacterWorkspaceId workspaceId = live.WorkspaceId;
+        if (live.Checkpoint?.Phase is not (null or Sr5CareerVehicleWorkshopPhase.Editing))
+            throw new InvalidOperationException("The vehicle workshop is already reviewed or locked.");
+        CharacterVehicleWorkshopQuote quote = authority.Quote(live.Preparation!, live.Selection);
+        if (!quote.Exact)
+            throw new InvalidOperationException(quote.Blockers.FirstOrDefault()
+                ?? CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
+        CharacterVehicleWorkshopCommitCommand command = NewCommand(
+            live.Preparation!, live.Selection, quote);
+        var reviewed = new Sr5CareerVehicleWorkshopCheckpoint(
+            Sr5CareerVehicleWorkshopSchemas.CheckpointV1,
+            workspaceId,
+            live.Preparation!.ContentRevision,
+            live.Preparation.CharacterDigest,
+            live.Preparation.CatalogDigest,
+            live.Selection,
+            Sr5CareerVehicleWorkshopPhase.Reviewed,
+            command,
+            null);
+        checkpoints.Write(reviewed);
+        return Snapshot(workspaceId, live.Preparation, reviewed,
+            Sr5CareerVehicleWorkshopNotices.ReviewReady);
     }
 
     public Sr5CareerVehicleWorkshopSnapshot Confirm(CharacterWorkspaceId workspaceId,
@@ -263,8 +319,13 @@ public sealed class Sr5CareerVehicleWorkshopService(
                 null, checkpoint, notice, live.Preparation.Blockers);
         }
         if (checkpoint is null)
-            return Snapshot(workspaceId, live.Preparation, null, string.Empty,
-                selection: DefaultSelection(live.Preparation));
+        {
+            // The first form must retain the exact identities that a later callback compares.
+            checkpoint = EditingCheckpoint(
+                workspaceId, live.Preparation, DefaultSelection(live.Preparation));
+            checkpoints.Write(checkpoint);
+            return Snapshot(workspaceId, live.Preparation, checkpoint, string.Empty);
+        }
         if (!checkpoint.Matches(live.Preparation))
         {
             Sr5CareerVehicleWorkshopCheckpoint rebound = EditingCheckpoint(
