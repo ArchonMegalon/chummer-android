@@ -656,6 +656,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private EventHandler? _saveFeedbackTick;
     private Label? _saveElapsed;
     private long _saveFeedbackGeneration;
+    private (long Notifications, long Selection, long Authority) _saveFeedbackContext;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -821,6 +822,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     {
         StopSavingFeedback();
         long generation = Volatile.Read(ref _saveFeedbackGeneration);
+        var context = _saveFeedbackContext = Coordinator.SaveFeedbackContext;
         _saveElapsed = status;
         try
         {
@@ -839,6 +841,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                 {
                     // UI lifetime only: never query the owner or character on a tick.
                     bool current = generation == Volatile.Read(ref _saveFeedbackGeneration)
+                        && context == Coordinator.SaveFeedbackContext
                         && render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
                         && _confirmationAppearanceGeneration == appearance && _body.Children.Contains(status);
                     if (!current)
@@ -863,6 +866,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
 
     private void OnSavingContextChanged(object? sender, EventArgs args)
     {
+        if (_saveFeedbackContext == Coordinator.SaveFeedbackContext) return;
         // Changed can arrive on a worker. Invalidate immediately, then retire UI
         // on its dispatcher without reading state or waiting for the owner lease.
         long generation = Interlocked.Increment(ref _saveFeedbackGeneration);
@@ -916,6 +920,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (before is null) return;
         if (!_journal.Quote.MatchesOriginal(before))
         {
+            StopSavingFeedback();
             await DisplayAlertAsync(
                 Text("Runner changed"),
                 Text("Reopen the Playtime damage wizard and review the current track."),
@@ -937,6 +942,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (!IsCurrentReview() || ProjectCurrent() != before) return;
         if (!began)
         {
+            StopSavingFeedback();
             await DisplayAlertAsync(Text("Confirmation unavailable"),
                 Sr5PlaytimeDamageWizardPage.JournalNotice(blocker), Text("OK"));
             return;
@@ -964,6 +970,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
+            StopSavingFeedback();
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
                 Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
@@ -978,6 +985,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             || saved.SavedRevision != observed.WorkspaceRevision)
         {
             if (!IsCurrentReview() || observed is null) return;
+            StopSavingFeedback();
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
                 Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
@@ -996,6 +1004,9 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     Sr5PlaytimeDamageWizardPage.ProjectWithHeldOwner(Coordinator, lease,
                         applying.Quote.Original.WorkspaceId, applying.Quote.Original.Track) == observed
                     && _store.TryComplete(applying, observed, out applied, out blocker)));
+        // The journal has joined. Do not retain pending feedback while the
+        // completed/unknown outcome dialog or navigation is still awaiting UI.
+        StopSavingFeedback();
         // The confirmation belongs to the reviewed journal, even if a refresh
         // replaced its button while the original save was completing. Only the
         // issuing render may show a dialog or navigate.
