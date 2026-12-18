@@ -1084,6 +1084,39 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         return _careerVehicleWorkshopService!.Review(workspaceId);
     }
 
+    internal Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopName(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
+        CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, customName, entry, currentPage, review: false);
+
+    internal Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
+        CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, customName, entry, currentPage, review: true);
+
+    private Sr5CareerVehicleWorkshopSnapshot ApplyCareerVehicleWorkshopForm(
+        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
+        CareerSocialEntry? entry, Func<bool> currentPage, bool review)
+    {
+        Sr5CareerVehicleWorkshopSnapshot Expired() => displayed with
+        {
+            Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+        };
+        bool Current() => entry is not null && currentPage()
+            && IsCareerSocialEntryCurrent(entry) && IsCareerGearSaleIdentityCurrent(entry)
+            && displayed.WorkspaceId == entry.Runner.WorkspaceId;
+        if (!Current() || !TryAcquireDamageJournalOwner(entry!.Owner, displayed.WorkspaceId, out var lease))
+            return Expired();
+        using (lease)
+        {
+            if (!Current() || _careerVehicleWorkshopService is null)
+                return Expired();
+            return review
+                ? _careerVehicleWorkshopService.Review(displayed, customName)
+                : _careerVehicleWorkshopService.UpdateCustomName(displayed, customName);
+        }
+    }
+
     internal async Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
         Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken cancellationToken = default)

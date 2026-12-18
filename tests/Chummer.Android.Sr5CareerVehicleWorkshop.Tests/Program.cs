@@ -33,7 +33,11 @@ internal static class Program
             CoreOwnedWeaponMountCompositionRejectsHostileDrafts();
             AppliedMountReceiptCanCloseAndReopenFreshWorkshop();
             UncertainOutcomeNeverReplays();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (6 hostile scenarios).");
+            FormNameIsReviewedAndRestored();
+            FormNameUpdatePreservesComposition();
+            StaleFormsCannotReplaceNewerSelectionOrReview();
+            ChangedAuthorityAndRunnerRefuseFormEdits();
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (10 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -41,6 +45,146 @@ internal static class Program
             Console.Error.WriteLine(exception);
             return 1;
         }
+    }
+
+    private static void FormNameIsReviewedAndRestored()
+    {
+        FakeAuthority authority = new();
+        FakeSourceData source = new(Catalog());
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        Sr5CareerVehicleWorkshopSnapshot displayed = service.Load(WorkspaceId);
+        checkpoints.Reload();
+        Sr5CareerVehicleWorkshopService restarted = new(authority, source, workspaces, checkpoints);
+        Assert(restarted.Load(WorkspaceId).Selection.NewVehicleInstanceId
+            == displayed.Selection.NewVehicleInstanceId,
+            "the first displayed vehicle identity survives checkpoint reload without Update");
+
+        Sr5CareerVehicleWorkshopSnapshot reviewed = restarted.Review(displayed, "  Road Ghost  ");
+        CharacterVehicleWorkshopCommitCommand command = reviewed.Checkpoint!.Command!;
+        CharacterVehicleWorkshopQuote expected = authority.Quote(displayed.Preparation!,
+            displayed.Selection with { CustomName = "Road Ghost" });
+        Assert(reviewed.CanConfirm && reviewed.Selection.CustomName == "Road Ghost"
+            && command.Selection.CustomName == "Road Ghost"
+            && reviewed.Quote!.DisplayName == expected.DisplayName
+            && reviewed.Quote.QuoteDigest == expected.QuoteDigest
+            && command.ExpectedQuoteDigest == expected.QuoteDigest
+            && command.ExpectedContentRevision == displayed.Preparation!.ContentRevision
+            && command.ExpectedCharacterDigest == displayed.Preparation.CharacterDigest
+            && command.ExpectedCatalogDigest == displayed.Preparation.CatalogDigest
+            && command.Selection.NewVehicleInstanceId == displayed.Selection.NewVehicleInstanceId,
+            "Lock review includes the just-typed name and the exact displayed Core authority");
+
+        string commandDigest = CharacterVehicleWorkshopRules.ComputeCommandDigest(command);
+        checkpoints.Reload();
+        Sr5CareerVehicleWorkshopSnapshot restored = new Sr5CareerVehicleWorkshopService(
+            authority, source, workspaces, checkpoints).Load(WorkspaceId);
+        Assert(restored.CanConfirm && restored.Selection.CustomName == "Road Ghost"
+            && restored.Quote!.DisplayName == expected.DisplayName
+            && CharacterVehicleWorkshopRules.ComputeCommandDigest(restored.Checkpoint!.Command!) == commandDigest
+            && workspaces.Revision == 7 && authority.CommitCalls == 0,
+            "serialized review reload retains the name, quote and command without a purchase");
+    }
+
+    private static void FormNameUpdatePreservesComposition()
+    {
+        FakeAuthority authority = new();
+        FakeSourceData source = new(Catalog());
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 10);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        CharacterVehicleWorkshopSelection initial = service.Load(WorkspaceId).Selection;
+        Sr5CareerVehicleWorkshopSnapshot displayed = service.UpdateSelection(WorkspaceId,
+            initial with
+            {
+                Modifications = [new(ModId, new CharacterVehicleModificationInstanceId(Guid.NewGuid()), 2)],
+                WeaponMounts = [CompleteMount()]
+            });
+        checkpoints.Reload();
+        Sr5CareerVehicleWorkshopSnapshot updated = service.UpdateCustomName(displayed, "  First name  ");
+        Assert(updated.Selection.CustomName == "First name" && !updated.CanConfirm,
+            "Update retains the form name without reviewing or saving a purchase");
+        checkpoints.Reload();
+        Sr5CareerVehicleWorkshopService restarted = new(authority, source, workspaces, checkpoints);
+        Sr5CareerVehicleWorkshopSnapshot restored = restarted.Load(WorkspaceId);
+        Assert(restored.Selection.CustomName == "First name"
+            && restored.Checkpoint?.Phase == Sr5CareerVehicleWorkshopPhase.Editing,
+            "updated form name survives checkpoint reload as an editable draft");
+        Sr5CareerVehicleWorkshopSnapshot reviewed = restarted.Review(updated, "Final name");
+        Assert(reviewed.CanConfirm && reviewed.Checkpoint!.Command!.Selection.CustomName == "Final name"
+            && reviewed.Selection.NewVehicleInstanceId == displayed.Selection.NewVehicleInstanceId
+            && reviewed.Selection.Modifications.SequenceEqual(displayed.Selection.Modifications)
+            && reviewed.Selection.WeaponMounts.Single().InstanceId == displayed.Selection.WeaponMounts.Single().InstanceId
+            && reviewed.Selection.WeaponMounts.Single().Components.SequenceEqual(
+                displayed.Selection.WeaponMounts.Single().Components)
+            && reviewed.Quote!.TotalCost == displayed.Quote!.TotalCost
+            && authority.CommitCalls == 0 && workspaces.Revision == 10,
+            "review captures the latest typed name while preserving all composition identities and Core cost");
+    }
+
+    private static void StaleFormsCannotReplaceNewerSelectionOrReview()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        Sr5CareerVehicleWorkshopSnapshot displayed = service.Load(WorkspaceId);
+        Sr5CareerVehicleWorkshopSnapshot later = service.UpdateSelection(WorkspaceId,
+            displayed.Selection with { ChassisSourceId = DroneId, CustomName = "Later drone" });
+        Sr5CareerVehicleWorkshopCheckpoint retained = checkpoints.Current!;
+        Assert(service.UpdateCustomName(displayed, "Old Update").Notice
+                == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.Review(displayed, "Old review").Notice
+                == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(checkpoints.Current, retained),
+            "stale Update and Lock review leave a later chassis and name untouched");
+
+        Sr5CareerVehicleWorkshopSnapshot reviewed = service.Review(later, "Reviewed drone");
+        string commandDigest = CharacterVehicleWorkshopRules.ComputeCommandDigest(reviewed.Checkpoint!.Command!);
+        Assert(service.Review(later, "Double click").Notice
+                == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.UpdateCustomName(later, "Late Update").Notice
+                == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.Load(WorkspaceId).Selection.CustomName == "Reviewed drone"
+            && CharacterVehicleWorkshopRules.ComputeCommandDigest(checkpoints.Current!.Command!) == commandDigest
+            && authority.CommitCalls == 0 && workspaces.Revision == 20,
+            "old form callbacks cannot replace an existing review or replay a purchase");
+    }
+
+    private static void ChangedAuthorityAndRunnerRefuseFormEdits()
+    {
+        FakeAuthority authority = new();
+        FakeSourceData source = new(Catalog());
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 30);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        Sr5CareerVehicleWorkshopSnapshot displayed = service.Load(WorkspaceId);
+        Sr5CareerVehicleWorkshopCheckpoint original = checkpoints.Current!;
+        Sr5CareerVehicleWorkshopSnapshot other = displayed with { WorkspaceId = new("another-runner") };
+        Assert(service.Review(other, "Wrong runner").Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.UpdateCustomName(other, "Wrong runner").Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(checkpoints.Current, original),
+            "a form cannot retarget its edit or review to another workspace");
+
+        workspaces.ExternalReplace(CharacterXml().Replace("100000", "90000", StringComparison.Ordinal));
+        Assert(service.Review(displayed, "Old revision").Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && checkpoints.Current is { Phase: Sr5CareerVehicleWorkshopPhase.Editing, Command: null }
+            && checkpoints.Current.Selection.CustomName == string.Empty,
+            "changed saved character bytes expire the form instead of reviewing its name");
+
+        Sr5CareerVehicleWorkshopSnapshot current = service.Load(WorkspaceId);
+        source.Catalog = Rehashed(source.Catalog with
+        {
+            Chassis = source.Catalog.Chassis.Select(chassis => chassis with { Cost = chassis.Cost + 1m }).ToArray()
+        });
+        Assert(service.UpdateCustomName(current, "Old catalog").Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.Review(current, "Old catalog").Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && checkpoints.Current is { Phase: Sr5CareerVehicleWorkshopPhase.Editing, Command: null }
+            && checkpoints.Current.Selection.CustomName == string.Empty
+            && authority.CommitCalls == 0 && workspaces.Revision == 31,
+            "changed Core catalog expires both form actions without replacing the retained name");
     }
 
     private static void ReviewCommitRestartAndUndo()
@@ -338,7 +482,12 @@ internal static class Program
         => new(id, kind, CharacterVehicleChassisPosture.Stock, name, "Groundcraft",
             4, 3, 2, 2, 100, 80, 3, 10, 4, 8, 3, slots, slots,
             cost, availability, "R5", "100", string.Empty,
-            CharacterVehicleWorkshopProjectionStatus.Exact, string.Empty, [], []);
+            CharacterVehicleWorkshopProjectionStatus.Exact, string.Empty, [], [])
+        {
+            SourceDroneModificationSlots = slots,
+            SourceAdditionalModificationSlots = 0,
+            SourceCategoryModificationSlots = new(0, 0, 0, 0, 0, 0, false)
+        };
 
     private static CharacterVehicleWeaponMountComponentEntry MountComponent(
         CharacterVehicleWeaponMountComponentSourceId id,
@@ -399,6 +548,8 @@ internal static class Program
         public Sr5CareerVehicleWorkshopCheckpoint? Read(CharacterWorkspaceId workspaceId) => Current;
         public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint) => Current = checkpoint;
         public void Clear(CharacterWorkspaceId workspaceId) => Current = null;
+        public void Reload() => Current = System.Text.Json.JsonSerializer.Deserialize<Sr5CareerVehicleWorkshopCheckpoint>(
+            System.Text.Json.JsonSerializer.Serialize(Current));
     }
 
     private sealed class FakeWorkspaceStore(string xml, long revision)
@@ -409,7 +560,9 @@ internal static class Program
         public bool AmbiguousWrite { get; set; }
 
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId)
-            => new(workspaceId, Revision, Revision, new WorkspaceDocument(Xml));
+            => workspaceId == WorkspaceId
+                ? new(workspaceId, Revision, Revision, new WorkspaceDocument(Xml))
+                : null;
 
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(
             Sr5CareerVehicleWorkshopWorkspaceSnapshot expected,

@@ -31,6 +31,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             Text("Choose one exact source chassis, compose modifications and weapon mounts, review Core's cost and legality, then confirm one atomic saved purchase."),
             NativeTheme.Muted));
 
+        CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
         if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
         {
@@ -53,9 +54,13 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             AddReceipt(snapshot);
             return;
         }
-        AddComposition(snapshot);
+        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
+        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
+            && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        Entry customName = AddComposition(snapshot, entry, CurrentPage);
         AddQuote(snapshot);
-        AddActions(snapshot);
+        AddActions(snapshot, customName, entry, CurrentPage);
     }
 
     private void AddBinding(CharacterVehicleWorkshopPreparation preparation)
@@ -82,7 +87,8 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         _body.Add(border);
     }
 
-    private void AddComposition(Sr5CareerVehicleWorkshopSnapshot snapshot)
+    private Entry AddComposition(Sr5CareerVehicleWorkshopSnapshot snapshot,
+        CareerSocialEntry? entry, Func<bool> currentPage)
     {
         bool canEdit = snapshot.Checkpoint?.Phase is null or Sr5CareerVehicleWorkshopPhase.Editing;
         CharacterVehicleWorkshopChassisEntry? chassis = snapshot.Preparation!.Chassis.SingleOrDefault(
@@ -132,19 +138,17 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             "career-vehicle-workshop-weapon-mounts-route"));
 
         if (!canEdit)
-            return;
+            return customName;
         Button update = NativeTheme.SecondaryButton(Text("Update workshop quote"));
         update.AutomationId = "career-vehicle-workshop-update";
         update.Clicked += async (_, _) => await RunAsync(() =>
         {
-            Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
-            {
-                CustomName = customName.Text ?? string.Empty
-            });
-            _operationNotice = null;
+            _operationNotice = Coordinator.UpdateCareerVehicleWorkshopName(
+                snapshot, customName.Text, entry, currentPage).Notice;
             return Task.CompletedTask;
         });
         _body.Add(update);
+        return customName;
     }
 
     private void AddQuote(Sr5CareerVehicleWorkshopSnapshot snapshot)
@@ -184,7 +188,8 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         _body.Add(border);
     }
 
-    private void AddActions(Sr5CareerVehicleWorkshopSnapshot snapshot)
+    private void AddActions(Sr5CareerVehicleWorkshopSnapshot snapshot, Entry customName,
+        CareerSocialEntry? entry, Func<bool> currentPage)
     {
         if (snapshot.CanReview)
         {
@@ -192,18 +197,14 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             review.AutomationId = "career-vehicle-workshop-review";
             review.Clicked += async (_, _) => await RunAsync(() =>
             {
-                _operationNotice = Coordinator.ReviewCareerVehicleWorkshop().Notice;
+                _operationNotice = Coordinator.ReviewCareerVehicleWorkshop(
+                    snapshot, customName.Text, entry, currentPage).Notice;
                 return Task.CompletedTask;
             });
             _body.Add(review);
         }
         if (!snapshot.CanConfirm)
             return;
-        CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
-        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
-        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
-            && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
-            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         CharacterVehicleWorkshopCommitCommand command = snapshot.Checkpoint!.Command!;
         VerticalStackLayout diff = new() { Spacing = 6 };
         diff.Add(NativeTheme.Eyebrow(Text("Review exact diff")));
@@ -230,7 +231,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         confirm.AutomationId = "career-vehicle-workshop-confirm";
         confirm.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (entry is null || !CurrentPage())
+            if (entry is null || !currentPage())
             {
                 _operationNotice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired;
                 return;
@@ -243,7 +244,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
                 return;
             confirm.Text = Text("Checking purchase…");
             _operationNotice = (await Coordinator.ConfirmCareerVehicleWorkshopAsync(
-                snapshot, entry, CurrentPage)).Notice;
+                snapshot, entry, currentPage)).Notice;
         });
         _body.Add(confirm);
     }
