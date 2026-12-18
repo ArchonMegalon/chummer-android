@@ -434,7 +434,109 @@ internal static partial class AfterRunAuthorityHarness
         });
         await ui.RunAsync(async () => await WrongLoadoutOwner10819(contentRoot, ui));
         await ui.RunAsync(async () => await DuplicateLoadoutNames10819(contentRoot, ui));
+        await ui.RunAsync(async () => await FailedLoadoutReads10819(contentRoot, ui));
         ui.AssertHealthy();
+    }
+
+    private static async Task FailedLoadoutReads10819(string contentRoot, IssuedPageUiContext ui)
+    {
+        using var gear = new LoadoutGear10819();
+        await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear, retainedRuleSources: true);
+        gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
+        await runtime.Coordinator.InitializeAsync();
+        await runtime.LoadRunnerAsync(LoadoutRunnerXml10819);
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        var (page, navigation, parent) = await LoadoutPage10819(runtime, ui);
+        Picker Picker() => IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "loadouts2510-presets");
+        Entry Name() => IssuedElements(page).OfType<Entry>().Single(e => e.AutomationId == "loadouts2510-name");
+        void RequireRecovery()
+        {
+            Require(LoadoutVisible10819(page, "reload") && LoadoutButton10819(page, "reload").IsEnabled
+                && !LoadoutVisible10819(page, "save") && !LoadoutVisible10819(page, "confirm")
+                && !LoadoutVisible10819(page, "presets") && !LoadoutField10819<bool>(page, "_working")
+                && LoadoutField10819<object?>(page, "_review") is null
+                && LoadoutField10819<string?>(page, "_message") is null,
+                "A failed preset read retained its editor/review/result or lost the usable retry.");
+            string feedback = LoadoutFeedback10819(page);
+            Require(feedback.Contains(Sr5CareerFlowStrings.Text("Equipment could not be loaded. Reload the presets to try again."), StringComparison.Ordinal)
+                && !feedback.Contains("Private test read detail", StringComparison.Ordinal)
+                && !feedback.Contains(Sr5CareerFlowStrings.Text("Preset saved. Nuyen and Karma are unchanged."), StringComparison.Ordinal),
+                "A failed preset read needs useful recovery text without old success or exception details.");
+        }
+        try
+        {
+            foreach (string name in new[] { "First current preset", "Second current preset" })
+            {
+                await ReviewLoadout10819(page, ui, name);
+                await ClickLoadout10819(ui, LoadoutButton10819(page, "confirm"));
+                Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded,
+                    "SETUP: failed-read fixture could not save a real preset.");
+            }
+            Picker().SelectedIndex = 0;
+            Guid? selected = LoadoutField10819<Guid?>(page, "_selected");
+            Require(selected.HasValue, "SETUP: failed-read fixture has no selected preset.");
+            var oldPicker = Picker();
+            var oldName = Name();
+            oldName.Text = "Keep this draft";
+            var oldSave = LoadoutButton10819(page, "save");
+            await ClickLoadout10819(ui, oldSave);
+            var oldConfirm = LoadoutButton10819(page, "confirm");
+            var reward = await runtime.PrepareRewardAsync();
+            await reward.ConfirmAsync();
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            int commits = gear.Commits, previews = gear.Previews, reads = gear.Reads;
+
+            LoadoutRefresh10819(page);
+            var refresh = LoadoutButton10819(page, "refresh");
+            gear.FailNextRead = true;
+            await ClickLoadout10819(ui, refresh);
+            RequireRecovery();
+            Require(gear.Reads == reads + 1, "A failed explicit refresh retried its read automatically.");
+            oldName.Text = "Detached draft";
+            oldPicker.SelectedIndex = -1;
+            await ClickLoadout10819(ui, oldSave);
+            await ClickLoadout10819(ui, oldConfirm);
+            Require(gear.Reads == reads + 1 && gear.Commits == commits && gear.Previews == previews
+                && LoadoutField10819<Guid?>(page, "_selected") == selected
+                && LoadoutField10819<string>(page, "_name") == "Keep this draft",
+                "Detached preset controls changed the retained draft or performed work after a failed read.");
+
+            gear.ReversePresets = true;
+            await ClickLoadout10819(ui, LoadoutButton10819(page, "reload"));
+            Require(gear.Reads == reads + 2 && LoadoutVisible10819(page, "save")
+                && !LoadoutVisible10819(page, "confirm") && !LoadoutVisible10819(page, "reload")
+                && Picker().SelectedIndex == 1 && LoadoutField10819<Guid?>(page, "_selected") == selected
+                && Name().Text == "Keep this draft" && LoadoutField10819<string?>(page, "_message") is null,
+                "Reload did not restore the freshly reordered catalog while preserving the same-context draft.");
+            await ClickLoadout10819(ui, oldConfirm);
+            Require(gear.Commits == commits, "Retry revived the original confirmation.");
+
+            // Re-entry uses the same read path without an action handler to catch its exception.
+            var departedName = Name();
+            var departedSave = LoadoutButton10819(page, "save");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            reads = gear.Reads;
+            gear.FailNextRead = true;
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            RequireRecovery();
+            departedName.Text = "Departed draft";
+            await ClickLoadout10819(ui, departedSave);
+            Require(gear.Reads == reads + 1 && LoadoutField10819<string>(page, "_name") == ""
+                && LoadoutField10819<Guid?>(page, "_selected") is null,
+                "A failed appearance read retried automatically or revived a departed draft.");
+            await ClickLoadout10819(ui, LoadoutButton10819(page, "reload"));
+            Require(gear.Reads == reads + 2 && LoadoutVisible10819(page, "save") && Picker().ItemsSource!.Count == 2
+                && !LoadoutField10819<bool>(page, "_working") && gear.Commits == commits && gear.Previews == previews,
+                "Appearance retry failed to restore current presets or re-issued a mutation.");
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            Console.WriteLine("PASS real Loadouts failed refresh/re-entry: useful retry, fresh catalog, same-context draft preserved; detached controls and reviews cannot write.");
+        }
+        finally
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            GC.KeepAlive(navigation); GC.KeepAlive(parent);
+        }
     }
 
     private static async Task DuplicateLoadoutNames10819(string contentRoot, IssuedPageUiContext ui)
