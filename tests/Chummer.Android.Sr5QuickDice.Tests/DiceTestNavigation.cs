@@ -5,7 +5,7 @@ using Microsoft.Maui.Controls.Internals;
 namespace Chummer.Android.Native;
 
 /// <summary>Portable MAUI navigation adapter. Exercises the product action without a device.</summary>
-internal sealed class DiceTestNavigation(Application application, PlayPage source) : INavigation
+internal sealed class DiceTestNavigation(Application application, ContentPage source) : INavigation
 {
     private readonly List<Page> _modals = [];
     internal bool HoldNextPush { get; set; }
@@ -25,6 +25,37 @@ internal sealed class DiceTestNavigation(Application application, PlayPage sourc
         ((NavigationProxy)page.Navigation).Inner = navigation;
         page.Rebuild();
         return (page, navigation);
+    }
+
+    internal static (TablePage Page, DiceTestNavigation Navigation) OpenTable()
+    {
+        var shell = new Shell();
+        var application = new DiceTestApplication(shell);
+        var page = new TablePage { Content = new Label { Text = "Unsent draft" } };
+        shell.Items.Add(new ShellContent { Content = page });
+        ((IApplication)application).CreateWindow(null);
+        var navigation = new DiceTestNavigation(application, page);
+        ((NavigationProxy)page.Navigation).Inner = navigation;
+        return (page, navigation);
+    }
+
+    internal sealed class TablePage : ContentPage, ISr5QuickDiceHost
+    {
+        private View? _table;
+
+        public bool TryShowDiceResult(View result, Action dismiss)
+        {
+            _table = Content;
+            Content = result;
+            return true;
+        }
+
+        public void HideDiceResult(View result, bool ownerCurrent)
+        {
+            if (!ReferenceEquals(Content, result)) throw new Exception("Retired a different result.");
+            Content = ownerCurrent ? _table : null;
+            _table = null;
+        }
     }
 
     public Task PushModalAsync(Page page) => PushModalAsync(page, true);
