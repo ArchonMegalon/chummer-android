@@ -28,16 +28,19 @@ public sealed partial class RunnerSessionCoordinator
         token.ThrowIfCancellationRequested();
         if (!IsBeforeRunGearCurrent(frame) || frame.Catalog?.Loadouts is null || frame.Retained is not null || frame.Blocker is not null)
             throw new InvalidOperationException("Reopen presets for the saved runner.");
-        var result = await Task.Run(() =>
+        var result = await ReadBeforeRunGearAsync(frame, cancellation =>
         {
-            var read = _careerGearEquipmentService!.Read(frame.Owner, frame.Selection.WorkspaceId);
+            var read = _careerGearEquipmentService!.Read(frame.Owner, frame.Selection.WorkspaceId, cancellation);
             if (read.Catalog?.Loadouts is not { } current || read.Outcome != CharacterCareerGearEquipmentOutcome.Available
+                || read.Error is not null
                 || !CharacterCareerGearEquipmentTransaction.Same(read.Catalog.Binding, frame.Catalog.Binding))
                 throw new InvalidOperationException("Inventory or rules changed. Reopen and review again.");
             var review = CharacterCareerLoadoutTransaction.Review(current, selection);
             if (review.NoOp || review.Blockers.Count != 0) return new Sr5BeforeRunLoadoutReview(review, null);
             var request = new CharacterCareerGearEquipmentRequest(frame.Selection.WorkspaceId, Guid.NewGuid(),
                 new(Array.Empty<Guid>()), "", false, selection);
+            cancellation.ThrowIfCancellationRequested();
+            if (!IsBeforeRunGearCurrent(frame)) throw new InvalidOperationException("The runner changed during review.");
             var preview = _careerGearEquipmentService.Preview(frame.Owner, read.Catalog.Binding, request);
             if (preview.Outcome != CharacterCareerGearEquipmentOutcome.Available || preview.Command is not { Loadout: not null } command
                 || !CharacterCareerGearEquipmentTransaction.Same(command.Loadout, review.Plan))
