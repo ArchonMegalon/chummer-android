@@ -671,6 +671,20 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     public event EventHandler? Changed;
 
+    // Presentation lifetime only, never mutation/owner admission. These reads
+    // must not enter State or the owner/activation gates: a journal writer can
+    // still own its lease while a page receives Changed or an elapsed tick.
+    private long _saveFeedbackContextGeneration;
+    private SaveFeedbackDisplayContext? _saveFeedbackDisplayContext;
+    private sealed record SaveFeedbackDisplayContext(
+        OwnerContextStamp? DisplayOwner, OwnerContextStamp? SessionOwner,
+        CharacterWorkspaceId? Workspace, CharacterWorkspaceId? SessionWorkspace,
+        OwnerContextStamp? ShellOwner, CharacterWorkspaceId? ShellWorkspace);
+
+    internal (long Notifications, long Selection, long Authority) SaveFeedbackContext
+        => (Volatile.Read(ref _saveFeedbackContextGeneration),
+            Interlocked.Read(ref _afterRunRewardSelectionGeneration), AndroidE2EAuthority.Generation);
+
     public CharacterOverviewState State
     {
         get
@@ -4252,7 +4266,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
             ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner },
                 "Damage saved.");
-            NotifyChanged();
+            NotifySaveFeedbackProgress();
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -8610,7 +8624,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         finally
         {
             _outputGate.Release();
-            NotifyChanged();
+            // The presenter also drains an empty output queue on a save. Its
+            // completion does not by itself change the selected runner.
+            NotifySaveFeedbackProgress();
             // A publication between the final read and gate release still drains.
             if (Volatile.Read(ref _outputRequested) != 0) _ = ProcessPendingOutputsAsync();
         }
@@ -8755,7 +8771,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         if (IsWorkspaceOwnerInitialized()) PersistCharacterSettingsCatalog();
         RefreshSurface();
-        NotifyChanged();
+        NotifySaveFeedbackProgress();
         _ = ProcessPendingOutputsAsync();
     }
 
@@ -8797,11 +8813,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private void OnShellStateChanged(object? sender, EventArgs e)
     {
         RefreshSurface();
-        NotifyChanged();
+        NotifySaveFeedbackProgress();
     }
 
     private void OnAccountChanged(object? sender, EventArgs e)
     {
+        Interlocked.Increment(ref _saveFeedbackContextGeneration);
         ObserveSyncDisplay();
         Interlocked.Increment(ref _pdfShareEpoch);
         RetireCreationCompletionAdvice();
@@ -8812,6 +8829,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void OnE2EAuthorityChanged(object? sender, EventArgs e)
     {
+        Interlocked.Increment(ref _saveFeedbackContextGeneration);
         ClearWorkspaceAuthority();
         NotifyChanged();
         if (AndroidE2EAuthority.Enabled && !_disposed)
@@ -8837,6 +8855,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void NotifyChanged()
     {
+        // Unknown notifications remain conservative. Only the ordinary
+        // presenter/shell and verified checkpoint paths opt into progress.
+        Interlocked.Increment(ref _saveFeedbackContextGeneration);
+        NotifySaveFeedbackProgress();
+    }
+
+    private void NotifySaveFeedbackProgress()
+    {
+        // Use the already-published immutable projections, not the owner-aware
+        // State getter. Revisions/busy/roster updates within this context do not
+        // retire generic waiting feedback before the durable journal joins.
+        CharacterOverviewState overview = _presenter.State;
+        ShellState shell = _shellPresenter.State;
+        var context = new SaveFeedbackDisplayContext(overview.DisplayOwnerContext,
+            overview.Session.OwnerContext, overview.WorkspaceId, overview.Session.ActiveWorkspaceId,
+            shell.OwnerContext, shell.ActiveWorkspaceId);
+        if (Interlocked.Exchange(ref _saveFeedbackDisplayContext, context) != context)
+            Interlocked.Increment(ref _saveFeedbackContextGeneration);
         if (!_disposed)
         {
             Changed?.Invoke(this, EventArgs.Empty);

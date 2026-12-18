@@ -40,7 +40,7 @@ internal static partial class AfterRunAuthorityHarness
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
                 "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry",
-                "feedback-start-failure", "feedback-stop-failure", "committed-redraw"];
+                "feedback-start-failure", "feedback-stop-failure", "committed-redraw", "checkpoint-feedback"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -203,8 +203,10 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP: actual projection could not be quoted.");
         var aBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
         var privacyBackend = scenario == "private-save" ? new DamagePrivacyBackend(aBackend) : null;
-        var store = privacyBackend is null ? JournalAccountStore(ContactsOwnerA, runtime.Id)
-            : new Sr5PlaytimeDamageJournalStore(privacyBackend, Sr5CareerMutationOwnerStore.CreateDefault(),
+        using var checkpointBackend = scenario == "checkpoint-feedback" ? new DamageAppliedPauseBackend(aBackend) : null;
+        ISr5CareerCheckpointBackend? decoratedBackend = privacyBackend ?? (ISr5CareerCheckpointBackend?)checkpointBackend;
+        var store = decoratedBackend is null ? JournalAccountStore(ContactsOwnerA, runtime.Id)
+            : new Sr5PlaytimeDamageJournalStore(decoratedBackend, Sr5CareerMutationOwnerStore.CreateDefault(),
                 ContactsOwnerA, runtime.Id, JournalAccountTrack);
         Require(store.TryWriteReview(quote, Guid.NewGuid(), out var review, out var blocker),
             "SETUP: actual durable review write failed: " + blocker);
@@ -492,8 +494,66 @@ internal static partial class AfterRunAuthorityHarness
                 activation.Release();
                 gateHeld = false;
             }
+            if (checkpointBackend is not null)
+            {
+                await checkpointBackend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                // Drain already-posted Changed handlers without joining the held
+                // Clicked callback. The real checkpoint has already published;
+                // only the final Applied journal write is paused under its lease.
+                await Task.Yield();
+                var checkpoint = runtime.Presenter.State;
+                Require(checkpoint.DisplayOwnerContext == issuedOwner
+                        && checkpoint.Session.OwnerContext == issuedOwner && checkpoint.WorkspaceId == runtime.Id
+                        && checkpoint is { ContentRevision: 2, SavedRevision: 2, IsDirty: false }
+                        && checkpoint.ActiveConditionMonitor!.Tracks.Single(track => track.Track == JournalAccountTrack).Filled == 3
+                        && checkpointBackend.PendingApplied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied,
+                            Receipt: { } pendingReceipt } && pendingReceipt.IsExact() && pendingReceipt.ActionId == quote.ActionId
+                        && ReadReviewJournal().Phase == Sr5PlaytimeDamageTransactionPhase.Applying
+                        && !pending!.IsCompleted && actionGate.IsClaimed && owners.ActiveLeases == 1,
+                    "SETUP: final journal write was not paused after the real original-owner checkpoint.");
+                ActivityIndicator saving = IssuedElements(page).OfType<ActivityIndicator>()
+                    .Single(indicator => indicator.AutomationId == "sr5-playtime-damage-physical-saving");
+                string waiting = Sr5CareerFlowStrings.Text("Waiting for confirmation. Do not repeat this change.");
+                string heldJournal = aBackend.Read(), heldReservation = reservationBackend.Read();
+                // ReadCount itself takes the owner lock held by TryComplete.
+                // Count attempted reads without acquiring it from this UI thread.
+                int tickOwnerReads = 0;
+                owners.BeforeRead = () => Interlocked.Increment(ref tickOwnerReads);
+                try
+                {
+                    foreach (long advance in new long[] { 5, 271 })
+                    {
+                        // Repeat the checkpoint notification path while the
+                        // final writer owns the lease. Neither Changed nor the
+                        // tick may synchronously enter the owner-aware State.
+                        typeof(RunnerSessionCoordinator).GetMethod("NotifySaveFeedbackProgress",
+                            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(runtime.Coordinator, null);
+                        await Task.Yield();
+                        feedbackClock.Advance(advance);
+                        feedbackTimer.Fire();
+                        DamageReviewDispatchRequire(Volatile.Read(ref tickOwnerReads) == 0
+                                && feedbackTimer.IsRunning && elapsed.IsVisible
+                                && elapsed.Text == waiting + "\n"
+                                    + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", feedbackClock.Seconds)
+                                && SemanticProperties.GetDescription(elapsed) == waiting
+                                && !originalButton.IsEnabled && saving.IsVisible && saving.IsRunning
+                                && !pending.IsCompleted && actionGate.IsClaimed && owners.ActiveLeases == 1
+                                && aBackend.Read() == heldJournal && reservationBackend.Read() == heldReservation
+                                && alerts.Titles.Count == 0 && navigationObserver.PopCalls == 0,
+                            "Checkpoint notifications retired pending elapsed/no-repeat feedback, read the owner or unlocked Confirm before the Applied journal write joined.");
+                    }
+                }
+                finally
+                {
+                    owners.BeforeRead = null;
+                    checkpointBackend.ContinueWrite.Set();
+                }
+            }
             await JoinPendingAsync();
             CheckRetiredFeedback();
+            if (checkpointBackend is not null)
+                DamageReviewDispatchRequire(!checkpointBackend.WriteTimedOut && checkpointBackend.AppliedWrites == 1,
+                    "The final Applied journal write timed out or ran more than once.");
             if (scenario == "committed-redraw")
             {
                 Require(redrawnAfterSave && !IssuedElements(page).Contains(originalButton),
@@ -508,7 +568,7 @@ internal static partial class AfterRunAuthorityHarness
                     "The replacement view lost the verified damage result or offered a duplicate save.");
             }
             if (scenario is "same" or "duplicate" or "departure" or "private-save" or "saving-refresh" or "saving-reentry"
-                or "feedback-start-failure" or "feedback-stop-failure")
+                or "feedback-start-failure" or "feedback-stop-failure" or "checkpoint-feedback")
             {
                 // Only the retired departure view needs an explicit render. All
                 // other checks observe the visible tree left by the joined callback.
@@ -576,6 +636,7 @@ internal static partial class AfterRunAuthorityHarness
         finally
         {
             if (scenario == "committed-redraw") runtime.Coordinator.Changed -= RedrawAfterSave;
+            checkpointBackend?.ContinueWrite.Set();
             if (gateHeld) activation.Release();
             if (pending is not null && !unjoined) await JoinPendingAsync();
             if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
@@ -605,7 +666,7 @@ internal static partial class AfterRunAuthorityHarness
         DamageReviewDispatchRequire(found && journal is not null && journal.IsExact()
                 && journal.Quote == quote && bBackend.Read().Length == 0,
             "Dispatch lost its original A review binding or wrote a foreign journal.");
-        bool positive = scenario is "same" or "duplicate" or "feedback-start-failure" or "feedback-stop-failure";
+        bool positive = scenario is "same" or "duplicate" or "feedback-start-failure" or "feedback-stop-failure" or "checkpoint-feedback";
         if (positive || privacyBackend is not null || scenario == "committed-redraw")
         {
             var expected = XDocument.Parse(originalXml);
@@ -748,6 +809,34 @@ internal static partial class AfterRunAuthorityHarness
         }
         public void Fire() { if (IsRunning) Tick?.Invoke(this, EventArgs.Empty); }
         public void FireQueued() => _queued?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Keep the real checkpoint and journal backend; pause only the final Applied
+    // write so the notification-to-journal tail remains observable on the UI pump.
+    private sealed class DamageAppliedPauseBackend(ISr5CareerCheckpointBackend inner) : ISr5CareerCheckpointBackend, IDisposable
+    {
+        private int _appliedWrites;
+        public readonly TaskCompletionSource WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly ManualResetEventSlim ContinueWrite = new();
+        public Sr5PlaytimeDamageJournal? PendingApplied { get; private set; }
+        public int AppliedWrites => Volatile.Read(ref _appliedWrites);
+        public bool WriteTimedOut { get; private set; }
+        public string Read() => inner.Read();
+        public void Write(string payload)
+        {
+            if (JsonSerializer.Deserialize<Sr5PlaytimeDamageJournal>(payload) is
+                { Phase: Sr5PlaytimeDamageTransactionPhase.Applied } applied)
+            {
+                PendingApplied = applied;
+                Interlocked.Increment(ref _appliedWrites);
+                WriteStarted.TrySetResult();
+                WriteTimedOut = !ContinueWrite.Wait(TimeSpan.FromSeconds(10));
+                Require(!WriteTimedOut, "SETUP: final damage journal write was not released.");
+            }
+            inner.Write(payload);
+        }
+        public void Remove() => inner.Remove();
+        public void Dispose() => ContinueWrite.Dispose();
     }
 
     private const string DamagePrivateSentinel = "PRIVATE-DAMAGE-SENTINEL /private/account/runner token=synthetic";
