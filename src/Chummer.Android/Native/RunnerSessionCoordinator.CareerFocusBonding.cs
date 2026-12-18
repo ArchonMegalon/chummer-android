@@ -101,17 +101,30 @@ public sealed partial class RunnerSessionCoordinator
             // Core owns its owner lease. Never nest a native owner lease around these calls.
             try
             {
-                await Task.Run(() =>
+                bool dispatched = await Task.Run(() =>
                 {
                     token.ThrowIfCancellationRequested();
                     if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) throw new OperationCanceledException();
-                    _careerFocusBondingJournal!.Create(pending);
+                    try { _careerFocusBondingJournal!.Create(pending); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        // Creation can fail after publishing the journal. Only a verified
+                        // absence here, before Commit, rules out a pending operation.
+                        if (_careerFocusBondingJournal!.Read(entry.Owner, entry.Runner.WorkspaceId) is null)
+                            return false;
+                        throw;
+                    }
                     // Cancellation or navigation after persistence still retires this exact operation below.
                     token.ThrowIfCancellationRequested();
                     if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) throw new OperationCanceledException();
                     if (_careerFocusBondingJournal.Read(entry.Owner, entry.Runner.WorkspaceId) != pending) throw new InvalidDataException();
                     _ = _careerFocusBonding!.Commit(entry.Owner, command, token);
+                    return true;
                 });
+                if (!dispatched)
+                    return currentPage() && IsCareerSocialEntryCurrent(entry) && !token.IsCancellationRequested
+                        ? new CareerFocusBondingResolution(CareerFocusBondingStatus.NotStarted, entry, null)
+                        : null;
             }
             catch (Exception error) when (error is not OutOfMemoryException) { }
             // Retirement changes only operation history, and is safe even if the page has departed.

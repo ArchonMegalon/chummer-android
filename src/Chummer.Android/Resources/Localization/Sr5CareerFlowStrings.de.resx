@@ -1431,6 +1431,7 @@ Gruppenname: {8}</value></data>
   <data name="Career · Focus bonding" xml:space="preserve"><value>Karriere · Fokusbindung</value></data>
   <data name="Review bonding or unbonding an owned focus." xml:space="preserve"><value>Bindung oder Entbindung eines eigenen Fokus prüfen.</value></data>
   <data name="Focus bonding is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>Fokusbindung ist nicht verfügbar. Öffne den gespeicherten Runner erneut, um seinen Zustand zu prüfen.</value></data>
+  <data name="Could not start the focus change. Check available storage and unfinished focus changes." xml:space="preserve"><value>Die Fokusänderung konnte nicht gestartet werden. Prüfe den freien Speicherplatz und offene Fokusänderungen.</value></data>
   <data name="A focus bonding result is pending. Check the original operation before making another change." xml:space="preserve"><value>Ein Ergebnis der Fokusbindung steht aus. Prüfe den ursprünglichen Vorgang vor einer weiteren Änderung.</value></data>
   <data name="Bond focus" xml:space="preserve"><value>Fokus binden</value></data>
   <data name="Unbond focus" xml:space="preserve"><value>Fokus entbinden</value></data>

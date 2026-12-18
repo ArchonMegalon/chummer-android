@@ -1584,6 +1584,7 @@ Group name: {8}</value></data>
   <data name="Career · Focus bonding" xml:space="preserve"><value>Career · Focus bonding</value></data>
   <data name="Review bonding or unbonding an owned focus." xml:space="preserve"><value>Review bonding or unbonding an owned focus.</value></data>
   <data name="Focus bonding is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>Focus bonding is unavailable. Reopen this saved runner to check its state.</value></data>
+  <data name="Could not start the focus change. Check available storage and unfinished focus changes." xml:space="preserve"><value>Could not start the focus change. Check available storage and unfinished focus changes.</value></data>
   <data name="A focus bonding result is pending. Check the original operation before making another change." xml:space="preserve"><value>A focus bonding result is pending. Check the original operation before making another change.</value></data>
   <data name="Bond focus" xml:space="preserve"><value>Bond focus</value></data>
   <data name="Unbond focus" xml:space="preserve"><value>Unbond focus</value></data>

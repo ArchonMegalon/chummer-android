@@ -1363,6 +1363,7 @@ Nombre del grupo: {8}</value></data>
   <data name="Career · Focus bonding" xml:space="preserve"><value>Carrera · Vinculación de focos</value></data>
   <data name="Review bonding or unbonding an owned focus." xml:space="preserve"><value>Revisar la vinculación o desvinculación de un foco propio.</value></data>
   <data name="Focus bonding is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>La vinculación de focos no está disponible. Vuelve a abrir este personaje guardado para comprobar su estado.</value></data>
+  <data name="Could not start the focus change. Check available storage and unfinished focus changes." xml:space="preserve"><value>No se pudo iniciar el cambio del foco. Revisa el espacio disponible y los cambios de foco pendientes.</value></data>
   <data name="A focus bonding result is pending. Check the original operation before making another change." xml:space="preserve"><value>Hay un resultado de vinculación pendiente. Comprueba la operación original antes de hacer otro cambio.</value></data>
   <data name="Bond focus" xml:space="preserve"><value>Vincular foco</value></data>
   <data name="Unbond focus" xml:space="preserve"><value>Desvincular foco</value></data>

@@ -241,7 +241,9 @@ public sealed class CareerFocusBondingPage : NativePageBase
     {
         if (!current() || token.IsCancellationRequested || result is null) return Task.CompletedTask;
         _entry = result.Entry; _review = null;
-        _notice = result.Status == CareerFocusBondingStatus.NotApplied
+        _notice = result.Status == CareerFocusBondingStatus.NotStarted
+            ? Text("Could not start the focus change. Check available storage and unfinished focus changes.")
+            : result.Status == CareerFocusBondingStatus.NotApplied
             ? Text("The original operation was not applied. A new review is required.")
             : result.Status == CareerFocusBondingStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
                 ? string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter)
