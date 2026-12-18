@@ -622,7 +622,40 @@ internal static partial class AfterRunAuthorityHarness
                             "Fresh Play did not retain the interrupted damage confirmation.");
                         Require(!Find(play, "sr5-table-playtime-damage-physical").IsEnabled,
                             "A second correction was enabled while the original outcome was pending.");
-                        await Click(play, Find(play, "sr5-after-run-injuries-recover-damage"));
+                        // Hold the real journal read gate while the issued action
+                        // starts. The UI must dispatch before that gate is released.
+                        var damageGate = typeof(Sr5PlaytimeDamageJournalStore).GetField("Gate",
+                            BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                        var gateHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        using var releaseJournal = new ManualResetEventSlim();
+                        var heldJournal = Task.Run(() =>
+                        {
+                            lock (damageGate)
+                            {
+                                gateHeld.SetResult();
+                                return releaseJournal.Wait(TimeSpan.FromSeconds(10));
+                            }
+                        });
+                        Task recoveryClick;
+                        try
+                        {
+                            await gateHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                            int uiThread = Environment.CurrentManagedThreadId;
+                            recoveryClick = Click(play, Find(play, "sr5-after-run-injuries-recover-damage"));
+                            var heartbeat = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                            Require(play.Dispatcher.Dispatch(() => heartbeat.SetResult(Environment.CurrentManagedThreadId)),
+                                "The pending damage UI heartbeat could not be dispatched.");
+                            Require(await heartbeat.Task.WaitAsync(TimeSpan.FromSeconds(5)) == uiThread
+                                && !heldJournal.IsCompleted && !recoveryClick.IsCompleted,
+                                "Pending damage journal inspection blocked the UI or bypassed the held journal gate.");
+                        }
+                        finally
+                        {
+                            releaseJournal.Set();
+                            Require(await heldJournal,
+                                "Pending damage recovery did not yield the UI before the journal wait expired.");
+                        }
+                        await recoveryClick;
                         var recoveryPage = navigation.CurrentPage as Sr5PlaytimeDamageWizardPage
                             ?? throw new InvalidOperationException("The pending action did not open its damage track.");
                         await Appear(recoveryPage);
