@@ -65,6 +65,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private bool _entryExpired;
     private bool _outcomeUnknown;
     private bool _staleReview;
+    private bool _reviewCheckpointing;
     private bool _returningFromDowntimeAction;
     private sealed record ReceiptScope(Sr5DowntimeCalendarJournal Applying,
         CharacterOverviewState Origin, long Activation, long Appearance);
@@ -233,7 +234,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private bool CanOpenLifestyles()
         => _lifestyleEntry is { } entry && EntryIsCurrent()
             && Coordinator.IsCareerLifestylePaymentIdentityCurrent(entry)
-            && CurrentBindingMatches() && !_loading && !_loadFailed
+            && CurrentBindingMatches() && !_loading && !_loadFailed && !_reviewCheckpointing
             && _load is { IsReady: true } && !_outcomeUnknown && !_retainedReadBlocked
             && _journal is null && _trainingReview is null && _pendingTrainingButton is null;
 
@@ -342,7 +343,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     {
         // TryRead also reconciles mutation ownership. This inspection must not.
         // Once retained/unknown work is observed, leave recovery to a new entry.
-        if (_journal is not null || _outcomeUnknown || _retainedReadBlocked) return false;
+        if (_reviewCheckpointing || _journal is not null || _outcomeUnknown || _retainedReadBlocked) return false;
         var retained = await RunJournalAsync(() =>
         {
             bool found = _journalStore.TryReadRetained(out _, out string blocker);
@@ -656,7 +657,11 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private async Task ReviewAsync()
     {
-        if (_session is null || _load is not { IsReady: true }) return;
+        // An ordinary training reload reads a separate ledger. Only a stale
+        // binding can replace the calendar session during that reload.
+        if (_reviewCheckpointing || _loading || (_trainingReading && _trainingAuthorityStale)
+            || _pendingTrainingButton is not null
+            || _session is null || _load is not { IsReady: true }) return;
         if (!CurrentBindingMatches())
             throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
         if (_staleReview)
@@ -682,18 +687,49 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         }
         if (!previewed) { await DisplayAlertAsync(Text("Preview unavailable"), blocker, Text("OK")); return; }
         var session = _session;
-        var created = await RunJournalAsync(() =>
+        var preview = session.State.Preview;
+        var context = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
+        string? previousStatus = _status.Text;
+        string progress = Text("Preparing calendar preview…");
+        _reviewCheckpointing = true;
+        try
         {
-            bool success = _journalStore.TryWriteReview(session, _ownerId, out var journal, out string failure,
-                _entryOwner?.Owner.NormalizedValue);
-            return (Success: success, Journal: journal, Blocker: failure);
-        });
-        if (!created.Success)
-        { await DisplayAlertAsync(Text("Review not checkpointed"), created.Blocker, Text("OK")); return; }
-        _journal = created.Journal;
-        _outcomeUnknown = false;
-        _status.Text = Text("Review your change, then save or change it.");
-        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+            _status.Text = progress;
+            RefreshEnabledState();
+            var created = await RunJournalAsync(() =>
+            {
+                if (!IsCurrentAppearanceGeneration(appearance)
+                    || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation))
+                    throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
+                bool success = _journalStore.TryWriteReview(session, _ownerId, out var journal, out string failure,
+                    _entryOwner?.Owner.NormalizedValue);
+                return (Success: success, Journal: journal, Blocker: failure);
+            });
+            if (!Coordinator.IsWizardReceiptSelectionCurrent(context, activation)
+                || !CurrentBindingMatches() || !ReferenceEquals(session, _session)
+                || !ReferenceEquals(preview, session.State.Preview))
+                throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
+            if (!created.Success)
+            { await DisplayAlertAsync(Text("Review not checkpointed"), created.Blocker, Text("OK")); return; }
+            if (!Equals(preview, created.Journal.Review.Preview))
+                throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
+            _journal = created.Journal;
+            _outcomeUnknown = false;
+            _status.Text = Text("Review your change, then save or change it.");
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+        }
+        finally
+        {
+            _reviewCheckpointing = false;
+            if (_status.Text == progress) _status.Text = previousStatus;
+            // A completed disk fence is retained even after departure or a runner/owner
+            // switch. Only a fresh entry may recover it; never adopt its late result.
+            if (!Coordinator.IsWizardReceiptSelectionCurrent(context, activation)) _entryExpired = true;
+            if (!IsCurrentAppearanceGeneration(appearance)) _loaded = false;
+            else RefreshEnabledState();
+        }
     }
 
     private async Task SaveReviewedAsync()
@@ -706,7 +742,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         var session = _session;
         if (session?.State.Preview is not { } preview || _staleReview || _outcomeUnknown
-            || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review) return false;
+            || _reviewCheckpointing || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review
+            || !Equals(preview, review.Review.Preview)) return false;
         RequireCurrentEntry(CancellationToken.None);
         if (!CurrentBindingMatches())
             throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before confirming."));
@@ -729,7 +766,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         if (_session is null || !_session.State.CanApply
             || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review
-            || _session.State.Preview is not { } preview)
+            || _session.State.Preview is not { } preview || !Equals(preview, review.Review.Preview))
             throw new InvalidOperationException(Text("Review and explicitly confirm the exact preview first."));
         if (!CurrentBindingMatches())
             throw new InvalidOperationException(Text("The saved runner changed before Applying. Reopen Downtime."));
@@ -1065,6 +1102,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private void RefreshEnabledState()
     {
         RefreshTrainingState();
+        if (_trainingCard is not null) _trainingCard.IsEnabled = !_reviewCheckpointing;
         bool entryCurrent = EntryIsCurrent();
         bool recorded = HasRecordedChange();
         bool receiptCurrent = VerifiedReceiptIsCurrent();
@@ -1072,10 +1110,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         bool loading = entryCurrent && !_loadFailed && (_loading || !_loaded);
         bool saving = (entryCurrent || recorded) && !_loadFailed && !_outcomeUnknown
             && _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applying;
-        _loadProgress.IsVisible = loading || saving;
-        _loadProgress.IsRunning = loading || saving;
-        SemanticProperties.SetDescription(_loadProgress, Text(recorded && !_recordedRefreshFailed
-            ? "Loading updated runner and week…" : saving ? "Saving calendar change…" : "Loading calendar…"));
+        bool checkpointing = entryCurrent && _reviewCheckpointing;
         bool current = !_loading && !_loadFailed && entryCurrent
             && _load is { IsReady: true } && !_outcomeUnknown && CurrentBindingMatches();
         _retryLoad.IsVisible = _loadFailed && _canRetryRead && entryCurrent;
@@ -1085,7 +1120,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             _status.Text = Text("The saved runner changed. Reopen Downtime before reviewing.");
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
         }
-        bool ready = current && !_staleReview;
+        bool ready = current && !_staleReview && !_reviewCheckpointing;
         bool review = _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Review;
         _lifestyles.IsVisible = _journal is null;
         bool applying = _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applying;
@@ -1111,14 +1146,20 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _year.IsEnabled = _week.IsEnabled = _notes.IsEnabled = _notesColor.IsEnabled = editing;
         _weekPicker.IsEnabled = editing && targetRequired;
         _review.IsVisible = _form.IsVisible;
-        _review.IsEnabled = editing && (!targetRequired || SelectedWeek() is not null);
-        Sr5DowntimeCalendarPreview? preview = _session?.State.Preview;
+        _review.IsEnabled = editing && !(_trainingReading && _trainingAuthorityStale)
+            && _pendingTrainingButton is null && (!targetRequired || SelectedWeek() is not null);
+        Sr5DowntimeCalendarPreview? preview = review ? _journal!.Review.Preview : _session?.State.Preview;
         _preview.Text = preview is null ? string.Empty : PreviewText(preview);
         _previewCard.IsVisible = current && review && !_staleReview && preview is not null;
         _editReview.IsVisible = _previewCard.IsVisible;
         _editReview.IsEnabled = _editReview.IsVisible && ready;
         _apply.IsVisible = _previewCard.IsVisible;
-        _apply.IsEnabled = ready && _apply.IsVisible;
+        _apply.IsEnabled = ready && _apply.IsVisible && Equals(preview, _session?.State.Preview);
+        SemanticProperties.SetDescription(_loadProgress, Text(recorded && !_recordedRefreshFailed
+            ? "Loading updated runner and week…" : saving ? "Saving calendar change…"
+            : checkpointing ? "Preparing calendar preview…" : "Loading calendar…"));
+        _loadProgress.IsVisible = loading || saving || checkpointing;
+        _loadProgress.IsRunning = _loadProgress.IsVisible;
         _clear.IsVisible = applied; _clear.IsEnabled = applied;
         _outcomeUnknownStatus.IsVisible = _outcomeUnknown;
         _receiptStatus.IsVisible = applied || recorded;
