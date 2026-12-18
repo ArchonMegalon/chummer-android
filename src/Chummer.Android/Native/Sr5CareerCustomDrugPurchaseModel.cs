@@ -28,12 +28,28 @@ internal sealed record CareerCustomDrugPurchaseInput(CharacterCareerCustomDrugPu
     internal bool TryQuantity(out decimal quantity)
     {
         quantity = 0m;
+        if (!CareerCustomDrugPurchaseScreen.CanSelect(Row) || Quantity is null || Quantity.Contains('\0'))
+            return false;
+
+        CultureInfo culture = CultureInfo.CurrentCulture;
         // Reject grouping separators, which can turn a mistyped decimal separator into another amount.
-        // Core validates the exact decimal against the returned bounds; Native never rounds it.
-        return CareerCustomDrugPurchaseScreen.CanSelect(Row)
-            && decimal.TryParse(Quantity, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite
+        if (!decimal.TryParse(Quantity, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite
                 | NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.CurrentCulture, out quantity);
+                culture, out decimal parsed))
+            return false;
+
+        string separator = culture.NumberFormat.NumberDecimalSeparator;
+        int decimalIndex = Quantity.IndexOf(separator, StringComparison.Ordinal);
+        int fractionalPlaces = decimalIndex < 0 ? 0
+            : Quantity.AsSpan(decimalIndex + separator.Length).TrimEnd().TrimEnd('0').Length;
+        // Parsing can round fractional digits to fit decimal's coefficient. Every nonzero
+        // fractional digit must fit both this row's precision and the parsed value's scale.
+        if (fractionalPlaces > Row.Quantity!.DecimalPlaces || fractionalPlaces > parsed.Scale)
+            return false;
+
+        // Core still validates bounds and increments against this exact amount.
+        quantity = parsed;
+        return true;
     }
 }
 

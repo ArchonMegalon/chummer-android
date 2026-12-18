@@ -29,6 +29,11 @@ internal static class Program
 
         NativeTheme.TechnicalDetailsEnabled = true;
 
+        if (args is ["--career-custom-dose-feedback", var doseContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunCustomDosePurchaseAsync(doseContentRoot);
+            return;
+        }
         if (args is ["--career-focus-wait-feedback", var focusContentRoot])
         {
             await AfterRunAuthorityHarness.RunCareerFocusWaitFeedbackAsync(focusContentRoot);

@@ -132,7 +132,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             Notice(Text("A purchase is pending. Check its result before starting another purchase."), "sr5-career-custom-drug-purchase-pending");
             var pendingScreen = _screen;
             Action("Check purchase result", "sr5-career-custom-drug-purchase-recover", Current,
-                async token => await CompleteAsync(await Coordinator.RecoverCareerCustomDrugPurchaseAsync(pendingScreen, Current, token), Current, token));
+                async token => await CompleteAsync(await Coordinator.RecoverCareerCustomDrugPurchaseAsync(pendingScreen, Current, token), Current, token),
+                "Checking original purchase receipt…");
         }
         else if (_review is { } review && !review.Canceled && review.SelectionVersion == review.Screen.SelectionVersion)
             RenderReview(review, Current);
@@ -148,7 +149,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         else if (screen.Input is { } input) RenderOptions(screen, input, Current);
         else RenderCatalog(screen, catalog, Current);
 
-        Action("Reload catalog", "sr5-career-custom-drug-purchase-reload", Current, token => LoadAsync(Current, token));
+        Action("Reload catalog", "sr5-career-custom-drug-purchase-reload", Current, token => LoadAsync(Current, token), "Working…");
         var back = NativeTheme.SecondaryButton(Text("Back"));
         back.AutomationId = "sr5-career-custom-drug-purchase-back";
         back.Clicked += async (_, _) => { if (Current() && !_busy) await Navigation.PopAsync(); };
@@ -193,20 +194,37 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             Number(descriptor.Minimum), Number(descriptor.Maximum), Number(descriptor.Increment), descriptor.DecimalPlaces,
             Number(descriptor.DefaultValue)), "sr5-career-custom-drug-purchase-quantity-limits");
         Notice(Sr5CareerFlowStrings.Format("Maximum saved doses after purchase: {0}", Number(descriptor.MaximumResultingQuantity)), "sr5-career-custom-drug-purchase-stack-limit");
+        var hint = NativeTheme.Body(CareerCustomDrugPurchaseCopy.Blocker("custom_drug_input_invalid"), NativeTheme.Muted);
+        hint.AutomationId = "sr5-career-custom-drug-purchase-quantity-error";
+        _body.Add(hint);
+        var preview = Action("Review purchase", "sr5-career-custom-drug-purchase-preview", currentPage, async token =>
+        {
+            if (!MatchesQuantity()) return;
+            var result = await Coordinator.PreviewCareerCustomDrugPurchaseAsync(screen, currentPage, token);
+            if (!currentPage()) return;
+            _review = result.Review;
+            _notice = result.Review is null ? CareerCustomDrugPurchaseCopy.Blocker(result.Blocker) : null;
+        }, "Reviewing purchase cost…");
+
+        bool MatchesQuantity() => screen.Input is { } draft && ReferenceEquals(draft.Row, input.Row)
+            && draft.Quantity == quantity.Text && draft.TryQuantity(out var doses)
+            && doses >= descriptor.Minimum && doses <= descriptor.Maximum;
+
+        void UpdateReview()
+        {
+            preview.IsEnabled = MatchesQuantity();
+            hint.IsVisible = !preview.IsEnabled;
+        }
+
+        UpdateReview();
         quantity.TextChanged += (_, _) =>
         {
             if (!currentPage() || _busy) return;
             if (_review is { } old) Coordinator.CancelCareerCustomDrugPurchase(old);
             _review = null;
             Coordinator.ConfigureCareerCustomDrugPurchase(screen, quantity.Text ?? "");
+            UpdateReview();
         };
-        Action("Review purchase", "sr5-career-custom-drug-purchase-preview", currentPage, async token =>
-        {
-            var result = await Coordinator.PreviewCareerCustomDrugPurchaseAsync(screen, currentPage, token);
-            if (!currentPage()) return;
-            _review = result.Review;
-            _notice = result.Review is null ? CareerCustomDrugPurchaseCopy.Blocker(result.Blocker) : null;
-        });
         Action("Choose another recipe", "sr5-career-custom-drug-purchase-change-item", currentPage, _ =>
         { screen.Change(null); _notice = null; return Task.CompletedTask; });
     }
@@ -226,7 +244,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         Notice(Sr5CareerFlowStrings.Format("Expense amount: {0} Nuyen", Number(quote.Price.NuyenDelta)), "sr5-career-custom-drug-purchase-expense");
         Notice(Sr5CareerFlowStrings.Format("Expense date: {0}", request.ExpenseDateLocal.ToString("g", CultureInfo.CurrentCulture)), "sr5-career-custom-drug-purchase-date");
         Action("Confirm purchase", "sr5-career-custom-drug-purchase-confirm", currentPage,
-            async token => await CompleteAsync(await Coordinator.ConfirmCareerCustomDrugPurchaseAsync(review, currentPage, token), currentPage, token));
+            async token => await CompleteAsync(await Coordinator.ConfirmCareerCustomDrugPurchaseAsync(review, currentPage, token), currentPage, token),
+            "Saving reviewed purchase…");
         Action("Cancel", "sr5-career-custom-drug-purchase-cancel", currentPage, _ =>
         {
             Coordinator.CancelCareerCustomDrugPurchase(review);
@@ -255,35 +274,54 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         await LoadAsync(currentPage, token);
     }
 
-    private void Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action)
+    private Button Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action,
+        string? progress = null)
     {
         var button = NativeTheme.SecondaryButton(Text(text));
         button.AutomationId = id;
         button.Clicked += async (_, _) =>
         {
-            if (!currentPage() || _busy || _lifetime is null) return;
+            if (!currentPage() || _busy || !button.IsEnabled || _lifetime is null) return;
             var token = _lifetime.Token;
-            _busy = true;
-            _body.IsEnabled = false;
-            _body.Add(new ActivityIndicator { IsRunning = true, HeightRequest = 24, AutomationId = "sr5-career-custom-drug-purchase-progress" });
-            try
+            await RunAsync(async () =>
             {
-                await RunAsync(async () =>
+                if (!currentPage() || token.IsCancellationRequested) return;
+                _busy = true;
+                _body.IsEnabled = false;
+                ActivityIndicator? indicator = null;
+                try
+                {
+                    if (progress is not null)
+                    {
+                        button.Text = Text(progress);
+                        indicator = new ActivityIndicator { IsRunning = true, HeightRequest = 24,
+                            AutomationId = "sr5-career-custom-drug-purchase-progress" };
+                        _body.Insert(_body.Children.IndexOf(button) + 1, indicator);
+                    }
+                    await action(token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception error) when (error is not OutOfMemoryException)
                 {
                     if (!currentPage()) return;
-                    try { await action(token); }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                    catch (Exception error) when (error is not OutOfMemoryException)
+                    _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+                    await LoadAsync(currentPage, token);
+                }
+                finally
+                {
+                    if (indicator is not null)
                     {
-                        if (!currentPage()) return;
-                        _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
-                        await LoadAsync(currentPage, token);
+                        indicator.IsRunning = false;
+                        _body.Remove(indicator);
+                        button.Text = Text(text);
                     }
-                });
-            }
-            finally { _busy = false; _body.IsEnabled = true; }
+                    _busy = false;
+                    _body.IsEnabled = true;
+                }
+            });
         };
         _body.Add(button);
+        return button;
     }
 
     private void Notice(string text, string id)

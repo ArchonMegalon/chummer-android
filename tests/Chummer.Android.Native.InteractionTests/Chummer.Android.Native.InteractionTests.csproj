@@ -12,6 +12,7 @@
     <Compile Include="ModularMountReviewRuntimeTests.cs" />
     <Compile Include="CareerAdapsinRuntimeTests.cs" />
     <Compile Include="CareerMartialWaitFeedbackRuntimeTests.cs" />
+    <Compile Include="CustomDosePurchaseRuntimeTests.cs" />
     <Compile Include="CareerFocusWaitFeedbackRuntimeTests.cs" />
     <Compile Include="Sr6LifePathStoryTests.cs" />
     <Compile Include="Sr6LifePathChapterTests.cs" />
