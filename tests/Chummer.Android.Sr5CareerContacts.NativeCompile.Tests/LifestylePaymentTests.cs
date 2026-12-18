@@ -4,7 +4,7 @@ internal static partial class Program
 {
     private const string Payment = "sr5-career-lifestyle-payment-";
     private const string LifestyleList = "sr5-career-lifestyles-";
-    private const string UnknownPayment = "The payment result could not be checked. Reopen this page before starting a payment.";
+    private const string UnknownPayment = "The payment result could not be checked. Reopen Lifestyles and check the original result before starting another payment.";
 
     private static bool PaymentHas(CareerLifestylesPage page, string id) =>
         Views(page).OfType<VisualElement>().Any(view => view.IsVisible && view.AutomationId == id);
