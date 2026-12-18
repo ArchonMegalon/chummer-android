@@ -308,7 +308,6 @@ internal static partial class AfterRunAuthorityHarness
                             RequireCheckpointLocked();
                     };
                     Task? checkpoint = null;
-                    Task? trainingRead = null;
                     try
                     {
                         if (transition == "failure")
@@ -317,14 +316,26 @@ internal static partial class AfterRunAuthorityHarness
                             trainingBackend.PauseNextRead();
                             var retry = Find<Button>("sr5-training-retry-read");
                             Require(retry.IsVisible && retry.IsEnabled, "Expected an independent training reload.");
-                            trainingRead = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                            checkpoint = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
                             await trainingBackend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
                             Require(review.IsEnabled, "Reading training plans disabled the calendar.");
                         }
                         backend.FailWrite = transition == "failure";
                         backend.LoseWriteResponse = transition == "lost-response";
                         backend.PauseNextWrite();
-                        checkpoint = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                        if (checkpoint is null)
+                        {
+                            checkpoint = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                        }
+                        else
+                        {
+                            // The pump completes its current task when all overlapping
+                            // handlers finish. Keep the paused read and Review on that task.
+                            Require(!checkpoint.IsCompleted, "Training reload finished before Calendar Review.");
+                            int starts = ui.AsyncVoidStarts;
+                            ((IButtonController)review).SendClicked();
+                            Require(ui.AsyncVoidStarts > starts, "Calendar Review did not start during training reload.");
+                        }
                         await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
                         Require(!checkpoint.IsCompleted, "Checkpoint fixture did not delay the production Review button.");
                         trainingBackend.ReleaseRead();
@@ -424,7 +435,6 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         trainingBackend.ReleaseRead();
                         backend.ReleaseWrite();
-                        if (trainingRead is not null) await trainingRead.WaitAsync(TimeSpan.FromSeconds(45));
                         if (checkpoint is not null) await checkpoint.WaitAsync(TimeSpan.FromSeconds(45));
                         IssuedPageLifecycle(page, "OnDisappearing");
                         await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
