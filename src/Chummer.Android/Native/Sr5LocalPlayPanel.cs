@@ -809,7 +809,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         body.Add(button);
     }
 
-    private void ButtonAction(string label, string id, Func<Task> action, bool readOnly = false)
+    private void ButtonAction(string label, string id, Func<Task> action, bool readOnly = false,
+        Func<bool>? validateInputs = null)
     {
         var button = NativeTheme.SecondaryButton(PlayText(label));
         button.AutomationId = id;
@@ -820,6 +821,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         button.Clicked += async (_, _) =>
         {
             if (_working || generation != _renderGeneration || !_visible || _appearance != appearance || _admission != owner || Capture() is null) return;
+            if (validateInputs is not null && !validateInputs()) return;
             await RunPanelActionAsync(action, readOnly);
         };
         body.Add(button);

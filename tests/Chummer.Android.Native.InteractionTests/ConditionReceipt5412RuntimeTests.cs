@@ -43,7 +43,7 @@ internal static partial class AfterRunAuthorityHarness
                 .Invoke(coordinator, [coordinator.CaptureLocalPlayContext(1)]);
             string savedPath = Path.Combine(runtime.StateDirectory, "workspaces", runtime.Id.Value + ".json");
             var body = new VerticalStackLayout();
-            int reviews = 0;
+            int reviews = 0, injuryInvalidations = 0;
             bool accept = false;
             string? lastReview = null;
             var panel = new Sr5LocalPlayPanel(coordinator, body, (_, message) =>
@@ -51,7 +51,7 @@ internal static partial class AfterRunAuthorityHarness
                 reviews++;
                 lastReview = message;
                 return Task.FromResult(accept);
-            });
+            }, invalidateSavedDamage: () => injuryInvalidations++);
             try
             {
                 await panel.AppearAsync(CancellationToken.None);
@@ -114,8 +114,27 @@ internal static partial class AfterRunAuthorityHarness
                         Require(string.IsNullOrEmpty(Find<Entry>(id).Text), "Fresh condition context retained " + id);
                     Require(Find<Entry>("excess-stun").Text == "0", "Fresh context lost the source-owned carry default.");
                 }
+                async Task RefuseLocally(string field)
+                {
+                    int prior = injuryInvalidations, confirmations = reviews;
+                    var button = Find<Button>("review");
+                    await Click(button);
+                    var error = Find<Label>("input-error");
+                    Require(error.IsVisible && error.Text!.Contains(field, StringComparison.Ordinal)
+                        && ReferenceEquals(button, Find<Button>("review")) && injuryInvalidations == prior
+                        && reviews == confirmations && writes.ApplyCount == 0,
+                        "Invalid condition input reloaded injuries, lost the form or missed the field.");
+                }
+                await RefuseLocally(Find<Picker>("kind").Title!);
                 Fill();
+                var tableAction = Find<Entry>("table-action");
+                tableAction.Text = "  ";
+                await RefuseLocally(tableAction.Placeholder!);
+                tableAction.Text = values["table-action"];
+                Require(!Find<Label>("input-error").IsVisible, "A corrected field retained the validation error.");
+                int beforeReview = injuryInvalidations;
                 await Click(Find<Button>("review"));
+                Require(injuryInvalidations > beforeReview, "A valid review bypassed ordinary admission.");
                 Require(reviews == 1 && writes.ApplyCount == 0, "Valid cancelled review must preview without writing: " + Labels());
                 Require(lastReview is not null && lastReview.Contains(Find<Picker>("kind").Items[2], StringComparison.Ordinal)
                     && lastReview.Contains(values["table-action"], StringComparison.Ordinal),
@@ -132,10 +151,11 @@ internal static partial class AfterRunAuthorityHarness
                     var entry = Find<Entry>("physical");
                     Require(entry.MaxLength >= "0000001x".Length, "Native numeric MaxLength truncates pasted invalid text.");
                     entry.Text = invalid;
-                    await Click(Find<Button>("review"));
+                    await RefuseLocally(entry.Placeholder!);
                     Require(reviews == 1 && writes.ApplyCount == 0, "Invalid result reached confirmation/write: " + invalid);
                     Retained();
                 }
+                Console.WriteLine("PASS incomplete and malformed receipts keep the issued form and saved injuries");
                 // A syntactically valid but illegal treatment must be refused by Core.
                 values["physical"] = "999";
                 Find<Entry>("physical").Text = "999";
