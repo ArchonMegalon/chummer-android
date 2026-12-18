@@ -27,6 +27,10 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     private readonly CareerSocialEntry? _recoveryEntry;
     private readonly Button _resume;
     private readonly Button _resolve;
+    private readonly ActivityIndicator _checking;
+    private readonly Sr5AfterRunRewardRunnerBinding _runner;
+    private readonly Chummer.Application.Owners.OwnerContextStamp? _ownerContext;
+    private bool _resolving;
     private readonly Button _abandon;
     private readonly Func<string, string, string, string, Task<bool>> _confirmAbandon;
     private long _discardAppearanceGeneration;
@@ -52,6 +56,8 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         _authority = dependencies.Coordinator;
         _store = dependencies.Store;
         _checkpointAuthority = dependencies.CheckpointAuthority;
+        _runner = coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId);
+        _ownerContext = coordinator.State.DisplayOwnerContext;
         _confirmAbandon = confirmAbandon ?? ((title, message, accept, cancel) =>
             DisplayAlertAsync(title, message, accept, cancel));
         Sr5CareerRunnerGuard.RequireCreated(
@@ -81,7 +87,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             // Observe current checkpoint custody again on click and after the
             // awaited read. A saved result never replaces Applying recovery.
             LoadCheckpoint();
-            return !_discardPageDeparted && Navigation.ModalStack.Count == 0
+            return !_resolving && !_discardPageDeparted && Navigation.ModalStack.Count == 0
                 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
                 && (_checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed
                     || _checkpoint is null && string.IsNullOrWhiteSpace(_recovery.Text));
@@ -98,7 +104,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 ? Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)) : Task.CompletedTask);
         };
         _injuries = new(coordinator,
-            () => !_discardPageDeparted && _checkpoint is null && _recovery is not null && string.IsNullOrWhiteSpace(_recovery.Text)
+            () => !_resolving && !_discardPageDeparted && _checkpoint is null && _recovery is not null && string.IsNullOrWhiteSpace(_recovery.Text)
                 && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
             RunAsync, page => Navigation.PushAsync(page));
         body.Add(_injuries);
@@ -148,10 +154,17 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         _resume.AutomationId = "sr5-after-run-resume";
         _resume.Clicked += async (_, _) => await RunAsync(ResumeAsync);
         body.Add(_resume);
-        _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted settlement"));
+        _resolve = NativeTheme.PrimaryButton(Text("Check whether settlement was saved"));
         _resolve.AutomationId = "sr5-after-run-resolve";
         _resolve.Clicked += async (_, _) => await RunAsync(ResolveAsync);
         body.Add(_resolve);
+        _checking = NativeTheme.WithColors(new ActivityIndicator
+        {
+            AutomationId = "sr5-after-run-recovery-checking",
+            Color = NativeTheme.Success,
+            IsVisible = false
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+        body.Add(_checking);
         _abandon = NativeTheme.SecondaryButton(Text("Abandon reviewed settlement"));
         _abandon.AutomationId = "sr5-after-run-abandon";
         _abandon.Clicked += async (_, _) => await AbandonReviewedAsync();
@@ -330,7 +343,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         }
     }
 
-    private bool CanOpenNaturalRecovery() => !_discardPageDeparted && _recoveryEntry is { } entry
+    private bool CanOpenNaturalRecovery() => !_resolving && !_discardPageDeparted && _recoveryEntry is { } entry
         && _checkpoint?.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
         && Coordinator.IsNaturalRecoveryEntryCurrent(entry);
 
@@ -355,25 +368,25 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 _selected.Quote.CanSettle
                     ? Text("all Core prerequisites satisfied")
                     : Sr5AfterRunSettlementDraft.BlockerText(_selected.Quote.Blocker));
-        _proposals.IsEnabled = exact && _checkpoint is null;
-        _continue.IsEnabled = exact
+        _proposals.IsEnabled = !_resolving && exact && _checkpoint is null;
+        _continue.IsEnabled = !_resolving && exact
             && _editor.Status == Sr5AfterRunCatalogStatus.Available
             && _selected is not null
             && _checkpoint is null;
         bool reviewed = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
         _resume.IsVisible = reviewed;
-        _resume.IsEnabled = reviewed;
+        _resume.IsEnabled = reviewed && !_resolving;
         bool discardable = _checkpoint is not null
             && _store.IsDiscardableReviewForCurrentRunner(_checkpoint);
         _abandon.IsVisible = discardable;
-        _abandon.IsEnabled = discardable && !Coordinator.State.IsBusy;
+        _abandon.IsEnabled = discardable && !_resolving && !Coordinator.State.IsBusy;
         bool interrupted = _checkpoint?.Phase is Sr5CareerCheckpointPhase.Applying
             or Sr5CareerCheckpointPhase.Applied;
-        _resolve.IsVisible = interrupted;
-        _resolve.IsEnabled = interrupted
+        _resolve.IsVisible = interrupted || _resolving;
+        _resolve.IsEnabled = interrupted && !_resolving
             && _checkpoint is not null
-            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+            && CanPresentResolution(CaptureAppearanceGeneration(), _checkpoint);
     }
 
     private Task OpenRewardsAsync()
@@ -402,58 +415,74 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                     _checkpointAuthority))
                 : Task.CompletedTask;
 
+    private bool CanPresentResolution(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
+        => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
+            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && _checkpointAuthority.OwnsCurrentRunner(checkpoint);
+
     private async Task ResolveAsync()
     {
-        if (_checkpoint is null)
+        long appearance = CaptureAppearanceGeneration();
+        Sr5AfterRunSettlementCheckpoint? original = _checkpoint;
+        if (_resolving || original is null
+            || original.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            || !CanPresentResolution(appearance, original)) return;
+
+        if (original.Phase == Sr5CareerCheckpointPhase.Applied)
         {
+            if (original.Receipt is { } persisted && _store.IsRecordedReceiptForCurrentRunner(original))
+                await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
+                    Coordinator, original, persisted, _store));
             return;
         }
-        if (_checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
-            && _checkpoint.Receipt is { } persisted)
-        {
-            await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
-                Coordinator,
-                _checkpoint,
-                persisted,
-                _store));
-            return;
-        }
-        if (_checkpoint.Phase != Sr5CareerCheckpointPhase.Applying)
-        {
-            return;
-        }
-        Sr5AfterRunSettlementRecoveryResolution resolution = await _authority
-            .ResolveAsync(_checkpoint, _store);
-        if (resolution.Status == Sr5AfterRunSettlementRecoveryStatus.OutcomeUnknown)
-        {
-            _recovery.Text = resolution.Message;
-            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
-            return;
-        }
-        if (!_store.TryRecordAuthoritativeResolution(
-                Sr5AfterRunSettlementCheckpointCas.From(_checkpoint),
-                resolution,
-                out Sr5AfterRunSettlementCheckpoint stored,
-                out string blocker))
-        {
-            _recovery.Text = blocker;
-            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
-            return;
-        }
-        _checkpoint = stored;
-        if (stored.Phase == Sr5CareerCheckpointPhase.Applied
-            && stored.Receipt is { } receipt)
-        {
-            await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
-                Coordinator,
-                stored,
-                receipt,
-                _store));
-            return;
-        }
-        _recovery.Text = resolution.Message;
-        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+
+        // Keep the original command and CAS across the read, even if an
+        // appearance refresh observes another checkpoint while it is pending.
+        var expected = Sr5AfterRunSettlementCheckpointCas.From(original);
+        _resolving = true;
+        _resolve.Text = Text("Checking whether settlement was saved…");
+        _checking.IsVisible = _checking.IsRunning = true;
         RefreshEnabledState();
+        try
+        {
+            await Task.Yield();
+            if (!CanPresentResolution(appearance, original)) return;
+            Sr5AfterRunSettlementRecoveryResolution resolution = await _authority.ResolveAsync(original, _store);
+            if (!CanPresentResolution(appearance, original)) return;
+            if (resolution.Status == Sr5AfterRunSettlementRecoveryStatus.OutcomeUnknown)
+            {
+                _recovery.Text = resolution.Message;
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            if (!_store.TryRecordAuthoritativeResolution(expected, resolution,
+                    out Sr5AfterRunSettlementCheckpoint stored, out string blocker))
+            {
+                _recovery.Text = blocker;
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
+            _checkpoint = stored;
+            if (stored.Phase == Sr5CareerCheckpointPhase.Applied && stored.Receipt is { } receipt
+                && CanPresentResolution(appearance, stored))
+            {
+                await Navigation.PushAsync(new Sr5AfterRunSettlementReceiptPage(
+                    Coordinator, stored, receipt, _store));
+                return;
+            }
+            _recovery.Text = resolution.Message;
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+        }
+        finally
+        {
+            _resolving = false;
+            _resolve.Text = Text("Check whether settlement was saved");
+            _checking.IsVisible = _checking.IsRunning = false;
+            RefreshEnabledState();
+        }
     }
 
     internal Task AbandonReviewedAsync() => RunAsync(AbandonAsync);

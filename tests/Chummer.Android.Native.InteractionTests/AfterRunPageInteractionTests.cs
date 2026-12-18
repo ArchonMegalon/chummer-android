@@ -549,11 +549,151 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    public static async Task RunSettlementRecoveryFeedbackAsync()
+    {
+        foreach (string culture in new[] { "en-GB", "de-AT", "es-MX" })
+        {
+            string localized = Sr5CareerFlowStrings.Text("Checking whether settlement was saved…",
+                System.Globalization.CultureInfo.GetCultureInfo(culture));
+            Require(!string.IsNullOrWhiteSpace(localized)
+                && (culture == "en-GB" || localized != "Checking whether settlement was saved…"),
+                $"Missing recovery-progress localization for {culture}.");
+        }
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (string change in new[] { "current", "owner", "runner", "selection-returned", "departed", "returned", "covered", "disposed", "checkpoint" })
+            {
+                using var fixture = new PageFixture(staleCatalog: false);
+                var owner = new ResultCheckOwner();
+                var presenter = new ResultCheckPresenter(
+                    () => new RunnerSessionSr5AfterRunSettlementPresenter(fixture.Coordinator).Binding,
+                    fixture.Checkpoint.Draft);
+                var authority = new Sr5AfterRunSettlementLiveCheckpointAuthority(owner, fixture.EditorState,
+                    () => presenter.Binding);
+                var store = new Sr5AfterRunSettlementCheckpointStore(fixture.Backend, authority,
+                    new Sr5CareerMutationOwnerStore(fixture.OwnerBackend));
+                Require(store.TryBeginApply(Sr5AfterRunSettlementCheckpointCas.From(fixture.Checkpoint),
+                    out _, out string blocker), blocker);
+                var page = new Sr5AfterRunSettlementWizardPage(fixture.Coordinator, fixture.EditorState,
+                    new(new(presenter, owner), store, authority, owner));
+                var navigation = new ResultCheckNavigation(page);
+                ((NavigationProxy)page.Navigation).Inner = navigation;
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                void Admit()
+                {
+                    var generation = typeof(NativePageBase).GetField("_appearanceGeneration", flags)!;
+                    generation.SetValue(page, (long)generation.GetValue(page)! + 1);
+                    typeof(NativePageBase).GetField("_subscribed", flags)!.SetValue(page, 1);
+                }
+                void Depart() => typeof(Sr5AfterRunSettlementWizardPage).GetMethod("OnDisappearing", flags)!.Invoke(page, null);
+                void Refresh() => typeof(Sr5AfterRunSettlementWizardPage).GetMethod("Refresh", flags)!.Invoke(page, null);
+                void SetSavedRevision()
+                {
+                    var saved = fixture.State.ActiveWorkspace! with { ContentRevision = 42, SavedRevision = 42 };
+                    fixture.State = fixture.State with { OpenWorkspaces = [saved], Session = new(WorkspaceId, [saved], [WorkspaceId]) };
+                }
+                Admit();
+                Refresh();
+                var resolve = PageButton(page, "sr5-after-run-resolve");
+                var controls = ((VerticalStackLayout)((ScrollView)page.Content!).Content).Children;
+                var checking = controls.OfType<ActivityIndicator>().Single(x => x.AutomationId == "sr5-after-run-recovery-checking");
+                var status = controls.OfType<Label>().Single(x => x.AutomationId == "sr5-after-run-recovery-status");
+                string readyText = resolve.Text;
+                string applying = fixture.Backend.Payload;
+                string custody = fixture.OwnerBackend.Payload;
+                var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var response = new TaskCompletionSource<CharacterAfterRunSettlementResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                presenter.Lookup = _ => { received.TrySetResult(); return response.Task; };
+                try
+                {
+                    Require(readyText == Sr5CareerFlowStrings.Text("Check whether settlement was saved")
+                        && resolve.IsEnabled && !checking.IsVisible && !checking.IsRunning, "Recovery did not start idle.");
+                    Task pending = ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked());
+                    try
+                    {
+                        await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(!pending.IsCompleted && !resolve.IsEnabled && checking.IsVisible && checking.IsRunning
+                            && resolve.Text == Sr5CareerFlowStrings.Text("Checking whether settlement was saved…")
+                            && !PageButton(page, "sr5-after-run-open-rewards").IsEnabled
+                            && !PageButton(page, "sr5-after-run-resume").IsEnabled,
+                            "Pending recovery did not show progress and block competing actions.");
+                        ((IButtonController)resolve).SendClicked();
+                        ((IButtonController)PageButton(page, "sr5-after-run-open-rewards")).SendClicked();
+                        Require(presenter.Lookups == 1 && presenter.Dispatches == 0, "Overlapping recovery dispatched work.");
+                        if (change != "current") SetSavedRevision();
+                        switch (change)
+                        {
+                            case "owner": owner.CurrentOwnerId = Guid.NewGuid(); break;
+                            case "runner": fixture.State = fixture.State with { WorkspaceId = new(Guid.NewGuid().ToString("D")) }; break;
+                            case "selection-returned":
+                                var original = fixture.State;
+                                fixture.State = fixture.State with { WorkspaceId = new(Guid.NewGuid().ToString("D")) };
+                                fixture.Coordinator.CaptureAfterRunRewardBinding(OwnerId);
+                                fixture.State = original;
+                                break;
+                            case "departed": Depart(); break;
+                            case "returned": Depart(); Admit(); break;
+                            case "covered": navigation.Stack.Add(new ContentPage()); break;
+                            case "disposed": fixture.Coordinator.Dispose(); break;
+                            case "checkpoint":
+                                // Simulate a changed journal and a refresh while the
+                                // original lookup lease is pending. Never adopt its CAS.
+                                var checkpoint = ResultCheckCheckpoint(page);
+                                fixture.Backend.Payload = JsonSerializer.Serialize(checkpoint with { Version = checkpoint.Version + 1 });
+                                applying = fixture.Backend.Payload;
+                                typeof(Sr5AfterRunSettlementWizardPage).GetMethod("LoadCheckpoint", flags)!.Invoke(page, null);
+                                break;
+                        }
+                    }
+                    finally
+                    {
+                        response.TrySetResult(change == "current" ? null
+                            : SuccessResult(fixture.Checkpoint.Draft, Receipt(fixture.Checkpoint.Draft),
+                                fixture.Checkpoint.Draft.ToCommand(), replayed: true));
+                        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                    Require(!checking.IsVisible && !checking.IsRunning && resolve.Text == readyText
+                        && presenter.Lookups == 1 && presenter.Dispatches == 0 && fixture.ServiceCalls == 0,
+                        $"Recovery {change} retained progress or dispatched a write.");
+                    Require(fixture.Backend.Payload == applying && fixture.OwnerBackend.Payload == custody
+                        && !navigation.NavigationStack.OfType<Sr5AfterRunSettlementReceiptPage>().Any(),
+                        $"Unavailable or stale {change} lookup changed custody or displayed a receipt.");
+                    Console.WriteLine($"PASS settlement chooser recovery feedback and original-command custody: {change}");
+                    if (change != "current") continue;
+
+                    Require(resolve.IsEnabled && !string.IsNullOrWhiteSpace(status.Text), "Unavailable recovery stranded the original result check.");
+                    presenter.Lookup = _ => throw new IOException("Offline recovery fixture");
+                    await ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(resolve.IsEnabled && !checking.IsRunning && fixture.Backend.Payload == applying
+                        && fixture.OwnerBackend.Payload == custody, "Offline recovery lost the original checkpoint or progress state.");
+                    presenter.Lookup = command =>
+                    {
+                        SetSavedRevision();
+                        return Task.FromResult<CharacterAfterRunSettlementResult?>(
+                            SuccessResult(fixture.Checkpoint.Draft, Receipt(fixture.Checkpoint.Draft), command, replayed: true));
+                    };
+                    await ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(store.TryReadOwnedRecordedReceipt(out var recorded, out blocker), blocker);
+                    Require(recorded.Draft.Plan.TransactionId == fixture.Checkpoint.Draft.Plan.TransactionId
+                        && navigation.NavigationStack.Last() is Sr5AfterRunSettlementReceiptPage receiptPage
+                        && Sr5AfterRunSettlementCheckpointCas.From(ResultCheckCheckpoint(receiptPage))
+                            == Sr5AfterRunSettlementCheckpointCas.From(recorded)
+                        && presenter.Lookups == 3 && presenter.Dispatches == 0 && fixture.ServiceCalls == 0
+                        && !checking.IsVisible && !checking.IsRunning,
+                        "Recovery did not display only the verified original receipt without resubmitting settlement.");
+                }
+                finally { Depart(); }
+            }
+        });
+    }
+
     public static async Task RunNativePageCasesAsync()
     {
         await RunSavedSettlementExpensesAsync();
         await RunManualProposalProgressAsync();
         await RunSettlementApplyFeedbackAsync();
+        await RunSettlementRecoveryFeedbackAsync();
         await DiscardDialogKeepsOrDeletesOnlyTheReviewedJournalAsync();
         await DepartedDiscardDialogCannotDeleteReviewAsync();
         await ChangedRunnerDialogCannotDeleteReviewAsync();
