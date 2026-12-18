@@ -5,6 +5,14 @@ using static Chummer.Android.Native.Sr5QuickDiceRollText;
 
 namespace Chummer.Android.Native;
 
+// Only the live table opts in. A modal navigation would retire its admitted
+// Play frame, clear the condition draft and reload the runner on every roll.
+internal interface ISr5QuickDiceHost
+{
+    bool TryShowDiceResult(View result, Action dismiss);
+    void HideDiceResult(View result, bool ownerCurrent);
+}
+
 /// <summary>Shared free-dice action for Play and favorites. Never spends runner resources.</summary>
 public sealed class Sr5QuickDiceRollView : ContentPage
 {
@@ -18,6 +26,8 @@ public sealed class Sr5QuickDiceRollView : ContentPage
     private bool _retired;
     private bool _pulseActive;
     private bool _popping;
+    private ContentPage? _hostPage;
+    private View? _hostedResult;
 
     /// <param name="isCurrent">Admission guard for the calling visual. The result page takes
     /// over visual lifetime after navigation; runner ownership remains fenced throughout.</param>
@@ -51,7 +61,12 @@ public sealed class Sr5QuickDiceRollView : ContentPage
             try
             {
                 if (!CanStart()) return; // Result is already stored, never reroll on a navigation failure.
-                await source.Navigation.PushModalAsync(page, animated: false);
+                if (source is ContentPage content && source is ISr5QuickDiceHost host)
+                {
+                    if (!page.ShowOnTable(content, host)) return;
+                }
+                else
+                    await source.Navigation.PushModalAsync(page, animated: false);
                 if (page._retired || !ownerCurrent()) await page.RetireAsync();
                 await page._closed.Task;
             }
@@ -59,6 +74,7 @@ public sealed class Sr5QuickDiceRollView : ContentPage
             {
                 page._retired = true;
                 page.StopPulse();
+                page.RemoveFromTable();
                 page.Content = null;
                 application.ModalPopped -= Popped;
                 coordinator.Changed -= page.OnCoordinatorChanged;
@@ -142,14 +158,51 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         }
     }
 
+    private bool ShowOnTable(ContentPage source, ISr5QuickDiceHost host)
+    {
+        var result = Content!;
+        Content = null;
+        result.AutomationId = AutomationId;
+        _hostPage = source;
+        _hostedResult = result;
+        if (!host.TryShowDiceResult(result, () => _ = RetireAsync())) return false;
+        _visible = true;
+        if (result.IsLoaded) StartPulse();
+        else result.Loaded += ResultLoaded;
+        return true;
+    }
+
+    private void ResultLoaded(object? sender, EventArgs args)
+    {
+        if (_hostedResult is not { } result || !ReferenceEquals(result, sender)) return;
+        result.Loaded -= ResultLoaded;
+        StartPulse();
+    }
+
+    private void RemoveFromTable()
+    {
+        if (_hostedResult is not { } result || _hostPage is not ISr5QuickDiceHost host) return;
+        _hostPage = null;
+        _hostedResult = null;
+        result.Loaded -= ResultLoaded;
+        host.HideDiceResult(result, _ownerCurrent());
+    }
+
     private bool IsCurrentView() => !_retired && _visible && _ownerCurrent()
-        && ReferenceEquals(Navigation.ModalStack.LastOrDefault(), this);
+        && (_hostPage is { } source
+            ? ReferenceEquals(source.Content, _hostedResult) && ReferenceEquals(Shell.Current?.CurrentPage, source)
+            : ReferenceEquals(Navigation.ModalStack.LastOrDefault(), this));
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
         _visible = true;
         if (_retired || !_ownerCurrent()) { _ = RetireAsync(); return; }
+        StartPulse();
+    }
+
+    private void StartPulse()
+    {
         if (!Sr5QuickDiceRollSession.ShouldAnimate(_animate.IsChecked, SystemMotionEnabled(), IsCurrentView())) return;
         // The readable final result is present from the first frame. Only its heading pulses.
         _pulseActive = true;
@@ -158,7 +211,7 @@ public sealed class Sr5QuickDiceRollView : ContentPage
             if (!Sr5QuickDiceRollSession.ShouldAnimate(_animate.IsChecked, SystemMotionEnabled(), IsCurrentView()))
             { StopPulse(); return; }
             _summary.Scale = 1 + .025 * Math.Sin(Math.PI * value);
-        }).Commit(this, Pulse, length: 240, finished: (_, _) => { if (IsCurrentView()) _summary.Scale = 1; });
+        }).Commit(_summary, Pulse, length: 240, finished: (_, _) => { if (IsCurrentView()) _summary.Scale = 1; });
     }
 
     protected override void OnDisappearing()
@@ -173,7 +226,7 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         if (_pulseActive)
         {
             _pulseActive = false;
-            this.AbortAnimation(Pulse);
+            _summary.AbortAnimation(Pulse);
         }
         _summary.Scale = 1;
     }
@@ -196,7 +249,9 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         _popping = true;
         try
         {
-            if (ReferenceEquals(Navigation.ModalStack.LastOrDefault(), this))
+            if (_hostedResult is not null)
+                RemoveFromTable();
+            else if (ReferenceEquals(Navigation.ModalStack.LastOrDefault(), this))
                 await Navigation.PopModalAsync(animated: false);
         }
         catch (Exception error) { _closed.TrySetException(error); }

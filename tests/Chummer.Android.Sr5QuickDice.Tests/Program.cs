@@ -204,6 +204,30 @@ Check("Actual Play Roll button uses shared SR5 action, shows every face and pers
     page.LastAction!.GetAwaiter().GetResult();
 });
 
+Check("Table result stays on the page, preserves drafts and retires on an owner change", () =>
+{
+    Preferences.Default.Reset();
+    var c = new RunnerSessionCoordinator();
+    var (page, navigation) = DiceTestNavigation.OpenTable();
+    var draft = page.Content;
+    var roll = Sr5QuickDiceRollView.ShowAsync(c, 7, "Perception", () => true);
+    var stored = c.Play.LastRoll;
+    Require(!roll.IsCompleted && stored.Count == 7 && navigation.ModalStack.Count == 0, "table roll pushed a modal or closed early");
+    Require(page.Content?.AutomationId == "sr5-quick-dice-result", "missing table result");
+    Sr5QuickDiceRollView.ShowAsync(c, 9, "Favorite", () => true).GetAwaiter().GetResult();
+    Require(Preferences.Default.Writes == 1 && ReferenceEquals(c.Play.LastRoll, stored), "duplicate table tap rerolled");
+    ((IButtonController)DiceTestNavigation.Find<Button>(page, "sr5-quick-dice-close")).SendClicked();
+    roll.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+    Require(ReferenceEquals(page.Content, draft) && ReferenceEquals(c.Play.LastRoll, stored), "close lost table or rerolled");
+    var second = Sr5QuickDiceRollView.ShowAsync(c, 6, "Perception", () => true);
+    var staleToggle = DiceTestNavigation.Find<CheckBox>(page, "sr5-quick-dice-animation");
+    c.Owner = "changed-owner";
+    c.ChangeContext();
+    second.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+    staleToggle.IsChecked = false;
+    Require(page.Content is null && Preferences.Default.Writes == 2, "stale table result or draft survived");
+});
+
 Check("Actual modal rejects duplicate shared calls and retires on a changed runner", () =>
 {
     Preferences.Default.Reset();

@@ -8,8 +8,10 @@ using Chummer.Android.Proof;
 
 namespace Chummer.Android.Native;
 
-public sealed class Sr5TableWizardPage : NativePageBase
+public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
 {
+    private View? _tableBeforeDice;
+    private Action? _dismissDice;
     private readonly Sr5TableWizardLane _lane;
     private readonly Sr5LocalPlayPanel? _durablePlay;
     private readonly Sr5AfterRunInjuriesView? _playDamageEntry;
@@ -224,8 +226,36 @@ public sealed class Sr5TableWizardPage : NativePageBase
         cancellationToken.ThrowIfCancellationRequested();
     }
 
+    bool ISr5QuickDiceHost.TryShowDiceResult(View result, Action dismiss)
+    {
+        if (_durablePlay is null || _dismissDice is not null || Content is null
+            || _playDamageLifetime.IsCancellationRequested || Navigation.ModalStack.Count != 0)
+            return false;
+        _tableBeforeDice = Content;
+        _dismissDice = dismiss;
+        Content = result;
+        return true;
+    }
+
+    void ISr5QuickDiceHost.HideDiceResult(View result, bool ownerCurrent)
+    {
+        if (_tableBeforeDice is not { } table || !ReferenceEquals(Content, result)) return;
+        _dismissDice = null;
+        _tableBeforeDice = null;
+        if (!ownerCurrent) _body.Clear();
+        Content = table;
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (_dismissDice is not { } dismiss) return base.OnBackButtonPressed();
+        dismiss();
+        return true;
+    }
+
     protected override void OnDisappearing()
     {
+        _dismissDice?.Invoke();
         StopOpeningFeedback();
         _playAppearanceRendered = false;
         _openingStatus = null;

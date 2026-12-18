@@ -308,6 +308,18 @@ internal static partial class AfterRunAuthorityHarness
                         && button.IsEnabled) && panel.CanReviewSavedDamage,
                     "Pinned quick actions or the ordinary injury gates were lost after projection.");
 
+                var host = (ISr5QuickDiceHost)play;
+                var tableContent = play.Content;
+                int readsBeforeDice = observation.ConditionReads;
+                var dice = new Label { Text = "7 dice" };
+                Require(host.TryShowDiceResult(dice, () => host.HideDiceResult(dice, true))
+                    && ReferenceEquals(dice, play.Content)
+                    && !host.TryShowDiceResult(new Label(), () => { }), "Table did not own exactly one result.");
+                Require((bool)play.GetType().GetMethod("OnBackButtonPressed", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(play, null)! && ReferenceEquals(play.Content, tableContent) && CurrentFrame()
+                    && observation.ConditionReads == readsBeforeDice && ReferenceEquals(openingMonitor, Field(injuries, "_monitor")),
+                    "Closing dice lost the table or restarted runner admission.");
+
                 // Unsupported clients keep the existing three-read path. A
                 // declined or failed outer scope must retire even a successful
                 // inner display before ordinary full Play admission proceeds.
