@@ -622,6 +622,32 @@ internal static partial class AfterRunAuthorityHarness
                             "Fresh Play did not retain the interrupted damage confirmation.");
                         Require(!Find(play, "sr5-table-playtime-damage-physical").IsEnabled,
                             "A second correction was enabled while the original outcome was pending.");
+                        const string recoveryId = "sr5-after-run-injuries-recover-damage";
+                        // Simulate only an unavailable view observation. Do not edit the
+                        // saved runner, the real pending journal or the operation owner.
+                        var injuryView = (Sr5AfterRunInjuriesView)typeof(Sr5TableWizardPage)
+                            .GetField("_playDamageEntry", fields)!.GetValue(play)!;
+                        var monitorField = typeof(Sr5AfterRunInjuriesView).GetField("_monitor", fields)!;
+                        var observedMonitor = monitorField.GetValue(injuryView)
+                            ?? throw new InvalidOperationException("Missing the original saved injury observation.");
+                        try
+                        {
+                            monitorField.SetValue(injuryView, null);
+                            await Click(play, Find(play, recoveryId));
+                            Require(ReferenceEquals(navigation.CurrentPage, play)
+                                && IssuedElements(play).OfType<Label>().Any(l =>
+                                    l.AutomationId == "sr5-after-run-injuries-notice"
+                                    && l.Text == Sr5CareerFlowStrings.Text("The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent."))
+                                && Find(play, recoveryId).IsEnabled
+                                && damageStore.TryRead(out var unchanged, out _) && unchanged == intent,
+                                "An unavailable damage track silently ignored recovery or changed the pending operation.");
+                        }
+                        finally
+                        {
+                            monitorField.SetValue(injuryView, observedMonitor);
+                            injuryView.Refresh();
+                        }
+
                         // Hold the real journal read gate while the issued action
                         // starts. The UI must dispatch before that gate is released.
                         var damageGate = typeof(Sr5PlaytimeDamageJournalStore).GetField("Gate",
@@ -641,13 +667,18 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             await gateHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
                             int uiThread = Environment.CurrentManagedThreadId;
-                            recoveryClick = Click(play, Find(play, "sr5-after-run-injuries-recover-damage"));
+                            var recoveryButton = Find(play, recoveryId);
+                            recoveryClick = Click(play, recoveryButton);
                             var heartbeat = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
                             Require(play.Dispatcher.Dispatch(() => heartbeat.SetResult(Environment.CurrentManagedThreadId)),
                                 "The pending damage UI heartbeat could not be dispatched.");
                             Require(await heartbeat.Task.WaitAsync(TimeSpan.FromSeconds(5)) == uiThread
                                 && !heldJournal.IsCompleted && !recoveryClick.IsCompleted,
                                 "Pending damage journal inspection blocked the UI or bypassed the held journal gate.");
+                            Require(ReferenceEquals(recoveryButton, Find(play, recoveryId))
+                                && !recoveryButton.IsEnabled
+                                && recoveryButton.Text == Sr5CareerFlowStrings.Text("Checking the saved result…"),
+                                "Pending damage recovery did not show progress and prevent a second tap.");
                         }
                         finally
                         {
