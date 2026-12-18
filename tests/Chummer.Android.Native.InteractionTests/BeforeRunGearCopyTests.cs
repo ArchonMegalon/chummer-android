@@ -37,10 +37,10 @@ internal static partial class AfterRunAuthorityHarness
     {
         const string firstId = "1b446ed5-a640-b523-aa8d-8eb276a0dca2";
         const string secondId = "5f0a3e02-888a-1568-f2fe-dacaaeec7dd6";
-        XElement Gear(string id, string name) => XElement.Parse($"""
+        XElement Gear(string id, string name, int qty = 1) => XElement.Parse($"""
             <gear><guid>{id}</guid><sourceid>c49a893a-d445-4aac-bec0-c8501cba4c2c</sourceid>
             <name>{name}</name><source>SR5</source><page>449</page><category>Survival Gear</category>
-            <rating>0</rating><qty>{(id == secondId ? 7 : 3)}</qty><equipped>True</equipped><extra/>
+            <rating>0</rating><qty>{qty}</qty><equipped>True</equipped><extra/>
             <location>{(id == secondId ? "Locker" : "Go bag")}</location><notes>Preserve amended gear details</notes></gear>
             """);
         // Reuse the isolated rules fixture; optional source data supplies the exact
@@ -49,8 +49,25 @@ internal static partial class AfterRunAuthorityHarness
         if (gearSourceXml is not null)
             xml.Element("gears")!.ReplaceWith(XElement.Parse(gearSourceXml).Element("gears")!);
         var gears = xml.Element("gears")!;
-        if (gearSourceXml is null) gears.Add(Gear(firstId, "Medkit Supplies"), Gear(secondId, "Medkit Supplies"));
+        if (gearSourceXml is null) gears.Add(Gear(firstId, "Medkit Supplies", 3), Gear(secondId, "Medkit Supplies", reconstruct ? 3 : 7));
         gears.Add(Gear("f2450b1c-1678-4f71-8a4c-a0f6ea7c4cba", "Flashlight"));
+        // A different quantity distinguishes two stacks by itself. Equal stacks
+        // still need localized copy numbers ordered by their saved identities.
+        string ExpectedStack(string id)
+        {
+            var item = gears.Elements("gear").Single(g => g.Element("guid")?.Value == id);
+            return item.Element("qty")?.Value switch
+            {
+                null or "1" => "Medkit Supplies",
+                "3" => "Medkit Supplies (×3)",
+                "7" => "Medkit Supplies (×7)",
+                _ => throw new InvalidOperationException("Unrecognized gear-copy fixture quantity.")
+            };
+        }
+        var firstStack = ExpectedStack(firstId);
+        var secondStack = ExpectedStack(secondId);
+        firstCopy = firstStack == secondStack ? firstCopy.Replace("Medkit Supplies", firstStack, StringComparison.Ordinal) : firstStack;
+        secondCopy = firstStack == secondStack ? secondCopy.Replace("Medkit Supplies", secondStack, StringComparison.Ordinal) : secondStack;
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -71,13 +88,13 @@ internal static partial class AfterRunAuthorityHarness
                 string Review() => IssuedElements(page).OfType<Label>().Single(l => l.Text?.Contains("Equipped:") == true).Text;
                 var before = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 Require(Options().Select(Label).SequenceEqual(new[] { firstCopy, secondCopy, "Flashlight" }),
-                    culture + ": identical projected names need localized copy numbers; Core names and unique labels must remain unchanged.");
+                    culture + ": show the exact stack count and number only identical labels.");
                 Require(Picker().FontAutoScalingEnabled && Picker().MinimumHeightRequest >= 48, "Copy picker must support large text and touch targets.");
                 var located = Options().Take(2).Select((option, index) => Node(option) with
                 { DisplayPath = (index == 0 ? "Go bag > " : "Locker > ") + Node(option).DisplayPath }).ToArray();
                 var described = ((System.Collections.IEnumerable)typeof(Sr5BeforeRunGearPage)
                     .GetMethod("CreateOptions", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [located])!).Cast<object>();
-                Require(described.Select(Label).SequenceEqual(new[] { "Go bag > Medkit Supplies", "Locker > Medkit Supplies" }),
+                Require(described.Select(Label).SequenceEqual(new[] { "Go bag > " + firstStack, "Locker > " + secondStack }),
                     "Existing descriptive paths must remain intact and need no copy suffix when they distinguish the items.");
                 Picker().SelectedIndex = Array.FindIndex(Options(), o => Label(o) == firstCopy);
                 await ClickLoadout10819(ui, Button("review-no"));

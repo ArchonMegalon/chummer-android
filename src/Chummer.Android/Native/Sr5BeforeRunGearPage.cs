@@ -249,7 +249,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     {
         // Keep Core's descriptive hierarchy. Only identical visible paths need a
         // copy number; neither equipment state nor catalog ordering identifies a copy.
-        var options = nodes.Select(node => new Option(node, node.DisplayPath)).ToArray();
+        var options = nodes.Select(node => new Option(node, node.LabelFor(node.DisplayPath))).ToArray();
         foreach (var group in options.Select((option, index) => (option, index))
             .GroupBy(item => item.option.Label, StringComparer.Ordinal))
         {
