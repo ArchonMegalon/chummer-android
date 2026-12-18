@@ -16,6 +16,7 @@ using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -30,7 +31,7 @@ internal static partial class AfterRunAuthorityHarness
         if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_ONLY") != "1")
         {
             foreach (string scenario in new[] { "complete", "two-ordinary-saves", "new-edit", "new-save", "workspace", "owner", "owner-aba",
-            "cancel", "cancel-transfer", "offline", "unknown" })
+            "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer" })
                 await RunAutomaticSavedRunnerSyncCaseAsync(contentRoot, scenario);
             await RunSavedRunnerSyncAdmissionCasesAsync();
         }
@@ -45,7 +46,8 @@ internal static partial class AfterRunAuthorityHarness
         typeof(AndroidAccountLinkService).GetMethod("ConfigureRuleEnvironmentTransfers", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(fixture.Account.Account, [fixture.Directory, null, null]);
         int publicationAttempts = 0;
-        bool recoveryOffline = scenario == "unknown";
+        bool interrupted = scenario is "unknown" or "recovered" or "recovered-newer";
+        bool recoveryOffline = interrupted;
         fixture.Account.UpsertResponse = request =>
         {
             using var wire = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
@@ -65,7 +67,7 @@ internal static partial class AfterRunAuthorityHarness
                 row["remoteRevision"] = fixture.RemoteRevision + 1;
                 row["serverToken"] = new string('b', 64);
                 fixture.Remote = row;
-                if (scenario == "unknown") throw new HttpRequestException("Synthetic lost response after accepted commit");
+                if (interrupted) throw new HttpRequestException("Synthetic lost response after accepted commit");
             }
             return ContinuationJsonResponse(new JsonObject
             {
@@ -164,7 +166,7 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "cancel") cancellation.Cancel();
             if (scenario == "offline") fixture.Account.ListResponse = () => throw new HttpRequestException("Synthetic offline");
             prepare.Release.TrySetResult();
-            if (scenario is "complete" or "unknown" or "cancel-transfer")
+            if (interrupted || scenario is "complete" or "cancel-transfer")
             {
                 await transferEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Require(fixture.Upserts == 0 && !runtime.Coordinator.CanSyncSavedRunner,
@@ -176,20 +178,22 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { prepare.Release.TrySetResult(); transferRelease.TrySetResult(); }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
-        int expectedCommits = scenario is "complete" or "two-ordinary-saves" or "unknown" or "cancel-transfer" ? 1 : 0;
+        int expectedCommits = interrupted || scenario is "complete" or "two-ordinary-saves" or "cancel-transfer" ? 1 : 0;
         Require(fixture.Upserts == expectedCommits && publicationAttempts == expectedCommits && prepare.Calls == (scenario == "two-ordinary-saves" ? 2 : 1),
             "Automatic Save dispatched the wrong revision, owner, canceled operation or duplicate commit: " + scenario);
         if (scenario is "complete" or "two-ordinary-saves")
         {
             fixture.AssertRemoteEqualsActualExport();
             Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("Online save confirmed", StringComparison.Ordinal) == true
-                && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false,
+                && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false
+                && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync,
                 "The actual successful automatic outcome was not displayed.");
         }
         if (scenario is "offline" or "unknown" or "cancel-transfer")
         {
             bool pending = scenario is "unknown" or "cancel-transfer";
             Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == pending
+                && runtime.Coordinator.ShouldOfferSavedRunnerSync
                 && runtime.Coordinator.ToolbarSaveMessage?.Contains("confirmed", StringComparison.OrdinalIgnoreCase) == true,
                 "Offline/uncertain automatic completion lost its actual pending state or fabricated success.");
             if (scenario == "unknown")
@@ -205,15 +209,116 @@ internal static partial class AfterRunAuthorityHarness
                     && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false,
                     "Confirmed read-only recovery did not settle the same original without replay.");
                 Require(runtime.Coordinator.ToolbarSaveMessage is null
+                    && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync
                     && runtime.Coordinator.Notice?.Contains("last upload", StringComparison.OrdinalIgnoreCase) != true,
                     "A verified upload still asks the player to check or announces the background result.");
             }
         }
+        if (scenario is "recovered" or "recovered-newer")
+        {
+            recoveryOffline = false;
+            await CheckRecoveredSavedRunnerHomeAsync(runtime, fixture, environment, newer: scenario == "recovered-newer");
+        }
         var cold = new FileWorkspaceStore(fixture.Directory).Get(fixture.Stamp.Owner, fixture.Id).Value!;
-        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" ? 3 : 2)
-            && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" ? 3 : 2),
+        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2)
+            && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2),
             "Background continuation wrote another local revision or checkpoint.");
         Console.WriteLine("PASS production toolbar automatic saved-runner sync: " + scenario);
+    }
+
+    private static async Task CheckRecoveredSavedRunnerHomeAsync(NativeRewardRuntime runtime, RoamingFixture fixture,
+        IOwnerBoundWorkspaceRuleEnvironmentClient environment, bool newer)
+    {
+        // Supply the existing empty restore journal to this runtime fixture.
+        // The Home section reads it normally; no availability result is forged.
+        typeof(RunnerSessionCoordinator).GetField("_ruleEnvironments", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(runtime.Coordinator, environment);
+        typeof(RunnerSessionCoordinator).GetField("_ruleEnvironmentJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(runtime.Coordinator, new AndroidRuleEnvironmentTransferJournal(fixture.Directory));
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            if (newer) await SaveNewerLocalEditAsync();
+            var home = new SavedRunnerSyncHomePage(runtime.Coordinator);
+            var window = new Window(home);
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+            try
+            {
+                var section = await home.RenderSyncSectionAsync();
+                var retained = section.Children.OfType<Button>().Single(button => button.AutomationId == "home-sync-saved-runner");
+                Require(section.IsVisible && runtime.Coordinator.ShouldOfferSavedRunnerSync,
+                    "An unconfirmed upload lost its manual fallback before the background check.");
+                int writes = fixture.Upserts;
+                runtime.Coordinator.CheckUploadInBackground();
+                await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(fixture.Upserts == writes && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false
+                    && runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync == newer,
+                    "Background recovery either replayed the upload or confused the original with newer saved edits.");
+                int requests = fixture.Account.ContinuationRequests;
+                if (!newer)
+                {
+                    // This section is still attached: only the new confirmation
+                    // can reject its already-issued callback before a refresh.
+                    await ui.BeginAsyncVoid(() => ((IButtonController)retained).SendClicked());
+                    Require(fixture.Account.ContinuationRequests == requests && fixture.Upserts == writes,
+                        "A retained Sync callback dispatched after exact background confirmation.");
+                }
+                section = await home.RenderSyncSectionAsync();
+                Require(section.IsVisible == newer
+                    && section.Children.OfType<Button>().Any(button => button.AutomationId == "home-sync-saved-runner") == newer,
+                    "Home left an empty recovery section visible or hid newer unsent edits.");
+                Require(fixture.Account.ContinuationRequests == requests,
+                    "Rendering saved-runner visibility performed a remote check.");
+                if (!newer)
+                {
+                    await runtime.Coordinator.CheckPendingSyncAsync();
+                    Require(!runtime.Coordinator.ShouldOfferSavedRunnerSync && fixture.Account.ContinuationRequests == requests,
+                        "An empty-journal check discarded existing exact confirmation or contacted the server.");
+                    await SaveNewerLocalEditAsync();
+                }
+                await runtime.Coordinator.CheckPendingSyncAsync();
+                section = await home.RenderSyncSectionAsync();
+                Require(runtime.Coordinator.ShouldOfferSavedRunnerSync && section.IsVisible
+                    && section.Children.OfType<Button>().Any(button => button.AutomationId == "home-sync-saved-runner")
+                    && fixture.Account.ContinuationRequests == requests && fixture.Upserts == writes,
+                    "Missing pending custody was mistaken for proof of the newer saved revision.");
+            }
+            finally { IssuedPageLifecycle(home, "OnDisappearing"); GC.KeepAlive(window); }
+        });
+
+        async Task SaveNewerLocalEditAsync()
+        {
+            var current = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!;
+            var edited = current.Document with { State = current.Document.State with
+                { Payload = current.Document.Content.Replace("Automatic saved runner fixture", "Newer unsent saved runner", StringComparison.Ordinal) } };
+            Require(edited.Content != current.Document.Content
+                && fixture.Store.ReplaceWorkspaceDocument(fixture.Stamp.Owner, fixture.Id, 2, edited).Success
+                && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 3).Success,
+                "Could not prepare newer saved edits without starting another upload.");
+            await runtime.Presenter.LoadAsync(fixture.Id, default);
+            Require(runtime.Coordinator.State.ContentRevision == 3 && runtime.Coordinator.State.SavedRevision == 3,
+                "The Home regression did not select the newer local checkpoint.");
+        }
+    }
+
+    // Keep unrelated startup/roster work out of this section test. Use the real
+    // page lifecycle, section renderer, journal reads and retained button handler.
+    private sealed class SavedRunnerSyncHomePage(RunnerSessionCoordinator coordinator) : HomePage(coordinator)
+    {
+        protected override Task InitializeForAppearanceAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        protected override void Refresh() { }
+
+        internal async Task<VerticalStackLayout> RenderSyncSectionAsync()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(HomePage).GetMethod("RetireSavedRestoreRead", flags)!.Invoke(this, null);
+            var body = (VerticalStackLayout)typeof(HomePage).GetField("_body", flags)!.GetValue(this)!;
+            body.Clear();
+            typeof(HomePage).GetMethod("AddSavedRestoreSection", flags)!.Invoke(this, null);
+            await ((Task)typeof(HomePage).GetField("_savedRestoreReadTask", flags)!.GetValue(this)!)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            return body.Children.OfType<VerticalStackLayout>().Single(section => section.AutomationId == "home-saved-restore");
+        }
     }
 
     // Only the local preparation wait is controlled. The fallback export, owner
@@ -553,12 +658,14 @@ internal static partial class AfterRunAuthorityHarness
             offline = loseResponse = false;
             int lookups = recoveries;
             await runtime.Coordinator.CheckPendingSyncAsync();
-            Require(publishes == 0 && recoveries == lookups + 1 && sync.ReadPendingSync(owner, id) == false,
+            Require(publishes == 0 && recoveries == lookups + 1 && sync.ReadPendingSync(owner, id) == false
+                && runtime.Coordinator.ShouldOfferSavedRunnerSync,
                 "Explicit check must retire only the verified original, leaving newer edits for one Sync action.");
             Require(!string.IsNullOrEmpty(sync.RecoveryMessage) && runtime.Coordinator.Notice == sync.RecoveryMessage,
                 "The explicit recovery action must show the precise newer-edits guidance.");
             await runtime.Coordinator.SyncSavedRunnerAsync();
-            Require(publishes == 1 && recoveries == lookups + 1,
+            Require(publishes == 1 && recoveries == lookups + 1
+                && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync,
                 "One Sync after explicit recovery must publish the newer checkpoint without another lookup or Save.");
         }
         if (scenario == "unknown-newer")
@@ -581,6 +688,9 @@ internal static partial class AfterRunAuthorityHarness
             "Reopen changed the durable local runner instead of syncing it.");
         if (scenario is "clean" or "imported" || phase == "unmodified")
             Require(account.ContinuationRequests == 0, "Unmodified/unlinked reopening entered the network sync path.");
+        if (scenario is "clean" or "imported")
+            Require(runtime.Coordinator.ShouldOfferSavedRunnerSync,
+                "A fresh coordinator inferred confirmation from an empty journal or a durable base.");
         if (expected == 1 || scenario == "unknown")
         {
             var actual = exporter.Export(owner, id).Value!;
@@ -589,7 +699,8 @@ internal static partial class AfterRunAuthorityHarness
                     + $"digest matches={remote!["workspaceContinuationDigest"]!.GetValue<string>() == actual.SnapshotDigest}; pending={sync.ReadPendingSync(owner, id)}; recoveries={recoveries}; {sync.RecoveryMessage}");
         }
         if (scenario == "unknown") Require(recoveries == 1 && publishes == 0
-            && runtime.Coordinator.ToolbarSaveMessage is null, "Reopen did not reconcile the upload quietly and exactly once.");
+            && runtime.Coordinator.ToolbarSaveMessage is null && !runtime.Coordinator.ShouldOfferSavedRunnerSync,
+            "Reopen did not reconcile the upload quietly and exactly once.");
         if (scenario == "unknown-offline") Require(recoveries > 0 && publishes == 0 && sync.ReadPendingSync(owner, id) == true,
             "An unresolved original was forgotten or replayed after restart.");
         if (scenario == "remote-conflict") Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true,

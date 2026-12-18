@@ -1044,7 +1044,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             if (!Current() || !Coordinator.IsSavedRestoreAvailabilityCurrent(availability)) return;
             section.Clear();
             section.IsVisible = true;
-            bool canSyncSaved = Coordinator.CanSyncSavedRunner;
+            bool canSyncSaved = Coordinator.ShouldOfferSavedRunnerSync;
             if (canSyncSaved)
                 AddSavedRunnerSyncControl(section, availability, Current, ct);
             foreach (var original in availability.SavedImports)
@@ -1276,14 +1276,20 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
     {
         var sync = NativeTheme.SecondaryButton(PhoneStrings.Get("SyncSavedRunner", "Sync saved runner"));
         sync.AutomationId = "home-sync-saved-runner";
+        var original = Coordinator.State;
+        long activation = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        bool Current() => current() && sync.IsEnabled && section.Contains(sync)
+            && Coordinator.ShouldOfferSavedRunnerSync && Coordinator.IsSavedRestoreAvailabilityCurrent(availability)
+            && Coordinator.State.WorkspaceId == original.WorkspaceId
+            && Coordinator.State.ContentRevision == original.ContentRevision
+            && Coordinator.State.SavedRevision == original.SavedRevision
+            && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
         sync.Clicked += async (_, _) =>
         {
-            if (!current() || !sync.IsEnabled || !Coordinator.CanSyncSavedRunner
-                || !Coordinator.IsSavedRestoreAvailabilityCurrent(availability)) return;
+            if (!Current()) return;
             await RunAsync(async () =>
             {
-                if (!current() || !Coordinator.CanSyncSavedRunner
-                    || !Coordinator.IsSavedRestoreAvailabilityCurrent(availability)) return;
+                if (!Current()) return;
                 sync.IsEnabled = false;
                 await Coordinator.SyncSavedRunnerAsync(ct);
             });

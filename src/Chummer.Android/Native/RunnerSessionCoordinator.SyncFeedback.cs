@@ -32,6 +32,44 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     private NativeSyncDisplay? _syncDisplay;
+    // Transient evidence from a completed sync, never inferred from an empty
+    // journal or carried across a reload, activation, owner change or edit.
+    private sealed record SavedRunnerSyncConfirmation(CharacterOverviewState Original, long Activation);
+    private SavedRunnerSyncConfirmation? _savedRunnerSyncConfirmation;
+
+    private bool IsSavedRunnerSyncConfirmationCurrent(SavedRunnerSyncConfirmation confirmation)
+    {
+        var current = State;
+        var original = confirmation.Original;
+        return !_lifetime.IsCancellationRequested && !_disposed && !current.IsDirty && current.Error is null
+            && !original.IsDirty && original.Error is null && original.ContentRevision == original.SavedRevision
+            && original.SavedRevision > 0 && current.ContentRevision == original.SavedRevision
+            && current.SavedRevision == original.SavedRevision && current.WorkspaceId == original.WorkspaceId
+            && current.DisplayOwnerContext == original.DisplayOwnerContext
+            && ReferenceEquals(current.Session, original.Session)
+            && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == confirmation.Activation
+            && IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext);
+    }
+
+    internal bool ShouldOfferSavedRunnerSync => CanSyncSavedRunner
+        && !(Volatile.Read(ref _savedRunnerSyncConfirmation) is { } confirmed
+            && IsSavedRunnerSyncConfirmationCurrent(confirmed));
+
+    private async Task ConfirmSavedRunnerSyncAsync(SavedRunnerSyncConfirmation confirmation,
+        DesktopWorkspaceRoamingResult result, Func<bool> current)
+    {
+        if (result.Outcome is not (DesktopWorkspaceRoamingOutcome.Applied or DesktopWorkspaceRoamingOutcome.AlreadyCurrent)
+            || result.SourceRecoveryMessage is not null || !current()
+            || !IsSavedRunnerSyncConfirmationCurrent(confirmation)
+            || confirmation.Original.DisplayOwnerContext is not { } owner
+            || confirmation.Original.WorkspaceId is not { } id) return;
+        // The journal is local, but this also runs after manual sync on the UI
+        // caller. Keep the final custody read off that caller's thread.
+        bool? pending = await Task.Run(() => _continuationRoaming?.ReadPendingSync(owner, id)).ConfigureAwait(false);
+        if (pending == false && current() && IsSavedRunnerSyncConfirmationCurrent(confirmation))
+            Volatile.Write(ref _savedRunnerSyncConfirmation, confirmation);
+    }
+
     internal Task AutomaticSavedRunnerSync { get; private set; } = Task.CompletedTask;
     private int _automaticSavedRunnerSyncBusy;
 
@@ -57,6 +95,8 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (_continuationRoaming is null || saved.Owner.Owner.IsLocalSingleUser || ct.IsCancellationRequested
             || !IsSyncDisplayCurrent(display)) return;
+        var confirmation = new SavedRunnerSyncConfirmation(State, CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration);
+        Volatile.Write(ref _savedRunnerSyncConfirmation, null);
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
         bool CanReport() => IsSyncDisplayCurrent(display)
             && State.ContentRevision == saved.Revision && State.SavedRevision == saved.Revision && !State.IsDirty;
@@ -103,6 +143,7 @@ public sealed partial class RunnerSessionCoordinator
                         : _continuationRoaming.SynchronizeSavedRunnerAsync(saved.Owner, saved.WorkspaceId,
                             saved.Revision, current, lifetime.Token)).ConfigureAwait(false);
                     if (!CanReport()) return;
+                    await ConfirmSavedRunnerSyncAsync(confirmation, result, Current).ConfigureAwait(false);
                     string message = result.SourceRecoveryMessage ?? SaveSyncMessage(saved.Owner, result);
                     Report(message);
                 }
@@ -142,6 +183,9 @@ public sealed partial class RunnerSessionCoordinator
     private void ObserveSyncDisplay()
     {
         if (_syncDisplay is { } display && !IsSyncDisplayCurrent(display)) display.Retire();
+        if (Volatile.Read(ref _savedRunnerSyncConfirmation) is { } confirmed
+            && !IsSavedRunnerSyncConfirmationCurrent(confirmed))
+            Interlocked.CompareExchange(ref _savedRunnerSyncConfirmation, null, confirmed);
     }
 
     private bool HasStaleSyncDisplayNotice => _syncDisplay is { } display
@@ -191,6 +235,8 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (!CanSyncSavedRunner || Interlocked.CompareExchange(ref _toolbarSaveBusy, 1, 0) != 0) return;
         var original = State;
+        var confirmation = new SavedRunnerSyncConfirmation(original, CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration);
+        Volatile.Write(ref _savedRunnerSyncConfirmation, null);
         var display = BeginSyncDisplay(original, PhoneStrings.Get("SyncSavedRunnerProgress",
             "Syncing the saved runner and its original rules… Keep this copy until online saving is confirmed."), recovery: true);
         bool admitted = false;
@@ -206,6 +252,7 @@ public sealed partial class RunnerSessionCoordinator
                 || original.WorkspaceId is not { } id || _continuationRoaming is null) return;
             var result = await _continuationRoaming.SynchronizeSavedRunnerAsync(owner, id,
                 original.SavedRevision, current, lifetime.Token);
+            await ConfirmSavedRunnerSyncAsync(confirmation, result, current);
             if (current()) SetSyncDisplayNotice(display, result.SourceRecoveryMessage ?? SaveSyncMessage(owner, result));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -235,6 +282,7 @@ public sealed partial class RunnerSessionCoordinator
     private Task QueueUploadLookup(bool automatic, CancellationToken ct)
     {
         var original = State;
+        var confirmation = new SavedRunnerSyncConfirmation(original, CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration);
         if (_continuationRoaming is null || original.IsDirty || original.SavedRevision < 1
             || original.ContentRevision != original.SavedRevision || original.WorkspaceId is not { } id
             || original.DisplayOwnerContext is not { IsValid: true } owner || owner.Owner.IsLocalSingleUser
@@ -257,14 +305,22 @@ public sealed partial class RunnerSessionCoordinator
                     using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
                     lifetime.CancelAfter(TimeSpan.FromSeconds(30));
                     bool Current() => !lifetime.IsCancellationRequested && ReferenceEquals(State.Session, original.Session)
+                        && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == confirmation.Activation
                         && ReferenceEquals(_syncDisplay, prior) && IsNativePersistenceOwnerCurrent(owner)
                         && State.WorkspaceId == id && State.DisplayOwnerContext == owner
                         && State.ContentRevision == original.ContentRevision && State.SavedRevision == original.SavedRevision;
-                    if (!Current() || _continuationRoaming.ReadPendingSync(owner, id) != true) return;
+                    if (!Current()) return;
+                    bool? pending = _continuationRoaming.ReadPendingSync(owner, id);
+                    if (!Current()) return;
+                    if (pending != false && Interlocked.Exchange(ref _savedRunnerSyncConfirmation, null) is not null)
+                        NotifyChanged();
+                    if (pending != true) return;
                     string? attention = null;
                     var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
                         original.ContentRevision, original.SavedRevision, Current, lifetime.Token,
                         message => attention = message).ConfigureAwait(false);
+                    if (attention is null)
+                        await ConfirmSavedRunnerSyncAsync(confirmation, result, Current).ConfigureAwait(false);
                     if (!Current() || attention is null && !result.Success) return;
                     lock (_toolbarSaveSync)
                     {
