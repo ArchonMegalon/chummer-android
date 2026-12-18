@@ -2,8 +2,10 @@ using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Shell;
 using Microsoft.Extensions.DependencyInjection;
@@ -84,9 +86,11 @@ internal static partial class AfterRunAuthorityHarness
         if (incompleteShell)
             typeof(ShellPresenter).GetProperty("State")!.SetValue(runtime.Shell, runtime.Shell.State with { Commands = [] });
 
-        var presenter = DispatchProxy.Create<ICorrectionPresenterProbe, CorrectionPresenterProbe>();
-        var writes = (CorrectionPresenterProbe)presenter;
+        var presenter = DispatchProxy.Create<ICorrectionPresenterProbe, DamageCheckpointPresenterProbe>();
+        var writes = (DamageCheckpointPresenterProbe)presenter;
         writes.Inner = runtime.Presenter;
+        writes.Atomic = atomic;
+        writes.HoldCheckpoint = !incompleteShell;
         var client = DispatchProxy.Create<ICorrectionClientProbe, CorrectionClientProbe>();
         var reads = (CorrectionClientProbe)client;
         reads.Inner = runtime.Client;
@@ -96,26 +100,56 @@ internal static partial class AfterRunAuthorityHarness
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(runtime.Coordinator, value);
         Inject("_presenter", presenter);
         Inject("_client", client);
+        var admission = typeof(RunnerSessionCoordinator).GetMethod("CanReuseCareerNonstructuralShell",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var shellSyncGate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_shellSyncGate",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
+        bool shellGateHeld = false;
+        Task<WorkspaceSaveReceipt?>? saving = null;
         WorkspaceSaveReceipt? receipt;
         try
         {
             observing = true;
-            receipt = await runtime.Coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
+            saving = runtime.Coordinator.TryApplyAndSaveBoundConditionMonitorEditAsync(
                 new(JournalAccountTrack, 3), original, () => true);
+            if (!incompleteShell)
+            {
+                await Task.WhenAny(writes.CheckpointReady.Task, saving);
+                Require(writes.CheckpointReady.Task.IsCompletedSuccessfully && !saving.IsCompleted,
+                    "SETUP: the checkpoint did not pause before returning its canonical result.");
+                // Keep the save pending while taking the real gate, before the
+                // coordinator can enter its postcommit shell/feedback step.
+                await shellSyncGate.WaitAsync();
+                shellGateHeld = true;
+                Require((bool)admission.Invoke(runtime.Coordinator, [original, runtime.Coordinator.State])!,
+                    "SETUP: the delayed checkpoint did not publish its exact complete successor shell.");
+                Require(runtime.Coordinator.Notice != "Damage saved.",
+                    "SETUP: saved feedback was already present before the held checkpoint returned.");
+                writes.ContinueCheckpoint.TrySetResult();
+            }
+            receipt = await saving;
+            if (!incompleteShell)
+                Require(receipt is { ContentRevision: 2, SavedRevision: 2 } && receipt.Id == runtime.Id
+                    && runtime.Coordinator.Notice == "Damage saved." && shellSyncGate.CurrentCount == 0,
+                    "Damage success and saved feedback did not arrive while the shell gate remained held.");
         }
         finally
         {
-            observing = false;
-            Inject("_presenter", runtime.Presenter);
-            Inject("_client", runtime.Client);
+            if (shellGateHeld) shellSyncGate.Release();
+            writes.ContinueCheckpoint.TrySetResult();
+            try { if (saving is not null) await saving; }
+            finally
+            {
+                observing = false;
+                Inject("_presenter", runtime.Presenter);
+                Inject("_client", runtime.Client);
+            }
         }
 
         Require(receipt is { ContentRevision: 2, SavedRevision: 2 } && receipt.Id == runtime.Id
             && writes.Applies == 1 && writes.Saves == (atomic ? 0 : 1) && reads.Reads == (atomic ? 1 : 0),
             "Refresh changed the one-mutation checkpoint contract or issued a second atomic save.");
         CharacterOverviewState saved = runtime.Coordinator.State;
-        var admission = typeof(RunnerSessionCoordinator).GetMethod("CanReuseCareerNonstructuralShell",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
         if (!incompleteShell)
             Require((bool)admission.Invoke(runtime.Coordinator, [original, saved])!,
                 "The complete damage shell was not eligible for exact SR5 postcommit reuse.");
@@ -263,5 +297,30 @@ internal static partial class AfterRunAuthorityHarness
                 ? owners.Capture().Owner == ContactsOwnerB && owners.Capture() != originalOwner
                 : owners.Capture() == originalOwner,
             "Interruption fixture did not retain its intended live owner.");
+    }
+}
+
+public class DamageCheckpointPresenterProbe : CorrectionPresenterProbe
+{
+    public bool Atomic, HoldCheckpoint;
+    public readonly TaskCompletionSource CheckpointReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource ContinueCheckpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        object? response = base.Invoke(method, args);
+        if (HoldCheckpoint && Atomic && method!.Name == "ApplyConditionMonitorEditAsync")
+            return HoldAsync((Task<CommandResult<WorkspaceRevisionReceipt>>)response!);
+        if (HoldCheckpoint && !Atomic && method!.Name == "SaveAsync")
+            return HoldAsync((Task<CommandResult<WorkspaceSaveReceipt>>)response!);
+        return response;
+    }
+
+    private async Task<T> HoldAsync<T>(Task<T> response)
+    {
+        T result = await response;
+        CheckpointReady.TrySetResult();
+        await ContinueCheckpoint.Task;
+        return result;
     }
 }

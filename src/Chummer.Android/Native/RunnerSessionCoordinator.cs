@@ -4232,8 +4232,22 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         {
             if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
-            using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await RefreshShellAfterCareerNonstructuralSaveAsync(expected, postCommitBudget.Token);
+            // A condition checkpoint does not change the selected runner. If the
+            // presenter already published the exact saved roster, only refresh
+            // the display. An unrelated shell sync must not hold up the receipt.
+            CharacterOverviewState saved = State;
+            ShellState shell = _shellPresenter.State;
+            if (CanReuseCareerNonstructuralShell(expected, saved)
+                && ReferenceEquals(State, saved) && ReferenceEquals(_shellPresenter.State, shell)
+                && (_client is not IOwnerBoundShellStateClient bound || bound.CaptureOwnerContext() == owner))
+            {
+                RefreshSurface();
+            }
+            else
+            {
+                using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await RefreshShellAfterCareerNonstructuralSaveAsync(expected, postCommitBudget.Token);
+            }
             if (!IsNativeMutationObservationCurrent(expected, receipt.ContentRevision)
                 || State.SavedRevision != receipt.SavedRevision || State.IsDirty) return;
             ShowDurableSaveFeedback(new(receipt.Id, receipt.SavedRevision) { OriginalOwner = owner },
