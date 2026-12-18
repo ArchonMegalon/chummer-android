@@ -267,9 +267,107 @@ internal static class CommerceSelectionRuntimeTests
         }
     }
 
+    private static void VerifyCustomDrugPurchaseQuantities()
+    {
+        string digest = new('a', 64);
+        var binding = new CharacterCareerCustomDrugPurchaseBinding("local",
+            new CharacterWorkspaceId("custom-drug-quantity-runner"), 7,
+            digest, digest, digest, digest, digest, "sr5-test", digest, digest);
+        Guid target = Guid.Parse("88888888-8888-4888-8888-888888888888");
+        var descriptor = new CharacterCareerCustomDrugPurchaseCatalogQuantity(
+            CharacterCareerCustomDrugPurchaseQuantityUnit.Dose, 2, 0.25m, 10m, 0.25m, 1.25m, 100m);
+        var row = new CharacterCareerCustomDrugPurchaseCatalogRow(target, "Saved recipe", "Standard",
+            2m, true, descriptor, [], new(target, binding));
+        Require(CareerCustomDrugPurchaseScreen.CanSelect(row), "Quantity fixture must be an admitted catalog row.");
+
+        CultureInfo original = CultureInfo.CurrentCulture;
+        CultureInfo originalUi = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (CultureInfo culture in new[] { original, CultureInfo.GetCultureInfo("de-DE"),
+                CultureInfo.GetCultureInfo("en-US") })
+            {
+                CultureInfo.CurrentCulture = culture;
+                CultureInfo.CurrentUICulture = culture;
+                string separator = culture.NumberFormat.NumberDecimalSeparator;
+                string group = culture.NumberFormat.NumberGroupSeparator;
+                string negative = culture.NumberFormat.NegativeSign;
+                var initial = CareerCustomDrugPurchaseInput.From(row);
+                Require(ReferenceEquals(initial.Row, row)
+                    && initial.Quantity == descriptor.DefaultValue.ToString(culture)
+                    && initial.TryQuantity(out decimal defaultQuantity) && defaultQuantity == descriptor.DefaultValue,
+                    culture.Name + ": catalog default or row selection changed.");
+
+                Check($"1{separator}25", 1.25m);
+                Check($" \t{culture.NumberFormat.PositiveSign}1{separator}25 \r\n", 1.25m);
+                Check($"{separator}25", 0.25m);
+                Check($"1{separator}", 1m);
+                if (separator == ".") Check("1,25", null);
+                if (separator == ",") Check("1.25", null);
+                Check($"1{separator}250" + new string('0', 60), 1.25m);
+                Check($"0{separator}" + new string('0', 60), 0m);
+                // Native preserves exact values; Core decides bounds and increments.
+                Check($"{negative}1{separator}25", -1.25m);
+                Check("0", 0m);
+                Check($"10{separator}01", 10.01m);
+                Check(decimal.MaxValue.ToString(culture), decimal.MaxValue);
+                if (group.Length > 0)
+                {
+                    Check($"1{group}234", null);
+                    Check($"{negative}1{group}234", null);
+                    Check($"1{group}234{separator}50", null);
+                    Check($"{negative}1{group}234{separator}50", null);
+                }
+
+                Check($"1{separator}125", null);
+                Check($"1{separator}2501", null);
+                Check($"0{separator}" + new string('9', 32), null);
+                Check($"1{separator}" + new string('0', 29) + "1", null);
+                Check($"10000000000000000000000000000{separator}01", null);
+                Check("79228162514264337593543950336", null);
+                Check($"1{separator}20", 1.2m, row with { Quantity = descriptor with { DecimalPlaces = 1 } });
+                Check($"1{separator}25", null, row with { Quantity = descriptor with { DecimalPlaces = 1 } });
+                Check($"1{separator}125000", 1.125m, row with { Quantity = descriptor with { DecimalPlaces = 3 } });
+                // Even a descriptor allowing more precision cannot authorize parser rounding.
+                Check($"0{separator}" + new string('9', 32), null,
+                    row with { Quantity = descriptor with { DecimalPlaces = 32 } });
+
+                foreach (string malformed in new[] { "", " \t", separator, "--1", "1e0", "1/2", "1_25",
+                    "1,234.50", "1.234,50", $"1{separator}2{separator}5", "\0", "\0" + "1", "1\0",
+                    "1\0" + "0", $"1{separator}25\0" })
+                    Check(malformed, null);
+                Check(null!, null);
+                Check("1", null, row with { Supported = false });
+                Check("1", null, row with { Blockers = ["blocked"] });
+                Check("1", null, row with { Quantity = null });
+                Check("1", null, row with { Selection = null });
+                Check("1", null, row with { Selection = row.Selection! with { TargetDrugId = Guid.Empty } });
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+            CultureInfo.CurrentUICulture = originalUi;
+        }
+        Console.WriteLine("PASS exact localized custom-drug purchase quantities and catalog selection.");
+
+        void Check(string text, decimal? expected, CharacterCareerCustomDrugPurchaseCatalogRow? selectedRow = null)
+        {
+            var selected = selectedRow ?? row;
+            var selection = selected.Selection;
+            var input = new CareerCustomDrugPurchaseInput(selected, text);
+            bool accepted = input.TryQuantity(out decimal actual);
+            Require(accepted == expected.HasValue && actual == (expected ?? 0m),
+                CultureInfo.CurrentCulture.Name + ": quantity acceptance/value changed for " + text);
+            Require(ReferenceEquals(input.Row, selected) && ReferenceEquals(input.Row.Selection, selection)
+                && input.Quantity == text, "Quantity parsing changed the original row, selection, or input.");
+        }
+    }
+
     public static Task RunAsync()
     {
         VerifyImplantRefunds();
+        VerifyCustomDrugPurchaseQuantities();
         foreach (string selector in new[] { "cyberware", "cyberware-grade", "drug-grade", "drug-component" })
         {
             using var fixture = new Fixture();

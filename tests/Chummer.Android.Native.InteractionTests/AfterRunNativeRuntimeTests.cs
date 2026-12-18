@@ -1608,7 +1608,8 @@ internal static partial class AfterRunAuthorityHarness
             Func<ISr5CareerAugmentationWorkspaceStore, ISr5CareerAugmentationWorkspaceStore>? augmentationStoreDecorator = null,
             Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null,
             Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null,
-            ICharacterCareerFocusBondingService? focusBonding = null)
+            ICharacterCareerFocusBondingService? focusBonding = null,
+            ICharacterCareerCustomDrugPurchaseService? dosePurchases = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1643,7 +1644,7 @@ internal static partial class AfterRunAuthorityHarness
                     : ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
                 if (linkedOwners is not null)
                     services.Replace(ServiceDescriptor.Singleton(linkedOwners));
-                if (martialAcquisitionDecorator is not null)
+                if (martialAcquisitionDecorator is not null || dosePurchases is not null)
                 {
                     // Match MauiProgram by taking the lease from the same owner accessor.
                     services.Replace(ServiceDescriptor.Singleton<IOwnerContextLeaseAccessor>(provider =>
@@ -1927,6 +1928,9 @@ internal static partial class AfterRunAuthorityHarness
                     careerMartialAcquisition: martialAcquisitionDecorator?.Invoke(_provider.GetRequiredService<ICharacterCareerMartialAcquisitionService>()),
                     careerMartialAcquisitionJournal: martialAcquisitionDecorator is null ? null
                         : new CareerMartialAcquisitionJournal(Path.Combine(StateDirectory, "career-martial-acquisition")),
+                    careerCustomDrugPurchases: dosePurchases,
+                    careerCustomDrugPurchaseJournal: dosePurchases is null ? null
+                        : new CareerCustomDrugPurchaseJournal(Path.Combine(StateDirectory, "career-custom-drug-purchase")),
                     careerFocusBonding: focusBonding,
                     careerFocusBondingJournal: focusBonding is null ? null
                         : new CareerFocusBondingJournal(Path.Combine(StateDirectory, "career-focus-bonding")));
