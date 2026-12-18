@@ -1066,6 +1066,10 @@ Preview: {3}…</value></data>
   <data name="Review your change, then save or change it." xml:space="preserve"><value>Review your change, then save or change it.</value></data>
   <data name="Choose your next calendar change." xml:space="preserve"><value>Choose your next calendar change.</value></data>
   <data name="No saved weeks yet. Add a week first." xml:space="preserve"><value>No saved weeks yet. Add a week first.</value></data>
+  <data name="Reviewing the gear change." xml:space="preserve"><value>Reviewing the gear change.</value></data>
+  <data name="Saving the gear change." xml:space="preserve"><value>Saving the gear change.</value></data>
+  <data name="Checking the earlier gear change." xml:space="preserve"><value>Checking the earlier gear change.</value></data>
+  <data name="Gear is read-only until a refresh succeeds." xml:space="preserve"><value>Gear is read-only until a refresh succeeds.</value></data>
   <data name="Preparing calendar preview…" xml:space="preserve"><value>Preparing calendar preview…</value></data>
   <data name="Saving calendar change…" xml:space="preserve"><value>Saving calendar change…</value></data>
   <data name="Also removes the first-level bonus" xml:space="preserve"><value>Also removes the first-level bonus</value></data>

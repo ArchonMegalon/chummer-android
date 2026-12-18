@@ -12,6 +12,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     private CharacterGearEquipmentIdentity? _selectedIdentity;
     private int _selected;
     private bool _working;
+    private string? _workingStatus;
     private bool _loading;
     private bool _reloadFailed;
     private long _callbackVersion;
@@ -57,6 +58,8 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     private async Task ReadAppearanceAsync()
     {
         long appearance = CaptureAppearanceGeneration();
+        _message = null;
+        _workingStatus = null;
         _working = true;
         Refresh();
         try { await ReloadSameSelectionAsync(); }
@@ -90,7 +93,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         _review = null;
         _loading = false;
         _working = false;
-        _working = false;
+        _workingStatus = null;
         // Leaving does not cancel or retire a potentially executed operation.
         base.OnDisappearing();
     }
@@ -126,21 +129,31 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 var message = NativeTheme.Body(Sr5CareerFlowStrings.Text("This runner has changed. Refresh gear before reviewing another change."));
                 message.AutomationId = "gear1946-revision-changed";
                 _body.Add(message);
-                AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-refresh", ReloadAsync, requireRevision: false);
+                AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-refresh", ReloadAsync,
+                    requireRevision: false, requiresFreshRead: false);
             }
             else
                 _body.Add(NativeTheme.Body("The runner or account changed. Return to Before the run and reopen gear."));
             return;
         }
+        if (_working && !_loading && _workingStatus is { } progress && CanUsePage())
+        {
+            _body.Add(NativeTheme.LoadingIndicator("gear1946-action-progress", progress));
+            _body.Add(NativeTheme.Body(progress));
+        }
         if (_reloadFailed)
         {
-            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-refresh", ReloadAsync, requireRevision: false);
-            if (_frame.Catalog is null) return;
+            var readOnly = NativeTheme.Body(Sr5CareerFlowStrings.Text("Gear is read-only until a refresh succeeds."));
+            readOnly.AutomationId = "gear1946-read-only";
+            _body.Add(readOnly);
+            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-refresh", ReloadAsync,
+                requireRevision: false, requiresFreshRead: false);
+            if (_frame.Catalog is null && _frame.Retained is null) return;
         }
         if (_frame.Blocker is { } blocker)
         {
             _body.Add(NativeTheme.Body(blocker));
-            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-read-status", ReloadAsync);
+            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-read-status", ReloadAsync, requiresFreshRead: false);
             return;
         }
         if (_frame.Retained is { } retained)
@@ -156,7 +169,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                     || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 _message = Sr5BeforeRunGearRecoveryText.RecoveryResult(result.Resolved, result.Applied, result.Message);
                 await ReloadSameSelectionAsync();
-            });
+            }, progress: Sr5CareerFlowStrings.Text("Checking the earlier gear change."), requiresFreshRead: false);
             return;
         }
         if (_review is { } review)
@@ -178,7 +191,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                     || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 _message = result.Message;
                 await ReloadSameSelectionAsync();
-            });
+            }, progress: Sr5CareerFlowStrings.Text("Saving the gear change."));
             AddButton("Cancel review", "gear1946-cancel-review", () => { _review = null; return Task.CompletedTask; });
             return;
         }
@@ -192,12 +205,12 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         var options = CreateOptions(catalog.Nodes);
         if (_selected >= options.Length) _selected = -1;
         var picker = new Picker { Title = WizardStrings.Get("RunPrep.Gear.Title", "Owned gear"), ItemsSource = options, ItemDisplayBinding = new Binding(nameof(Option.Label)),
-            SelectedIndex = _selected, AutomationId = "gear1946-chooser", IsEnabled = !_working && !_loading,
+            SelectedIndex = _selected, AutomationId = "gear1946-chooser", IsEnabled = !_working && !_loading && !_reloadFailed,
             FontAutoScalingEnabled = true, MinimumHeightRequest = 48 };
         long pickerVersion = _callbackVersion;
         picker.SelectedIndexChanged += (_, _) =>
         {
-            if (_working || _loading || pickerVersion != _callbackVersion || picker.SelectedIndex < 0
+            if (_working || _loading || _reloadFailed || pickerVersion != _callbackVersion || picker.SelectedIndex < 0
                 || !CanUsePage() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
             _selected = picker.SelectedIndex;
             _selectedIdentity = options[_selected].Node.Identity;
@@ -212,7 +225,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
             return;
         }
         var selected = options[_selected].Node;
-        if (!_loading && !_reloadFailed && _message is null && _frame.LastSavedEquipment is { } saved
+        if (!_working && !_loading && !_reloadFailed && _message is null && _frame.LastSavedEquipment is { } saved
             && CharacterGearEquipmentRules.IdentityEquals(saved, selected.Identity))
         {
             var status = NativeTheme.Body(Sr5CareerFlowStrings.Text(selected.Equipped
@@ -225,9 +238,11 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         if (!selected.CanChangeEquip)
             _body.Add(NativeTheme.Body("Included gear and gear loaded into a weapon cannot be equipped or unequipped here."));
         AddButton("Review equipping", "gear1946-review-yes",
-            () => ReviewAsync(selected, true), selected.CanChangeEquip && !selected.Equipped);
+            () => ReviewAsync(selected, true), selected.CanChangeEquip && !selected.Equipped,
+            progress: Sr5CareerFlowStrings.Text("Reviewing the gear change."));
         AddButton("Review unequipping", "gear1946-review-no",
-            () => ReviewAsync(selected, false), selected.CanChangeEquip && selected.Equipped);
+            () => ReviewAsync(selected, false), selected.CanChangeEquip && selected.Equipped,
+            progress: Sr5CareerFlowStrings.Text("Reviewing the gear change."));
     }
 
     private static Option[] CreateOptions(IReadOnlyList<CharacterGearEquipmentState> nodes)
@@ -265,7 +280,6 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         // the selected Core identity until a fresh catalog can locate it again.
         _selectedIdentity ??= _frame.Catalog?.Nodes.ElementAtOrDefault(_selected)?.Identity;
         if (_reloadFailed) _message = null;
-        _reloadFailed = false;
         _loading = true;
         Refresh();
         try
@@ -276,6 +290,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 && Coordinator.IsBeforeRunGearCurrent(next))
             {
                 _frame = next;
+                _reloadFailed = false;
                 if (!_showArmor) _selectedIdentity ??= next.LastSavedEquipment;
                 if (_selectedIdentity is not null)
                     _selected = next.Catalog?.Nodes.ToList().FindIndex(node =>
@@ -284,7 +299,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (IsCurrentAppearanceGeneration(appearance) && CanUsePage()
+            if (version == _callbackVersion && IsCurrentAppearanceGeneration(appearance) && CanUsePage()
                 && Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
             {
                 _reloadFailed = true;
@@ -310,7 +325,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         if (_frame.Catalog?.Loadouts is not { } loadouts)
         {
             _body.Add(NativeTheme.Body(_frame.Catalog?.LoadoutError ?? Sr5CareerFlowStrings.Text("Armor could not be loaded.")));
-            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "armor-before-run-reload", ReloadAsync);
+            AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "armor-before-run-reload", ReloadAsync, requiresFreshRead: false);
             return;
         }
         var items = loadouts.Inventory.Where(node => node.ArmorId.HasValue).ToArray();
@@ -340,7 +355,8 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     private CancellationToken PageToken => _pageLifetime?.Token ?? new CancellationToken(canceled: true);
     private bool CanUsePage() => _pageLifetime is { IsCancellationRequested: false }
         && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-    private void AddButton(string title, string id, Func<Task> action, bool enabled = true, bool requireRevision = true)
+    private void AddButton(string title, string id, Func<Task> action, bool enabled = true, bool requireRevision = true,
+        string? progress = null, bool requiresFreshRead = true)
     {
         var button = NativeTheme.SecondaryButton(title);
         button.AutomationId = id;
@@ -348,11 +364,12 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         button.MinimumHeightRequest = 48;
         button.MinimumWidthRequest = 48;
         button.FontAutoScalingEnabled = true;
-        button.IsEnabled = enabled && !_working && !_loading;
+        button.IsEnabled = enabled && !_working && !_loading && (!requiresFreshRead || !_reloadFailed);
         long version = _callbackVersion;
         button.Clicked += async (_, _) =>
         {
-            if (_working || _loading || version != _callbackVersion || !CanUsePage()) return;
+            if (_working || _loading || (requiresFreshRead && _reloadFailed)
+                || version != _callbackVersion || !CanUsePage()) return;
             if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision))
             {
                 InvalidateReview();
@@ -360,13 +377,16 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 return;
             }
             long appearance = CaptureAppearanceGeneration();
+            _message = null;
+            _workingStatus = progress;
             _working = true;
             Refresh();
             try { await action(); }
             catch (OperationCanceledException) when (!IsCurrentAppearanceGeneration(appearance) || !CanUsePage()) { }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                if (!IsCurrentAppearanceGeneration(appearance) || !CanUsePage()) return;
+                if (!IsCurrentAppearanceGeneration(appearance) || !CanUsePage()
+                    || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 InvalidateReview();
                 _message = "Gear could not be reviewed or the previous change checked. Reopen gear to review what is equipped or check a previous change.";
                 if (requireRevision) try { await ReloadSameSelectionAsync(); } catch (Exception failure) when (failure is not OutOfMemoryException) { }
@@ -376,6 +396,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 if (IsCurrentAppearanceGeneration(appearance))
                 {
                     _working = false;
+                    _workingStatus = null;
                     Interlocked.Increment(ref _callbackVersion);
                     if (CanUsePage()) Refresh();
                 }
