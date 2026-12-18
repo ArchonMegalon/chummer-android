@@ -97,8 +97,14 @@ internal static partial class AfterRunAuthorityHarness
                         int loads = qualities.LoadCalls;
                         var next = (CreationQualitiesPage)navigation.Navigation.NavigationStack.Last();
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(next, "OnAppearing")));
-                        Require(qualities.LoadCalls == loads && MinimalVisible(next).OfType<Button>().Any(x => x.AutomationId == "creation-qualities-open-review"),
-                            "The handed-off catalogue was loaded twice or did not become usable.");
+                        Require(qualities.LoadCalls == loads, "The handed-off catalogue was loaded twice.");
+                        var target = MinimalVisible(next).OfType<VerticalStackLayout>()
+                            .SelectMany(layout => layout.Children.OfType<Button>())
+                            .Single(item => item.AutomationId == "creation-qualities-open-review");
+                        var reviewAction = next.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                        Require(!target.IsVisible && reviewAction.Text == target.Text
+                            && reviewAction.Command?.CanExecute(reviewAction.CommandParameter) == true,
+                            "The handed-off catalogue did not expose a usable Qualities review action in the toolbar.");
                         // A later appearance must not reuse that one-use handoff.
                         IssuedPageLifecycle(next, "OnDisappearing");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(next, "OnAppearing")));
