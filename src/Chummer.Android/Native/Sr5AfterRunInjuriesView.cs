@@ -31,7 +31,19 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private bool _loading;
     private bool _retry;
     private bool _openingRead;
-    private bool _openingRecovery;
+    private DamageLookup? _openingRecovery;
+
+    private sealed class DamageLookup(Sr5CareerMutationOwner pending, CareerSocialEntry entry,
+        ConditionMonitorEditorState? monitor, CancellationToken lifetime, long render, Button button)
+    {
+        public Sr5CareerMutationOwner Pending { get; } = pending;
+        public CareerSocialEntry Entry { get; } = entry;
+        public ConditionMonitorEditorState? Monitor { get; } = monitor;
+        public CancellationToken Lifetime { get; } = lifetime;
+        public long Render { get; set; } = render;
+        public Button Button { get; set; } = button;
+    }
+
     private string? _notice;
 
     internal Sr5AfterRunInjuriesView(RunnerSessionCoordinator coordinator,
@@ -308,7 +320,22 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         Status("A saved damage confirmation is pending. Check its saved result before making another correction. This does not send damage again.", "blocked");
         Button recovery = NativeTheme.SecondaryButton(Text("Check whether the damage was saved"));
         recovery.AutomationId = "sr5-after-run-injuries-recover-damage";
-        recovery.IsEnabled = CanRecover(pending);
+        // Only a consecutive repaint of this exact observation can inherit the
+        // read. Losing the pending owner, monitor or page breaks continuity.
+        if (_openingRecovery is { } lookup && lookup.Render + 1 == render
+            && lookup.Pending == pending && ReferenceEquals(lookup.Entry, _entry)
+            && ReferenceEquals(lookup.Monitor, _monitor) && lookup.Lifetime == _readLifetime
+            && CanRecover(pending))
+        {
+            lookup.Render = render;
+            lookup.Button = recovery;
+            recovery.IsEnabled = false;
+            recovery.Text = Text("Checking the saved result…");
+        }
+        else
+        {
+            recovery.IsEnabled = CanRecover(pending);
+        }
         recovery.Clicked += async (_, _) => await _run(() => OpenRecoveryAsync(pending, render, recovery));
         Add(recovery);
     }
@@ -317,9 +344,11 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
 
     private async Task OpenRecoveryAsync(Sr5CareerMutationOwner pending, long render, Button recovery)
     {
-        if (_openingRecovery || render != _render || !CanRecover(pending) || _entry is not { } entry) return;
+        if (_openingRecovery?.Render == render || render != _render || !CanRecover(pending) || _entry is not { } entry) return;
         var lifetime = _readLifetime;
-        bool ViewCurrent() => render == _render && ReferenceEquals(_entry, entry)
+        var lookup = new DamageLookup(pending, entry, _monitor, lifetime, render, recovery);
+        bool ViewCurrent() => ReferenceEquals(_openingRecovery, lookup) && lookup.Render == _render
+            && ReferenceEquals(_entry, entry) && ReferenceEquals(_monitor, lookup.Monitor)
             && _readLifetime == lifetime && CanRecover(pending);
         void ShowUnavailableTrack()
         {
@@ -333,7 +362,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         }
 
         var idleText = recovery.Text;
-        _openingRecovery = true;
+        _openingRecovery = lookup;
         try
         {
             recovery.IsEnabled = false;
@@ -393,11 +422,14 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally
         {
-            _openingRecovery = false;
-            if (render == _render)
+            if (ReferenceEquals(_openingRecovery, lookup))
             {
-                recovery.Text = idleText;
-                recovery.IsEnabled = ViewCurrent();
+                _openingRecovery = null;
+                if (lookup.Render == _render)
+                {
+                    lookup.Button.Text = idleText;
+                    lookup.Button.IsEnabled = IsReadCurrent(entry, lifetime) && CanRecover(pending);
+                }
             }
         }
     }

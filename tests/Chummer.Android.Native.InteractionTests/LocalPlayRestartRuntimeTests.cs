@@ -679,6 +679,12 @@ internal static partial class AfterRunAuthorityHarness
                                 && !recoveryButton.IsEnabled
                                 && recoveryButton.Text == Sr5CareerFlowStrings.Text("Checking the saved result…"),
                                 "Pending damage recovery did not show progress and prevent a second tap.");
+                            injuryView.Refresh();
+                            var repainted = Find(play, recoveryId);
+                            Require(!ReferenceEquals(recoveryButton, repainted) && !repainted.IsEnabled
+                                && repainted.Text == Sr5CareerFlowStrings.Text("Checking the saved result…")
+                                && !heldJournal.IsCompleted && !recoveryClick.IsCompleted,
+                                "A repaint exposed an idle recovery button during the pending lookup.");
                         }
                         finally
                         {
