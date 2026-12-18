@@ -88,6 +88,22 @@ public sealed partial class RunnerSessionCoordinator
         return result;
     }
 
+    // A later wizard step may have saved a new revision. A clean page may
+    // request a new snapshot, never rebind an old preview or confirmation.
+    internal CharacterCreationFoundationResult<CharacterCreationSkillsState> ReloadCreationSkillsForPage(
+        CharacterCreationSkillsState issued, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = State;
+        if (!_skillLoads.TryGetValue(issued.Binding, out var load) || !ReferenceEquals(load.State, issued)
+            || load.Display.WorkspaceId != current.WorkspaceId
+            || load.Display.DisplayOwnerContext != current.DisplayOwnerContext
+            || !IsNativePersistenceOwnerCurrent(load.Display.DisplayOwnerContext)
+            || !SkillsDisplayCurrent(current))
+            return SkillsUnavailable<CharacterCreationSkillsState>();
+        return ReadCreationAuthority(current, () => LoadCreationSkillsForDisplay(current), cancellationToken);
+    }
+
     internal CharacterCreationFoundationResult<CharacterCreationSkillsState> RevalidateCreationSkills(
         CharacterCreationSkillsState issued)
         => _skillLoads.TryGetValue(issued.Binding, out var load) && ReferenceEquals(load.State, issued)
