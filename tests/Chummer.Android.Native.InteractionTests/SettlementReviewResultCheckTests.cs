@@ -22,7 +22,7 @@ internal static partial class AfterRunAuthorityHarness
             foreach (string culture in new[] { "en-GB", "de-AT", "es-MX" })
             {
                 var locale = CultureInfo.GetCultureInfo(culture);
-                foreach (string key in new[] { "Check saved settlement result", "Checking saved settlement result…" })
+                foreach (string key in new[] { "Check whether settlement was saved", "Checking whether settlement was saved…" })
                     Require(!string.IsNullOrWhiteSpace(Sr5CareerFlowStrings.Text(key, locale))
                         && (culture == "en-GB" || Sr5CareerFlowStrings.Text(key, locale) != key),
                         $"Missing result-check localization for {culture}.");
@@ -47,8 +47,8 @@ internal static partial class AfterRunAuthorityHarness
             await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Require(!pending.IsCompleted && !f.Apply.IsEnabled && !f.Resolve.IsEnabled
                 && f.Saving.IsVisible && f.Saving.IsRunning
-                && f.Resolve.Text == Sr5CareerFlowStrings.Text("Check saved settlement result")
-                && f.Status.Text == Sr5CareerFlowStrings.Text("Checking saved settlement result…"), "Lookup did not immediately show progress and disable both actions.");
+                && f.Resolve.Text == Sr5CareerFlowStrings.Text("Check whether settlement was saved")
+                && f.Status.Text == Sr5CareerFlowStrings.Text("Checking whether settlement was saved…"), "Lookup did not immediately show progress and disable both actions.");
             ((IButtonController)f.Resolve).SendClicked();
             ((IButtonController)f.Apply).SendClicked();
             Require(f.Presenter.Lookups == 1 && f.Presenter.Dispatches == 1, "An overlapping click dispatched work.");
@@ -197,7 +197,7 @@ internal static partial class AfterRunAuthorityHarness
             => Require(Page.Backend.Payload == applying && Page.OwnerBackend.Payload == custody
                 && !Apply.IsEnabled && Resolve.IsVisible && Resolve.IsEnabled
                 && !Saving.IsVisible && !Saving.IsRunning && !string.IsNullOrWhiteSpace(Status.Text)
-                && Resolve.Text == Sr5CareerFlowStrings.Text("Check saved settlement result")
+                && Resolve.Text == Sr5CareerFlowStrings.Text("Check whether settlement was saved")
                 && !Navigation.NavigationStack.OfType<Sr5AfterRunSettlementReceiptPage>().Any(),
                 "Unavailable lookup lost custody, enabled mutation, or stranded recovery.");
         public void Change(string change)
