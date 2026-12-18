@@ -106,7 +106,9 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             if (_message is not null) status.Add(NativeTheme.Body(_message));
             _body.Add(status);
         }
-        if (!Coordinator.IsBeforeRunGearCurrent(_frame))
+        // A blocked catalog exposes only retry; retained operations still need the revision gate.
+        if (!Coordinator.IsBeforeRunGearCurrent(_frame)
+            && (_frame.Blocker is null || _frame.Retained is not null))
         {
             if (_review is not null) InvalidateReview();
             var message = NativeTheme.Body(Sr5CareerFlowStrings.Text(
@@ -359,10 +361,29 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         // A read may adopt a newer revision, but never an earlier review or its controls.
         InvalidateReview();
         long version = _version;
-        var frame = await Coordinator.PrepareBeforeRunGearAsync(PageToken);
-        if (Current() && version == _version && frame.Owner == _frame.Owner
-            && frame.Selection.SameSelection(_frame.Selection) && Coordinator.IsBeforeRunGearCurrent(frame))
-            _frame = frame;
+        long appearance = CaptureAppearanceGeneration();
+        try
+        {
+            var frame = await Coordinator.PrepareBeforeRunGearAsync(PageToken);
+            if (Current() && version == _version && IsCurrentAppearanceGeneration(appearance)
+                && frame.Owner == _frame.Owner && frame.Selection.SameSelection(_frame.Selection)
+                && Coordinator.IsBeforeRunGearCurrent(frame))
+            {
+                _frame = frame;
+                if (frame.Blocker is not null || (frame.Retained is null && frame.Catalog?.Loadouts is null))
+                    _message = null;
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (Current() && version == _version && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
+            {
+                // Keep original-operation recovery, but never expose the previous catalog after a failed read.
+                _frame = _frame with { Catalog = null, Blocker = Sr5CareerFlowStrings.Text("Equipment could not be loaded. Reload the presets to try again.") };
+                _message = null;
+            }
+        }
     }
     private void InvalidateReview()
     {
