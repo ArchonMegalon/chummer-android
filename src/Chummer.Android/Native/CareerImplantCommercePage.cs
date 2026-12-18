@@ -197,12 +197,17 @@ public sealed class CareerImplantCommercePage : NativePageBase
                 Text = catalog.RefundDefault.ToString(CultureInfo.CurrentCulture)
             };
             _body.Add(refund);
+            var refundError = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+            refundError.AutomationId = "sr5-career-implant-commerce-refund-error";
+            refundError.IsVisible = false;
+            refund.TextChanged += (_, _) => refundError.IsVisible = false;
+            _body.Add(refundError);
             AddNotice(Sr5CareerFlowStrings.Format("Allowed refund: {0} to {1}; decimal places: {2}.",
                 catalog.RefundMinimum, catalog.RefundMaximum, catalog.RefundDecimalPlaces),
                 "sr5-career-implant-commerce-refund-limits");
             if (catalog.Rows.Count == 0)
                 AddNotice(Sr5CareerFlowStrings.Text("No installed implants are available."), "sr5-career-implant-commerce-empty");
-            foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, currentPage);
+            foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, currentPage);
             AddAction("Refresh installed implants", "sr5-career-implant-commerce-reload",
                 "Checking installed implants…", currentPage, _ => Task.CompletedTask);
         }
@@ -235,7 +240,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
     }
 
     private void AddInstalled(CareerImplantCommerceScreen screen, CharacterCareerImplantCommerceRow row,
-        Entry refund, Func<bool> currentPage)
+        Entry refund, Label refundError, Func<bool> currentPage)
     {
         _body.Add(NativeTheme.FieldLabel(row.Name));
         string identity = row.InstanceId?.ToString("D") ?? "missing";
@@ -251,25 +256,34 @@ public sealed class CareerImplantCommercePage : NativePageBase
             button.IsEnabled = CareerImplantCommerceModel.CanReview(row, action);
             if (action.Blocker is { Length: > 0 } blocker)
                 AddNotice(blocker, button.AutomationId + "-blocker");
-            button.Clicked += async (_, _) => await ExecuteAsync("Checking implant action…", currentPage, async token =>
+            button.Clicked += async (_, _) =>
             {
-                if (!decimal.TryParse(refund.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var percentage))
+                if (!currentPage() || _operation is not null || screen.Catalog is not { } catalog) return;
+                if (!TryReadRefund(refund.Text, catalog, out decimal percentage))
                 {
-                    _notice = Sr5CareerFlowStrings.Text("Enter a refund percentage using the displayed limits.");
+                    refundError.Text = Sr5CareerFlowStrings.Text("Enter a refund percentage using the displayed limits.");
+                    refundError.IsVisible = true;
+                    refund.Focus();
                     return;
                 }
-                // Core validates limits/precision and returns the canonical quote unchanged.
-                var result = await Coordinator.PreviewCareerImplantCommerceAsync(screen, row, action, percentage, currentPage, token);
-                if (!currentPage()) return;
-                if (_review is { } previous) Coordinator.CancelCareerImplantCommerce(previous);
-                _review = result?.Review;
-                _notice = result?.Review is not null ? null : result?.Blocker
-                    ?? Sr5CareerFlowStrings.Text("This implant action is unavailable. Refresh and review again.");
-            });
+                await ExecuteAsync("Checking implant action…", currentPage, async token =>
+                {
+                    var result = await Coordinator.PreviewCareerImplantCommerceAsync(screen, row, action, percentage, currentPage, token);
+                    if (!currentPage()) return;
+                    if (_review is { } previous) Coordinator.CancelCareerImplantCommerce(previous);
+                    _review = result?.Review;
+                    _notice = result?.Review is not null ? null : result?.Blocker
+                        ?? Sr5CareerFlowStrings.Text("This implant action is unavailable. Refresh and review again.");
+                });
+            };
             if (button.IsEnabled) _actions.Add(button);
             _body.Add(button);
         }
     }
+
+    internal static bool TryReadRefund(string? text, CharacterCareerImplantCommerceCatalog catalog, out decimal percentage)
+        => Sr5PlayDecimalInput.TryParse(text, out percentage, catalog.RefundDecimalPlaces)
+            && percentage >= catalog.RefundMinimum && percentage <= catalog.RefundMaximum;
 
     private void AddQuote(CharacterCareerImplantCommerceQuote quote)
     {

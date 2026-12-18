@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -224,8 +225,51 @@ internal static class CommerceSelectionRuntimeTests
         }
     }
 
+    private static void VerifyImplantRefunds()
+    {
+        var binding = new CharacterCareerImplantCommerceBinding("local", true, "local", 1,
+            new CharacterWorkspaceId("refund"), 1, 1, "doc", "aux", "catalog", "settings", "source", "runtime");
+        var catalog = new CharacterCareerImplantCommerceCatalog(binding, [],
+            CharacterCyberwareCommerceRules.MinimumRefundPercentage, CharacterCyberwareCommerceRules.MaximumRefundPercentage,
+            CharacterCyberwareCommerceRules.RefundPercentageDecimalPlaces, CharacterCyberwareCommerceRules.DefaultRefundPercentage);
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (string culture in new[] { "de-DE", "en-US" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                Check("2.5", 2.5m);
+                Check("2,5", culture == "de-DE" ? 2.5m : null);
+                Check("0", 0m);
+                Check("9999.99", 9999.99m);
+                Check("1,234.50", null);
+                Check("1.234,50", null);
+                Check("2.5001", null);
+                Check("10000", null);
+                Check("-1", null);
+                Check("", null);
+                Require(!CareerImplantCommercePage.TryReadRefund("2.57", catalog with { RefundDecimalPlaces = 1 }, out _)
+                    && !CareerImplantCommercePage.TryReadRefund("2.5", catalog with { RefundMaximum = 2m }, out _),
+                    "The review must honor the active catalog limits.");
+            }
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+
+        void Check(string text, decimal? expected)
+        {
+            bool career = CareerImplantCommercePage.TryReadRefund(text, catalog, out decimal reviewed);
+            bool editor = CyberwareCommercePage.TryReadPercentage(text, out decimal edited);
+            Require(career == expected.HasValue && editor == expected.HasValue
+                && (!career || (reviewed == expected && edited == expected
+                    && CharacterCyberwareCommerceRules.TryNormalizeRefundPercentage(reviewed, out decimal ratio)
+                    && ratio == expected / 100m)),
+                $"Incorrect implant refund for '{text}' in {CultureInfo.CurrentCulture.Name}.");
+        }
+    }
+
     public static Task RunAsync()
     {
+        VerifyImplantRefunds();
         foreach (string selector in new[] { "cyberware", "cyberware-grade", "drug-grade", "drug-component" })
         {
             using var fixture = new Fixture();

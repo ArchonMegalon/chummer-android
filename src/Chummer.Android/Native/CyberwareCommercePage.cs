@@ -75,7 +75,7 @@ public sealed class CyberwareCommercePage : NativePageBase
 
         _refundPercentage = NativeTheme.WithColors(new Entry
         {
-            Text = CharacterCyberwareCommerceRules.DefaultRefundPercentage.ToString("0.00", CultureInfo.InvariantCulture),
+            Text = CharacterCyberwareCommerceRules.DefaultRefundPercentage.ToString("0.00", CultureInfo.CurrentCulture),
             Keyboard = Keyboard.Numeric,
             AutomationId = $"cyberware-commerce-refund-percent-{token}",
             BackgroundColor = NativeTheme.Surface,
@@ -140,7 +140,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             || _grade.SelectedIndex < 0
             || _grade.SelectedIndex >= _snapshot.GradeOptions.Count
             || !int.TryParse(_rating.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rating)
-            || !TryReadPercentage(out decimal percentage))
+            || !TryReadPercentage(_refundPercentage.Text, out decimal percentage))
         {
             await DisplayAlertAsync(PhoneStrings.Get("EditorUXInvalidCyberwareUpgrade", "Check upgrade details"), PhoneStrings.Get("EditorUXCyberwareUpgradeInput", "Choose a grade and enter a valid rating and refund percentage."), PhoneStrings.Get("EditorUXOK", "OK"));
             return;
@@ -188,7 +188,7 @@ public sealed class CyberwareCommercePage : NativePageBase
 
     private async Task SellAsync()
     {
-        if (_snapshot is null || !TryReadPercentage(out decimal percentage))
+        if (_snapshot is null || !TryReadPercentage(_refundPercentage.Text, out decimal percentage))
         {
             await DisplayAlertAsync(PhoneStrings.Get("EditorUXInvalidCyberwareSale", "Check sale percentage"), PhoneStrings.Get("EditorUXCyberwareSaleInput", "Enter a valid sale percentage (0.00–9999.99)."), PhoneStrings.Get("EditorUXOK", "OK"));
             return;
@@ -230,12 +230,8 @@ public sealed class CyberwareCommercePage : NativePageBase
         }
     }
 
-    private bool TryReadPercentage(out decimal percentage)
-        => decimal.TryParse(
-                _refundPercentage.Text,
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out percentage)
+    internal static bool TryReadPercentage(string? text, out decimal percentage)
+        => Sr5PlayDecimalInput.TryParse(text, out percentage, CharacterCyberwareCommerceRules.RefundPercentageDecimalPlaces)
             && CharacterCyberwareCommerceRules.TryNormalizeRefundPercentage(percentage, out _);
 
     private static void AddAvailability(
