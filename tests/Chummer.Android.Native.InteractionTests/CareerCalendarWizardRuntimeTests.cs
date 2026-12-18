@@ -723,6 +723,8 @@ internal static partial class AfterRunAuthorityHarness
                     && runtime.Coordinator.State.SavedRevision == saved.ContentRevision
                     && !apply.IsEnabled,
                     "Confirm must save the corrected-date advancement once and retain its receipt.");
+                Require(saved.Document.AuxiliaryState.WorkspaceWizardReceipts is not { Count: > 0 },
+                    "This fixture must use a legacy runner without a typed operation ledger.");
                 var linkedPlan = plans.Read(owner, runtime.Id.Value).Single();
                 var draft = linkedPlan.AttributeAdvancement!.Checkpoint.Draft;
                 var technical = NativeTheme.TechnicalDetailsEnabled;
@@ -750,7 +752,8 @@ internal static partial class AfterRunAuthorityHarness
                         Require(recover.IsVisible && recover.IsEnabled, "The original purchase must remain checkable.");
                         await ui.BeginAsyncVoid(() => ((IButtonController)recover).SendClicked());
                         await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
-                        Require(status.Text.Contains(Sr5CareerFlowStrings.Text("Purchase saved and linked to this training plan."))
+                        Require(status.Text.Contains(Sr5CareerFlowStrings.Text("This training plan matches a past purchase."))
+                            && !status.Text.Contains(Sr5CareerFlowStrings.Text("Purchase saved and linked to this training plan."))
                             && status.Text.Contains(expected)
                             && status.Text.Contains(Sr5CareerFlowStrings.Text("One matching saved expense verified."))
                             && !status.Text.Contains(draft.Plan.ExpenseId.ToString("D"))
