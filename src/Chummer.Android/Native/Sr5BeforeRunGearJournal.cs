@@ -83,7 +83,7 @@ public sealed class Sr5BeforeRunGearJournal
         Sr5BeforeRunGearCheckpoint? observed = null;
         RetiredCheckpoint? retiredOwner = null;
         bool restoreSharedOwner = false;
-        if (!TryCompactResolved(owner, null, workspace, out var latest, out error))
+        if (!TryCompactResolved(owner, null, workspace, out var latest, out var recoveryOnly, out error))
         { retained = null; return false; }
         bool success = _owners.TryInspectCurrent(active =>
         {
@@ -91,6 +91,9 @@ public sealed class Sr5BeforeRunGearJournal
             {
                 if (!TryRead(out var ledger)) return (false, "Gear custody is unreadable. Preserve the original operation.");
                 var pending = ledger.Entries.SingleOrDefault(e => e.Resolution is null);
+                if (recoveryOnly is not null && (pending is null
+                    || !CharacterCareerGearEquipmentTransaction.Same(pending, recoveryOnly)))
+                    return (false, "Gear custody changed. Reopen Gear to check the original change.");
                 if (active is not null)
                 {
                     var owned = ledger.Entries.SingleOrDefault(e => e.MutationOwner() == active);
@@ -226,16 +229,28 @@ public sealed class Sr5BeforeRunGearJournal
     // Deletion receipts or missing files alone are insufficient: independently read
     // each exact Core original and its observed incarnation location before compaction.
     internal bool TryCompactResolved(OwnerContextStamp owner, CharacterWorkspaceId? workspace, out string error)
-        => TryCompactResolved(owner, workspace, null, out _, out error);
+        => TryCompactResolved(owner, workspace, null, out _, out _, out error);
 
     private bool TryCompactResolved(OwnerContextStamp owner, CharacterWorkspaceId? workspace,
-        CharacterWorkspaceId? displayWorkspace, out CharacterCareerGearEquipmentReceipt? saved, out string error)
+        CharacterWorkspaceId? displayWorkspace, out CharacterCareerGearEquipmentReceipt? saved,
+        out Sr5BeforeRunGearCheckpoint? recoveryOnly, out string error)
     {
         saved = null;
+        recoveryOnly = null;
         lock (Gate)
         {
             error = "Resolved Gear history could not be compacted; recovery evidence remains retained.";
             if (!TryRead(out var ledger)) return false;
+            // An earlier receipt may be offline too. A pending change only
+            // needs its own lookup. TryInspect rechecks this exact checkpoint
+            // and its owner before returning it, without exposing a catalog.
+            if (displayWorkspace is not null
+                && ledger.Entries.SingleOrDefault(e => e.Resolution is null) is { } pending)
+            {
+                recoveryOnly = pending;
+                error = "";
+                return true;
+            }
             var entries = ledger.Entries.ToList();
             var retired = (ledger.Retired ?? []).ToList();
             bool unknown = false;
