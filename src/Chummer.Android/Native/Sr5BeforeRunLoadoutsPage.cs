@@ -164,7 +164,8 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             _body.Add(recovery);
             return;
         }
-        var options = CreateOptions(catalog);
+        var inventoryLabels = CreateInventoryLabels(catalog);
+        var options = CreateOptions(catalog, inventoryLabels);
         if (_review is { } review)
         {
             _body.Add(SectionHeading("Review preset changes"));
@@ -175,7 +176,7 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
                     _body.Add(PresetSummary("Selected preset", renamed.Label));
                 _body.Add(PresetSummary("Preset change", $"{plan.Selection.Action}: {plan.Selection.Name ?? options.FirstOrDefault(p => p.Preset.Id == plan.Selection.PresetId)?.Label}\n{plan.Changes.Count} equipment changes. All listed changes will be saved together."));
                 AddReviewBlockers(review.Review.Blockers);
-                AddLines(plan.Changes.Select(c => $"{c.Before.DisplayPath}: {(c.Before.Item.Equipped == true ? "equipped" : "unequipped")} → {(c.Equipped ? "equipped" : "unequipped")}").ToArray());
+                AddLines(plan.Changes.Select(c => $"{inventoryLabels.GetValueOrDefault(c.Before.Item.Identity, c.Before.DisplayPath)}: {(c.Before.Item.Equipped == true ? "equipped" : "unequipped")} → {(c.Equipped ? "equipped" : "unequipped")}").ToArray());
             }
             else AddReviewBlockers(review.Review.Blockers);
             if (review.Review.NoOp) _body.Add(NativeTheme.Body("This preset already matches your equipment."));
@@ -252,26 +253,41 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         AddButton("Review deleting selected preset", "loadouts2510-delete", () => ReviewAsync(new(CharacterCareerLoadoutAction.Delete, _selected!.Value)), _selected.HasValue, container: presetActions);
         _body.Add(presetActions);
         _body.Add(SectionHeading($"Current inventory ({catalog.Inventory.Count})"));
-        AddLines(catalog.Inventory.Select(n => $"{n.DisplayPath}: {(n.Item.Equipped is null ? "equipment changes unavailable" : n.Item.Equipped.Value ? "equipped" : "unequipped")}{(n.Limitation is null ? "" : ". " + n.Limitation)}").ToArray());
+        AddLines(catalog.Inventory.Select(n => $"{inventoryLabels[n.Item.Identity]}: {(n.Item.Equipped is null ? "equipment changes unavailable" : n.Item.Equipped.Value ? "equipped" : "unequipped")}{(n.Limitation is null ? "" : ". " + n.Limitation)}").ToArray());
     }
+
+    private static Dictionary<string, string> CreateInventoryLabels(CharacterCareerLoadoutCatalog catalog)
+    {
+        var labels = catalog.Inventory.ToDictionary(node => node.Item.Identity, node => node.DisplayPath, StringComparer.Ordinal);
+        foreach (var group in catalog.Inventory.GroupBy(node => node.DisplayPath, StringComparer.Ordinal))
+        {
+            if (group.Count() < 2) continue;
+            // Canonical identities keep copy numbers independent of state and incoming row order.
+            var copies = group.OrderBy(node => node.Item.Identity, StringComparer.Ordinal).ToArray();
+            for (int copy = 0; copy < copies.Length; copy++)
+                labels[copies[copy].Item.Identity] = Sr5CareerFlowStrings.Format(
+                    "{0} · Copy {1} of {2}", group.Key, copy + 1, copies.Length);
+        }
+        return labels;
+    }
+
     private sealed record PresetOption(CharacterCareerLoadoutPreset Preset, string Label);
 
-    private static PresetOption[] CreateOptions(CharacterCareerLoadoutCatalog catalog)
+    private static PresetOption[] CreateOptions(CharacterCareerLoadoutCatalog catalog,
+        IReadOnlyDictionary<string, string> inventoryLabels)
     {
         var options = catalog.Presets.Select(preset => new PresetOption(preset, preset.Name)).ToArray();
-        Dictionary<string, string>? paths = null;
         foreach (var names in options.Select((option, index) => (option, index))
             .GroupBy(item => item.option.Preset.Name.Trim(), StringComparer.OrdinalIgnoreCase))
         {
             if (names.Count() < 2) continue;
-            paths ??= catalog.Inventory.ToDictionary(node => node.Item.Identity, node => node.DisplayPath, StringComparer.Ordinal);
             // Prefer a difference between the presets over a shared equipped item.
             var differences = names.SelectMany(item => item.option.Preset.Items)
                 .Where(item => item.Equipped.HasValue)
                 .GroupBy(item => item.Identity, StringComparer.Ordinal)
                 .Where(group => group.Any(i => i.Equipped == true) && group.Any(i => i.Equipped == false))
                 .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-            foreach (var cues in names.Select(item => (item.option, item.index, Cue: EquipmentCue(item.option.Preset, paths, differences)))
+            foreach (var cues in names.Select(item => (item.option, item.index, Cue: EquipmentCue(item.option.Preset, inventoryLabels, differences)))
                 .GroupBy(item => item.Cue, StringComparer.OrdinalIgnoreCase))
             {
                 // Stable IDs order indistinguishable cues, never the incoming catalog order.

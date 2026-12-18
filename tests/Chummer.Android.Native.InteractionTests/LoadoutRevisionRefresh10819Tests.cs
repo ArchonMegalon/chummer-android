@@ -442,6 +442,7 @@ internal static partial class AfterRunAuthorityHarness
         });
         await ui.RunAsync(async () => await WrongLoadoutOwner10819(contentRoot, ui));
         await ui.RunAsync(async () => await DuplicateLoadoutNames10819(contentRoot, ui));
+        await ui.RunAsync(async () => await DuplicateLoadoutGear10819(contentRoot, ui));
         await ui.RunAsync(async () => await FailedLoadoutReads10819(contentRoot, ui));
         ui.AssertHealthy();
     }
@@ -545,6 +546,126 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(page, "OnDisappearing");
             GC.KeepAlive(navigation); GC.KeepAlive(parent);
         }
+    }
+
+    private static async Task DuplicateLoadoutGear10819(string contentRoot, IssuedPageUiContext ui)
+    {
+        const string firstId = "1b446ed5-a640-b523-aa8d-8eb276a0dca2";
+        const string secondId = "5f0a3e02-888a-1568-f2fe-dacaaeec7dd6";
+        const string uniqueId = "f2450b1c-1678-4f71-8a4c-a0f6ea7c4cba";
+        string Gear(string id, string name) => $"""
+            <gear><guid>{id}</guid><sourceid>c49a893a-d445-4aac-bec0-c8501cba4c2c</sourceid>
+            <name>{name}</name><source>SR5</source><page>449</page><category>Survival Gear</category>
+            <rating>0</rating><qty>3</qty><equipped>True</equipped><extra/><location/><notes/></gear>
+            """;
+        using var gear = new LoadoutGear10819();
+        await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear, retainedRuleSources: true);
+        gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
+        var priorCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync(LoadoutRunnerXml10819.Replace("<gears/>", "<gears>"
+                + Gear(secondId, "Medkit Supplies") + Gear(firstId, "Medkit Supplies")
+                + Gear(uniqueId, "Flashlight") + "</gears>", StringComparison.Ordinal));
+            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            var (page, navigation, parent) = await LoadoutPage10819(runtime, ui);
+            try
+            {
+                string[] Rows() => IssuedElements(page).OfType<Label>().Select(label => label.Text ?? "")
+                    .Where(text => text.StartsWith("Medkit Supplies", StringComparison.Ordinal)
+                        || text.StartsWith("Flashlight", StringComparison.Ordinal)).ToArray();
+                var initialRows = Rows();
+                await ReviewLoadout10819(page, ui, "Field kit");
+                await ClickLoadout10819(ui, LoadoutButton10819(page, "confirm"));
+                Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded,
+                    "SETUP: saving the equipped copies failed.");
+                Guid presetId = gear.LastCommand!.Loadout!.Selection.PresetId;
+
+                IssuedPageLifecycle(page, "OnDisappearing");
+                var (equipmentPage, equipmentNavigation, equipmentParent) = await LoadoutPage10819(runtime, ui, ownedGear: true);
+                try
+                {
+                    var picker = IssuedElements(equipmentPage).OfType<Picker>().Single(p => p.AutomationId == "gear1946-chooser");
+                    var options = picker.ItemsSource!.Cast<object>().ToArray();
+                    CharacterGearEquipmentState Node(object option)
+                        => (CharacterGearEquipmentState)option.GetType().GetProperty("Node")!.GetValue(option)!;
+                    Require(initialRows.Length == options.Length && options.All(option => initialRows.Contains(
+                        (string)option.GetType().GetProperty("Label")!.GetValue(option)! + ": equipped", StringComparer.Ordinal)),
+                        "Loadout inventory rows must use the same visible duplicate labels as Gear, including the unchanged singleton.");
+                    picker.SelectedIndex = Array.FindIndex(options, option => Node(option).Identity.GearPath.Last() == Guid.Parse(secondId));
+                    Require(picker.SelectedIndex >= 0, "SETUP: the second gear copy was unavailable.");
+                    Button EquipmentButton(string suffix) => IssuedElements(equipmentPage).OfType<Button>()
+                        .Single(b => b.AutomationId == "gear1946-" + suffix);
+                    await ClickLoadout10819(ui, EquipmentButton("review-no"));
+                    await ClickLoadout10819(ui, EquipmentButton("confirm"));
+                    Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded
+                        && gear.LastCommand!.Before!.Identity.GearPath.Last() == Guid.Parse(secondId),
+                        "SETUP: changing the second copy's equipment failed.");
+                }
+                finally
+                {
+                    IssuedPageLifecycle(equipmentPage, "OnDisappearing");
+                    GC.KeepAlive(equipmentNavigation); GC.KeepAlive(equipmentParent);
+                }
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await ReviewLoadout10819(page, ui, "Field kit");
+                await ClickLoadout10819(ui, LoadoutButton10819(page, "confirm"));
+                Require(gear.LastResult?.Outcome == CharacterCareerGearEquipmentOutcome.Recorded
+                    && gear.LastCommand!.Loadout!.Selection.PresetId != presetId,
+                    "SETUP: saving a second preset with one copy unequipped failed.");
+                int writes = gear.Commits;
+                foreach (var (culture, firstCopy, secondCopy) in new[]
+                {
+                    ("en-US", "Medkit Supplies · Copy 1 of 2", "Medkit Supplies · Copy 2 of 2"),
+                    ("de-DE", "Medkit Supplies · Exemplar 1 von 2", "Medkit Supplies · Exemplar 2 von 2"),
+                    ("es-ES", "Medkit Supplies · Copia 1 de 2", "Medkit Supplies · Copia 2 de 2")
+                })
+                {
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                    LoadoutRefresh10819(page);
+                    var rows = Rows();
+                    Require(rows.Length == 3 && rows.Contains(firstCopy + ": equipped", StringComparer.Ordinal)
+                        && rows.Contains(secondCopy + ": unequipped", StringComparer.Ordinal)
+                        && rows.Contains("Flashlight: equipped", StringComparer.Ordinal),
+                        culture + ": actual inventory rows must keep localized copy identities across an equipment change.");
+                    gear.ReverseLoadoutInventory = !gear.ReverseLoadoutInventory;
+                    await (Task)typeof(Sr5BeforeRunLoadoutsPage).GetMethod("ReloadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(page, null)!;
+                    LoadoutRefresh10819(page);
+                    Require(Rows().SequenceEqual(rows.Reverse()),
+                        culture + ": inventory refresh must preserve incoming row order without renumbering copies.");
+                    var presets = IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "loadouts2510-presets");
+                    var choices = presets.ItemsSource!.Cast<object>().ToArray();
+                    var labels = choices.Select(option => (string)option.GetType().GetProperty("Label")!.GetValue(option)!).ToArray();
+                    Require(labels.Length == 2 && labels.Distinct(StringComparer.Ordinal).Count() == 2
+                        && labels.All(label => label.Contains(secondCopy, StringComparison.Ordinal)),
+                        culture + ": both preset choices must identify the copy whose state differs.");
+                    presets.SelectedIndex = Array.FindIndex(choices, option =>
+                        ((CharacterCareerLoadoutPreset)option.GetType().GetProperty("Preset")!.GetValue(option)!).Id == presetId);
+                    await ClickLoadout10819(ui, LoadoutButton10819(page, "apply"));
+                    var review = LoadoutField10819<object>(page, "_review");
+                    var plan = ((CharacterCareerLoadoutReview)review.GetType().GetProperty("Review")!.GetValue(review)!).Plan!;
+                    Require(plan.Changes.Count == 1 && plan.Changes[0].Before.Item.Equipped == false && plan.Changes[0].Equipped
+                        && Rows().SequenceEqual(new[] { secondCopy + ": unequipped → equipped" })
+                        && LoadoutVisible10819(page, "confirm") && gear.Commits == writes,
+                        culture + ": applying a preset must review the same localized copy without submitting changes.");
+                    Require(new[] { firstId, secondId, uniqueId }.All(id =>
+                        !LoadoutFeedback10819(page).Contains(id, StringComparison.OrdinalIgnoreCase)
+                        && !LoadoutFeedback10819(page).Contains(Guid.Parse(id).ToString("N"), StringComparison.OrdinalIgnoreCase)),
+                        "Copy labels must not expose raw item identities.");
+                    await ClickLoadout10819(ui, LoadoutButton10819(page, "cancel"));
+                }
+                Console.WriteLine("PASS loadout gear copies: actual inventory and review labels match Gear, localize, survive reordered refresh and equipment changes, and leave singletons unchanged.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                GC.KeepAlive(navigation); GC.KeepAlive(parent);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = priorCulture; }
     }
 
     private static async Task DuplicateLoadoutNames10819(string contentRoot, IssuedPageUiContext ui)
@@ -852,7 +973,7 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCareerGearEquipmentCommand? LastCommand;
         public CharacterCareerGearEquipmentResult? LastResult;
         public string LastRead = "";
-        public bool HideLookup, LoseCommitReply, FailNextRead, ReverseNodes, ReversePresets;
+        public bool HideLookup, LoseCommitReply, FailNextRead, ReverseNodes, ReversePresets, ReverseLoadoutInventory;
         private LoadoutReadGate10819? _next;
         private LoadoutReadGate10819? _nextPreview, _nextCommit, _nextLookup;
         public LoadoutReadGate10819 HoldNextPreview() => Hold(ref _nextPreview);
@@ -891,8 +1012,12 @@ internal static partial class AfterRunAuthorityHarness
                 gate.Entered.TrySetResult();
                 if (!gate.Release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Held test read was not released.");
             }
-            if (ReversePresets && result.Catalog?.Loadouts is { } loadouts)
-                result = result with { Catalog = result.Catalog with { Loadouts = loadouts with { Presets = loadouts.Presets.Reverse().ToArray() } } };
+            if ((ReversePresets || ReverseLoadoutInventory) && result.Catalog?.Loadouts is { } loadouts)
+                result = result with { Catalog = result.Catalog with { Loadouts = loadouts with
+                {
+                    Presets = ReversePresets ? loadouts.Presets.Reverse().ToArray() : loadouts.Presets,
+                    Inventory = ReverseLoadoutInventory ? loadouts.Inventory.Reverse().ToArray() : loadouts.Inventory
+                } } };
             return ReverseNodes && result.Catalog is { } catalog
                 ? result with { Catalog = catalog with { Nodes = catalog.Nodes.Reverse().ToArray() } } : result;
         }
