@@ -38,7 +38,7 @@ internal static partial class AfterRunAuthorityHarness
                 return (CharacterGearEquipmentState)option.GetType().GetProperty("Node")!.GetValue(option)!;
             }
             void RefreshGear() => typeof(Sr5BeforeRunGearPage).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(page, null);
-            async Task HeldAction(LoadoutReadGate10819 held, Button button, string source, Func<Task>? during = null)
+            async Task HeldAction(LoadoutReadGate10819 held, Button button, string source, Action? during = null)
             {
                 Task pending = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
                 try
@@ -55,7 +55,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!Visible("saved-result")
                         && typeof(Sr5BeforeRunGearPage).GetField("_message", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page) is null,
                         "A pending gear action must not report feedback from the previous action.");
-                    if (during is not null) await during();
+                    during?.Invoke();
                 }
                 finally
                 {
@@ -110,7 +110,9 @@ internal static partial class AfterRunAuthorityHarness
                     && !Visible("saved-result") && !Visible("confirm"),
                     "A failed re-entry read must keep cached gear read-only with a usable refresh and no previous saved result.");
                 await ClickLoadout10819(ui, beforeFailedRead);
-                await ClickLoadout10819(ui, Button("review-yes"));
+                // MAUI suppresses the disabled click, so there is no async-void entry to join.
+                ((IButtonController)Button("review-yes")).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync();
                 Picker().SelectedIndex = -1;
                 Require(gear.Previews == previewsBeforeFailedRead && gear.Commits == 1 && !Visible("confirm"),
                     "Failed-read controls or previously issued callbacks must not review or save cached gear.");
@@ -120,8 +122,9 @@ internal static partial class AfterRunAuthorityHarness
                     && CharacterGearEquipmentRules.IdentityEquals(selectedIdentity, SelectedGear().Identity),
                     "A successful refresh must restore the same selected gear and allow a fresh review.");
 
+                int readsBeforeReentry = gear.Reads;
                 using (var held = gear.HoldNextPreview())
-                    await HeldAction(held, Button("review-yes"), "Reviewing the gear change.", async () =>
+                    await HeldAction(held, Button("review-yes"), "Reviewing the gear change.", () =>
                     {
                         var current = runtime.Coordinator.State;
                         SetLoadoutState10819(runtime, LoadoutRevision10819(current, current.ContentRevision + 1, current.SavedRevision + 1));
@@ -132,21 +135,33 @@ internal static partial class AfterRunAuthorityHarness
                         IssuedPageLifecycle(page, "OnDisappearing");
                         RefreshGear();
                         Require(!Visible("action-progress"), "A departed page must not advertise action progress.");
-                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        // HeldAction already tracks async-void work. Issue re-entry on
+                        // that same UI pump before releasing the stale preview.
+                        IssuedPageLifecycle(page, "OnAppearing");
                         Require(!Visible("action-progress") && !Visible("confirm"),
                             "Re-entry must read current gear without restoring an earlier action or review.");
                     });
-                Require(!Visible("confirm") && gear.Commits == 1,
+                Require(gear.Reads > readsBeforeReentry && Button("review-yes").IsEnabled
+                        && !Visible("confirm") && gear.Commits == 1,
                     "A late review result from an earlier appearance must not create a confirmation or save.");
 
                 await ClickLoadout10819(ui, Button("review-yes"));
                 Button unknownConfirm = Button("confirm");
+                int lookupsBeforeLostReply = gear.Lookups;
                 gear.HideLookup = true;
                 gear.LoseCommitReply = true;
                 using (var held = gear.HoldNextCommit())
                     await HeldAction(held, unknownConfirm, "Saving the gear change.");
                 Require(gear.Commits == 2 && Visible("check-original") && !Visible("confirm") && !Visible("chooser"),
                     "A saved change with a lost reply must retain its original operation and expose only recovery.");
+                Require(gear.Lookups == lookupsBeforeLostReply + 1,
+                    "Retaining the pending original must not depend on looking up the earlier saved action.");
+                int readsBeforePendingReopen = gear.Reads;
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                Require(gear.Reads == readsBeforePendingReopen && gear.Lookups == lookupsBeforeLostReply + 1
+                        && gear.Commits == 2 && Visible("check-original") && !Visible("chooser") && !Visible("confirm"),
+                    "Reopening while history is offline must keep the original check without replaying or opening a new review.");
                 var originalCommand = gear.LastCommand!;
                 var savedUnknown = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
 
