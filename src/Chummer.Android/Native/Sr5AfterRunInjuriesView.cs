@@ -31,6 +31,7 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
     private bool _loading;
     private bool _retry;
     private bool _openingRead;
+    private bool _openingRecovery;
     private string? _notice;
 
     internal Sr5AfterRunInjuriesView(RunnerSessionCoordinator coordinator,
@@ -316,43 +317,64 @@ internal sealed class Sr5AfterRunInjuriesView : VerticalStackLayout
 
     private async Task OpenRecoveryAsync(Sr5CareerMutationOwner pending, long render)
     {
-        if (render != _render || !CanRecover(pending) || _entry is not { } entry) return;
-        var matches = new List<(WorkspaceConditionMonitorTrack Track, Sr5PlaytimeDamageJournalStore Store, Sr5PlaytimeDamageJournal Journal)>();
-        bool inspected = Sr5PlaytimeDamageWizardPage.TryJournalOperation(_coordinator, entry.Owner,
-            entry.Runner.WorkspaceId, _ =>
-            {
-                foreach (var track in new[] { WorkspaceConditionMonitorTrack.Physical, WorkspaceConditionMonitorTrack.Stun })
+        if (_openingRecovery || render != _render || !CanRecover(pending) || _entry is not { } entry) return;
+        var lifetime = _readLifetime;
+        bool ViewCurrent() => render == _render && ReferenceEquals(_entry, entry)
+            && _readLifetime == lifetime && CanRecover(pending);
+        _openingRecovery = true;
+        try
+        {
+            var matches = new List<(WorkspaceConditionMonitorTrack Track, Sr5PlaytimeDamageJournalStore Store, Sr5PlaytimeDamageJournal Journal)>();
+            // Keep lease acquisition/disposal inside this synchronous worker.
+            // UI checks and callbacks resume on the captured UI context.
+            bool inspected = await Task.Run(() => Sr5PlaytimeDamageWizardPage.TryJournalOperation(_coordinator, entry.Owner,
+                entry.Runner.WorkspaceId, _ =>
                 {
-                    var store = Sr5PlaytimeDamageJournalStore.CreateDefault(entry.Owner.Owner, track, entry.Runner.WorkspaceId);
-                    if (store.TryInspectRecovery(pending, out var journal) && journal is not null)
-                        matches.Add((track, store, journal));
-                }
-                return true;
-            });
-        if (render != _render || !CanRecover(pending)) return;
-        if (!inspected || matches.Count != 1)
-        {
-            _notice = "The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction.";
-            Refresh();
-            return;
+                    foreach (var track in new[] { WorkspaceConditionMonitorTrack.Physical, WorkspaceConditionMonitorTrack.Stun })
+                    {
+                        var store = Sr5PlaytimeDamageJournalStore.CreateDefault(entry.Owner.Owner, track, entry.Runner.WorkspaceId);
+                        if (store.TryInspectRecovery(pending, out var journal) && journal is not null)
+                            matches.Add((track, store, journal));
+                    }
+                    return true;
+                }), lifetime);
+            if (!ViewCurrent()) return;
+            if (!inspected || matches.Count != 1)
+            {
+                _notice = "The pending damage confirmation could not be matched to one saved track. No action was sent. Keep the saved runner and resolve its pending result before trying another correction.";
+                Refresh();
+                return;
+            }
+            var match = matches[0];
+            var snapshot = Project(match.Track);
+            bool Current() => ViewCurrent() && Project(match.Track) == snapshot;
+            async Task<bool> CurrentAsync()
+            {
+                if (!Current()) return false;
+                bool exact = await Task.Run(() => Sr5PlaytimeDamageWizardPage.TryJournalOperation(_coordinator, entry.Owner,
+                    entry.Runner.WorkspaceId, _ => match.Store.TryInspectRecovery(pending, out var journal)
+                        && journal == match.Journal), lifetime);
+                return exact && Current();
+            }
+            if (snapshot is null || !await CurrentAsync()) return;
+            if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner,
+                    snapshot.WorkspaceId, match.Track) != snapshot && ConditionAction() is { } action)
+                await _coordinator.ExecuteWorkspaceActionAsync(action);
+            if (!await CurrentAsync()) return;
+            if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner, snapshot.WorkspaceId, match.Track) != snapshot)
+            {
+                _notice = "The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent.";
+                Refresh();
+                return;
+            }
+            await _open(new Sr5PlaytimeDamageWizardPage(_coordinator, match.Track, snapshot.WorkspaceId,
+                match.Store, preserveDraftOnContextChange: true, recoveryOwner: pending, recoveryJournal: match.Journal));
         }
-        var match = matches[0];
-        var snapshot = Project(match.Track);
-        bool Current() => render == _render && CanRecover(pending) && Project(match.Track) == snapshot
-            && match.Store.TryInspectRecovery(pending, out var journal) && journal == match.Journal;
-        if (snapshot is null || !Current()) return;
-        if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner,
-                snapshot.WorkspaceId, match.Track) != snapshot && ConditionAction() is { } action)
-            await _coordinator.ExecuteWorkspaceActionAsync(action);
-        if (!Current()) return;
-        if (Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(_coordinator, entry.Owner, snapshot.WorkspaceId, match.Track) != snapshot)
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
         {
-            _notice = "The saved damage track is unavailable. Reopen this runner in Playtime to check its pending result. No action was sent.";
-            Refresh();
-            return;
+            _openingRecovery = false;
         }
-        await _open(new Sr5PlaytimeDamageWizardPage(_coordinator, match.Track, snapshot.WorkspaceId,
-            match.Store, preserveDraftOnContextChange: true, recoveryOwner: pending, recoveryJournal: match.Journal));
     }
 
     private void AddTrack(WorkspaceConditionMonitorTrack track, long render)
