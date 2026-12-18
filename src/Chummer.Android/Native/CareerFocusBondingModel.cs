@@ -9,7 +9,7 @@ internal sealed record CareerFocusBondingScreen(CareerSocialEntry Entry, CareerF
 internal sealed record CareerFocusBondingReview(CareerFocusBondingScreen Screen, CharacterCareerFocusBondingPreview Preview);
 internal sealed record CareerFocusBondingPreviewState(CharacterCareerFocusBondingOutcome Outcome,
     CareerFocusBondingReview? Review = null, string? Blocker = null);
-internal enum CareerFocusBondingStatus { Pending, Saved, NotApplied }
+internal enum CareerFocusBondingStatus { Pending, Saved, NotApplied, NotStarted }
 internal sealed record CareerFocusBondingResolution(CareerFocusBondingStatus Status, CareerSocialEntry Entry,
     CareerFocusBondingPending? Pending, CharacterCareerFocusBondingReceipt? Receipt = null);
 internal static class CareerFocusBondingModel
