@@ -358,13 +358,17 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
     private async Task ReloadAsync()
     {
         if (!Current() || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
+        // The requested revision may be newer than the cached frame; keep its own authority through completion.
+        var request = Coordinator.CaptureBeforeRunEntry();
+        if (request is null || request.Owner != _frame.Owner
+            || !request.Runner.SameSelection(_frame.Selection)) return;
         // A read may adopt a newer revision, but never an earlier review or its controls.
         InvalidateReview();
         long version = _version;
         long appearance = CaptureAppearanceGeneration();
         try
         {
-            var frame = await Coordinator.PrepareBeforeRunGearAsync(PageToken);
+            var frame = await Coordinator.PrepareBeforeRunGearAsync(request, PageToken);
             if (Current() && version == _version && IsCurrentAppearanceGeneration(appearance)
                 && frame.Owner == _frame.Owner && frame.Selection.SameSelection(_frame.Selection)
                 && Coordinator.IsBeforeRunGearCurrent(frame))
@@ -376,7 +380,9 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            // The coordinator also throws for stale reads. Only a still-current request may publish a failure.
             if (Current() && version == _version && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.IsBeforeRunEntryCurrent(request)
                 && Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
             {
                 // Keep original-operation recovery, but never expose the previous catalog after a failed read.

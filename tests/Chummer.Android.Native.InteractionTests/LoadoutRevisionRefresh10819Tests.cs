@@ -265,6 +265,7 @@ internal static partial class AfterRunAuthorityHarness
                 LoadoutRefresh10819(page);
                 // Return to actual persisted revision after showing the stale action.
                 SetLoadoutState10819(runtime, savedState);
+                object beforeRaceFrame = LoadoutField10819<object>(page, "_frame");
                 using (var held = gear.HoldNextRead())
                 {
                     Task refresh = ui.BeginAsyncVoid(() => ((IButtonController)LoadoutButton10819(page, "refresh")).SendClicked());
@@ -278,7 +279,14 @@ internal static partial class AfterRunAuthorityHarness
                     held.Release.Set();
                     await JoinIssuedPageAsync(refresh);
                     Require(gear.Reads == reads && LoadoutVisible10819(page, "refresh") && !LoadoutVisible10819(page, "confirm")
-                        && !LoadoutField10819<bool>(page, "_working"), "A refresh race published stale controls, retried, or left the page busy.");
+                        && !LoadoutVisible10819(page, "save") && !LoadoutVisible10819(page, "reload")
+                        && LoadoutField10819<object?>(page, "_review") is null
+                        && ReferenceEquals(beforeRaceFrame, LoadoutField10819<object>(page, "_frame"))
+                        && !LoadoutField10819<bool>(page, "_working"),
+                        "A refresh race published stale controls, retried, or left the page busy. "
+                        + $"Reads={gear.Reads}/{reads}; refresh={LoadoutVisible10819(page, "refresh")}; "
+                        + $"reload={LoadoutVisible10819(page, "reload")}; working={LoadoutField10819<bool>(page, "_working")}; "
+                        + LoadoutFeedback10819(page));
                 }
                 SetLoadoutState10819(runtime, savedState);
                 await ClickLoadout10819(ui, LoadoutButton10819(page, "refresh"));
