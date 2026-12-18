@@ -218,6 +218,260 @@ internal static partial class AfterRunAuthorityHarness
         await CheckTrainingPlanFeedbackAsync(contentRoot);
         await CheckTrainingReadRetryAsync(contentRoot);
         await CheckTrainingCompletionReviewIntentAsync(contentRoot);
+        await CheckCalendarReviewCheckpointAsync(contentRoot);
+    }
+
+    private static async Task CheckCalendarReviewCheckpointAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var previousCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            try
+            {
+                foreach (string transition in new[] { "save", "failure", "lost-response", "owner", "owner-aba", "activation", "runner", "departure" })
+                {
+                    var owners = new ControlledLinkedOwner();
+                    await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+                    await runtime.Coordinator.InitializeAsync();
+                    await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+                    await runtime.LoadRunnerAsync();
+                    var workspaceStore = new FileWorkspaceStore(runtime.StateDirectory);
+                    var original = workspaceStore.Get(runtime.Id).Value!;
+                    var authority = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+                    var binding = (await authority.LoadAsync()).Binding!;
+                    using var backend = new CalendarReviewCheckpointBackend();
+                    var journalStore = Sr5DowntimeCalendarJournalStore.CreateIsolated(backend);
+                    using var trainingBackend = new TrainingRetryBackend();
+                    var trainingStore = new Sr5DowntimeTrainingStore(trainingBackend);
+                    string owner = owners.Capture().Owner.NormalizedValue;
+                    var start = new DateOnly(2080, 1, 1);
+                    trainingStore.Confirm(trainingStore.Review(owner, binding, Sr5TrainingSubject.Attribute,
+                        "Body practice", start, start.AddDays(7), "GM agreed"), owner, binding);
+                    trainingBackend.FailReads = transition == "failure";
+                    var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator, authority, journalStore);
+                    typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page, trainingStore);
+                    window.Page = new NavigationPage(page);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    T Find<T>(string id) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+                    var year = Find<Entry>("sr5-downtime-calendar-year");
+                    var week = Find<Entry>("sr5-downtime-calendar-iso-week");
+                    var review = Find<Button>("sr5-downtime-calendar-review");
+                    var save = Find<Button>("sr5-downtime-calendar-apply");
+                    var progress = Find<ActivityIndicator>("sr5-downtime-calendar-loading");
+                    var status = Find<Label>("sr5-downtime-calendar-status");
+                    var preview = Find<Label>("sr5-downtime-calendar-preview");
+                    var trainingGoal = Find<Entry>("sr5-training-goal");
+                    year.Text = "2078"; week.Text = "12";
+                    trainingGoal.Text = "Keep this training draft";
+                    int trainingWrites = trainingBackend.Writes;
+                    using var alerts = new IssuedPageAlerts(page, window, args =>
+                    {
+                        Require(args.Title == "Confirm Calendar change" && args.Message == preview.Text,
+                            "Save confirmation differs from the visible durable review.");
+                        args.SetResult(true);
+                    });
+                    async Task ClickAsync(Button button)
+                    {
+                        Require(button.IsVisible && button.IsEnabled, "Calendar checkpoint action unavailable: " + button.AutomationId);
+                        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    }
+                    void RequireCheckpointLocked()
+                    {
+                        Require(progress.IsVisible && progress.IsRunning
+                            && SemanticProperties.GetDescription(progress) == Sr5CareerFlowStrings.Text("Preparing calendar preview…")
+                            && status.Text == Sr5CareerFlowStrings.Text("Preparing calendar preview…"),
+                            "A delayed review checkpoint has no accessible progress feedback.");
+                        Require(!review.IsEnabled && !save.IsEnabled && !year.IsEnabled && !week.IsEnabled
+                            && !Find<Picker>("sr5-downtime-calendar-operation").IsEnabled
+                            && !Find<Picker>("sr5-downtime-calendar-week").IsEnabled
+                            && !Find<Editor>("sr5-downtime-calendar-notes").IsEnabled
+                            && !Find<Entry>("sr5-downtime-calendar-notes-color").IsEnabled
+                            && !Find<Button>("sr5-downtime-lifestyles").IsEnabled
+                            && !Find<Border>("sr5-downtime-training-card").IsEnabled,
+                            "A delayed review checkpoint still accepts calendar edits or another Downtime action.");
+                    }
+                    progress.PropertyChanged += (_, args) =>
+                    {
+                        if (args.PropertyName == nameof(progress.IsRunning) && progress.IsRunning
+                            && SemanticProperties.GetDescription(progress) == Sr5CareerFlowStrings.Text("Preparing calendar preview…"))
+                            RequireCheckpointLocked();
+                    };
+                    Task? checkpoint = null;
+                    Task? trainingRead = null;
+                    try
+                    {
+                        if (transition == "failure")
+                        {
+                            trainingBackend.FailReads = false;
+                            trainingBackend.PauseNextRead();
+                            var retry = Find<Button>("sr5-training-retry-read");
+                            Require(retry.IsVisible && retry.IsEnabled, "Expected an independent training reload.");
+                            trainingRead = ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked());
+                            await trainingBackend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                            Require(review.IsEnabled, "Reading training plans disabled the calendar.");
+                        }
+                        backend.FailWrite = transition == "failure";
+                        backend.LoseWriteResponse = transition == "lost-response";
+                        backend.PauseNextWrite();
+                        checkpoint = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                        await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        Require(!checkpoint.IsCompleted, "Checkpoint fixture did not delay the production Review button.");
+                        trainingBackend.ReleaseRead();
+                        RequireCheckpointLocked();
+                        RefreshCalendar(page);
+                        RequireCheckpointLocked();
+                        // Deliberately dispatch duplicate controls despite their disabled views.
+                        ((IButtonController)review).SendClicked();
+                        ((IButtonController)save).SendClicked();
+                        ((IButtonController)Find<Button>("sr5-training-review")).SendClicked();
+                        ((IButtonController)Find<Button>("sr5-downtime-lifestyles")).SendClicked();
+                        Require(backend.Writes == 1 && trainingBackend.Writes == trainingWrites && alerts.Titles.Count == 0,
+                            "A delayed checkpoint admitted another journal write, training action or confirmation.");
+                        if (transition is "owner" or "owner-aba")
+                        {
+                            owners.Set(ContactsOwnerB);
+                            if (transition == "owner-aba") owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser);
+                        }
+                        else if (transition == "activation")
+                            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == original.Id));
+                        else if (transition == "runner") await runtime.LoadRunnerAsync();
+                        else if (transition == "departure") IssuedPageLifecycle(page, "OnDisappearing");
+                        backend.ReleaseWrite();
+                        await checkpoint.WaitAsync(TimeSpan.FromSeconds(45));
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                        Require((transition == "departure" || !progress.IsRunning) && backend.UiIo == 0,
+                            "Review storage blocked the UI or left visible progress running.");
+                        RequireSameRewardDocument(original, workspaceStore.Get(original.Id).Value!);
+                        if (transition is "failure" or "lost-response")
+                        {
+                            Require(year.IsEnabled && week.IsEnabled && year.Text == "2078" && week.Text == "12"
+                                && trainingGoal.Text == "Keep this training draft"
+                                && Find<Border>("sr5-downtime-training-card").IsEnabled && !save.IsEnabled,
+                                "A failed checkpoint lost a draft or enabled an uncheckpointed save.");
+                            if (transition == "lost-response")
+                            {
+                                string retained = backend.Payload;
+                                await ClickAsync(review);
+                                Require(backend.Writes == 1 && backend.Payload == retained,
+                                    "A lost checkpoint response replaced the possibly stored review.");
+                            }
+                        }
+                        else if (transition is "owner" or "owner-aba" or "activation" or "runner")
+                        {
+                            Require(!review.IsEnabled && !save.IsEnabled && !MinimalVisible(page).Contains(preview)
+                                && CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal") is null,
+                                "A late checkpoint published review authority after " + transition);
+                            Require(journalStore.TryReadRetained(out var retained, out _) && retained!.Review.WorkspaceId == original.Id.Value
+                                && retained.Review.Preview.Week == 12 && retained.CoreOwnerId == owner && backend.Writes == 1,
+                                "A stale checkpoint lost or reassigned the original owner's retained review.");
+                        }
+                        else
+                        {
+                            if (transition == "departure")
+                            {
+                                Require(CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal") is null,
+                                    "A departed appearance adopted the late review.");
+                                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                            }
+                            Require(preview.Text.Contains("2078 · Week 12", StringComparison.Ordinal) && save.IsEnabled
+                                && year.Text == "2078" && week.Text == "12" && trainingGoal.Text == "Keep this training draft",
+                                "The completed checkpoint did not show the exact review or preserve drafts.");
+                            if (transition == "save")
+                            {
+                                await ClickAsync(save);
+                                var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
+                                Require(editor!.Weeks.Single() is { Year: 2078, Week: 12 }
+                                    && workspaceStore.Get(original.Id).Value!.ContentRevision == original.ContentRevision + 1,
+                                    "Save did not apply exactly the visible review once.");
+                                await ClickAsync(Find<Button>("sr5-downtime-calendar-clear-applied"));
+                                Find<Picker>("sr5-downtime-calendar-operation").SelectedIndex = 1;
+                                var notes = Find<Editor>("sr5-downtime-calendar-notes");
+                                var color = Find<Entry>("sr5-downtime-calendar-notes-color");
+                                notes.Text = "A quiet training week."; color.Text = "#112233";
+                                backend.PauseNextWrite();
+                                checkpoint = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+                                await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                                RequireCheckpointLocked();
+                                Require(notes.Text == "A quiet training week." && color.Text == "#112233",
+                                    "Checkpointing an edit lost its notes draft.");
+                                backend.ReleaseWrite();
+                                await checkpoint.WaitAsync(TimeSpan.FromSeconds(45));
+                                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                                Require(preview.Text.Contains(notes.Text, StringComparison.Ordinal) && preview.Text.Contains(color.Text, StringComparison.Ordinal),
+                                    "The notes review differs from the checkpointed edit.");
+                                await ClickAsync(save);
+                                editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
+                                Require(editor!.Weeks.Single() is { Notes: "A quiet training week.", NotesColor: "#112233" }
+                                    && workspaceStore.Get(original.Id).Value!.ContentRevision == original.ContentRevision + 2,
+                                    "Save did not apply exactly the visible notes review once.");
+                            }
+                        }
+                        Console.WriteLine("PASS delayed Calendar Review checkpoint: " + transition);
+                    }
+                    finally
+                    {
+                        trainingBackend.ReleaseRead();
+                        backend.ReleaseWrite();
+                        if (trainingRead is not null) await trainingRead.WaitAsync(TimeSpan.FromSeconds(45));
+                        if (checkpoint is not null) await checkpoint.WaitAsync(TimeSpan.FromSeconds(45));
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    }
+                }
+            }
+            finally
+            {
+                app.CloseWindow(window);
+                Application.Current = previousApp!;
+                CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
+    }
+
+    private sealed class CalendarReviewCheckpointBackend : ISr5CareerCheckpointBackend, IDisposable
+    {
+        private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
+        private readonly int _uiThread = Environment.CurrentManagedThreadId;
+        private readonly ManualResetEventSlim _release = new(true);
+        internal TaskCompletionSource WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal string Payload = string.Empty;
+        internal int Writes, UiIo;
+        internal bool FailWrite, LoseWriteResponse;
+        internal void PauseNextWrite()
+        {
+            WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _release.Reset();
+        }
+        internal void ReleaseWrite() => _release.Set();
+        private void ObserveIo()
+        {
+            if (ReferenceEquals(SynchronizationContext.Current, _ui) || Environment.CurrentManagedThreadId == _uiThread)
+                Interlocked.Increment(ref UiIo);
+        }
+        public string Read() { ObserveIo(); return Payload; }
+        public void Write(string payload)
+        {
+            ObserveIo();
+            Interlocked.Increment(ref Writes);
+            if (!FailWrite) Payload = payload; // An admitted durable fence can finish after a switch.
+            WriteStarted.TrySetResult();
+            if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Calendar checkpoint fixture was not released.");
+            if (FailWrite || LoseWriteResponse) throw new IOException("Calendar checkpoint response unavailable.");
+        }
+        public void Remove() { ObserveIo(); Payload = string.Empty; }
+        public void Dispose() => _release.Dispose();
     }
 
     internal static async Task CheckTrainingPlanFeedbackAsync(string contentRoot)
