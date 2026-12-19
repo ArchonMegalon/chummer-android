@@ -5741,4 +5741,14 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Öffne einen SR5-Runner im Karrieremodus, um zu spielen.</value></data>
   <data name="Save your runner to continue." xml:space="preserve"><value>Speichere deinen Runner, um fortzufahren.</value></data>
   <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Öffne deinen gespeicherten Runner erneut, um fortzufahren.</value></data>
+  <data name="Finish creating this runner before advancing a skill group." xml:space="preserve"><value>Schließe die Charaktererschaffung ab, bevor du eine Fertigkeitsgruppe steigerst.</value></data>
+  <data name="This advancement requires an SR5 runner." xml:space="preserve"><value>Für diese Steigerung brauchst du einen SR5-Runner.</value></data>
+  <data name="This group is not on the saved runner. Reopen skill groups." xml:space="preserve"><value>Diese Gruppe fehlt beim gespeicherten Runner. Öffne die Fertigkeitsgruppen erneut.</value></data>
+  <data name="The skills in this group could not be verified." xml:space="preserve"><value>Die Fertigkeiten dieser Gruppe konnten nicht geprüft werden.</value></data>
+  <data name="This group is broken. Advance its skills individually." xml:space="preserve"><value>Diese Gruppe ist aufgelöst. Steigere die Fertigkeiten einzeln.</value></data>
+  <data name="This group is disabled for this runner." xml:space="preserve"><value>Diese Gruppe ist für diesen Runner deaktiviert.</value></data>
+  <data name="This group has reached its maximum rating." xml:space="preserve"><value>Diese Gruppe hat die höchste Stufe erreicht.</value></data>
+  <data name="This skill group cannot advance." xml:space="preserve"><value>Diese Fertigkeitsgruppe kann nicht gesteigert werden.</value></data>
+  <data name="Group {0} · cost rating {1} · maximum {2}" xml:space="preserve"><value>Gruppe {0} · Kostenstufe {1} · Maximum {2}</value></data>
+  <data name="Karma cost unavailable" xml:space="preserve"><value>Karmakosten nicht verfügbar</value></data>
 </root>

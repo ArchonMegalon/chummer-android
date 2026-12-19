@@ -5739,4 +5739,14 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Open an SR5 runner in Career to use the table.</value></data>
   <data name="Save your runner to continue." xml:space="preserve"><value>Save your runner to continue.</value></data>
   <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Reopen your saved runner to continue.</value></data>
+  <data name="Finish creating this runner before advancing a skill group." xml:space="preserve"><value>Finish creating this runner before advancing a skill group.</value></data>
+  <data name="This advancement requires an SR5 runner." xml:space="preserve"><value>This advancement requires an SR5 runner.</value></data>
+  <data name="This group is not on the saved runner. Reopen skill groups." xml:space="preserve"><value>This group is not on the saved runner. Reopen skill groups.</value></data>
+  <data name="The skills in this group could not be verified." xml:space="preserve"><value>The skills in this group could not be verified.</value></data>
+  <data name="This group is broken. Advance its skills individually." xml:space="preserve"><value>This group is broken. Advance its skills individually.</value></data>
+  <data name="This group is disabled for this runner." xml:space="preserve"><value>This group is disabled for this runner.</value></data>
+  <data name="This group has reached its maximum rating." xml:space="preserve"><value>This group has reached its maximum rating.</value></data>
+  <data name="This skill group cannot advance." xml:space="preserve"><value>This skill group cannot advance.</value></data>
+  <data name="Group {0} · cost rating {1} · maximum {2}" xml:space="preserve"><value>Group {0} · cost rating {1} · maximum {2}</value></data>
+  <data name="Karma cost unavailable" xml:space="preserve"><value>Karma cost unavailable</value></data>
 </root>

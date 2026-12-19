@@ -202,18 +202,29 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
     protected override void Refresh() => RefreshEnabledState();
 
     private static string SkillGroupLabel(CharacterCareerSkillGroupAdvanceQuote group)
-        => group.KarmaCost >= 0
+        => group.CanAdvance
             ? Format(
                 "{0} · {1} → {2} · {3} Karma",
                 group.Name,
                 group.GroupRating.ToString(CultureInfo.InvariantCulture),
                 group.TargetGroupRating.ToString(CultureInfo.InvariantCulture),
                 group.KarmaCost.ToString(CultureInfo.InvariantCulture))
-            : Format(
-                "{0} · {1} → {2} · blocked",
-                group.Name,
-                group.GroupRating.ToString(CultureInfo.InvariantCulture),
-                group.TargetGroupRating.ToString(CultureInfo.InvariantCulture));
+            : Format("blocked · {0}", group.Name);
+
+    private static string GroupBlocker(CharacterCareerSkillGroupAdvanceBlocker blocker)
+        => blocker switch
+        {
+            CharacterCareerSkillGroupAdvanceBlocker.None => string.Empty,
+            CharacterCareerSkillGroupAdvanceBlocker.NotCareerCharacter => Text("Finish creating this runner before advancing a skill group."),
+            CharacterCareerSkillGroupAdvanceBlocker.UnsupportedRuleset => Text("This advancement requires an SR5 runner."),
+            CharacterCareerSkillGroupAdvanceBlocker.ForeignTarget => Text("This group is not on the saved runner. Reopen skill groups."),
+            CharacterCareerSkillGroupAdvanceBlocker.InvalidMemberProjection => Text("The skills in this group could not be verified."),
+            CharacterCareerSkillGroupAdvanceBlocker.Broken => Text("This group is broken. Advance its skills individually."),
+            CharacterCareerSkillGroupAdvanceBlocker.Disabled => Text("This group is disabled for this runner."),
+            CharacterCareerSkillGroupAdvanceBlocker.AtMaximum => Text("This group has reached its maximum rating."),
+            CharacterCareerSkillGroupAdvanceBlocker.InsufficientKarma => Text("The runner does not have enough Karma for this advancement."),
+            _ => Text("This skill group cannot advance."),
+        };
 
     private void SelectSkillGroup()
     {
@@ -256,29 +267,41 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             ? Text("No skill groups are available to advance.")
             : _selected is null
                 ? (hasGroups ? Text("No exact skill-group quote is available.") : string.Empty)
-                : Format(
-                    "Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}",
-                    _selected.GroupRating.ToString(CultureInfo.InvariantCulture),
-                    _selected.TargetGroupRating.ToString(CultureInfo.InvariantCulture),
-                    _selected.CostRating.ToString(CultureInfo.InvariantCulture),
-                    _selected.TargetCostRating.ToString(CultureInfo.InvariantCulture),
-                    _selected.EnabledMemberCount.ToString(CultureInfo.InvariantCulture),
-                    _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture));
+                : !_selected.CanAdvance
+                    ? Format("Group {0} · cost rating {1} · maximum {2}",
+                        _selected.GroupRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.CostRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture))
+                    : Format(
+                        "Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}",
+                        _selected.GroupRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.TargetGroupRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.CostRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.TargetCostRating.ToString(CultureInfo.InvariantCulture),
+                        _selected.EnabledMemberCount.ToString(CultureInfo.InvariantCulture),
+                        _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture));
         _cost.IsVisible = hasGroups;
         _cost.Text = _selected is null
             ? string.Empty
-            : Format(
-                "Cost {0} Karma · available {1} · after {2}",
-                _selected.KarmaCost.ToString(CultureInfo.InvariantCulture),
-                _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture),
-                (_selected.AvailableKarma - Math.Max(0, _selected.KarmaCost)).ToString(CultureInfo.InvariantCulture));
+            : _selected.KarmaCost < 0
+                ? Text("Karma cost unavailable")
+                : !_selected.CanAdvance
+                    ? Format(
+                        "Cost {0} Karma · available {1}",
+                        _selected.KarmaCost.ToString(CultureInfo.InvariantCulture),
+                        _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture))
+                    : Format(
+                        "Cost {0} Karma · available {1} · after {2}",
+                        _selected.KarmaCost.ToString(CultureInfo.InvariantCulture),
+                        _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture),
+                        (_selected.AvailableKarma - _selected.KarmaCost).ToString(CultureInfo.InvariantCulture));
         _blocker.Text = !sr5
             ? Text("This action is available only to a created SR5 runner.")
             : !revisionMatches
                 ? Text("This runner changed. Reopen skill-group advancement.")
                 : _selected is null
                     ? (hasGroups ? Text("No exact skill-group projection is available.") : string.Empty)
-                    : Sr5CareerSkillGroupDraft.BlockerText(_selected.Blocker);
+                    : GroupBlocker(_selected.Blocker);
         _review.IsEnabled = _checkpointLoaded && !_checkpointBlocked && revisionMatches
             && _checkpoint is null
             && _selected is { CanAdvance: true }
