@@ -591,8 +591,59 @@ internal static class CommerceSelectionRuntimeTests
         }
     }
 
+    private static void VerifyCyberwareReceiptIdentity()
+    {
+        using var fixture = new Fixture();
+        var current = fixture.Coordinator.LoadCareerCyberwarePurchase();
+        var catalog = current.Preparation!;
+        var item = catalog.Entries[1];
+        var grade = item.Grades[1];
+        // Isolate display of an older purchase. This is a synthetic receipt,
+        // never submitted for approval or undo. The live selection is different.
+        var original = current.Selection with { SourceId = item.SourceId, GradeId = grade.Id, Rating = 2 };
+        string digest = new('c', 64);
+        var receipt = new CharacterCyberwarePurchaseUndoReceipt(
+            2, digest, 1, catalog.CharacterDigest, 100000m, 100, null, catalog.CatalogDigest,
+            digest, item.SourceId, grade.Id, original, new(Guid.NewGuid()), Guid.NewGuid(),
+            DateTimeOffset.UnixEpoch, -6000m, digest, digest, digest);
+        var checkpoint = new Sr5CareerCyberwarePurchaseCheckpoint(
+            Sr5CareerCyberwarePurchaseSchemas.CheckpointV1, current.WorkspaceId, 2, digest,
+            catalog.CatalogDigest, original, Sr5CareerCyberwarePurchasePhase.Applied, null, receipt);
+        var saved = current with { Checkpoint = checkpoint };
+        var helper = typeof(Sr5CareerCyberwarePurchasePage).GetMethod("ReceiptPurchaseDescription",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        string Read(Sr5CareerCyberwarePurchaseSnapshot snapshot) =>
+            (string)helper.Invoke(null, [snapshot])!;
+        var prior = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (culture, rating) in new[] { ("en-GB", "Rating"), ("de-AT", "Stufe"), ("es-MX", "Nivel") })
+            {
+                CultureInfo.CurrentUICulture = new(culture);
+                Require(Read(saved) == $"Other · {rating} 2 · Alpha",
+                    "Receipt did not identify the original rated purchase and grade in " + culture);
+                var unknown = Sr5CareerFlowStrings.Text("Grade unavailable");
+                foreach (var changed in new[]
+                {
+                    catalog with { CatalogDigest = new string('d', 64) },
+                    catalog with { Entries = [item, item] },
+                    catalog with { Entries = [] }
+                })
+                {
+                    string label = Read(saved with { Preparation = changed });
+                    Require(label.Contains(unknown) && label.Contains(rating + " 2")
+                        && !label.Contains("Alpha") && !label.Contains("Other") && !label.Contains("Simrig"),
+                        "Unverified catalog entries must not supply a receipt name or grade.");
+                }
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = prior; }
+        Require(fixture.Writes == 0, "Reading the receipt changed the draft.");
+    }
+
     public static Task RunAsync()
     {
+        VerifyCyberwareReceiptIdentity();
         VerifyImplantRefunds();
         VerifyCustomDrugPurchaseQuantities();
         foreach (string selector in new[] { "cyberware", "cyberware-grade", "drug-grade", "drug-component" })

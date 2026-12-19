@@ -496,8 +496,6 @@ Vorschau: {3}…</value></data>
   <data name="Workspace {0} · revision {1} · snapshot {2}" xml:space="preserve"><value>Workspace {0} · Revision {1} · Snapshot {2}</value></data>
   <data name="{0} rounds · ammo {1} → {2}{3}" xml:space="preserve"><value>{0} Schuss · Munition {1} → {2}{3}</value></data>
   <data name="-99.00 through 1000.00" xml:space="preserve"><value>-99,00 bis 1000,00</value></data>
-  <data name="A new purchase draft is bound to the current saved runner revision." xml:space="preserve"><value>Ein neuer Kaufentwurf ist an die aktuell gespeicherte Runner-Revision gebunden.</value></data>
-  <data name="Apply this digest-bound Core quote to the current clean saved Career revision?" xml:space="preserve"><value>Dieses Digest-gebundene Core-Angebot auf die aktuelle, sauber gespeicherte Karriere-Revision anwenden?</value></data>
   <data name="Available nuyen" xml:space="preserve"><value>Verfügbare Nuyen</value></data>
   <data name="Base cost" xml:space="preserve"><value>Grundkosten</value></data>
   <data name="Black-market discount" xml:space="preserve"><value>Schwarzmarktrabatt</value></data>
@@ -505,77 +503,47 @@ Vorschau: {3}…</value></data>
   <data name="Choose an exact Cyberware source before selecting its grade." xml:space="preserve"><value>Wähle eine exakte Cyberware-Quelle, bevor du ihre Ware-Stufe auswählst.</value></data>
   <data name="Choose cyberware" xml:space="preserve"><value>Cyberware wählen</value></data>
   <data name="Choose one exact grade identity" xml:space="preserve"><value>Eine exakte Ware-Stufen-Identität wählen</value></data>
-  <data name="Choose one exact source identity" xml:space="preserve"><value>Eine exakte Quellenidentität wählen</value></data>
-  <data name="Close this phone undo receipt and prepare a new purchase from the current saved revision?" xml:space="preserve"><value>Diesen Rückgängig-Beleg schließen und einen neuen Kauf aus der aktuellen gespeicherten Revision vorbereiten?</value></data>
   <data name="Confirm and save purchase" xml:space="preserve"><value>Kauf bestätigen und speichern</value></data>
-  <data name="Confirm exact Cyberware purchase" xml:space="preserve"><value>Exakten Cyberware-Kauf bestätigen</value></data>
   <data name="Continue" xml:space="preserve"><value>Fortfahren</value></data>
-  <data name="Core proved the purchase was not saved. Review the current quote before confirming again." xml:space="preserve"><value>Core hat bewiesen, dass der Kauf nicht gespeichert wurde. Prüfe das aktuelle Angebot vor einer neuen Bestätigung.</value></data>
-  <data name="Core saved the Cyberware, Nuyen expense, Essence bookkeeping, and receipt atomically." xml:space="preserve"><value>Core hat Cyberware, Nuyen-Ausgabe, Essenzbuchhaltung und Beleg atomar gespeichert.</value></data>
   <data name="Cyberware" xml:space="preserve"><value>Cyberware</value></data>
   <data name="Cyberware purchase" xml:space="preserve"><value>Cyberware-Kauf</value></data>
-  <data name="Cyberware purchase authority unavailable" xml:space="preserve"><value>Cyberware-Kaufautorität nicht verfügbar</value></data>
   <data name="Discount and markup must be exact invariant numbers." xml:space="preserve"><value>Rabatt und Aufschlag müssen exakte invariante Zahlen sein.</value></data>
-  <data name="Essence discount percent" xml:space="preserve"><value>Essenzrabatt in Prozent</value></data>
   <data name="Exact Core quote" xml:space="preserve"><value>Exaktes Core-Angebot</value></data>
-  <data name="Finish receipt and start another purchase" xml:space="preserve"><value>Beleg abschließen und weiteren Kauf starten</value></data>
-  <data name="Free cost" xml:space="preserve"><value>Kostenlos</value></data>
   <data name="Gear and implants" xml:space="preserve"><value>Ausrüstung und Implantate</value></data>
   <data name="Installed Essence" xml:space="preserve"><value>Verbrauchte Essenz</value></data>
   <data name="Installed cyberware and bioware" xml:space="preserve"><value>Installierte Cyberware und Bioware</value></data>
   <data name="Installed gear" xml:space="preserve"><value>Vorhandene Ausrüstung</value></data>
-  <data name="Instance" xml:space="preserve"><value>Instanz</value></data>
-  <data name="Integer percentage" xml:space="preserve"><value>Ganzzahliger Prozentsatz</value></data>
   <data name="Item" xml:space="preserve"><value>Gegenstand</value></data>
   <data name="Keep purchase" xml:space="preserve"><value>Kauf behalten</value></data>
   <data name="Keep receipt" xml:space="preserve"><value>Beleg behalten</value></data>
-  <data name="Markup percent" xml:space="preserve"><value>Aufschlag in Prozent</value></data>
   <data name="Pinned effective cyberware catalog" xml:space="preserve"><value>Gebundener effektiver Cyberware-Katalog</value></data>
   <data name="Purchase cyberware" xml:space="preserve"><value>Cyberware kaufen</value></data>
   <data name="Quote" xml:space="preserve"><value>Angebot</value></data>
-  <data name="Receipt lookup proved the interrupted purchase was already saved." xml:space="preserve"><value>Die Belegsuche hat bewiesen, dass der unterbrochene Kauf bereits gespeichert wurde.</value></data>
-  <data name="Recovery is locked because neither the exact saved receipt nor an unchanged pre-commit revision can be proven. This phone will not replay the purchase." xml:space="preserve"><value>Die Wiederherstellung ist gesperrt, weil weder der exakte gespeicherte Beleg noch eine unveränderte Revision vor dem Commit bewiesen werden kann. Dieses Telefon wiederholt den Kauf nicht.</value></data>
-  <data name="Remove only the Cyberware and expense proven by this receipt in one new atomic saved revision?" xml:space="preserve"><value>Nur die durch diesen Beleg bewiesene Cyberware und Ausgabe in einer neuen atomar gespeicherten Revision entfernen?</value></data>
   <data name="SR5 Career · Atomic purchase receipt" xml:space="preserve"><value>SR5 Karriere · Atomarer Kaufbeleg</value></data>
   <data name="SR5 Career · Typed commerce" xml:space="preserve"><value>SR5 Karriere · Typisierter Handel</value></data>
   <data name="Select one exact top-level Cyberware source and grade, review Core's current Nuyen and Essence quote, then confirm separately." xml:space="preserve"><value>Wähle eine exakte Cyberware-Quelle der obersten Ebene und Ware-Stufe, prüfe Cores aktuelles Nuyen- und Essenzangebot und bestätige anschließend separat.</value></data>
-  <data name="Source bytes" xml:space="preserve"><value>Quelldaten</value></data>
   <data name="Source-authorized grades" xml:space="preserve"><value>Von der Quelle erlaubte Ware-Stufen</value></data>
   <data name="Source-bound catalog → configuration → Core quote → durable receipt" xml:space="preserve"><value>Quellengebundener Katalog → Konfiguration → Core-Angebot → dauerhafter Beleg</value></data>
   <data name="Start another purchase" xml:space="preserve"><value>Weiteren Kauf starten</value></data>
   <data name="The exact Cyberware catalog changed or became unavailable. Return to the purchase page." xml:space="preserve"><value>Der exakte Cyberware-Katalog hat sich geändert oder ist nicht mehr verfügbar. Kehre zur Kaufseite zurück.</value></data>
-  <data name="The exact quote and new stable identities are durably reviewed. Confirm separately." xml:space="preserve"><value>Das exakte Angebot und die neuen stabilen Identitäten sind dauerhaft geprüft. Bestätige separat.</value></data>
-  <data name="The phone draft was restored for this exact runner and catalog revision." xml:space="preserve"><value>Der Telefonentwurf wurde für diesen exakten Runner und diese Katalogrevision wiederhergestellt.</value></data>
-  <data name="The purchase outcome is not provable from the current receipt and runner revision." xml:space="preserve"><value>Das Kaufergebnis ist anhand des aktuellen Belegs und der Runner-Revision nicht beweisbar.</value></data>
-  <data name="The receipt-bound Cyberware purchase was undone in one saved revision." xml:space="preserve"><value>Der beleggebundene Cyberware-Kauf wurde in einer gespeicherten Revision rückgängig gemacht.</value></data>
-  <data name="The runner or catalog changed. The selection was rebound and the old review was discarded." xml:space="preserve"><value>Der Runner oder Katalog hat sich geändert. Die Auswahl wurde neu gebunden und die alte Prüfung verworfen.</value></data>
   <data name="This commerce hub requires one loaded, created SR5 runner." xml:space="preserve"><value>Dieser Handelsbereich benötigt einen geladenen, fertig erstellten SR5-Runner.</value></data>
-  <data name="Undo exact Cyberware purchase" xml:space="preserve"><value>Exakten Cyberware-Kauf rückgängig machen</value></data>
   <data name="Undo this purchase" xml:space="preserve"><value>Diesen Kauf rückgängig machen</value></data>
-  <data name="Update exact quote" xml:space="preserve"><value>Exaktes Angebot aktualisieren</value></data>
   <data name="{0} · {1} · {2} {3}" xml:space="preserve"><value>{0} · {1} · {2} {3}</value></data>
   <data name="Cost × {0} · Essence × {1} · availability {2}" xml:space="preserve"><value>Kosten × {0} · Essenz × {1} · Verfügbarkeit {2}</value></data>
   <data name="Catalog" xml:space="preserve"><value>Katalog</value></data>
   <data name="Charged now" xml:space="preserve"><value>Jetzt belastet</value></data>
   <data name="Choose grade" xml:space="preserve"><value>Qualitätsstufe wählen</value></data>
-  <data name="Confirm creates exactly one Cyberware instance and one Nuyen expense in one atomic saved revision. It does not create a calendar entry or apply elapsed time." xml:space="preserve"><value>Bestätigen erstellt genau eine Cyberware-Instanz und eine Nuyen-Ausgabe in einer atomar gespeicherten Revision. Es erstellt keinen Kalendereintrag und wendet keine verstrichene Zeit an.</value></data>
-  <data name="Elapsed time mutation" xml:space="preserve"><value>Änderung verstrichener Zeit</value></data>
   <data name="Essence hole before / after" xml:space="preserve"><value>Essenzloch vorher / nachher</value></data>
   <data name="Expense time" xml:space="preserve"><value>Ausgabenzeitpunkt</value></data>
   <data name="Grade" xml:space="preserve"><value>Qualitätsstufe</value></data>
   <data name="Grade availability modifier" xml:space="preserve"><value>Verfügbarkeitsmodifikator der Qualitätsstufe</value></data>
   <data name="Keep reviewing" xml:space="preserve"><value>Weiter prüfen</value></data>
-  <data name="Lock exact review" xml:space="preserve"><value>Exakte Prüfung sperren</value></data>
-  <data name="New Cyberware instance" xml:space="preserve"><value>Neue Cyberware-Instanz</value></data>
-  <data name="New Nuyen expense" xml:space="preserve"><value>Neue Nuyen-Ausgabe</value></data>
   <data name="Nuyen after purchase" xml:space="preserve"><value>Nuyen nach dem Kauf</value></data>
   <data name="Nuyen before / after" xml:space="preserve"><value>Nuyen vorher / nachher</value></data>
   <data name="Review one exact point of Edge use before the run. Loadout, preparation, contacts, and commitments remain unavailable until they have typed authority." xml:space="preserve"><value>Prüfe vor dem Run genau einen Edge-Einsatz. Ausrüstung, Vorbereitung, Kontakte und Verpflichtungen bleiben nicht verfügbar, bis sie eine typisierte Autorität besitzen.</value></data>
   <data name="Settings profile" xml:space="preserve"><value>Einstellungsprofil</value></data>
   <data name="Source availability" xml:space="preserve"><value>Quellenverfügbarkeit</value></data>
   <data name="Typed mutation scope" xml:space="preserve"><value>Typisierter Änderungsumfang</value></data>
-  <data name="Unavailable · this bounded command carries no calendar or elapsed-time mutation" xml:space="preserve"><value>Nicht verfügbar · dieser begrenzte Befehl enthält keine Kalender- oder verstrichene Zeitänderung</value></data>
-  <data name="Verified Career receipt" xml:space="preserve"><value>Verifizierter Karrierenachweis</value></data>
   <data name="available" xml:space="preserve"><value>verfügbar</value></data>
   <data name="cost {0} · Essence {1} · availability {2} · {3} {4}" xml:space="preserve"><value>Kosten {0} · Essenz {1} · Verfügbarkeit {2} · {3} {4}</value></data>
   <data name="not present" xml:space="preserve"><value>nicht vorhanden</value></data>
@@ -584,13 +552,7 @@ Vorschau: {3}…</value></data>
   <data name="{0} / {1}" xml:space="preserve"><value>{0} / {1}</value></data>
   <data name="{0} nuyen" xml:space="preserve"><value>{0} Nuyen</value></data>
   <data name="{0} · {1} · {2}" xml:space="preserve"><value>{0} · {1} · {2}</value></data>
-  <data name="Excluded unsupported catalog rows" xml:space="preserve"><value>Ausgeschlossene nicht unterstützte Katalogzeilen</value></data>
   <data name="Final availability" xml:space="preserve"><value>Endgültige Verfügbarkeit</value></data>
-  <data name="Karma mutation" xml:space="preserve"><value>Karma-Änderung</value></data>
-  <data name="None · this bounded purchase command contains no Karma field" xml:space="preserve"><value>Keine · dieser begrenzte Kaufbefehl enthält kein Karma-Feld</value></data>
-  <data name="Bounded command prerequisites" xml:space="preserve"><value>Voraussetzungen des begrenzten Befehls</value></data>
-  <data name="Satisfied for this exact Core quote; final availability and elapsed time remain unresolved" xml:space="preserve"><value>Für dieses exakte Core-Angebot erfüllt; endgültige Verfügbarkeit und verstrichene Zeit bleiben ungeklärt</value></data>
-  <data name="Unavailable · Core carries the source expression and grade modifier separately" xml:space="preserve"><value>Nicht verfügbar · Core führt Quellausdruck und Qualitätsstufenmodifikator getrennt</value></data>
   <data name="Ammo reconciliation" xml:space="preserve"><value>Munitionsabgleich</value></data>
   <data name="Arbitrary expenses" xml:space="preserve"><value>Beliebige Ausgaben</value></data>
   <data name="Contact selection" xml:space="preserve"><value>Kontaktauswahl</value></data>
@@ -1147,9 +1109,6 @@ Vorschau: {3}…</value></data>
   <data name="Review and accept the listed obligations first." xml:space="preserve"><value>Prüfe und akzeptiere zuerst die aufgeführten Verpflichtungen.</value></data>
   <data name="The selected benefit, grade or obligations are not currently allowed. Nothing was changed." xml:space="preserve"><value>Der gewählte Vorteil, Grad oder die Verpflichtungen sind derzeit nicht zulässig. Es wurde nichts geändert.</value></data>
   <data name="Allowed ratings: {0}–{1}" xml:space="preserve"><value>Zulässige Stufen: {0}–{1}</value></data>
-  <data name="Choose a rating within the current source range." xml:space="preserve"><value>Wähle eine Stufe im aktuellen Bereich der Quelle.</value></data>
-  <data name="Configuration changed. Update the exact quote before reviewing or confirming." xml:space="preserve"><value>Die Konfiguration wurde geändert. Aktualisiere das exakte Angebot vor der Prüfung oder Bestätigung.</value></data>
-  <data name="The Cyberware configuration changed. Reload the purchase page." xml:space="preserve"><value>Die Cyberware-Konfiguration wurde geändert. Lade die Kaufseite neu.</value></data>
   <data name="Career · Contacts" xml:space="preserve"><value>Karriere · Kontakte</value></data>
   <data name="Contact changes are unavailable. Reopen Contacts to retry." xml:space="preserve"><value>Kontaktänderungen sind nicht verfügbar. Öffne Kontakte erneut, um es noch einmal zu versuchen.</value></data>
   <data name="Contact changes are unavailable. Viewing contacts does not change your runner." xml:space="preserve"><value>Kontaktänderungen sind nicht verfügbar. Das Anzeigen der Kontakte verändert deinen Runner nicht.</value></data>
@@ -5751,4 +5710,35 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="This skill group cannot advance." xml:space="preserve"><value>Diese Fertigkeitsgruppe kann nicht gesteigert werden.</value></data>
   <data name="Group {0} · cost rating {1} · maximum {2}" xml:space="preserve"><value>Gruppe {0} · Kostenstufe {1} · Maximum {2}</value></data>
   <data name="Karma cost unavailable" xml:space="preserve"><value>Karmakosten nicht verfügbar</value></data>
+  <data name="Buy {0} for {1}? Installed Essence: {2}. This also records a nuyen expense." xml:space="preserve"><value>Möchtest du {0} für {1} kaufen? Essenz des Implantats: {2}. Dabei wird auch eine Nuyen-Ausgabe erfasst.</value></data>
+  <data name="Calendar and time" xml:space="preserve"><value>Kalender und Spielzeit</value></data>
+  <data name="Choose a grade" xml:space="preserve"><value>Wähle eine Qualitätsstufe</value></data>
+  <data name="Choose a rating within the allowed range." xml:space="preserve"><value>Wähle eine Stufe im erlaubten Bereich.</value></data>
+  <data name="Choose the next purchase and review its cost and Essence." xml:space="preserve"><value>Wähle den nächsten Kauf und prüfe Kosten und Essenz.</value></data>
+  <data name="Confirm cyberware purchase" xml:space="preserve"><value>Cyberware-Kauf bestätigen</value></data>
+  <data name="Cost and Essence" xml:space="preserve"><value>Kosten und Essenz</value></data>
+  <data name="Cyberware purchase unavailable" xml:space="preserve"><value>Cyberware-Kauf nicht verfügbar</value></data>
+  <data name="Grade unavailable" xml:space="preserve"><value>Qualitätsstufe nicht verfügbar</value></data>
+  <data name="Keep this receipt on this phone to undo. A later saved change or starting another purchase ends this undo option." xml:space="preserve"><value>Bewahre diesen Beleg auf diesem Telefon auf, um den Kauf rückgängig machen zu können. Sobald du weitere Änderungen speicherst oder einen weiteren Kauf startest, entfällt diese Möglichkeit.</value></data>
+  <data name="No calendar entry is created and no time is advanced." xml:space="preserve"><value>Es wird kein Kalendereintrag erstellt und keine Spielzeit fortgeschrieben.</value></data>
+  <data name="No change" xml:space="preserve"><value>Unverändert</value></data>
+  <data name="Not calculated here. Check availability and purchase timing with your group." xml:space="preserve"><value>Wird hier nicht berechnet. Kläre Verfügbarkeit und Kaufdauer mit deiner Gruppe.</value></data>
+  <data name="Not recorded on this receipt" xml:space="preserve"><value>Auf diesem Beleg nicht erfasst</value></data>
+  <data name="Purchase saved" xml:space="preserve"><value>Kauf gespeichert</value></data>
+  <data name="Purchase saved with its nuyen expense and Essence changes." xml:space="preserve"><value>Der Kauf wurde mit der Nuyen-Ausgabe und den Essenzänderungen gespeichert.</value></data>
+  <data name="Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored." xml:space="preserve"><value>Kauf rückgängig gemacht. Das Implantat und seine Ausgabe wurden entfernt. Nuyen und Essenzlochwerte wurden wiederhergestellt.</value></data>
+  <data name="Saves one implant and one nuyen expense together. Karma stays the same. No calendar entry is created and no time is advanced." xml:space="preserve"><value>Speichert ein Implantat und eine Nuyen-Ausgabe zusammen. Karma bleibt unverändert. Es wird kein Kalendereintrag erstellt und keine Spielzeit fortgeschrieben.</value></data>
+  <data name="Start a new purchase? This closes the current receipt and ends undo for this purchase on this phone." xml:space="preserve"><value>Einen neuen Kauf starten? Damit schließt du den aktuellen Beleg und kannst diesen Kauf auf diesem Telefon nicht mehr rückgängig machen.</value></data>
+  <data name="The interrupted purchase was already saved. It was not bought again." xml:space="preserve"><value>Der unterbrochene Kauf war bereits gespeichert. Es wurde kein weiterer Kauf durchgeführt.</value></data>
+  <data name="The purchase is ready to confirm. Nothing has been bought yet." xml:space="preserve"><value>Der Kauf ist bereit zur Bestätigung. Es wurde noch nichts gekauft.</value></data>
+  <data name="The purchase result could not be verified. No purchase will be retried on this phone. Check the saved runner before continuing." xml:space="preserve"><value>Das Kaufergebnis konnte nicht bestätigt werden. Auf diesem Telefon wird der Kauf nicht erneut versucht. Prüfe den gespeicherten Runner, bevor du fortfährst.</value></data>
+  <data name="The purchase was not saved. Review the current cost and Essence before confirming again." xml:space="preserve"><value>Der Kauf wurde nicht gespeichert. Prüfe die aktuellen Kosten und die Essenz, bevor du erneut bestätigst.</value></data>
+  <data name="The runner or available cyberware changed. Review the current choices again." xml:space="preserve"><value>Der Runner oder die verfügbare Cyberware hat sich geändert. Prüfe deine aktuellen Auswahlmöglichkeiten erneut.</value></data>
+  <data name="This purchase changed. Reload the page to review it again." xml:space="preserve"><value>Dieser Kauf hat sich geändert. Lade die Seite neu, um ihn erneut zu prüfen.</value></data>
+  <data name="Undo cyberware purchase" xml:space="preserve"><value>Cyberware-Kauf rückgängig machen</value></data>
+  <data name="Undo {0}? Remove the implant and its nuyen expense, refund {1}, and restore the previous Essence hole values." xml:space="preserve"><value>Möchtest du {0} rückgängig machen? Das Implantat und seine Nuyen-Ausgabe werden entfernt, {1} erstattet und die vorherigen Essenzlochwerte wiederhergestellt.</value></data>
+  <data name="Update price and Essence" xml:space="preserve"><value>Preis und Essenz aktualisieren</value></data>
+  <data name="Whole-number percentage" xml:space="preserve"><value>Ganzzahliger Prozentsatz</value></data>
+  <data name="Your choices changed. Update the price and Essence before reviewing or confirming." xml:space="preserve"><value>Deine Auswahl hat sich geändert. Aktualisiere Preis und Essenz, bevor du den Kauf prüfst oder bestätigst.</value></data>
+  <data name="Your saved purchase progress was restored." xml:space="preserve"><value>Dein gespeicherter Kaufstand wurde wiederhergestellt.</value></data>
 </root>
