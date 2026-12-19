@@ -343,7 +343,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -351,10 +351,11 @@ internal static partial class AfterRunAuthorityHarness
             {
                 File.WriteAllText(Path.Combine(directory.FullName, "scenario"), scenario);
                 await Child("save");
-                if (scenario == "retained-offline-open")
+                if (scenario is "retained-offline-open" or "retained-offline-purchase")
                     Directory.Delete(Path.Combine(directory.FullName, "amended-sources"), recursive: true);
                 await Child("reopen");
-                if (scenario == "retained-offline-open") await Child("confirm");
+                if (scenario == "retained-offline-purchase") await Child("purchase-reopen");
+                if (scenario is "retained-offline-open" or "retained-offline-purchase") await Child("confirm");
                 if (scenario is "offline" or "coalesced") await Child("unmodified");
                 Console.WriteLine("PASS fresh-process saved runner: " + scenario);
             }
@@ -376,7 +377,7 @@ internal static partial class AfterRunAuthorityHarness
                 // the entire ordered rule environment in the first child.
                 // Keep the separate deadlines on actual Save and roster actions.
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
-                    scenario == "retained-offline-open" ? 300 : 90));
+                    scenario is "retained-offline-open" or "retained-offline-purchase" ? 300 : 90));
                 try { await process.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested)
                 {
@@ -393,7 +394,15 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessAsync(string contentRoot, string packet, string phase)
     {
         string scenario = File.ReadAllText(Path.Combine(packet, "scenario"));
-        bool retained = scenario == "retained-offline-open";
+        bool purchaseScenario = scenario == "retained-offline-purchase";
+        bool retained = scenario == "retained-offline-open" || purchaseScenario;
+        if (retained && phase != "save")
+            Require(!Directory.Exists(Path.Combine(packet, "amended-sources")),
+                "Cold retained reopen must have no external amendment directory.");
+        var purchase = purchaseScenario && phase is ("purchase-reopen" or "confirm")
+            ? JsonSerializer.Deserialize<CharacterCareerGearPurchaseReceipt>(File.ReadAllText(Path.Combine(packet, "purchase.json")))
+                ?? throw new InvalidDataException("Missing actual gear purchase receipt.")
+            : null;
         var elapsed = Stopwatch.StartNew();
         void Observe(string step)
         {
@@ -476,13 +485,13 @@ internal static partial class AfterRunAuthorityHarness
         RetainedSyncInterruptedTransport? amendedUpload = null;
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
             persistenceRoaming: sync, accountService: account.Account, retainedStateDirectory: statePath, localRosterMetadata: true,
-            retainedRuleSources: retained, persistenceRoamingFactory: retained ? services =>
+            retainedRuleSources: retained, careerGearPurchases: purchaseScenario, persistenceRoamingFactory: retained ? services =>
             {
                 var retainedStore = services.GetRequiredService<IWorkspaceStore>();
                 var queries = services.GetRequiredService<ICharacterFileQueries>();
                 var rules = new WorkspaceRuleEnvironmentClient(retainedStore, account.Owner,
                     services.GetRequiredService<ICharacterSourceDataResolver>(), queries);
-                amendedUpload = new RetainedSyncInterruptedTransport(account.Transport, queries, statePath);
+                amendedUpload = new RetainedSyncInterruptedTransport(account.Transport, queries, statePath) { Purchase = purchase };
                 return sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
                     new WorkspaceContinuationExportService(retainedStore, account.Owner), amendedUpload, statePath, rules);
             } : null);
@@ -595,7 +604,7 @@ internal static partial class AfterRunAuthorityHarness
                 && amendedUpload.Environment.WorkspaceId == id, "Cold recovery lost the original server request identity.");
         }
         if (scenario == "remote-conflict") remote!["serverToken"] = new string('f', 64);
-        offline = phase != "confirm" && scenario is ("offline-open" or "retained-offline-open" or "unknown-newer-offline");
+        offline = phase != "confirm" && (retained || scenario is "offline-open" or "unknown-newer-offline");
         loseResponse = scenario is "unknown-offline" or "unknown-newer-offline";
         await runtime.Coordinator.InitializeAsync();
         if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator) is Task hydration)
@@ -668,7 +677,8 @@ internal static partial class AfterRunAuthorityHarness
                 && runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync
                 && JsonSerializer.Serialize(ReadLocal()) == before,
                 "Cold native reopen must check the same interrupted original without publishing or changing local data.");
-            RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            if (purchase is null) RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            else RequireRetainedSavedRunnerPurchase(runtime, account.Owner, owner, id, packet, purchase);
             await CheckAmendedConfirmedReturnAsync(runtime, account, owner, id, packet, amendedUpload);
             Observe("confirmed-return-checked");
             return;
@@ -679,10 +689,25 @@ internal static partial class AfterRunAuthorityHarness
                 && amendedUpload is { Attempts: 0, LegacyAttempts: 0, Lookups: 0 }
                 && sync.ReadPendingSync(owner, id) == false && runtime.Coordinator.CanSyncSavedRunner,
                 "Fresh retained reopen must attempt offline preflight, keep the saved-runner action and remain unsent.");
-            RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            if (purchase is null) RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            else RequireRetainedSavedRunnerPurchase(runtime, account.Owner, owner, id, packet, purchase);
             Require(File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)).AsSpan()
-                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, purchase is null ? "retained-record.json" : "retained-purchase-record.json"))),
                 "Unsuccessful reopen sync changed the durable retained record or binding.");
+            if (purchaseScenario && phase == "reopen")
+            {
+                purchase = await PurchaseRetainedSavedRunnerGearAsync(runtime, account.Owner, owner, id, packet);
+                Require(publishAttempts == 0 && publishes == 0 && recoveries == 0
+                    && amendedUpload is { Attempts: 0, LegacyAttempts: 0, Lookups: 0 }
+                    && sync.ReadPendingSync(owner, id) == false,
+                    "The offline native purchase dispatched a publication.");
+                File.WriteAllText(Path.Combine(packet, "purchase.json"), JsonSerializer.Serialize(purchase));
+                File.WriteAllBytes(Path.Combine(packet, "retained-purchase-record.json"),
+                    File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)));
+                File.WriteAllText(Path.Combine(packet, "local.json"), JsonSerializer.Serialize(ReadLocal()));
+                Observe("native-purchase-saved");
+                return;
+            }
             offline = false;
             Observe("offline-reopen-verified");
             await CheckAmendedReconnectAsync(runtime, owner, id, packet, amendedUpload!);
@@ -781,12 +806,14 @@ internal static partial class AfterRunAuthorityHarness
             && sync.RecoveryMessage?.Contains("Online save unconfirmed", StringComparison.Ordinal) == true
             && sync.RecoveryMessage.Contains("Don’t upload it again", StringComparison.Ordinal),
             "Native retry must retain the original and display unresolved-upload guidance. " + sync.RecoveryMessage);
-        byte[] record = File.ReadAllBytes(Path.Combine(packet, "retained-record.json"));
+        byte[] record = File.ReadAllBytes(Path.Combine(packet,
+            transport.Purchase is null ? "retained-record.json" : "retained-purchase-record.json"));
         using var retained = JsonDocument.Parse(record);
         var savedBinding = retained.RootElement.GetProperty("RetainedRuleSources")
             .GetProperty("CurrentEnvironment").Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
         Require(transport.Environment is { } sent && sent.OwnerId == owner.Owner.NormalizedValue && sent.WorkspaceId == id
-            && sent.ContentRevision == 2 && sent.SavedRevision == 2 && sent.CaptureDigest == savedBinding.CaptureDigest
+            && sent.ContentRevision == (transport.Purchase?.CommittedWorkspaceRevision ?? 2)
+            && sent.SavedRevision == sent.ContentRevision && sent.CaptureDigest == savedBinding.CaptureDigest
             && sent.EffectivePolicyDigest == savedBinding.EffectivePolicyDigest
             && sent.ExecutionProfileFingerprint == savedBinding.ExecutionProfileFingerprint
             && JsonSerializer.Serialize(sent.OrderedCustomSources) == JsonSerializer.Serialize(savedBinding.OrderedCustomSources)
@@ -808,15 +835,30 @@ internal static partial class AfterRunAuthorityHarness
             && runtime.Coordinator.State.WorkspaceId == id && runtime.Coordinator.State.ContentRevision == revision
             && runtime.Coordinator.State.SavedRevision == revision;
         await runtime.Coordinator.SyncSavedRunnerAsync();
-        Require(StillSelected(2) && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('b', 64)
+        Require(StillSelected(interrupted.Purchase?.CommittedWorkspaceRevision ?? 2)
+            && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('b', 64)
             && transport.Attempts == 0 && transport.Lookups == 1 && interrupted.Attempts == 0 && interrupted.Lookups == 1
             && sync.ReadPendingSync(owner, id) == false
             && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync
             && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) == true
             && runtime.Coordinator.ToolbarSaveMessage is null
             && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
-                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet,
+                    interrupted.Purchase is null ? "retained-record.json" : "retained-purchase-record.json"))),
             "The exact original receipt did not advance the base without replay or local changes. " + sync.RecoveryMessage);
+        if (interrupted.Purchase is { } purchase)
+        {
+            RequireRetainedSavedRunnerPurchase(runtime, account.Owner, owner, id, packet, purchase);
+            await runtime.Coordinator.SyncSavedRunnerAsync();
+            Require(transport.Attempts == 0 && transport.Lookups == 1 && interrupted.Attempts == 0
+                && interrupted.LegacyAttempts == 0 && interrupted.Lookups == 1
+                && sync.ReadPendingSync(owner, id) == false && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+                && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-purchase-record.json"))),
+                "Confirmed purchase sync replayed the original or changed the durable purchase.");
+            Console.WriteLine("OBSERVATION amended native purchase: cold original confirmed without replay; 80 charged once, owned gear and revision 3 retained");
+            return;
+        }
 
         int requests = account.ContinuationRequests;
         var persistence = (IOwnerBoundWorkspacePersistencePresenter)runtime.Presenter;
@@ -968,6 +1010,7 @@ internal static partial class AfterRunAuthorityHarness
         internal long ExpectedRevision;
         internal string? ExpectedToken;
         internal WorkspaceCurrentRuleEnvironmentBinding? Environment;
+        internal CharacterCareerGearPurchaseReceipt? Purchase;
         internal RetainedSyncConfirmedTransport? Confirmed;
 
         public Task<IReadOnlyList<AndroidWorkspaceContinuationItem>> ListContinuationsAsync(
@@ -1002,6 +1045,13 @@ internal static partial class AfterRunAuthorityHarness
             if (closure.ExportContinuation().SnapshotDigest != continuation.SnapshotDigest)
                 throw new InvalidDataException("The private archive belongs to a different continuation.");
             Environment = closure.InspectCurrentEnvironment();
+            if (Purchase is { } purchase)
+            {
+                Require(Environment.ContentRevision == purchase.CommittedWorkspaceRevision
+                    && Environment.SavedRevision == purchase.CommittedWorkspaceRevision,
+                    "The interrupted archive omitted the actual purchase revision.");
+                RequireRetainedPurchasedGear(continuation.Snapshot.Workspace.Document.Content, purchase);
+            }
             // The synthetic server may lose the response, but the client must
             // already have durable custody of the exact request before sending.
             using var writer = _journal.Enter();
@@ -1119,6 +1169,100 @@ internal static partial class AfterRunAuthorityHarness
             binding.ResolverSemantics, binding.SourceOrder, binding.RequiredPackageSetDigest, binding.RequiredRulePacks,
             binding.RequiredAssets, binding.OrderedCustomSources, binding.RetainedSettingsFile,
             binding.ExecutionProfile, binding.ExecutionProfileFingerprint }));
+    }
+
+    private static async Task<CharacterCareerGearPurchaseReceipt> PurchaseRetainedSavedRunnerGearAsync(
+        NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners, OwnerContextStamp owner,
+        CharacterWorkspaceId id, string packet)
+    {
+        var coordinator = runtime.Coordinator;
+        Require(coordinator.CanEnterCareerGearPurchase, "The cold retained Career runner cannot enter native Buy gear.");
+        var entry = coordinator.CaptureCareerSocialEntry()
+            ?? throw new InvalidOperationException("The cold retained Career runner has no native commerce entry.");
+        bool Current() => owners.Capture() == owner && coordinator.State.WorkspaceId == id;
+        var screen = await coordinator.LoadCareerGearPurchaseAsync(entry, Current, default)
+            ?? throw new InvalidOperationException("Native retained gear catalog loading returned no screen.");
+        Require(screen.Pending is null && screen.CatalogResult is
+            { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: not null },
+            $"Native retained gear catalog unavailable: {screen.CatalogResult?.Outcome}; {JsonSerializer.Serialize(screen.CatalogResult?.Blockers)}");
+        var sourceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var row = screen.CatalogResult!.Catalog!.Rows.SingleOrDefault(candidate => candidate.SourceId == sourceId);
+        Require(row is not null && coordinator.SelectCareerGearPurchase(screen, row)
+            && coordinator.ConfigureCareerGearPurchase(screen, 0, "1", "0", false),
+            $"The amended native gear row cannot be selected: {JsonSerializer.Serialize(row?.Blockers)}");
+        var quoted = await coordinator.PreviewCareerGearPurchaseAsync(screen, Current, default);
+        var review = quoted.Review
+            ?? throw new InvalidOperationException("Native retained gear preview blocked: " + quoted.Blocker);
+        Require(review.Preview.Quote.TotalCost == 80m && review.Preview.Quote.NuyenBefore == 1000m
+            && review.Preview.Quote.NuyenAfter == 920m && review.Preview.Command.Request.Quantity == 1m
+            && !review.Preview.Command.ExplicitlyConfirmed,
+            "Native Buy gear did not quote the ordered retained amendments at 80 instead of 50.");
+        RequireRetainedSavedRunnerEdit(runtime, owners, owner, id, packet);
+        Require(File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
+            .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+            "Loading or reviewing native gear changed the saved runner before confirmation.");
+        var before = ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved;
+        Require(XElement.Parse(before.Document.Content).Element("gears")?.Elements("gear")
+            .Any(gear => (string?)gear.Element("sourceid") == sourceId.ToString("D")) != true,
+            "The amended purchase fixture already owns this item.");
+
+        // Queue the repeated native confirmation against the same issued review.
+        // Only the coordinator may dispatch the actual production commit.
+        var confirmation = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
+        var duplicate = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
+        var result = await confirmation;
+        Require(await duplicate is null, "A repeated native confirmation dispatched the purchase again.");
+        Require(result is { Status: CareerGearPurchaseStatus.Saved, Receipt: not null },
+            $"Native retained gear confirmation did not resolve Saved: {result?.Status}; {coordinator.Notice}");
+        var receipt = result!.Receipt!;
+        Require(receipt.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
+            && receipt.CommittedWorkspaceRevision == before.ContentRevision + 1,
+            "The native purchase receipt is not the exact confirmed command and next actual revision.");
+        RequireRetainedSavedRunnerPurchase(runtime, owners, owner, id, packet, receipt);
+        return receipt;
+    }
+
+    private static void RequireRetainedSavedRunnerPurchase(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet, CharacterCareerGearPurchaseReceipt receipt)
+    {
+        byte[] record = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
+        var (saved, sources) = ReadRetainedSavedRunnerSources(runtime, owners, owner, id);
+        Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json"))
+            && receipt.CommittedWorkspaceRevision == 3 && saved.ContentRevision == 3 && saved.SavedRevision == 3
+            && runtime.Coordinator.State.WorkspaceId == id
+            && runtime.Coordinator.State.ContentRevision == 3 && runtime.Coordinator.State.SavedRevision == 3,
+            "The actual native purchase lost its saved revision or original ordered retained sources.");
+        RequireRetainedPurchasedGear(saved.Document.Content, receipt);
+        var purchases = (WorkspaceCharacterCareerGearPurchaseService)runtime.Services
+            .GetRequiredService<ICharacterCareerGearPurchaseService>();
+        var lookup = purchases.RunWithOwnerLease(owners, owner, current => current.Lookup(owner.Owner, id,
+            receipt.Command.Request.OperationId, receipt.CommandDigest));
+        Require(lookup.Outcome is CharacterCareerGearPurchaseOutcome.Applied or CharacterCareerGearPurchaseOutcome.Replayed
+            && lookup.Receipt is not null && CharacterCareerGearPurchaseTransaction.IsCoherent(lookup.Receipt)
+            && JsonSerializer.Serialize(lookup.Receipt) == JsonSerializer.Serialize(receipt)
+            && new CareerGearPurchaseJournal(Path.Combine(runtime.StateDirectory, "career-gear-purchases")).Read(owner, id) is null
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
+            "Durable native purchase lookup lost the exact receipt, left pending custody or changed the runner.");
+    }
+
+    private static void RequireRetainedPurchasedGear(string content, CharacterCareerGearPurchaseReceipt receipt)
+    {
+        var xml = XElement.Parse(content);
+        var sourceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var owned = xml.Element("gears")?.Elements("gear")
+            .Where(gear => (string?)gear.Element("sourceid") == sourceId.ToString("D")).ToArray() ?? [];
+        Require(receipt.Quote.Source.SourceId == sourceId
+            && receipt.Command.Request.Quantity == 1m && receipt.Command.ExplicitlyConfirmed
+            && receipt.Quote.TotalCost == 80m && receipt.Quote.NuyenBefore == 1000m && receipt.Quote.NuyenAfter == 920m
+            && (decimal?)xml.Element("nuyen") == 920m && owned.Length == 1
+            && (string?)owned[0].Element("guid") == receipt.Quote.GearId.ToString("D")
+            && XNode.DeepEquals(owned[0], XElement.Parse(receipt.Quote.GearXml))
+            && xml.Element("customdatadirectorynames")?.Elements("directoryname").Select(item => item.Value)
+                .SequenceEqual(new[] { "Seed9967", "First", "Second" }) == true
+            && xml.Element("notes")?.Value == "Offline original modification"
+            && xml.Element("gamenotes")?.Value == "Offline retained game notes"
+            && xml.Element("groupnotes")?.Value == "Offline retained group notes",
+            "The persisted purchase must contain exactly one quoted gear copy, charge exactly 80, and preserve the retained runner.");
     }
 
     private static void RequireRetainedSavedRunnerEdit(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
