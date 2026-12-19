@@ -134,8 +134,15 @@ def test_reputation_resources_preserve_locale_and_placeholder_parity():
     for suffix in ("", ".de", ".es"):
         nodes = ET.parse(RESOURCES / f"PhoneStrings{suffix}.resx").getroot().findall("data")
         catalogs.append({node.attrib["name"]: node.findtext("value") for node in nodes})
-    keys = {key for key in catalogs[0] if key.startswith("ReputationWizard")}
-    assert len(keys) == 39
+    expected = """
+        Awareness Burn ChooseHistory CloseSuperseded ClosedReceipt Comparison Confirm
+        Done Editing History HistoryRow InputHelp Intro InvalidInput Loading Newer
+        Notoriety Older OutcomeUnknown Pending PendingAdjustment PendingBurn Preview
+        Reason Recorded Recover RefreshRequired Reload Resume Retry Review
+        ReviewUnavailable RunnerChanged SavedReceipt Scope SeparateBurn StreetCred
+        Superseded Title Unavailable Values Working
+    """
+    keys = {"ReputationWizard" + name for name in expected.split()}
     for catalog in catalogs:
         assert {key for key in catalog if key.startswith("ReputationWizard")} == keys
         for key in keys:

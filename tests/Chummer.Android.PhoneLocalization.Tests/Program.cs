@@ -9,7 +9,23 @@ internal static class Program
         UnsupportedCulturesFailClosedToEnglishUi();
         ResourcesResolveInAllSupportedLanguages();
         InitializationDoesNotChangeFormattingCulture();
-        Console.WriteLine("Phone localization tests passed: 4");
+        RosterSuppressesOnlyMatchingRestoreSummaries();
+        Console.WriteLine("Phone localization tests passed: 5");
+    }
+
+    private static void RosterSuppressesOnlyMatchingRestoreSummaries()
+    {
+        Require(PhoneStrings.IsRedundantRosterNotice("Restored 1 runner dossier.", 1));
+        Require(PhoneStrings.IsRedundantRosterNotice("Restored 12 runner dossiers.", 12));
+        Require(!PhoneStrings.IsRedundantRosterNotice("Restored 0 runner dossiers.", 0));
+        Require(!PhoneStrings.IsRedundantRosterNotice("Restored 1 runner dossier.", 2));
+        Require(!PhoneStrings.IsRedundantRosterNotice("Restored 2 runner dossiers.", 1));
+        foreach (string? notice in new string?[]
+        {
+            null, "Restored 02 runner dossiers.", "Restored 2 runner dossiers. One failed.",
+            "Account recovery is still finishing.", "Damage track updated.", "Saved."
+        })
+            Require(!PhoneStrings.IsRedundantRosterNotice(notice, 2));
     }
 
     private static void RegionalCulturesRemainRegionalAndSupported()
