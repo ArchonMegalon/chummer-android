@@ -708,9 +708,9 @@ internal static partial class AfterRunAuthorityHarness
                 int writes = gear.Commits;
                 foreach (var (culture, firstCopy, secondCopy) in new[]
                 {
-                    ("en-US", "Medkit Supplies · Copy 1 of 2", "Medkit Supplies · Copy 2 of 2"),
-                    ("de-DE", "Medkit Supplies · Exemplar 1 von 2", "Medkit Supplies · Exemplar 2 von 2"),
-                    ("es-ES", "Medkit Supplies · Copia 1 de 2", "Medkit Supplies · Copia 2 de 2")
+                    ("en-US", "Medkit Supplies (×3) · Copy 1 of 2", "Medkit Supplies (×3) · Copy 2 of 2"),
+                    ("de-DE", "Medkit Supplies (×3) · Exemplar 1 von 2", "Medkit Supplies (×3) · Exemplar 2 von 2"),
+                    ("es-ES", "Medkit Supplies (×3) · Copia 1 de 2", "Medkit Supplies (×3) · Copia 2 de 2")
                 })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
@@ -718,7 +718,7 @@ internal static partial class AfterRunAuthorityHarness
                     var rows = Rows();
                     Require(rows.Length == 3 && rows.Contains(firstCopy + ": equipped", StringComparer.Ordinal)
                         && rows.Contains(secondCopy + ": unequipped", StringComparer.Ordinal)
-                        && rows.Contains("Flashlight: equipped", StringComparer.Ordinal),
+                        && rows.Contains("Flashlight (×3): equipped", StringComparer.Ordinal),
                         culture + ": actual inventory rows must keep localized copy identities across an equipment change.");
                     gear.ReverseLoadoutInventory = !gear.ReverseLoadoutInventory;
                     await (Task)typeof(Sr5BeforeRunLoadoutsPage).GetMethod("ReloadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -839,9 +839,9 @@ internal static partial class AfterRunAuthorityHarness
             int writes = gear.Commits;
             foreach (var (culture, equipped, unequipped, ordinal) in new[]
             {
-                ("en-US", "Equipped: Medkit Supplies", "Unequipped: Medkit Supplies", "Preset {0} of 2"),
-                ("de-DE", "Ausgerüstet: Medkit Supplies", "Nicht ausgerüstet: Medkit Supplies", "Preset {0} von 2"),
-                ("es-ES", "Equipado: Medkit Supplies", "Sin equipar: Medkit Supplies", "Preajuste {0} de 2")
+                ("en-US", "Equipped: Medkit Supplies (×3)", "Unequipped: Medkit Supplies (×3)", "Preset {0} of 2"),
+                ("de-DE", "Ausgerüstet: Medkit Supplies (×3)", "Nicht ausgerüstet: Medkit Supplies (×3)", "Preset {0} von 2"),
+                ("es-ES", "Equipado: Medkit Supplies (×3)", "Sin equipar: Medkit Supplies (×3)", "Preajuste {0} de 2")
             })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);

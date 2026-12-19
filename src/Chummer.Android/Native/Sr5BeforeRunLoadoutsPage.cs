@@ -258,8 +258,9 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
 
     private static Dictionary<string, string> CreateInventoryLabels(CharacterCareerLoadoutCatalog catalog)
     {
-        var labels = catalog.Inventory.ToDictionary(node => node.Item.Identity, node => node.DisplayPath, StringComparer.Ordinal);
-        foreach (var group in catalog.Inventory.GroupBy(node => node.DisplayPath, StringComparer.Ordinal))
+        var labels = catalog.Inventory.ToDictionary(node => node.Item.Identity,
+            node => node.Gear?.LabelFor(node.DisplayPath) ?? node.DisplayPath, StringComparer.Ordinal);
+        foreach (var group in catalog.Inventory.GroupBy(node => labels[node.Item.Identity], StringComparer.Ordinal))
         {
             if (group.Count() < 2) continue;
             // Canonical identities keep copy numbers independent of state and incoming row order.
