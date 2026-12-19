@@ -231,7 +231,16 @@ public sealed partial class CareerMagicPage
         if (quote is null) _message = S("This choice changed. Reload and review the current cost.");
     }, read: true);
 
-    private void InitiationQuote(CharacterCareerInitiationQuote quote)
+    private void ReviewedInitiation(CharacterCareerInitiationQuote quote, bool includeOwnedEffects = true)
+    {
+        InitiationQuote(quote, includeOwnedEffects);
+        if (quote.Family != CharacterCareerInitiationFamily.Resonance)
+            foreach (var adjustment in quote.Adjustments.Where(x => x.Selected))
+                _body.Add(NativeTheme.Body(F("{0}: {1:P0} discount · {2} ¥", S(AdjustmentLabel(adjustment)), adjustment.Discount, adjustment.Nuyen)));
+        foreach (var obligation in quote.Obligations) _body.Add(NativeTheme.Body(obligation));
+    }
+
+    private void InitiationQuote(CharacterCareerInitiationQuote quote, bool includeOwnedEffects = true)
     {
         if (quote.Arts?.SingleOrDefault(x => x.SourceId == quote.Selection.ArtSourceId) is { } art)
             _body.Add(NativeTheme.Body(art.ExistingInstanceXml is null
@@ -277,7 +286,7 @@ public sealed partial class CareerMagicPage
             if (benefit.Kind == CharacterCareerInitiationBenefitKind.PowerPoint)
                 _body.Add(NativeTheme.Body(F("Add {0} PP. Paid power levels stay unchanged.", benefit.PowerPoints)));
         }
-        RecompiledMetamagics(quote);
+        if (includeOwnedEffects) RecompiledMetamagics(quote);
     }
 
     private void ResonanceBlockers(IReadOnlyList<string> blockers)

@@ -23,7 +23,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
                 "initiation-cancel", "submersion-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
-                "owner", "owner-aba", "revision", "unknown", "unknown-initiation", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
+                "owner", "owner-aba", "revision", "unknown", "unknown-way-discount", "unknown-initiation", "unknown-metamagic", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
                 "refresh-fault", "unknown-refresh-fault", "error-without-pending",
                 "missing-binding", "stale-binding", "denied", "receipt-mismatch", "lookup-conflict", "lookup-corrupt", "lookup-missing", "pending-corrupt" })
             {
@@ -38,6 +38,19 @@ internal static partial class AfterRunAuthorityHarness
                     await runtime.LoadRunnerAsync();
                     if (scenario == "power") VerifyMagicComposition(runtime, owners);
                     var tx = new MagicInteractionTransactions(runtime, owners, scenario);
+                    if (scenario == "unknown-metamagic")
+                    {
+                        using var stream = typeof(AfterRunAuthorityHarness).Assembly.GetManifestResourceStream("Sr5InitiationOwnedEffects.json")!;
+                        var fixture = System.Text.Json.JsonSerializer.Deserialize<InitiationEffectsFixture>(stream)!;
+                        tx.InitiationPresentation = q => q with
+                        {
+                            CurrentGrade = fixture.CurrentGrade, NextGrade = fixture.NextGrade,
+                            KarmaBefore = fixture.KarmaBefore, KarmaCost = fixture.KarmaCost,
+                            Benefits = [fixture.SelectedBenefit], RecompiledMetamagics = fixture.RecompiledMetamagics,
+                            Blockers = q.Blockers.Where(x => x != "benefit_required")
+                                .Concat(q.Selection.BenefitSourceId == fixture.SelectedBenefit.SourceId ? [] : new[] { "benefit_required" }).ToArray()
+                        };
+                    }
                     var directory = Path.Combine(runtime.StateDirectory, "magic-ui-test-recovery");
                     var journal = new CareerMagicPendingStore(directory);
                     SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
@@ -135,7 +148,7 @@ internal static partial class AfterRunAuthorityHarness
                     bool submersion = scenario == "submersion-cancel";
                     bool initiationConfirmation = submersion || scenario is "initiation-cancel" or "initiation-owner" or "initiation-owner-aba"
                         or "initiation-revision" or "initiation-double-tap";
-                    bool initiation = initiationConfirmation || scenario is "initiation" or "initiation-reentry" or "insufficient-karma" or "unknown-initiation";
+                    bool initiation = initiationConfirmation || scenario is "initiation" or "initiation-reentry" or "insufficient-karma" or "unknown-initiation" or "unknown-metamagic";
                     if (submersion)
                     {
                         Require(page.Title == "Resonance" && Button("career-magic-initiation").Text == "Submersion"
@@ -157,6 +170,9 @@ internal static partial class AfterRunAuthorityHarness
                         Require(!Has("career-magic-review-initiation"), "Initiation defaulted a hidden benefit.");
                         await Pick("career-magic-benefit", 0);
                         Require(!Has("career-magic-review-initiation"), "Training obligations were implicitly accepted.");
+                        if (scenario == "unknown-initiation")
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => MinimalVisible(page).OfType<CheckBox>()
+                                .Single(x => x.AutomationId == "career-magic-adjustment-schooling").IsChecked = true));
                         if (scenario == "initiation-reentry")
                         {
                             CheckBox Check(string id) => MinimalVisible(page).OfType<CheckBox>().Single(x => x.AutomationId == id);
@@ -240,6 +256,13 @@ internal static partial class AfterRunAuthorityHarness
                     // Observe the review issued by actual controls; never install a plan or source authority.
                     CareerMagicReview Review() => (CareerMagicReview)typeof(CareerMagicPage)
                         .GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                    var originalReview = Review();
+                    var originalPending = new CareerMagicPending(reviewOwner, originalReview.Power, originalReview.Initiation);
+                    string[] originalDetails = originalReview.Initiation is not null
+                        ? MinimalVisible(page).OfType<Label>().Where(x => x.AutomationId != "career-magic-owned-effect")
+                            .Select(x => x.Text).Skip(2).ToArray()
+                        : MinimalVisible(page).OfType<Label>().Select(x => x.Text)
+                            .Where(x => x.StartsWith("Level ", StringComparison.Ordinal) || x.StartsWith("Remaining PP ", StringComparison.Ordinal)).ToArray();
                     if (initiationConfirmation)
                     {
                         var review = Review();
@@ -408,19 +431,53 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     if (scenario.StartsWith("unknown", StringComparison.Ordinal))
                     {
-                        Require(Has("career-magic-recover") && !Has("career-magic-confirm"), "Unknown result offered another purchase.");
                         var retained = journal.Read(owners.Capture(), runtime.Id)!;
-                        Require(retained.Operation == tx.Operation, "Unknown outcome changed the original operation key.");
+                        Require(CharacterCareerInitiationRules.Same(retained, originalPending) && retained.Operation == tx.Operation,
+                            "Unknown outcome changed the original reviewed operation.");
+                        void RequireOriginalRequest(bool saved = false)
+                        {
+                            string text = MinimalVisibleText(page);
+                            Require(text.Contains("Original request") && originalDetails.Length > 0 && originalDetails.All(text.Contains)
+                                && !Has("career-magic-confirm") && !Has("career-magic-power") && !Has("career-magic-initiation")
+                                && !MinimalVisible(page).OfType<Picker>().Any() && !MinimalVisible(page).OfType<CheckBox>().Any()
+                                && Has(saved ? "career-magic-forward" : "career-magic-recover"),
+                                scenario + ": recovery hid the original request/price or offered fresh choices.");
+                            if (!saved) Require(!Has("career-magic-owned-effect") && !text.Contains("Magic change saved"),
+                                "Unverified original request claimed installed effects or a saved result.");
+                        }
+                        if (scenario == "unknown-initiation")
+                            Require(retained.Initiation!.Quote.Selection.Schooling && retained.Initiation.Quote.NuyenCost == 250.5m
+                                && originalDetails.Any(x => x.Contains("Spend 250.5 ¥"))
+                                && originalDetails.Any(x => x.Contains("Schooling:"))
+                                && originalDetails.Contains("Attend agreed training."),
+                                "SETUP: original review lacks the selected adjustment, exact funds cost or obligation.");
+                        if (scenario == "unknown-way-discount")
+                            Require(retained.Power!.Command.ApplyWayDiscount && originalDetails.Any(x => x.Contains("Way discount")),
+                                "SETUP: original power review lacks the selected Way variant.");
+                        RequireOriginalRequest();
+                        int reads = tx.Reads, quotes = tx.InitiationSelections.Count, reviews = tx.Reviews, lookups = tx.Lookups.Count;
+                        tx.FailRead = true;
+                        tx.InitiationPresentation = _ => throw new IOException("Fresh initiation sources are unavailable during recovery.");
                         IssuedPageLifecycle(page, "OnDisappearing");
                         await navigation.PopAsync(animated: false);
                         SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", new CareerMagicPendingStore(directory));
                         page = new CareerMagicPage(runtime.Coordinator);
                         await navigation.PushAsync(page, animated: false);
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                        Require(Has("career-magic-recover"), "Reopened page lost durable recovery.");
+                        RequireOriginalRequest();
+                        Require(tx.Lookups.Count == lookups, "Cold reopen automatically dispatched receipt recovery.");
+                        await Click("career-magic-recover");
+                        RequireOriginalRequest();
                         tx.FailLookup = false;
                         await Click("career-magic-recover");
-                        Require(tx.Commits == 1 && tx.Lookups.All(x => x == retained.Operation), "Recovery resubmitted or replaced the operation.");
+                        RequireOriginalRequest(saved: true);
+                        if (scenario == "unknown-metamagic")
+                            Require(Has("career-magic-owned-effect") && MinimalVisibleText(page).Contains("Owned effects saved by this initiation"),
+                                "Verified metamagic recovery lost the saved owned effects.");
+                        Require(tx.Reads == reads && tx.InitiationSelections.Count == quotes && tx.Reviews == reviews
+                            && tx.Commits == 1 && tx.Lookups.All(x => x == retained.Operation)
+                            && CharacterCareerInitiationRules.Same(journal.Read(owners.Capture(), runtime.Id), originalPending),
+                            "Recovery read new choices, requoted, resubmitted, replaced or cleared the original operation.");
                     }
                     Require(Has("career-magic-forward"), "Resolved operation has no forward route.");
                     if (scenario is "refresh-fault" or "unknown-refresh-fault")
@@ -1055,7 +1112,7 @@ internal static partial class AfterRunAuthorityHarness
                     2m, 0m, level * 0.5m - 0.5m, 1.5m, 2m - level * 0.5m, scenario != "insufficient-pp");
                 var plan = new CharacterCareerPowerPlan(b.OwnerId, b.WorkspaceId, b.WorkspaceRevision, b.SavedRevision,
                     b.CharacterDigest, b.AuxiliaryDigest, _digest, _digest,
-                    new(Guid.NewGuid(), new(Guid.NewGuid(), PowerSource, ""), level, scenario == "way-discount" && level == 2)
+                    new(Guid.NewGuid(), new(Guid.NewGuid(), PowerSource, ""), level, (scenario is "way-discount" or "unknown-way-discount") && level == 2)
                     {
                         ReadBinding = scenario == "missing-binding" ? null
                             : scenario == "stale-binding" ? b with { OwnerTransitionRevision = b.OwnerTransitionRevision + 1 } : b
@@ -1084,12 +1141,16 @@ internal static partial class AfterRunAuthorityHarness
                 : selection.BenefitSourceId != _benefit) blockers.Add(resonance ? "submersion_echo_required" : "benefit_required");
             if (!resonance && !selection.AcceptObligations) blockers.Add("obligations_required");
             if (scenario == "insufficient-karma") blockers.Add("initiation_karma_insufficient");
-            CharacterCareerInitiationAdjustment Adjustment(string id, bool selected) => scenario == "initiation-reentry"
+            CharacterCareerInitiationAdjustment Adjustment(string id, bool selected) => scenario == "unknown-initiation" && id == "schooling"
+                ? new(id, selected, 0.15m, 250.5m, "Attend agreed training.", [])
+                : scenario == "initiation-reentry"
                 ? new(id, selected, 0, 0, "", [])
                 : new(id, false, 0, 0, "", ["unavailable"]);
             var quote = new CharacterCareerInitiationQuote(new(b.OwnerId, b.WorkspaceId, b.OwnerAuthorityInstanceId, b.OwnerTransitionRevision,
                 b.WorkspaceRevision, b.SavedRevision, b.CharacterDigest, b.AuxiliaryDigest, _digest), selection,
-                0, 1, resonance ? 0 : 6, null, false, scenario == "insufficient-karma" ? 5 : 30, 1000, 13, 0, _digest,
+                0, 1, resonance ? 0 : 6, null, false, scenario == "insufficient-karma" ? 5 : 30, 1000,
+                scenario == "unknown-initiation" && selection.Schooling ? 11 : 13,
+                scenario == "unknown-initiation" && selection.Schooling ? 250.5m : 0, _digest,
                 [Adjustment("group", selection.Group), Adjustment("ordeal", selection.Ordeal), Adjustment("schooling", selection.Schooling)],
                 resonance ? [] : [new(_benefit, "Power Point", "SR5", "325", "<metamagic/>", CharacterCareerInitiationBenefitKind.PowerPoint, 1, [])],
                 resonance ? [] : ["Attend agreed training."], blockers)

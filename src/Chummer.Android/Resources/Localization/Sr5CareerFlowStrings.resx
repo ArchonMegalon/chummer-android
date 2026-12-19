@@ -1088,6 +1088,7 @@ Preview: {3}…</value></data>
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>This runner needs campaign authorization. Magic changes are unavailable here.</value></data>
   <data name="Initiation" xml:space="preserve"><value>Initiation</value></data>
   <data name="Confirm Magic change" xml:space="preserve"><value>Confirm Magic change</value></data>
+  <data name="Original request" xml:space="preserve"><value>Original request</value></data>
   <data name="Adept power" xml:space="preserve"><value>Adept power</value></data>
   <data name="Canceled. Nothing was submitted." xml:space="preserve"><value>Canceled. Nothing was submitted.</value></data>
   <data name="Magic change saved. Open your refreshed character." xml:space="preserve"><value>Magic change saved. Open your refreshed character.</value></data>
