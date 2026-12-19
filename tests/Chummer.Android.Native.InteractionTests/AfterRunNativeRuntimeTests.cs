@@ -184,6 +184,13 @@ internal static partial class AfterRunAuthorityHarness
                     && journal.Read(entry.Owner, runtime.Id) is null && latest.Document.Content == original.Document.Content
                     && latest.ContentRevision == closed.Receipt!.CommittedRevision,
                     "A resolved no-effect action needs visible feedback without a success, retry, or economic change.");
+                Require(IssuedElements(page).Any(e => e.AutomationId == "sr5-career-implant-commerce-empty")
+                    && !IssuedElements(page).Any(e => e.AutomationId is "sr5-career-implant-commerce-refund"
+                        or "sr5-career-implant-commerce-refund-error" or "sr5-career-implant-commerce-refund-limits")
+                    && !HasMessage(Sr5CareerFlowStrings.Text("Refund percentage"))
+                    && !IssuedElements(page).OfType<Button>().Single(button =>
+                        button.AutomationId == "sr5-career-implant-commerce-stop").IsVisible,
+                    "Empty inventory must hide refund controls, limits and idle Stop waiting.");
                 ui.AssertHealthy();
             }
             finally
@@ -191,6 +198,44 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
             }
+
+            // Import two same-name implants materialized by Core, without fixture acquisition receipts.
+            var authority = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
+            string implanted = """
+                <character><name>Installed implant draft fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
+                <karma>30</karma><nuyen>100000</nuyen><magenabled>False</magenabled><resenabled>False</resenabled><depenabled>False</depenabled>
+                <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
+                <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
+                """;
+            for (int i = 0; i < 2; i++)
+            {
+                var preparation = authority.PrepareAugmentation(implanted, 1, CharacterAugmentationKind.Cyberware);
+                Require(preparation.Exact, string.Join("; ", preparation.Blockers));
+                var source = preparation.Entries.Single(candidate => candidate.Name == "Simrig");
+                var selection = Sr5CareerAugmentationSelection.ForSource(source) with
+                {
+                    GradeId = source.Grades.Single(grade => grade.Name == "Alphaware").Id
+                };
+                var quote = authority.QuoteAugmentation(preparation, selection);
+                Require(quote.Allowed, quote.BlockReason ?? "Implant fixture quote refused.");
+                var purchase = new CharacterAugmentationPurchaseCommand(new("local", "implant-draft-fixture", Guid.NewGuid()),
+                    1, preparation.CharacterDigest, preparation.CatalogDigest, quote.QuoteDigest, preparation.SettingsProfileId,
+                    selection, [Guid.NewGuid()], Guid.NewGuid(), new DateTimeOffset(2081, 5, 6, 7, 8, 9, TimeSpan.Zero));
+                var result = authority.MaterializeAugmentation(implanted, 1, purchase);
+                Require(result.Applied, result.BlockReason ?? "Implant fixture purchase refused.");
+                var imported = System.Xml.Linq.XElement.Parse(result.CharacterXml);
+                imported.Element("augmentationpurchases")?.Remove();
+                implanted = imported.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+            }
+            await runtime.LoadRunnerAsync(implanted);
+            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            await CommerceSelectionRuntimeTests.VerifyInstalledImplantDraftAsync(ui, runtime.Coordinator, async () =>
+            {
+                var reward = await runtime.PrepareRewardAsync();
+                await reward.ConfirmAsync();
+            });
         });
         Console.WriteLine("PASS installed implant recovery preserves unknown outcomes and explains confirmed no change.");
     }

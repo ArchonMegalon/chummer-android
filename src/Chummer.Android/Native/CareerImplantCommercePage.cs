@@ -21,6 +21,8 @@ public sealed class CareerImplantCommercePage : NativePageBase
     private long _readAppearance;
     private Task? _appearanceRead;
     private Task? _initialNavigationCompletion;
+    private CareerSocialEntry? _refundDraftEntry;
+    private string? _refundDraft;
 
     private bool IsTopPage() => Navigation.ModalStack.Count == 0
         && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
@@ -126,7 +128,14 @@ public sealed class CareerImplantCommercePage : NativePageBase
         _screen = null;
         _receipt = null;
         _notice = null;
+        ClearRefundDraft();
         base.OnDisappearing();
+    }
+
+    private void ClearRefundDraft()
+    {
+        _refundDraftEntry = null;
+        _refundDraft = null;
     }
 
     private Func<bool> CaptureCurrentPage()
@@ -145,6 +154,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         _body.Clear();
         _actions.Clear();
         _body.Add(NativeTheme.Title(Title));
+        if (_refundDraftEntry != _entry) ClearRefundDraft();
         if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
         {
             if (_review is { } stale) Coordinator.CancelCareerImplantCommerce(stale);
@@ -152,6 +162,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
             _review = null;
             _receipt = null;
             _notice = null;
+            ClearRefundDraft();
         }
         if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
         if (_receipt is { NeverApplied: false, Quote: { } savedQuote })
@@ -189,25 +200,42 @@ public sealed class CareerImplantCommercePage : NativePageBase
         {
             AddNotice(Sr5CareerFlowStrings.Text("Choose an installed implant action, then review its exact consequences."),
                 "sr5-career-implant-commerce-select");
-            _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Refund percentage")));
-            var refund = new Entry
-            {
-                AutomationId = "sr5-career-implant-commerce-refund",
-                Keyboard = Keyboard.Numeric,
-                Text = catalog.RefundDefault.ToString(CultureInfo.CurrentCulture)
-            };
-            _body.Add(refund);
-            var refundError = NativeTheme.Body(string.Empty, NativeTheme.Muted);
-            refundError.AutomationId = "sr5-career-implant-commerce-refund-error";
-            refundError.IsVisible = false;
-            refund.TextChanged += (_, _) => refundError.IsVisible = false;
-            _body.Add(refundError);
-            AddNotice(Sr5CareerFlowStrings.Format("Allowed refund: {0} to {1}; decimal places: {2}.",
-                catalog.RefundMinimum, catalog.RefundMaximum, catalog.RefundDecimalPlaces),
-                "sr5-career-implant-commerce-refund-limits");
             if (catalog.Rows.Count == 0)
                 AddNotice(Sr5CareerFlowStrings.Text("No installed implants are available."), "sr5-career-implant-commerce-empty");
-            foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, currentPage);
+            else
+            {
+                // Keep raw text (including invalid input) only for this exact owner/runner revision.
+                // The live catalog is still required to parse and validate every review attempt.
+                var draftEntry = _entry;
+                if (_refundDraftEntry != draftEntry)
+                {
+                    _refundDraftEntry = draftEntry;
+                    _refundDraft = catalog.RefundDefault.ToString(CultureInfo.CurrentCulture);
+                }
+                _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Refund percentage")));
+                var refund = new Entry
+                {
+                    AutomationId = "sr5-career-implant-commerce-refund",
+                    Keyboard = Keyboard.Numeric,
+                    Text = _refundDraft
+                };
+                _body.Add(refund);
+                var refundError = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+                refundError.AutomationId = "sr5-career-implant-commerce-refund-error";
+                refundError.IsVisible = false;
+                refund.TextChanged += (_, args) =>
+                {
+                    if (!currentPage() || !Coordinator.IsCareerSocialEntryCurrent(draftEntry)) return;
+                    _refundDraftEntry = draftEntry;
+                    _refundDraft = args.NewTextValue;
+                    refundError.IsVisible = false;
+                };
+                _body.Add(refundError);
+                AddNotice(Sr5CareerFlowStrings.Format("Allowed refund: {0} to {1}; decimal places: {2}.",
+                    catalog.RefundMinimum, catalog.RefundMaximum, catalog.RefundDecimalPlaces),
+                    "sr5-career-implant-commerce-refund-limits");
+                foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, currentPage);
+            }
             AddAction("Refresh installed implants", "sr5-career-implant-commerce-reload",
                 "Checking installed implants…", currentPage, _ => Task.CompletedTask);
         }
@@ -225,6 +253,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         _cancel = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         _cancel.AutomationId = "sr5-career-implant-commerce-stop";
         _cancel.IsEnabled = false;
+        _cancel.IsVisible = false;
         _cancel.Clicked += (_, _) =>
         {
             if (!currentPage() || _operation is null) return;
@@ -334,7 +363,11 @@ public sealed class CareerImplantCommercePage : NativePageBase
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _operation = operation;
             foreach (var button in _actions) button.IsEnabled = false;
-            if (_cancel is not null) _cancel.IsEnabled = true;
+            if (_cancel is not null)
+            {
+                _cancel.IsVisible = true;
+                _cancel.IsEnabled = true;
+            }
             if (_progress is not null) _progress.Text = Sr5CareerFlowStrings.Text(progress);
             try { await action(operation.Token); }
             catch (OperationCanceledException)
@@ -368,6 +401,8 @@ public sealed class CareerImplantCommercePage : NativePageBase
         if (!currentPage()) return Task.CompletedTask;
         _review = null;
         if (result is null) return Task.CompletedTask;
+        if (result.Status == CareerImplantCommerceStatus.Saved || _refundDraftEntry != result.Entry)
+            ClearRefundDraft();
         _entry = result.Entry;
         _receipt = result.Receipt;
         _notice = result.Status switch
