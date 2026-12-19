@@ -1536,7 +1536,9 @@ internal static partial class AfterRunAuthorityHarness
                 && !ButtonFor("sr5-career-action-after-run-governed").IsEnabled,
                 "A failed refresh must not enable new rewards.");
             var reload = ButtonFor("sr5-after-run-reload-saved");
-            Require(reload.IsEnabled, "The returning player cannot reload the saved runner.");
+            var choices = MinimalVisible(page).OfType<Button>().ToList();
+            Require(reload.IsEnabled && choices.IndexOf(reload) < choices.IndexOf(ButtonFor("sr5-career-action-after-run")),
+                "Show saved runner recovery before the disabled reward action.");
             await returning.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
             await returning.DrainDispatchedAsyncVoidAsync();
             Require(ReferenceEquals(navigation.CurrentPage, page) && runtime.Presenter.State.Error is null
