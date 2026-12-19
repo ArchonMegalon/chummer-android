@@ -150,7 +150,8 @@
   <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Skill group</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Saved skill group</value></data>
-  <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} skill-group quote(s) were omitted because exact authority could not be reproduced.</value></data>
+  <data name="No skill groups are available to advance." xml:space="preserve"><value>No skill groups are available to advance.</value></data>
+  <data name="Some skill groups are unavailable ({0})." xml:space="preserve"><value>Some skill groups are unavailable ({0}).</value></data>
   <data name="No exact skill-group quote is available." xml:space="preserve"><value>No exact skill-group quote is available.</value></data>
   <data name="Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}" xml:space="preserve"><value>Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}</value></data>
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>This runner changed. Reopen skill-group advancement.</value></data>

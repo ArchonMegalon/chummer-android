@@ -3,6 +3,7 @@ import json
 import pathlib
 import re
 import unittest
+import xml.etree.ElementTree as ET
 
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -83,6 +84,54 @@ class CareerSkillGroupWizardSourceContractTests(unittest.TestCase):
         )
         self.assertNotIn("ApplyAndSaveAsync", choose_section)
         self.assertIn("_authority.ApplyAsync", review_section)
+
+    def test_empty_groups_have_one_helpful_message_without_selection_controls(self) -> None:
+        page = self.read("Sr5CareerSkillGroupWizardPage.cs")
+        refresh = page.split("private void RefreshEnabledState()", 1)[1].split(
+            "private async Task OpenReviewAsync()", 1
+        )[0]
+        guard = refresh.split("bool showEmptyState =", 1)[1].split(";", 1)[0]
+        for condition in (
+            "revisionMatches", "!hasGroups", "_editor.OmittedSkillGroupCount == 0",
+            "_checkpoint is null", "!_checkpointBlocked",
+        ):
+            self.assertIn(condition, guard)
+        self.assertIn("bool hasGroups = _editor.SkillGroups.Count > 0;", refresh)
+        self.assertIn("_rating.IsVisible = hasGroups || showEmptyState;", refresh)
+        self.assertIn(
+            '? Text("No skill groups are available to advance.")', refresh
+        )
+        for diagnostic in ("quote", "projection"):
+            self.assertIn(
+                f'(hasGroups ? Text("No exact skill-group {diagnostic} is available.") : string.Empty)',
+                refresh,
+            )
+        selection = page.split("VerticalStackLayout selection = new()", 1)[1].split("};", 1)[0]
+        self.assertIn("IsVisible = editor.SkillGroups.Count > 0", selection)
+        self.assertIn('selection.Add(NativeTheme.FieldLabel(Text("Skill group")))', page)
+        self.assertIn("selection.Add(_groups)", page)
+        self.assertIn("_cost.IsVisible = hasGroups;", refresh)
+        self.assertIn("_review.IsVisible = _choices.IsVisible && hasGroups;", refresh)
+        self.assertIn("if (editor.OmittedSkillGroupCount > 0)", page)
+        self.assertIn('omitted.AutomationId = "sr5-career-skill-group-omitted"', page)
+
+    def test_empty_group_availability_copy_has_supported_phone_translations(self) -> None:
+        page = self.read("Sr5CareerSkillGroupWizardPage.cs")
+        tablet = self.read("TabletBuildPage.SkillGroup.cs")
+        self.assertIn("editor.SkillGroups.Count == 0 && editor.OmittedSkillGroupCount == 0", tablet)
+        directory = NATIVE.parent / "Resources" / "Localization"
+        for key in ("No skill groups are available to advance.", "Some skill groups are unavailable ({0})."):
+            self.assertIn(f'"{key}"', page)
+            self.assertIn(f'"{key}"', tablet)
+            for suffix in ("", ".de", ".es"):
+                with self.subTest(key=key, locale=suffix):
+                    catalog = ET.parse(directory / f"Sr5CareerFlowStrings{suffix}.resx")
+                    values = [entry.findtext("value") for entry in catalog.findall("data") if entry.get("name") == key]
+                    self.assertEqual(len(values), 1)
+                    self.assertTrue(values[0].strip())
+                    self.assertEqual(values[0].count("{0}"), key.count("{0}"))
+                    if suffix:
+                        self.assertNotEqual(values[0], key)
 
     def test_core_blockers_are_visible_and_fail_closed(self) -> None:
         model = self.read("Sr5CareerSkillGroupWizardModel.cs")

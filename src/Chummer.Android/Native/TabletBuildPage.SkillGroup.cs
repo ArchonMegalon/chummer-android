@@ -64,10 +64,11 @@ public sealed partial class TabletBuildPage
         _collection.Add(_skillGroupLoadStatus);
         if (_skillGroupEditor is not { } editor) return false;
 
-        _collection.Add(NativeTheme.Title(Text("Choose a skill group"), 23));
+        if (editor.SkillGroups.Count > 0)
+            _collection.Add(NativeTheme.Title(Text("Choose a skill group"), 23));
         if (editor.OmittedSkillGroupCount > 0)
             _collection.Add(NativeTheme.Body(Format(
-                "{0} skill-group quote(s) were omitted because exact authority could not be reproduced.",
+                "Some skill groups are unavailable ({0}).",
                 editor.OmittedSkillGroupCount), NativeTheme.Danger));
         foreach (CharacterCareerSkillGroupAdvanceQuote quote in editor.SkillGroups)
         {
@@ -88,8 +89,8 @@ public sealed partial class TabletBuildPage
                 _selectedSkillGroup == quote.Identity ? NativeTheme.SignalSoft : NativeTheme.Surface);
             _collection.Add(row);
         }
-        if (editor.SkillGroups.Count == 0)
-            _collection.Add(NativeTheme.Body(Text("No exact skill-group quote is available."), NativeTheme.Muted));
+        if (editor.SkillGroups.Count == 0 && editor.OmittedSkillGroupCount == 0)
+            _collection.Add(NativeTheme.Body(Text("No skill groups are available to advance."), NativeTheme.Muted));
         Button skills = NativeTheme.SecondaryButton(Text("Active skills"));
         skills.AutomationId = "tablet-career-skill-groups-close";
         skills.Clicked += (_, _) =>
