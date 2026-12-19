@@ -43,7 +43,7 @@ internal static partial class AfterRunAuthorityHarness
                     var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
                     void RequireLoading()
                     {
-                        Require(body.Children.Count == 3
+                        Require(body.Children.Count == 2
                             && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-loading"
                                 && x.IsVisible && x.Text == Sr5CareerFlowStrings.Text("Loading…"))
                             && body.Children.OfType<ActivityIndicator>().SingleOrDefault() is { IsVisible: true, IsRunning: true }
@@ -107,9 +107,12 @@ internal static partial class AfterRunAuthorityHarness
                             "Focus re-entry did not replace loading feedback with the current catalog.");
                         var pickers = body.Children.OfType<Picker>().ToArray();
                         var editable = pickers.Where(x => x.IsEnabled).ToArray();
-                        Require(editable.Length == 3 && pickers.Length == 4, "Expected weapon, spirit and power choices plus a fixed weapon.");
-                        var fixedWeapon = pickers.Single(x => !x.IsEnabled);
+                        Require(editable.Length == 4 && pickers.Length == 6, "Expected independent weapon, spirit and power choices plus fixed weapon and power.");
+                        Require(editable.All(x => x.SelectedIndex == -1), "Page re-entry restored choices from a departed screen.");
+                        var fixedPickers = pickers.Where(x => !x.IsEnabled).ToArray();
                         foreach (var picker in editable) picker.SelectedIndex = 0;
+                        FocusPicker(body, "power", service.OtherFocus).SelectedItem = service.OtherPower;
+                        string spiritType = (string)FocusPicker(body, "spirit", service.SpiritFocus).SelectedItem!;
                         var actions = body.Children.OfType<Button>()
                             .Where(x => x.AutomationId?.StartsWith("focus-bonding-review-", StringComparison.Ordinal) == true).ToArray();
                         var button = actions.Single(x => x.AutomationId == "focus-bonding-review-" + service.Focus.ToString("N"));
@@ -127,17 +130,66 @@ internal static partial class AfterRunAuthorityHarness
                             "A focus choice could change during review or Close became inaccessible.");
                         ((IButtonController)button).SendClicked();
                         if (cancel) ((IButtonController)stop).SendClicked();
+                        // Fresh objects, reordered choices and changed labels must still match only by ID.
+                        service.Rows = service.Rows.Reverse().Select(row => row with
+                        {
+                            Weapons = row.Weapons?.Reverse().Select(x => new CharacterCareerFocusBondingWeapon(x.WeaponId, "Renamed weapon")).ToArray(),
+                            Powers = row.Powers?.Reverse().Select(x => new CharacterCareerFocusBondingPower(x.PowerId, "Renamed power", "")).ToArray()
+                        }).ToArray();
                         release.Set();
                         await JoinIssuedPageAsync(waiting);
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(service.PreviewCalls == 1 && service.OtherCalls == 0, "Review admitted a duplicate request or a write.");
                         Require(!stop.IsVisible && button.Text == label && actions.All(x => x.IsEnabled)
-                            && editable.All(x => x.IsEnabled) && !fixedWeapon.IsEnabled,
+                            && editable.All(x => x.IsEnabled) && fixedPickers.All(x => !x.IsEnabled),
                             "The original enabled states or label were lost after waiting.");
-                        Require(FindStop() is not { IsVisible: true } && body.Children.OfType<Picker>().Count(x => x.IsEnabled) == 3,
+                        Require(FindStop() is not { IsVisible: true } && body.Children.OfType<Picker>().Count(x => x.IsEnabled) == 4,
                             "The refreshed page did not return to idle.");
                         bool refused = body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-notice");
                         Require(refused == !cancel, "A canceled preview must not be reported as a refusal.");
+                        RequireFocusChoices(body, service, spiritType);
+                        Require(!body.Children.OfType<Label>().Any(x => x.Text == page.Title),
+                            "Focus page repeated the navigation title in its body.");
+
+                        // Detached controls cannot overwrite the live choices or submit another preview.
+                        foreach (var picker in editable) picker.SelectedIndex = 1;
+                        ((IButtonController)button).SendClicked();
+                        IssuedPageLifecycle(page, "Refresh");
+                        RequireFocusChoices(body, service, spiritType);
+                        Require(service.PreviewCalls == 1 && service.OtherCalls == 0,
+                            "Stale focus controls dispatched or replaced a current choice.");
+                        if (!cancel) await CareerFocusCancelReviewChoicesAsync(runtime, page, body, service, entry, ui, spiritType);
+                        await CareerFocusInvalidChoicesAsync(body, service, ui, spiritType);
+
+                        // Returning to the same owner must not resurrect drafts from an invalidated screen.
+                        FocusPicker(body, "power", service.Focus).SelectedIndex = 0;
+                        var ownerPicker = FocusPicker(body, "power", service.Focus);
+                        var ownerAction = FocusAction(body, service.Focus);
+                        runtime.Settings.Set("sr5.career.owner.v1", Guid.NewGuid().ToString("D"));
+                        IssuedPageLifecycle(page, "Refresh");
+                        ownerPicker.SelectedIndex = 1;
+                        ((IButtonController)ownerAction).SendClicked();
+                        Require(!body.Children.OfType<Picker>().Any(), "An owner mismatch retained editable focus choices.");
+                        runtime.Settings.Set("sr5.career.owner.v1", entry.Runner.OwnerId.ToString("D"));
+                        IssuedPageLifecycle(page, "Refresh");
+                        Require(body.Children.OfType<Picker>().Where(x => x.IsEnabled).All(x => x.SelectedIndex == -1),
+                            "Returning to an owner resurrected choices from the invalidated screen.");
+
+                        // A saved revision change invalidates both the retained choice and its old callback.
+                        var revisionPicker = FocusPicker(body, "power", service.Focus);
+                        revisionPicker.SelectedIndex = 0;
+                        var revisionAction = FocusAction(body, service.Focus);
+                        int beforeRevision = service.PreviewCalls;
+                        Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, runtime.Coordinator.State.ContentRevision,
+                            PersistenceMetadata(), default)).Success, "SETUP: focus revision update failed.");
+                        Require((await runtime.Client.SaveAsync(runtime.Id, default)).Success, "SETUP: focus revision save failed.");
+                        await runtime.Presenter.LoadAsync(runtime.Id, default);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        IssuedPageLifecycle(page, "Refresh");
+                        revisionPicker.SelectedIndex = 1;
+                        ((IButtonController)revisionAction).SendClicked();
+                        Require(!body.Children.OfType<Picker>().Any() && service.PreviewCalls == beforeRevision && service.OtherCalls == 0,
+                            "A stale runner revision retained controls or submitted a preview.");
                     }
                     finally
                     {
@@ -151,9 +203,144 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await CareerFocusFullJournalDoesNotStartAsync(contentRoot);
             });
-            Console.WriteLine("PASS Focus bonding catalog loading, re-entry, stale returns, fixed pickers, preview and cancellation.");
+            Console.WriteLine("PASS Focus bonding loading, scoped choices, cancel/refusal, review cancellation, stale controls and fixed pickers.");
         }
         finally { CultureInfo.CurrentUICulture = priorCulture; }
+    }
+
+    private static Picker FocusPicker(VerticalStackLayout body, string kind, Guid focusId)
+        => body.Children.OfType<Picker>().Single(x => x.AutomationId == $"focus-bonding-{kind}-picker-{focusId:N}");
+
+    private static Button FocusAction(VerticalStackLayout body, Guid focusId)
+        => body.Children.OfType<Button>().Single(x => x.AutomationId == $"focus-bonding-review-{focusId:N}");
+
+    private static void RequireFocusChoices(VerticalStackLayout body, WaitingFocusService service, string spiritType)
+    {
+        var weapon = FocusPicker(body, "weapon", service.WeaponFocus);
+        var power = FocusPicker(body, "power", service.Focus);
+        var otherPower = FocusPicker(body, "power", service.OtherFocus);
+        var fixedWeapon = FocusPicker(body, "weapon", service.FixedWeaponFocus);
+        var fixedPower = FocusPicker(body, "power", service.FixedPowerFocus);
+        Require(weapon.SelectedItem is CharacterCareerFocusBondingWeapon w && w.WeaponId == service.Weapon.WeaponId
+            && ReferenceEquals(w, weapon.ItemsSource.Cast<CharacterCareerFocusBondingWeapon>().Single(x => x.WeaponId == w.WeaponId))
+            && power.SelectedItem is CharacterCareerFocusBondingPower p && p.PowerId == service.Power.PowerId
+            && ReferenceEquals(p, power.ItemsSource.Cast<CharacterCareerFocusBondingPower>().Single(x => x.PowerId == p.PowerId))
+            && otherPower.SelectedItem is CharacterCareerFocusBondingPower other && other.PowerId == service.OtherPower.PowerId
+            && (string?)FocusPicker(body, "spirit", service.SpiritFocus).SelectedItem == spiritType,
+            "Cancel/refusal must restore each focus's own canonical choice from the current options, independent of order or label.");
+        Require(!fixedWeapon.IsEnabled && fixedWeapon.SelectedItem is CharacterCareerFocusBondingWeapon fw && fw.WeaponId == service.OtherWeapon.WeaponId
+            && !fixedPower.IsEnabled && fixedPower.SelectedItem is CharacterCareerFocusBondingPower fp && fp.PowerId == service.OtherPower.PowerId,
+            "Draft choices replaced or enabled a bonded weapon or power selection.");
+    }
+
+    private static async Task CareerFocusCancelReviewChoicesAsync(NativeRewardRuntime runtime, CareerFocusBondingPage page,
+        VerticalStackLayout body, WaitingFocusService service, CareerSocialEntry entry, IssuedPageUiContext ui, string spiritType)
+    {
+        var original = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+        var binding = new CharacterCareerFocusBondingBinding(entry.Owner.Owner.NormalizedValue, entry.Owner.Owner.IsLocalSingleUser,
+            entry.Owner.AuthorityInstanceId, entry.Owner.TransitionRevision, runtime.Id, original.SavedRevision,
+            original.LocalHistory!.IncarnationId, CharacterCareerFocusBondingTransaction.SourceDigest(original.Document),
+            original.Document.AuxiliaryStateDigest, CharacterCareerFocusBondingTransaction.Hash("choice-rules"),
+            CharacterCareerFocusBondingTransaction.Hash("choice-runtime"));
+        var operations = new List<Guid>();
+        service.PreviewResult = request =>
+        {
+            operations.Add(request.OperationId);
+            var state = new CharacterCareerFocusBondingState(service.SpiritFocus, Guid.NewGuid(), null,
+                "Summoning Focus", "Summoning Focus", 1, false, false, 0, 0, 6, null, false) { Extra = request.SpiritType! };
+            var quote = new CharacterCareerFocusBondingQuote(state, "karmasummoningfocus", 2, 2m, 0m, 2, 2, 100, 98, true,
+                CharacterCareerFocusBondingTransaction.Hash("choice-source"), CharacterCareerFocusBondingTransaction.Hash("choice-effects"));
+            var preview = CharacterCareerFocusBondingTransaction.CreatePreview(new(request, binding), quote);
+            Require(CharacterCareerFocusBondingTransaction.IsValidQuote(request, quote), "SETUP: invalid spirit focus preview.");
+            return new(CharacterCareerFocusBondingOutcome.Available, preview, binding.WorkspaceRevision);
+        };
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)FocusAction(body, service.SpiritFocus)).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var confirm = body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-confirm");
+            var cancel = body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-cancel");
+            var review = (CareerFocusBondingReview)typeof(CareerFocusBondingPage)
+                .GetField("_review", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page)!;
+            ((IButtonController)cancel).SendClicked();
+            RequireFocusChoices(body, service, spiritType);
+            ((IButtonController)confirm).SendClicked();
+            Require(await runtime.Coordinator.ConfirmCareerFocusBondingAsync(review, () => true, CancellationToken.None) is null
+                && service.OtherCalls == 0 && !body.Children.OfType<Button>().Any(x => x.AutomationId == confirm.AutomationId),
+                "Canceling review retained confirmation authority or dispatched automatically.");
+        }
+        Require(operations.Count == 2 && operations[0] != operations[1], "A new review reused the canceled preview's operation.");
+        service.PreviewResult = null;
+
+        // A different issued screen is a new choice scope, even for this same entry.
+        var replacement = await runtime.Coordinator.LoadCareerFocusBondingAsync(entry, () => true, CancellationToken.None);
+        Require(replacement?.Foci is not null, "SETUP: replacement focus screen was unavailable.");
+        typeof(CareerFocusBondingPage).GetField("_screen", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(page, replacement);
+        IssuedPageLifecycle(page, "Refresh");
+        Require(body.Children.OfType<Picker>().Where(x => x.IsEnabled).All(x => x.SelectedIndex == -1),
+            "A replacement screen inherited choices without the original preview's reload.");
+        FocusPicker(body, "weapon", service.WeaponFocus).SelectedItem = FocusPicker(body, "weapon", service.WeaponFocus).ItemsSource
+            .Cast<CharacterCareerFocusBondingWeapon>().Single(x => x.WeaponId == service.Weapon.WeaponId);
+        FocusPicker(body, "power", service.Focus).SelectedItem = FocusPicker(body, "power", service.Focus).ItemsSource
+            .Cast<CharacterCareerFocusBondingPower>().Single(x => x.PowerId == service.Power.PowerId);
+        FocusPicker(body, "power", service.OtherFocus).SelectedItem = FocusPicker(body, "power", service.OtherFocus).ItemsSource
+            .Cast<CharacterCareerFocusBondingPower>().Single(x => x.PowerId == service.OtherPower.PowerId);
+        FocusPicker(body, "spirit", service.SpiritFocus).SelectedItem = spiritType;
+    }
+
+    private static async Task CareerFocusInvalidChoicesAsync(VerticalStackLayout body,
+        WaitingFocusService service, IssuedPageUiContext ui, string spiritType)
+    {
+        async Task RefuseAsync(Guid focus)
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)FocusAction(body, focus)).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        var originalRows = service.Rows;
+        string retained = CharacterSpiritFocusRules10937.SpiritTypes.First(x => x != spiritType);
+        service.Rows = originalRows.Select(row => row.GearId == service.WeaponFocus
+            ? row with { Weapons = row.Weapons!.Select(_ => new CharacterCareerFocusBondingWeapon(Guid.NewGuid(), "Renamed weapon")).ToArray() }
+            : row.GearId == service.Focus ? row with { Powers = row.Powers!.Where(x => x.PowerId != service.Power.PowerId).ToArray() }
+            : row.GearId == service.OtherFocus ? row with { Bonded = true, PowerId = service.Power.PowerId }
+            : row.GearId == service.SpiritFocus ? row with { SpiritType = retained } : row).ToArray();
+        await RefuseAsync(service.Focus);
+        Require(FocusPicker(body, "weapon", service.WeaponFocus).SelectedIndex == -1
+            && FocusPicker(body, "power", service.Focus).SelectedIndex == -1,
+            "Removed choices were restored by old position or a replacement's identical name.");
+        var bonded = FocusPicker(body, "power", service.OtherFocus);
+        Require(!bonded.IsEnabled && bonded.SelectedItem is CharacterCareerFocusBondingPower power && power.PowerId == service.Power.PowerId
+            && !body.Children.OfType<Picker>().Any(x => x.AutomationId == $"focus-bonding-spirit-picker-{service.SpiritFocus:N}")
+            && body.Children.OfType<Label>().Any(x => x.AutomationId == $"focus-bonding-spirit-{service.SpiritFocus:N}" && x.Text.EndsWith(retained, StringComparison.Ordinal)),
+            "A draft replaced a newly bonded power or retained spirit type.");
+
+        service.Rows = originalRows;
+        await RefuseAsync(service.SpiritFocus);
+        Require(body.Children.OfType<Picker>().Where(x => x.IsEnabled).All(x => x.SelectedIndex == -1),
+            "Previously removed or bonded choices reappeared when their options returned.");
+        foreach (var picker in body.Children.OfType<Picker>().Where(x => x.IsEnabled)) picker.SelectedIndex = 0;
+        var selectedPower = (CharacterCareerFocusBondingPower)FocusPicker(body, "power", service.Focus).SelectedItem!;
+        service.Rows = originalRows.Where(row => row.GearId != service.OtherFocus).Select(row => row.GearId == service.Focus
+            ? row with { Powers = [selectedPower, new(selectedPower.PowerId, "Ambiguous ID", "")] }
+            : row.GearId == service.WeaponFocus ? row with { UnsupportedReason = "Unavailable focus" } : row).ToArray();
+        await RefuseAsync(service.Focus);
+        Require(FocusPicker(body, "power", service.Focus).SelectedIndex == -1
+            && !body.Children.OfType<Picker>().Any(x => x.AutomationId == $"focus-bonding-power-picker-{service.OtherFocus:N}"
+                || x.AutomationId == $"focus-bonding-weapon-picker-{service.WeaponFocus:N}"),
+            "An ambiguous option, removed focus or unsupported focus retained a draft.");
+        service.Rows = originalRows;
+        await RefuseAsync(service.SpiritFocus);
+        Require(FocusPicker(body, "power", service.Focus).SelectedIndex == -1
+            && FocusPicker(body, "power", service.OtherFocus).SelectedIndex == -1
+            && FocusPicker(body, "weapon", service.WeaponFocus).SelectedIndex == -1,
+            "Invalidated focus choices resurrected after catalog restoration.");
+
+        foreach (var picker in body.Children.OfType<Picker>().Where(x => x.IsEnabled)) picker.SelectedIndex = 0;
+        service.PreviewResult = _ => throw new IOException("Uncertain preview result.");
+        await RefuseAsync(service.Focus);
+        service.PreviewResult = null;
+        Require(body.Children.OfType<Picker>().Where(x => x.IsEnabled).All(x => x.SelectedIndex == -1) && service.OtherCalls == 0,
+            "An uncertain result retained drafts or dispatched a focus change.");
     }
 
     private static async Task CareerFocusFullJournalDoesNotStartAsync(string contentRoot)
@@ -277,35 +464,53 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    private sealed class WaitingFocusService(ManualResetEventSlim release) : ICharacterCareerFocusBondingService
+    private sealed class WaitingFocusService : ICharacterCareerFocusBondingService
     {
+        private readonly ManualResetEventSlim _release;
         internal TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal ManualResetEventSlim ListRelease = null!;
         internal readonly TaskCompletionSource<CharacterCareerFocusBondingRequest> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Guid Focus = Guid.NewGuid();
+        internal readonly Guid OtherFocus = Guid.NewGuid();
+        internal readonly Guid WeaponFocus = Guid.NewGuid();
+        internal readonly Guid SpiritFocus = Guid.NewGuid();
+        internal readonly Guid FixedWeaponFocus = Guid.NewGuid();
+        internal readonly Guid FixedPowerFocus = Guid.NewGuid();
+        internal readonly CharacterCareerFocusBondingWeapon Weapon = new(Guid.NewGuid(), "Sword");
+        internal readonly CharacterCareerFocusBondingWeapon OtherWeapon = new(Guid.NewGuid(), "Sword");
         internal readonly CharacterCareerFocusBondingPower Power = new(Guid.NewGuid(), "Improved Reflexes", "");
+        internal readonly CharacterCareerFocusBondingPower OtherPower = new(Guid.NewGuid(), "Improved Reflexes", "");
+        internal CharacterCareerFocusBondingEntry[] Rows;
+        internal Func<CharacterCareerFocusBondingRequest, CharacterCareerFocusBondingPreviewResult>? PreviewResult;
         internal int PreviewCalls;
         internal int OtherCalls;
+
+        internal WaitingFocusService(ManualResetEventSlim release)
+        {
+            _release = release;
+            Rows = [
+                new(FixedWeaponFocus, "Weapon Focus", 1, true) { Weapons = [Weapon, OtherWeapon], WeaponId = OtherWeapon.WeaponId },
+                new(WeaponFocus, "Weapon Focus", 1, false) { Weapons = [Weapon, OtherWeapon] },
+                new(SpiritFocus, "Summoning Focus", 1, false),
+                new(Focus, "Qi Focus", 1, false) { Powers = [Power, OtherPower] },
+                new(OtherFocus, "Qi Focus", 1, false) { Powers = [Power, OtherPower] },
+                new(FixedPowerFocus, "Qi Focus", 1, true) { Powers = [Power, OtherPower], PowerId = OtherPower.PowerId }
+            ];
+        }
 
         public CharacterCareerFocusBondingListResult List(OwnerContextStamp owner, CharacterWorkspaceId workspaceId, long expectedRevision)
         {
             ListEntered.TrySetResult();
             if (!ListRelease.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Focus catalog read was not released.");
-            var weapon = new CharacterCareerFocusBondingWeapon(Guid.NewGuid(), "Sword");
-            return new(CharacterCareerFocusBondingOutcome.Available, [
-                new(Guid.NewGuid(), "Weapon Focus", 1, true) { Weapons = [weapon], WeaponId = weapon.WeaponId },
-                new(Guid.NewGuid(), "Weapon Focus", 1, false) { Weapons = [weapon] },
-                new(Guid.NewGuid(), "Summoning Focus", 1, false),
-                new(Focus, "Qi Focus", 1, false) { Powers = [Power] }
-            ], expectedRevision);
+            return new(CharacterCareerFocusBondingOutcome.Available, Rows, expectedRevision);
         }
 
         public CharacterCareerFocusBondingPreviewResult Preview(OwnerContextStamp owner, CharacterCareerFocusBondingRequest request)
         {
             Interlocked.Increment(ref PreviewCalls);
             Entered.TrySetResult(request);
-            if (!release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Focus preview was not released.");
-            return new(CharacterCareerFocusBondingOutcome.Unavailable);
+            if (!_release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Focus preview was not released.");
+            return PreviewResult?.Invoke(request) ?? new(CharacterCareerFocusBondingOutcome.Unavailable);
         }
 
         private CharacterCareerFocusBondingResult Unexpected()
