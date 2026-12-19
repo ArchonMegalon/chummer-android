@@ -9,6 +9,7 @@ using Chummer.Presentation.Shell;
 using Microsoft.Maui.Controls;
 
 public interface IDowntimeTrainingReadClient : IChummerClient, IOwnerBoundWorkspaceProjectionClient,
+    IOwnerBoundWorkspaceMutationClient,
     IOwnerBoundWorkspaceDisplayObservationClient, IOwnerBoundWorkspaceRefreshObservationClient,
     IOwnerBoundShellStateClient, IWorkspaceWizardMutationClient { }
 
@@ -16,6 +17,7 @@ public class DowntimeTrainingReadProxy : DispatchProxy
 {
     public IChummerClient Inner = null!;
     public Func<Task<bool>>? BeforeRead;
+    public int Reads;
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
@@ -35,6 +37,7 @@ public class DowntimeTrainingReadProxy : DispatchProxy
 
     private async Task<CommandResult<WorkspaceDocumentSnapshot>> ReadAsync(MethodInfo method, object?[]? args)
     {
+        Interlocked.Increment(ref Reads);
         if (BeforeRead is not null && !await BeforeRead())
             return new(false, null, "PRIVATE training authority failure", WorkspaceOperationOutcome.Unavailable);
         return await (Task<CommandResult<WorkspaceDocumentSnapshot>>)Forward(method, args)!;
@@ -254,6 +257,273 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+        await CheckTrainingCalendarReturnAsync(contentRoot);
         await CheckTrainingScreenAfterRunnerSwitchAsync(contentRoot);
+    }
+
+    private static async Task CheckTrainingCalendarReturnAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync("""
+                <character><name>Calendar return fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><magenabled>False</magenabled><resenabled>False</resenabled><adept>False</adept><magician>False</magician>
+                <attributes><attribute><name>BOD</name><base>1</base><karma>0</karma><metatypemin>1</metatypemin>
+                <metatypemax>6</metatypemax><metatypeaugmax>9</metatypeaugmax><totalvalue>2</totalvalue></attribute></attributes>
+                <karma>30</karma><nuyen>1000</nuyen><improvements/><contacts/><expenses/></character>
+                """);
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;
+            var workspaceStore = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = workspaceStore.Get(runtime.Id).Value!;
+            using var backend = new TrainingRetryBackend();
+            var plans = new Sr5DowntimeTrainingStore(backend);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var client = DispatchProxy.Create<IDowntimeTrainingReadClient, DowntimeTrainingReadProxy>();
+            var probe = (DowntimeTrainingReadProxy)(object)client;
+            probe.Inner = runtime.Client;
+            typeof(RunnerSessionCoordinator).GetField("_client", flags)!.SetValue(runtime.Coordinator, client);
+            typeof(CharacterOverviewPresenter).GetField("_client", flags)!.SetValue(runtime.Presenter, client);
+            var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+            typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore", flags)!.SetValue(page, plans);
+            var navigation = new NavigationPage(page);
+            _ = new Window(navigation);
+            Sr5DowntimeTrainingCompletionPage? completion = null;
+
+            T Find<T>(Element root, string id) where T : Element =>
+                IssuedElements(root).OfType<T>().Single(e => e.AutomationId == id);
+            T Training<T>(string id) where T : Element => Find<T>(page, "sr5-training-" + id);
+            T Completion<T>(string id) where T : Element => Find<T>(completion!, "sr5-training-completion-" + id);
+            Sr5DowntimeTrainingPlan Read(Guid id) =>
+                plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single(p => p.OperationId == id);
+            async Task Click(NativePageBase root, Button button)
+            {
+                Require(MinimalVisible(root).Contains(button) && button.IsEnabled,
+                    "Calendar return action must be reachable and enabled: " + button.AutomationId);
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            void KeepInputs()
+            {
+                Training<Picker>("subject").SelectedIndex = 4;
+                Training<Entry>("goal").Text = "Keep next goal";
+                Training<Entry>("start").Text = "2080-05-01";
+                Training<Entry>("end").Text = "2080-05-08";
+                Training<Entry>("authority").Text = "Keep next authority";
+                Find<Entry>(page, "sr5-downtime-calendar-year").Text = "2082";
+                Find<Entry>(page, "sr5-downtime-calendar-iso-week").Text = "15";
+            }
+            void RequireInputs()
+            {
+                Require(Training<Picker>("subject").SelectedIndex == 4
+                    && Training<Entry>("goal").Text == "Keep next goal"
+                    && Training<Entry>("start").Text == "2080-05-01"
+                    && Training<Entry>("end").Text == "2080-05-08"
+                    && Training<Entry>("authority").Text == "Keep next authority"
+                    && Find<Entry>(page, "sr5-downtime-calendar-year").Text == "2082"
+                    && Find<Entry>(page, "sr5-downtime-calendar-iso-week").Text == "15",
+                    "Returning from completion changed same-workspace training or Calendar input.");
+            }
+            async Task OpenCompletion(Guid id)
+            {
+                await Click(page, Training<Button>("complete-" + id.ToString("D")));
+                IssuedPageLifecycle(page, "OnDisappearing");
+                completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
+                Require(completion is not null, "The saved plan did not open its supported completion page.");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            async Task ReviewCompletion(Sr5TrainingSubject subject)
+            {
+                if (subject == Sr5TrainingSubject.Attribute)
+                {
+                    var picker = Completion<Picker>("attribute");
+                    picker.SelectedIndex = Enumerable.Range(0, picker.Items.Count).Single(i =>
+                        picker.Items[i].Contains("BOD:", StringComparison.Ordinal));
+                }
+                else
+                {
+                    Completion<Picker>("mode").SelectedIndex = 3;
+                    Completion<Entry>("name").Text = "Calendar return knowledge";
+                    var category = Completion<Picker>("category");
+                    Require(category.Items.Count > 0, "Core must offer a real knowledge learning category.");
+                    category.SelectedIndex = 0;
+                    await Click(completion!, Completion<Button>("quote"));
+                    var picker = Completion<Picker>("knowledge");
+                    Require(picker.Items.Count == 1, "Core did not quote the selected knowledge learning target.");
+                    picker.SelectedIndex = 0;
+                }
+                Completion<Entry>("date").Text = "2080-01-08";
+                Completion<Entry>("gm").Text = "GM approved completion";
+                await Click(completion!, Completion<Button>("review"));
+                Require(Completion<Button>("cancel").IsVisible && Completion<Button>("cancel").IsEnabled,
+                    "The actual completion review was not retained and cancellable.");
+            }
+            async Task ReturnToCalendar(bool cancelAppearance = false)
+            {
+                var load = CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load");
+                int reads = probe.Reads, localReads = backend.Reads, writes = backend.Writes;
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                if (cancelAppearance) backend.PauseNextRead();
+                Task returning = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                if (cancelAppearance)
+                {
+                    try
+                    {
+                        await backend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                    }
+                    finally { backend.ReleaseRead(); }
+                }
+                await returning.WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                if (cancelAppearance)
+                {
+                    Require(backend.Reads == localReads + 1, "The canceled return performed redundant local reads.");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                Require(probe.Reads == reads && backend.Reads == localReads + (cancelAppearance ? 2 : 1)
+                    && backend.Writes == writes
+                    && ReferenceEquals(load, CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load")),
+                    "A local-only return reread Calendar, replayed work or missed the training projection refresh.");
+                Require(runtime.Coordinator.State.DisplayOwnerContext == owner
+                    && runtime.Coordinator.State.WorkspaceId == runtime.Id,
+                    "Returning from training replaced the runner or owner.");
+                RequireInputs();
+                RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+            }
+
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                foreach (var subject in new[] { Sr5TrainingSubject.Attribute, Sr5TrainingSubject.KnowledgeOrLanguage })
+                {
+                    Training<Picker>("subject").SelectedIndex = (int)subject;
+                    Training<Entry>("goal").Text = "Return " + subject;
+                    Training<Entry>("start").Text = "2080-01-01";
+                    Training<Entry>("end").Text = "2080-01-08";
+                    Training<Entry>("authority").Text = "GM approved schedule";
+                    await Click(page, Training<Button>("review"));
+                    await Click(page, Training<Button>("save"));
+                    var plan = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value)
+                        .Single(p => p.Subject == subject && p.Phase == Sr5TrainingPlanPhase.Planned);
+                    KeepInputs();
+                    await OpenCompletion(plan.OperationId);
+                    await ReviewCompletion(subject);
+                    var linked = Read(plan.OperationId);
+                    Require(linked.AttributeAdvancement is { Receipt: null }
+                        || linked.KnowledgeAdvancement is { Receipt: null }, "Review did not link its original checkpoint.");
+                    await ReturnToCalendar();
+                    string attention = subject == Sr5TrainingSubject.Attribute
+                        ? "Original attribute advancement review or outcome needs attention; reopen it, do not start another advancement."
+                        : "Original advancement review or outcome needs attention; reopen it, do not start another advancement.";
+                    Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
+                            == Sr5CareerFlowStrings.Text("Review original advancement: " + plan.Goal)
+                        && Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text(attention)),
+                        "Calendar still offered a fresh completion after the local review was linked.");
+
+                    await OpenCompletion(plan.OperationId);
+                    await Click(completion!, Completion<Button>("recover"));
+                    Require(Read(plan.OperationId).Digest == linked.Digest
+                        && Completion<Button>("cancel").IsVisible && Completion<Button>("cancel").IsEnabled,
+                        "Recovery replaced or lost the original retained review.");
+                    await ReturnToCalendar();
+                    Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
+                        == Sr5CareerFlowStrings.Text("Review original advancement: " + plan.Goal),
+                        "Returning after recovery lost the original review label.");
+
+                    await OpenCompletion(plan.OperationId);
+                    await Click(completion!, Completion<Button>("cancel"));
+                    Require(Read(plan.OperationId).Digest == plan.Digest,
+                        "Cancel must retain the original plan and remove only its advancement link.");
+                    await ReturnToCalendar(cancelAppearance: subject == Sr5TrainingSubject.Attribute);
+                    string label = subject == Sr5TrainingSubject.Attribute
+                        ? "Select attribute for completion: " : "Select skill for completion: ";
+                    Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
+                            == Sr5CareerFlowStrings.Text(label + plan.Goal)
+                        && !Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text(attention)),
+                        "Calendar retained the original-review label after cancellation and return.");
+                    Require(Read(plan.OperationId).Digest == plan.Digest,
+                        "Returning after cancellation recreated an advancement review.");
+                }
+
+                // A real advancement still needs the existing full Calendar refresh.
+                var attributePlan = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value)
+                    .Single(p => p.Subject == Sr5TrainingSubject.Attribute && p.Phase == Sr5TrainingPlanPhase.Planned);
+                await OpenCompletion(attributePlan.OperationId);
+                await ReviewCompletion(Sr5TrainingSubject.Attribute);
+                await Click(completion!, Completion<Button>("apply"));
+                var saved = workspaceStore.Get(runtime.Id).Value!;
+                Require(saved.ContentRevision == original.ContentRevision + 1
+                    && Read(attributePlan.OperationId).AttributeAdvancement is { Receipt: not null },
+                    "The actual attribute completion must save once and retain its receipt.");
+                int reads = probe.Reads, localReads = backend.Reads, writes = backend.Writes;
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var refreshed = CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load");
+                Require(probe.Reads > reads && backend.Reads == localReads + 1 && backend.Writes == writes
+                    && refreshed.Binding!.WorkspaceRevision == saved.ContentRevision
+                    && refreshed.Binding.SavedRevision == saved.SavedRevision
+                    && Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text("Original saved advancement:")),
+                    "A changed-revision return missed Calendar/receipt refresh or replayed training.");
+                RequireInputs();
+                RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+
+                // A canceled local read must never bind the old page to a replacement runner.
+                await OpenCompletion(attributePlan.OperationId);
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                backend.PauseNextRead();
+                int departingReads = backend.Reads;
+                Task departing = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                try
+                {
+                    await backend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await runtime.LoadRunnerAsync();
+                }
+                finally { backend.ReleaseRead(); }
+                await departing.WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                var replacement = runtime.Id;
+                var replacementDocument = workspaceStore.Get(replacement).Value!;
+                int replacementReads = probe.Reads;
+                writes = backend.Writes;
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(runtime.Coordinator.State.WorkspaceId == replacement
+                    && runtime.Coordinator.State.DisplayOwnerContext == owner
+                    && probe.Reads == replacementReads && backend.Reads == departingReads + 1
+                    && backend.Writes == writes && Training<Label>("saved").Text == string.Empty
+                    && !Find<Border>(page, "sr5-downtime-training-card").IsVisible,
+                    "An old Calendar return adopted or published the replacement runner's training.");
+                RequireSameRewardDocument(replacementDocument, workspaceStore.Get(replacement).Value!);
+                Console.WriteLine("PASS Calendar training return: actual attribute/knowledge review, recovery and cancellation labels; retained plans and inputs; canceled appearance retries local projection without Calendar reads, writes or replay; saved advancement still refreshes Calendar; replacement runner stays fenced.");
+            }
+            finally
+            {
+                backend.ReleaseRead();
+                if (completion is not null) IssuedPageLifecycle(completion, "OnDisappearing");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
     }
 }

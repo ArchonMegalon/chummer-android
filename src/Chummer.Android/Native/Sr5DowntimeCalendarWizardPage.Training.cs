@@ -21,6 +21,7 @@ public partial class Sr5DowntimeCalendarWizardPage
     private readonly ActivityIndicator _trainingProgress = new() { AutomationId = "sr5-training-action-progress" };
     private Button? _pendingTrainingButton;
     private bool _trainingLoaded;
+    private bool _trainingRefreshPending;
     private bool _trainingReading;
     private bool _trainingAuthorityStale;
     private string? _trainingError;
@@ -433,6 +434,7 @@ public partial class Sr5DowntimeCalendarWizardPage
                 async () =>
                 {
                     RequireCurrentEntry(CancellationToken.None);
+                    _trainingRefreshPending = true;
                     _returningFromDowntimeAction = true;
                     await Navigation.PushAsync(new Sr5DowntimeTrainingCompletionPage(Coordinator, _trainingStore!, plan));
                 });
