@@ -403,35 +403,49 @@ internal static partial class AfterRunAuthorityHarness
             && IssuedElements(incomplete).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker").Items.Count == 0,
             "Search weakened the full-catalog omission fence.");
 
-        // Synthetic names exercise display collisions only; these altered quotes
-        // are never reviewed or sent to Core as mutation authority.
-        var twins = groups.Select(group => group.Options[0]).GroupBy(quote => (quote.Extra, quote.SourceName))
-            .OrderByDescending(group => group.Count()).First().Take(11).Select((quote, index) => quote with
-            {
-                Definition = quote.Definition with { Name = index < 2 ? "Search twin" : index == 2 ? "Search twin nearby" : $"Other quality {index}" }
-            }).ToArray();
-        Require(twins.Length == 11, "SETUP: need eleven distinct quality sources for display collisions.");
-        var twinEditor = editor with { Quotes = twins };
-        var twinPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, twinEditor, authority, journal, live);
-        var twinNavigation = new NavigationPage(new ContentPage());
-        await twinNavigation.PushAsync(twinPage, false);
-        var twinWindow = new Window(twinNavigation);
-        using var twinAlerts = new IssuedPageAlerts(twinPage, twinWindow);
-        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(twinPage, "OnAppearing")));
-        var picker = MinimalVisible(twinPage).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker");
-        var search = MinimalVisible(twinPage).OfType<SearchBar>().Single();
-        string[] labels = picker.Items.Take(3).ToArray();
-        Require(picker.Items.Count == 11 && labels.Distinct().Count() == 3,
-            "Equal or similar names conflated distinct source quotes.");
-        foreach (var twin in twins.Take(3))
+        // Synthetic collisions belong to the display projection. Core definitions
+        // remain unchanged for admission, filtering and exact page selection.
+        var catalog = groups.GroupBy(group => group.Options[0].Definition.SourceId)
+            .Select(source => source.First()).Take(11).ToArray();
+        Require(catalog.Length == 11, "SETUP: need eleven distinct quality sources for display collisions.");
+        var collisionLabels = Sr5CareerQualityWizardPage.CreateChoiceLabels(catalog.Select((group, index) =>
+            (group, index < 2 ? "Search twin" : index == 2 ? "Search twin nearby" : $"Other quality {index}")).ToArray());
+        Require(collisionLabels.Count == 11 && collisionLabels.Values.Distinct(StringComparer.Ordinal).Count() == 11
+            && collisionLabels[catalog[0]] == "Search twin · " + Sr5CareerFlowStrings.Format("Option {0}", 1)
+            && collisionLabels[catalog[1]] == "Search twin · " + Sr5CareerFlowStrings.Format("Option {0}", 2)
+            && collisionLabels[catalog[2]] == "Search twin nearby",
+            "Equal or similar display names conflated distinct source groups or lost their stable ordinals.");
+        var original = catalog[0].Options[0];
+        var renamed = original with { Definition = original.Definition with { Name = original.Definition.Name + " (display-only)" } };
+        Require(Sr5CareerQualityWizardPage.SelectableChoices(editor with { Quotes = new[] { renamed } }).Count == 0,
+            "Changing a Core definition name must not admit an incoherent quote.");
+
+        var catalogEditor = editor with { Quotes = catalog.SelectMany(group => group.Options).ToArray() };
+        Require(catalogEditor.Quotes.All(quote => CharacterCareerQualityRules.IsCoherent(quote)
+                && Sr5CareerQualityDraft.EditorMatchesQuote(catalogEditor, quote)
+                && editor.Quotes.Any(source => ReferenceEquals(source, quote)))
+            && Sr5CareerQualityWizardPage.SelectableChoices(catalogEditor).Count == 11,
+            "SETUP: search catalog must retain eleven admitted groups of original Core quotes.");
+        var catalogPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, catalogEditor, authority, journal, live);
+        var catalogNavigation = new NavigationPage(new ContentPage());
+        await catalogNavigation.PushAsync(catalogPage, false);
+        var catalogWindow = new Window(catalogNavigation);
+        using var catalogAlerts = new IssuedPageAlerts(catalogPage, catalogWindow);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(catalogPage, "OnAppearing")));
+        var picker = MinimalVisible(catalogPage).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker");
+        var search = MinimalVisible(catalogPage).OfType<SearchBar>().Single();
+        string[] labels = picker.Items.ToArray();
+        Require(picker.Items.Count == 11 && labels.Distinct(StringComparer.Ordinal).Count() == 11,
+            "The real catalog conflated distinct source groups.");
+        foreach (var choice in catalog.Take(3))
         {
+            var quote = choice.Options[0];
+            AssertCareerQualitySearch(catalogPage, catalogEditor, quote);
             search.Text = string.Empty;
-            SelectCareerQualityQuote(twinPage, twinEditor, twin);
-            search.Text = "twin";
-            Require(picker.Items.SequenceEqual(labels) && ReferenceEquals(SelectedCareerQualityQuote(twinPage), twin),
-                "Filtering renumbered duplicate labels or switched their exact quote.");
+            Require(picker.Items.SequenceEqual(labels) && ReferenceEquals(SelectedCareerQualityQuote(catalogPage), quote),
+                "Filtering changed stable catalog labels or switched their exact Core quote.");
         }
-        IssuedPageLifecycle(twinPage, "OnDisappearing");
+        IssuedPageLifecycle(catalogPage, "OnDisappearing");
     }
 
     private static async Task AssertCareerQualitySearchResumeAsync(IssuedPageUiContext ui,
