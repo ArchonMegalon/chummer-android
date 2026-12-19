@@ -338,7 +338,71 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
                .Count() == 4;
 }
 
-public sealed class Sr5CareerVehicleChassisPage : NativePageBase
+public abstract class Sr5CareerVehicleWorkshopSelectionPage : NativePageBase
+{
+    private long _selectionRenderGeneration;
+    private bool _selectionExpired;
+    private CareerSocialEntry? _selectionEntry;
+
+    protected Sr5CareerVehicleWorkshopSelectionPage(RunnerSessionCoordinator coordinator) : base(coordinator) { }
+
+    protected Sr5CareerVehicleWorkshopSnapshot LoadSelection(VerticalStackLayout body)
+    {
+        ++_selectionRenderGeneration;
+        _selectionEntry = Coordinator.CaptureCareerSocialEntry();
+        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
+        if (_selectionExpired || snapshot.Notice is Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                or Sr5CareerVehicleWorkshopNotices.ReviewStale)
+        {
+            Label changed = NativeTheme.Body(
+                Text("The runner or available options changed. Check your choices again."), NativeTheme.Danger);
+            changed.AutomationId = "career-vehicle-workshop-selection-changed";
+            body.Add(changed);
+        }
+        _selectionExpired = false;
+        if (!snapshot.CanEditSelection)
+        {
+            string message = snapshot.Checkpoint?.Phase switch
+            {
+                Sr5CareerVehicleWorkshopPhase.Applying or Sr5CareerVehicleWorkshopPhase.RecoveryUnknown =>
+                    Text("The purchase result is not verified. Selections are locked to prevent a second charge."),
+                Sr5CareerVehicleWorkshopPhase.Reviewed => Text("Return to the workshop and edit the reviewed purchase to change these choices."),
+                Sr5CareerVehicleWorkshopPhase.Applied => Text("This purchase was already saved."),
+                _ => Text("The vehicle workshop draft is no longer available.")
+            };
+            Label locked = NativeTheme.Body(message, NativeTheme.Danger);
+            locked.AutomationId = "career-vehicle-workshop-selection-locked";
+            body.Add(locked);
+            foreach (string blocker in snapshot.Blockers.Distinct(StringComparer.Ordinal))
+                body.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
+        }
+        return snapshot;
+    }
+
+    protected Func<Func<Task>, Task> CaptureSelectionAction(Sr5CareerVehicleWorkshopSnapshot snapshot)
+    {
+        long appearance = CaptureAppearanceGeneration(), render = _selectionRenderGeneration;
+        CareerSocialEntry? entry = _selectionEntry;
+        var admission = new Sr5CareerVehicleWorkshopSelectionAction(snapshot);
+        bool Current() => entry is not null && snapshot.WorkspaceId == entry.Runner.WorkspaceId
+            && IsCurrentAppearanceGeneration(appearance) && render == _selectionRenderGeneration
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
+
+        return action => RunAsync(async () =>
+        {
+            if (!Current() || !admission.TryUse(Coordinator.LoadCareerVehicleWorkshop()) || !Current())
+            {
+                _selectionExpired = true;
+                return;
+            }
+            await action();
+        });
+    }
+}
+
+public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelectionPage
 {
     private readonly VerticalStackLayout _body = new()
     {
@@ -357,9 +421,10 @@ public sealed class Sr5CareerVehicleChassisPage : NativePageBase
     {
         _body.Clear();
         _body.Add(NativeTheme.Title(Text("Choose vehicle or drone chassis")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
-        if (!snapshot.IsReady || snapshot.Preparation is null)
+        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
+        var runSelectionAction = CaptureSelectionAction(snapshot);
         foreach (CharacterVehicleWorkshopChassisEntry chassis in snapshot.Preparation.Chassis
                      .OrderBy(candidate => candidate.Kind)
                      .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -373,8 +438,9 @@ public sealed class Sr5CareerVehicleChassisPage : NativePageBase
                         string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", chassis.Cost),
                         chassis.ModificationSlots, chassis.SourceBook, chassis.Page)
                     : chassis.UnsupportedReason,
-                async () =>
+                () => runSelectionAction(async () =>
                 {
+                    if (!exact) return;
                     Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
                     {
                         ChassisSourceId = chassis.SourceId,
@@ -386,14 +452,14 @@ public sealed class Sr5CareerVehicleChassisPage : NativePageBase
                         WeaponMounts = []
                     });
                     await Navigation.PopAsync();
-                },
+                }),
                 exact,
                 $"career-vehicle-chassis-{chassis.SourceId.Value:N}"));
         }
     }
 }
 
-public sealed class Sr5CareerVehicleModificationPage : NativePageBase
+public sealed class Sr5CareerVehicleModificationPage : Sr5CareerVehicleWorkshopSelectionPage
 {
     private readonly VerticalStackLayout _body = new()
     {
@@ -412,9 +478,10 @@ public sealed class Sr5CareerVehicleModificationPage : NativePageBase
     {
         _body.Clear();
         _body.Add(NativeTheme.Title(Text("Choose compatible modifications")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
-        if (!snapshot.IsReady || snapshot.Preparation is null)
+        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
+        var runSelectionAction = CaptureSelectionAction(snapshot);
         CharacterVehicleChassisSourceId chassisId = snapshot.Selection.ChassisSourceId;
         foreach (CharacterVehicleWorkshopModificationEntry source in snapshot.Preparation.Modifications
                      .OrderBy(candidate => candidate.Category, StringComparer.CurrentCultureIgnoreCase)
@@ -438,8 +505,9 @@ public sealed class Sr5CareerVehicleModificationPage : NativePageBase
                 Button add = NativeTheme.SecondaryButton(Text("Add modification"));
                 add.AutomationId = $"career-vehicle-mod-add-{source.SourceId.Value:N}";
                 add.IsEnabled = compatible;
-                add.Clicked += async (_, _) => await RunAsync(() =>
+                add.Clicked += async (_, _) => await runSelectionAction(() =>
                 {
+                    if (!compatible) return Task.CompletedTask;
                     Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
                     {
                         Modifications = snapshot.Selection.Modifications.Append(
@@ -459,14 +527,16 @@ public sealed class Sr5CareerVehicleModificationPage : NativePageBase
                 HorizontalStackLayout actions = new() { Spacing = 8 };
                 Button lower = NativeTheme.SecondaryButton(Text("Lower rating"));
                 lower.IsEnabled = selected.Rating > source.MinimumRating;
-                lower.Clicked += async (_, _) => await RunAsync(() => ChangeRating(
-                    snapshot, selected, selected.Rating - 1));
+                lower.Clicked += async (_, _) => await runSelectionAction(() =>
+                    selected.Rating > source.MinimumRating
+                        ? ChangeRating(snapshot, selected, selected.Rating - 1) : Task.CompletedTask);
                 Button raise = NativeTheme.SecondaryButton(Text("Raise rating"));
                 raise.IsEnabled = selected.Rating < source.MaximumRating;
-                raise.Clicked += async (_, _) => await RunAsync(() => ChangeRating(
-                    snapshot, selected, selected.Rating + 1));
+                raise.Clicked += async (_, _) => await runSelectionAction(() =>
+                    selected.Rating < source.MaximumRating
+                        ? ChangeRating(snapshot, selected, selected.Rating + 1) : Task.CompletedTask);
                 Button remove = NativeTheme.SecondaryButton(Text("Remove"));
-                remove.Clicked += async (_, _) => await RunAsync(() =>
+                remove.Clicked += async (_, _) => await runSelectionAction(() =>
                 {
                     Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
                     {
@@ -500,7 +570,7 @@ public sealed class Sr5CareerVehicleModificationPage : NativePageBase
     }
 }
 
-public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
+public sealed class Sr5CareerVehicleWeaponMountsPage : Sr5CareerVehicleWorkshopSelectionPage
 {
     private readonly VerticalStackLayout _body = new()
     {
@@ -522,9 +592,10 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
         _body.Add(NativeTheme.Body(
             Text("Choose the size, visibility, flexibility and controls for each mount."),
             NativeTheme.Muted));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
-        if (!snapshot.IsReady || snapshot.Preparation is null)
+        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
+        var runSelectionAction = CaptureSelectionAction(snapshot);
 
         int ordinal = 0;
         foreach (CharacterVehicleWeaponMountSelection mount in snapshot.Selection.WeaponMounts)
@@ -538,13 +609,13 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
             card.Add(NativeTheme.NavigationRow(
                 Format("Weapon mount {0}", ordinal),
                 names.Length == 0 ? Text("Choose four components") : string.Join(" · ", names),
-                () => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountPage(
-                    Coordinator, mount.InstanceId)),
+                () => runSelectionAction(() => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountPage(
+                    Coordinator, mount.InstanceId))),
                 true,
                 $"career-vehicle-weapon-mount-{mount.InstanceId.Value:N}"));
             Button remove = NativeTheme.SecondaryButton(Text("Remove weapon mount"));
             remove.AutomationId = $"career-vehicle-weapon-mount-remove-{mount.InstanceId.Value:N}";
-            remove.Clicked += async (_, _) => await RunAsync(() =>
+            remove.Clicked += async (_, _) => await runSelectionAction(() =>
             {
                 Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
                 {
@@ -562,8 +633,10 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
         add.AutomationId = "career-vehicle-weapon-mount-add";
         add.IsEnabled = snapshot.Preparation.WeaponMountComponents.Any(candidate =>
             candidate.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact);
-        add.Clicked += async (_, _) => await RunAsync(async () =>
+        add.Clicked += async (_, _) => await runSelectionAction(async () =>
         {
+            if (!snapshot.Preparation.WeaponMountComponents.Any(candidate =>
+                    candidate.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact)) return;
             CharacterVehicleWeaponMountSelection mount = new(
                 new CharacterVehicleWeaponMountInstanceId(Guid.NewGuid()), []);
             Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
@@ -577,7 +650,7 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
     }
 }
 
-public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
+public sealed class Sr5CareerVehicleWeaponMountPage : Sr5CareerVehicleWorkshopSelectionPage
 {
     private static readonly CharacterVehicleWeaponMountComponentKind[] Kinds =
     [
@@ -608,10 +681,13 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
     {
         _body.Clear();
         _body.Add(NativeTheme.Title(Text("Choose mount components")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
+        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        if (!snapshot.CanEditSelection || snapshot.Preparation is null)
+            return;
+        var runSelectionAction = CaptureSelectionAction(snapshot);
         CharacterVehicleWeaponMountSelection? mount = snapshot.Selection.WeaponMounts
             .FirstOrDefault(candidate => candidate.InstanceId == _mountId);
-        if (!snapshot.IsReady || snapshot.Preparation is null || mount is null)
+        if (mount is null)
         {
             _body.Add(NativeTheme.Body(
                 Text("The weapon mount draft is no longer available."), NativeTheme.Danger));
@@ -633,8 +709,8 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
                     ? Format("Choose {0} component", Kind(kind))
                     : Format("{0} · {1} · {2}", entry.Name, Nuyen(entry.Cost),
                         Legality(entry.Availability.Legality)),
-                () => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountComponentPage(
-                    Coordinator, _mountId, kind)),
+                () => runSelectionAction(() => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountComponentPage(
+                    Coordinator, _mountId, kind))),
                 true,
                 $"career-vehicle-weapon-mount-kind-{kind.ToString().ToLowerInvariant()}"));
             if (selected is not null)
@@ -642,7 +718,7 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
                 Button clear = NativeTheme.SecondaryButton(Text("Clear component"));
                 clear.AutomationId =
                     $"career-vehicle-weapon-mount-clear-{kind.ToString().ToLowerInvariant()}";
-                clear.Clicked += async (_, _) => await RunAsync(() =>
+                clear.Clicked += async (_, _) => await runSelectionAction(() =>
                 {
                     UpdateMount(snapshot, mount with
                     {
@@ -706,7 +782,7 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
         };
 }
 
-public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
+public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleWorkshopSelectionPage
 {
     private readonly CharacterVehicleWeaponMountInstanceId _mountId;
     private readonly CharacterVehicleWeaponMountComponentKind _kind;
@@ -733,13 +809,19 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
         _body.Clear();
         string localizedKind = Sr5CareerVehicleWeaponMountPage.Kind(_kind);
         _body.Add(NativeTheme.Title(Format("Choose {0} component", localizedKind)));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
+        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        if (!snapshot.CanEditSelection || snapshot.Preparation is null)
+            return;
+        var runSelectionAction = CaptureSelectionAction(snapshot);
         CharacterVehicleWeaponMountSelection? mount = snapshot.Selection.WeaponMounts
             .FirstOrDefault(candidate => candidate.InstanceId == _mountId);
         CharacterVehicleWorkshopChassisEntry? chassis = snapshot.Preparation?.Chassis
             .SingleOrDefault(candidate => candidate.SourceId == snapshot.Selection.ChassisSourceId);
-        if (!snapshot.IsReady || snapshot.Preparation is null || mount is null || chassis is null)
+        if (mount is null || chassis is null)
+        {
+            _body.Add(NativeTheme.Body(Text("The weapon mount draft is no longer available."), NativeTheme.Danger));
             return;
+        }
 
         CharacterVehicleWeaponMountComponentSelection? current = mount.Components
             .FirstOrDefault(component => snapshot.Preparation.WeaponMountComponents
@@ -787,8 +869,9 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
                 current?.SourceId == entry.SourceId ? Text("Selected") : Text("Choose component"));
             choose.AutomationId = $"career-vehicle-weapon-mount-component-{entry.SourceId.Value:N}";
             choose.IsEnabled = enabled && current?.SourceId != entry.SourceId;
-            choose.Clicked += async (_, _) => await RunAsync(async () =>
+            choose.Clicked += async (_, _) => await runSelectionAction(async () =>
             {
+                if (!enabled || current?.SourceId == entry.SourceId) return;
                 CharacterVehicleWeaponMountComponentSelection selected = new(
                     entry.SourceId,
                     current?.InstanceId
