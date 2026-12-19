@@ -11,7 +11,7 @@ public sealed record CareerLifestylePaymentPending(CharacterCareerLifestylePayme
 public sealed partial class RunnerSessionCoordinator
 {
     internal bool FailNextPaymentPreparation;
-    internal int PaymentStateReads, PaymentListReads, PaymentPreviews, PaymentConfirms, PaymentRecoveries;
+    internal int PaymentStateReads, PaymentListReads, PaymentPreviews, PaymentConfirms, PaymentRecoveries, PaymentCancels;
     internal readonly List<CharacterCareerLifestylePaymentCommand> PaymentWrites = [];
     internal readonly Queue<Func<Task<CareerLifestylePaymentScreen?>>> PaymentStateResults = [];
     internal readonly Queue<Func<Task<CareerLifestylesScreen?>>> PaymentListResults = [];
@@ -24,7 +24,7 @@ public sealed partial class RunnerSessionCoordinator
 
     internal bool IsCareerLifestylePaymentIdentityCurrent(CareerSocialEntry entry) =>
         entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
-    internal string? CareerLifestylePaymentUnavailableReason => null;
+    internal string? CareerLifestylePaymentUnavailableReason { get; set; }
 
     internal CareerLifestylePaymentScreen PaymentScreen() => new(Current,
         _paymentPendingEntry is { } entry && IsCareerLifestylePaymentIdentityCurrent(entry) ? _paymentPending : null);
@@ -96,7 +96,7 @@ public sealed partial class RunnerSessionCoordinator
         return Task.FromResult<CareerLifestylePaymentResolution?>(ResolvePayment(PaymentRecoveryOutcome, _paymentPreview));
     }
 
-    internal void CancelCareerLifestylePayment(CareerLifestylePaymentReview review) { }
+    internal void CancelCareerLifestylePayment(CareerLifestylePaymentReview review) { ++PaymentCancels; }
 
     internal void SeedPaymentPending()
     {
