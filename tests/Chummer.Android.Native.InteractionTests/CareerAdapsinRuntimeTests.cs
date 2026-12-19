@@ -14,6 +14,7 @@ internal static partial class AfterRunAuthorityHarness
     // Managed MAUI controls and the shipping coordinator/store/Core, using only an authored fixture.
     internal static async Task RunCareerAdapsinAsync(string contentRoot)
     {
+        await RunCareerAugmentationWaitFeedbackAsync(contentRoot);
         string sources = Directory.CreateTempSubdirectory("chummer-adapsin-sources-").FullName;
         string state = Directory.CreateTempSubdirectory("chummer-adapsin-career-").FullName;
         string? evidence = Environment.GetEnvironmentVariable("CHUMMER_ADAPSIN_EVIDENCE_DIRECTORY");
@@ -212,6 +213,170 @@ internal static partial class AfterRunAuthorityHarness
             CultureInfo.CurrentUICulture = priorCulture;
             Application.Current = priorApplication;
             Directory.Delete(state, true); Directory.Delete(sources, true);
+        }
+    }
+
+    // Hold the original task at the page boundary without issuing a Core purchase.
+    internal static async Task RunCareerAugmentationWaitFeedbackAsync(string contentRoot)
+    {
+        var priorApplication = Application.Current;
+        var priorCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                await using var runtime = new NativeRewardRuntime(contentRoot,
+                    retainedRuleSources: true, careerAugmentationPurchases: true);
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                foreach (string culture in new[] { "en-GB", "de-DE", "es-MX" })
+                foreach (var kind in new[] { CharacterAugmentationKind.Bioware, CharacterAugmentationKind.Cyberware })
+                foreach (var completion in Enum.GetValues<AugmentationWaitCompletion>())
+                {
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                    await QualifyAugmentationWaitFeedbackAsync(ui, runtime, kind, completion);
+                }
+            });
+            Console.WriteLine("PASS augmentation Stop waiting: immediate localized feedback, held-operation gate, safe completion reload, Back, and stale callbacks for bioware and typed cyberware.");
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = priorCulture;
+            Application.Current = priorApplication;
+        }
+    }
+
+    private enum AugmentationWaitCompletion { Completed, Canceled, Faulted, Departed, Returned }
+
+    private static async Task QualifyAugmentationWaitFeedbackAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, CharacterAugmentationKind kind, AugmentationWaitCompletion completion)
+    {
+        var page = new Sr5CareerAugmentationPurchasePage(runtime.Coordinator, kind);
+        var root = new ContentPage();
+        var navigation = new NavigationPage(root);
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+        string prefix = kind == CharacterAugmentationKind.Bioware ? "bioware-purchase-" : "cyberware-purchase-";
+        var pageType = typeof(Sr5CareerAugmentationPurchasePage);
+        var execute = pageType.GetMethod("ExecuteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var busy = pageType.GetField("_busy", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var work = pageType.GetField("_work", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Task Execute(Func<CancellationToken, Func<bool>, Task<Sr5CareerAugmentationPurchaseSnapshot>> action)
+            => (Task)execute.Invoke(page, [action])!;
+        Button Control(string suffix) => body.Children.OfType<Button>().Single(b => b.AutomationId == prefix + suffix);
+        var result = Sr5CareerAugmentationPurchaseSnapshot.Blocked(default, "Held purchase result.");
+        var release = new TaskCompletionSource<Sr5CareerAugmentationPurchaseSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextRelease = new TaskCompletionSource<Sr5CareerAugmentationPurchaseSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? waiting = null;
+        Task? nextWaiting = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await WaitAdapsinPageAsync(ui, page);
+            CancellationToken token = default;
+            Func<bool> current = null!;
+            int calls = 0;
+            waiting = Execute((cancellation, isCurrent) =>
+            {
+                ++calls;
+                token = cancellation;
+                current = isCurrent;
+                return release.Task; // Ignore cancellation until explicitly released, like a dispatched Core operation.
+            });
+            object originalWork = work.GetValue(page)!;
+            var progress = body.Children.OfType<ActivityIndicator>().Single();
+            var stop = Control("cancel-wait");
+            Require(!waiting.IsCompleted && current() && progress.IsRunning && stop.IsEnabled
+                && stop.Text == Sr5CareerFlowStrings.Text("Stop waiting"), "Held purchase did not expose the real busy controls.");
+
+            ((IButtonController)stop).SendClicked();
+            string stoppedMessage = Sr5CareerFlowStrings.Text("Waiting stopped. Check the saved result before starting another purchase.");
+            Require(!waiting.IsCompleted && token.IsCancellationRequested && !current()
+                && (bool)busy.GetValue(page)! && ReferenceEquals(work.GetValue(page), originalWork),
+                "Stop waiting released the original operation's gate or lost cancellation/current-page admission.");
+            Require(!stop.IsEnabled && !progress.IsRunning && body.Children.Count == 1
+                && body.Children[0] is Label message && message.Text == stoppedMessage,
+                "Stop waiting must immediately replace the spinner with localized recovery guidance, without a new action.");
+            var stoppedBody = body.Children.ToArray();
+            // Deliver even a queued callback from the removed control.
+            stop.IsEnabled = true;
+            ((IButtonController)stop).SendClicked();
+            await Execute((_, _) => { ++calls; return Task.FromResult(result); });
+            pageType.GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            Require(calls == 1 && body.Children.SequenceEqual(stoppedBody) && !waiting.IsCompleted
+                && (bool)busy.GetValue(page)! && ReferenceEquals(work.GetValue(page), originalWork),
+                "A repeated Stop, refresh or mutation started work while the original operation was held.");
+
+            bool departed = completion is AugmentationWaitCompletion.Departed or AugmentationWaitCompletion.Returned;
+            if (departed)
+            {
+                Require(ReferenceEquals(await navigation.PopAsync(false), page) && navigation.CurrentPage == root,
+                    "Existing Back navigation could not leave the stopped purchase.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+            CancellationToken nextToken = default;
+            Button? nextStop = null;
+            object? nextWork = null;
+            if (completion == AugmentationWaitCompletion.Returned)
+            {
+                await navigation.PushAsync(page, false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await WaitAdapsinPageAsync(ui, page);
+                nextWaiting = Execute((cancellation, _) => { nextToken = cancellation; return nextRelease.Task; });
+                nextWork = work.GetValue(page);
+                nextStop = Control("cancel-wait");
+            }
+            var beforeCompletion = body.Children.ToArray();
+            ((IButtonController)stop).SendClicked();
+            Require(body.Children.SequenceEqual(beforeCompletion) && !nextToken.IsCancellationRequested,
+                "A stale Stop callback changed a departed or newer appearance.");
+            if (completion == AugmentationWaitCompletion.Canceled) release.SetCanceled(token);
+            else if (completion == AugmentationWaitCompletion.Faulted) release.SetException(new IOException("Held operation failed after Stop."));
+            else release.SetResult(result);
+            await JoinIssuedPageAsync(waiting);
+            if (departed)
+            {
+                Require(body.Children.SequenceEqual(beforeCompletion), "An old completion repainted a departed or newer appearance.");
+                if (nextWaiting is not null)
+                {
+                    Require(!nextWaiting.IsCompleted && !nextToken.IsCancellationRequested
+                        && (bool)busy.GetValue(page)! && ReferenceEquals(work.GetValue(page), nextWork),
+                        "An old completion released or canceled the newer operation.");
+                    ((IButtonController)stop).SendClicked();
+                    Require(!nextToken.IsCancellationRequested && Control("cancel-wait") == nextStop,
+                        "An old Stop callback reached the newer operation after its original lifetime was disposed.");
+                    nextRelease.SetResult(result);
+                    await JoinIssuedPageAsync(nextWaiting);
+                    var completedBody = body.Children.ToArray();
+                    ((IButtonController)nextStop!).SendClicked();
+                    Require(body.Children.SequenceEqual(completedBody) && !(bool)busy.GetValue(page)! && work.GetValue(page) is null,
+                        "A completed operation retained an active Stop callback.");
+                }
+            }
+            else
+            {
+                var reload = Control("reload");
+                Require(!(bool)busy.GetValue(page)! && work.GetValue(page) is null && reload.IsEnabled
+                    && reload.Text == Sr5CareerFlowStrings.Text(kind == CharacterAugmentationKind.Bioware
+                        ? "Reload bioware purchases" : "Reload cyberware purchases")
+                    && body.Children.Count == 2 && body.Children.OfType<Label>().Single().Text == stoppedMessage
+                    && body.Children.OfType<Button>().Single() == reload,
+                    "The original current page must offer only the existing safe reload after completion.");
+                var completedBody = body.Children.ToArray();
+                ((IButtonController)stop).SendClicked();
+                Require(body.Children.SequenceEqual(completedBody), "A disposed Stop callback changed recovery controls.");
+            }
+        }
+        finally
+        {
+            release.TrySetResult(result);
+            nextRelease.TrySetResult(result);
+            if (waiting is not null) await JoinIssuedPageAsync(waiting);
+            if (nextWaiting is not null) await JoinIssuedPageAsync(nextWaiting);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            window.Page = null;
         }
     }
 
