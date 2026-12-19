@@ -4,6 +4,11 @@ using System.Runtime.ExceptionServices;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
@@ -30,14 +35,17 @@ internal static partial class AfterRunAuthorityHarness
             using var ui = new IssuedPageUiContext();
             await ui.RunAsync(async () =>
             {
-                foreach (bool cancel in new[] { false, true })
+                foreach (string scenario in new[] { "confirm", "recover", "switched", "dirty", "departed" })
                 {
+                    bool cancel = scenario == "recover";
                     var service = DispatchProxy.Create<ICharacterCareerMartialAcquisitionService, CareerMartialFeedbackProxy>();
                     var gate = (CareerMartialFeedbackProxy)service;
                     using var release = new ManualResetEventSlim();
                     using var listRelease = new ManualResetEventSlim();
+                    using var lookupRelease = new ManualResetEventSlim();
                     gate.Release = release;
                     gate.ListRelease = listRelease;
+                    gate.LookupRelease = lookupRelease;
                     await using var runtime = new NativeRewardRuntime(sources, retainedRuleSources: true,
                         martialAcquisitionDecorator: inner => { gate.Inner = inner; return service; });
                     await runtime.Coordinator.InitializeAsync();
@@ -162,6 +170,114 @@ internal static partial class AfterRunAuthorityHarness
                         if (!cancel) await Click(Find("sr5-career-martial-cancel"));
                         Require(Find(button.AutomationId!).Text == normalLabel,
                             "The idle catalog retained the waiting label.");
+
+                        // Confirm a real Core acquisition, holding the receipt check after refresh.
+                        // Recovery starts with an earlier canceled lookup so its refresh advances the page too.
+                        await Click(Find(button.AutomationId!));
+                        var confirm = Find("sr5-career-martial-confirm");
+                        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
+                        var before = store.Get(entry.Runner.WorkspaceId).Value!;
+                        var journal = new CareerMartialAcquisitionJournal(Path.Combine(runtime.StateDirectory, "career-martial-acquisition"));
+                        gate.HoldLookup(cancel ? 1 : 2);
+                        waiting = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+                        await gate.LookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        var pending = journal.Read(entry.Owner, entry.Runner.WorkspaceId)
+                            ?? throw new InvalidOperationException("Confirm did not retain the exact martial operation.");
+                        Require(gate.CommitCalls == 1 && pending.Command == gate.Command,
+                            "Confirm must dispatch and journal exactly one reviewed command.");
+                        ((IButtonController)confirm).SendClicked();
+
+                        void RequireRecovery()
+                        {
+                            Require(Find("sr5-career-martial-recover") is { IsVisible: true, IsEnabled: true }
+                                && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-pending" && x.IsVisible)
+                                && !body.Children.OfType<Element>().Any(x => x.AutomationId is "sr5-career-martial-unavailable"
+                                    or "sr5-career-martial-confirm" or "sr5-career-martial-art")
+                                && !Find("sr5-career-martial-stop").IsVisible
+                                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending
+                                && gate.CommitCalls == 1,
+                                "Stop waiting must immediately offer the original pending recovery without reopening or another command.");
+                        }
+
+                        if (cancel)
+                        {
+                            Require(runtime.Presenter.State.SavedRevision == before.SavedRevision,
+                                "SETUP: the first lookup must precede the saved-document refresh.");
+                            ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
+                            lookupRelease.Set();
+                            await JoinIssuedPageAsync(waiting);
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            RequireRecovery();
+                            gate.HoldLookup(gate.LookupCalls + 2);
+                            waiting = ui.BeginAsyncVoid(() => ((IButtonController)Find("sr5-career-martial-recover")).SendClicked());
+                            await gate.LookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        }
+
+                        var saved = store.Get(entry.Runner.WorkspaceId).Value!;
+                        var quote = gate.LastLookup?.Receipt?.Quote
+                            ?? throw new InvalidOperationException("SETUP: Core did not return an applied martial receipt.");
+                        Require(!waiting.IsCompleted && saved.SavedRevision == before.SavedRevision + 1
+                            && runtime.Presenter.State.SavedRevision == saved.SavedRevision
+                            && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry)
+                            && runtime.Coordinator.CaptureCareerSocialEntry() is { } refreshed
+                            && refreshed.Owner == entry.Owner && refreshed.Runner.SameSelection(entry.Runner)
+                            && quote.KarmaCost > 0 && quote.KarmaBefore == 100
+                            && quote.KarmaAfter == quote.KarmaBefore - quote.KarmaCost
+                            && decimal.Parse(XElement.Parse(saved.Document.Content).Element("karma")!.Value, CultureInfo.InvariantCulture) == quote.KarmaAfter,
+                            "SETUP: the held second receipt lookup must follow adoption of the revised, once-charged saved runner.");
+                        string savedNotice = string.Format(CultureInfo.CurrentCulture,
+                            Sr5CareerFlowStrings.Text("Saved {0}. Karma: {1}."), quote.Name, quote.KarmaAfter);
+                        ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
+                        if (scenario == "switched") await runtime.LoadRunnerAsync();
+                        if (scenario == "dirty")
+                        {
+                            var state = runtime.Presenter.State;
+                            var dirty = state with { Session = state.Session with
+                            {
+                                OpenWorkspaces = state.Session.OpenWorkspaces.Select(w => w.Id == state.WorkspaceId
+                                    ? w with { ContentRevision = state.ContentRevision + 1 } : w).ToArray()
+                            } };
+                            runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter, dirty);
+                            Require(runtime.Coordinator.State.IsDirty, "SETUP: the retained draft must be dirty.");
+                        }
+                        if (scenario == "departed") IssuedPageLifecycle(page, "OnDisappearing");
+                        var departedBody = body.Children.ToArray();
+                        lookupRelease.Set();
+                        await JoinIssuedPageAsync(waiting);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending
+                            && !body.Children.OfType<Label>().Any(x => x.Text == savedNotice),
+                            "Cancellation must keep the original journal and must not announce a completed recovery.");
+                        if (scenario is "switched" or "dirty" or "departed")
+                        {
+                            Require(!body.Children.OfType<Element>().Any(x => x.AutomationId == "sr5-career-martial-recover"),
+                                "Cleanup rebound recovery into a switched, dirty or departed context.");
+                            if (scenario == "departed") Require(body.Children.SequenceEqual(departedBody), "Departed cleanup rendered stale content.");
+                            if (scenario == "dirty") Require(runtime.Coordinator.State.IsDirty, "Cleanup discarded the unsaved draft.");
+                            if (scenario == "switched") Require(runtime.Coordinator.State.WorkspaceId == runtime.Id
+                                && runtime.Id != entry.Runner.WorkspaceId, "Cleanup adopted the original runner after a switch.");
+                            int lookups = gate.LookupCalls;
+                            await Click(confirm);
+                            Require(gate.CommitCalls == 1 && gate.LookupCalls == lookups,
+                                "A stale Confirm callback admitted another command or receipt check.");
+                        }
+                        else
+                        {
+                            RequireRecovery();
+                            int lookups = gate.LookupCalls;
+                            await Click(Find("sr5-career-martial-recover"));
+                            Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && gate.LookupCalls == lookups + 2
+                                && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-notice"
+                                    && x.IsVisible && x.Text == savedNotice)
+                                && !body.Children.OfType<Element>().Any(x => x.AutomationId is "sr5-career-martial-recover"
+                                    or "sr5-career-martial-pending" or "sr5-career-martial-unavailable"),
+                                "Explicit recovery must resolve the original receipt and show its saved name and Karma.");
+                        }
+                        Require(gate.CommitCalls == 1 && gate.Lookups.All(x => x.Owner == entry.Owner
+                            && x.Workspace == entry.Runner.WorkspaceId && x.Operation == pending.Command.Request.OperationId
+                            && x.Digest == pending.CommandDigest), "Recovery changed the saved operation or committed it again.");
+                        RequireSameRewardDocument(saved, store.Get(entry.Runner.WorkspaceId).Value!);
+                        if (scenario is "switched" or "dirty" or "departed") continue;
                         await Click(Find("sr5-career-martial-close"));
                         Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), root), "Ordinary Close did not leave the page.");
                     }
@@ -169,6 +285,7 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         listRelease.Set();
                         release.Set();
+                        lookupRelease.Set();
                         if (loading is not null) await JoinIssuedPageAsync(loading);
                         if (waiting is not null) await JoinIssuedPageAsync(waiting);
                         IssuedPageLifecycle(page, "OnDisappearing");
@@ -176,7 +293,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                 }
             });
-            Console.WriteLine("PASS Martial arts catalog loading, re-entry, stale returns, preview, cancellation and Close.");
+            Console.WriteLine("PASS Martial arts loading, stale returns, preview, stopped Confirm/Recover receipts, exact recovery and Close.");
         }
         finally
         {
@@ -186,7 +303,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 }
 
-// Delay real Core catalog and preview responses; the shipping service supplies all results.
+// Delay real Core catalog, preview and receipt responses; the shipping service supplies all results.
 public class CareerMartialFeedbackProxy : DispatchProxy
 {
     public ICharacterCareerMartialAcquisitionService Inner = null!;
@@ -195,6 +312,21 @@ public class CareerMartialFeedbackProxy : DispatchProxy
     public TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int PreviewCalls;
+    public ManualResetEventSlim LookupRelease = null!;
+    public TaskCompletionSource LookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int LookupCalls;
+    public int CommitCalls;
+    public CharacterCareerMartialAcquisitionCommand? Command;
+    public CharacterCareerMartialAcquisitionResult? LastLookup;
+    public readonly List<(OwnerContextStamp Owner, CharacterWorkspaceId Workspace, Guid Operation, string Digest)> Lookups = [];
+    private int _heldLookup;
+
+    public void HoldLookup(int call)
+    {
+        LookupRelease.Reset();
+        LookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _heldLookup = call;
+    }
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
@@ -209,7 +341,27 @@ public class CareerMartialFeedbackProxy : DispatchProxy
             Entered.TrySetResult();
             if (!Release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Martial preview gate was not released.");
         }
-        try { return targetMethod.Invoke(Inner, args); }
+        if (targetMethod.Name == nameof(ICharacterCareerMartialAcquisitionService.Commit))
+        {
+            Interlocked.Increment(ref CommitCalls);
+            Command = (CharacterCareerMartialAcquisitionCommand)args![1]!;
+        }
+        if (targetMethod.Name == nameof(ICharacterCareerMartialAcquisitionService.Lookup))
+        {
+            Lookups.Add(((OwnerContextStamp)args![0]!, (CharacterWorkspaceId)args[1]!, (Guid)args[2]!, (string)args[3]!));
+            if (Interlocked.Increment(ref LookupCalls) == _heldLookup)
+            {
+                LookupEntered.TrySetResult();
+                if (!LookupRelease.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Martial receipt lookup was not released.");
+            }
+        }
+        try
+        {
+            var result = targetMethod.Invoke(Inner, args);
+            if (targetMethod.Name == nameof(ICharacterCareerMartialAcquisitionService.Lookup))
+                LastLookup = (CharacterCareerMartialAcquisitionResult?)result;
+            return result;
+        }
         catch (TargetInvocationException error) when (error.InnerException is { } inner)
         { ExceptionDispatchInfo.Capture(inner).Throw(); throw; }
     }

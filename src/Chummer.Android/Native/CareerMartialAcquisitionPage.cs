@@ -229,6 +229,11 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
                 {
                     if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
                     {
+                        // A stopped receipt check may already have refreshed the saved revision.
+                        // Rebind only this live selection; recovery still owns the pending command.
+                        if (Coordinator.CaptureCareerSocialEntry() is { } fresh && fresh.Owner == _entry.Owner
+                            && fresh.Runner.SameSelection(_entry.Runner) && current())
+                            _entry = fresh;
                         _screen = null;
                         try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
                         catch (Exception error) when (error is not OutOfMemoryException) { }
