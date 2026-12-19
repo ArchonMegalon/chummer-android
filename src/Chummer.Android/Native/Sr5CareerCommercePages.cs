@@ -254,22 +254,14 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
     private void RequireCurrentConfiguration(Sr5CareerCyberwarePurchasePreview preview, long appearance)
     {
         if (!ReferenceEquals(_preview, preview) || !IsCurrentAppearanceGeneration(appearance))
-            throw new InvalidOperationException(Text("The Cyberware configuration changed. Reload the purchase page."));
+            throw new InvalidOperationException(Text("This purchase changed. Reload the page to review it again."));
     }
 
     private void AddBinding(CharacterCyberwarePurchasePreparation preparation)
     {
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Metric(
-            Text("Saved revision"),
-            preparation.ContentRevision.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(Text("Available nuyen"), Nuyen(preparation.AvailableNuyen)));
-        card.Add(NativeTheme.Metric(Text("Settings profile"), preparation.SettingsProfileId));
-        card.Add(NativeTheme.Metric(Text("Catalog"), ShortDigest(preparation.CatalogDigest)));
-        card.Add(NativeTheme.Metric(Text("Source bytes"), ShortDigest(preparation.CyberwareXmlDigest)));
-        card.Add(NativeTheme.Metric(
-            Text("Excluded unsupported catalog rows"),
-            preparation.Exclusions.Count.ToString(CultureInfo.InvariantCulture)));
+        card.Add(NativeTheme.Body(Text("Choose an implant, review its cost and effects, then confirm."), NativeTheme.Muted));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-cyberware-purchase-binding";
         _body.Add(border);
@@ -284,13 +276,13 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _body.Add(NativeTheme.NavigationRow(
             Text("Cyberware"),
             source is null
-                ? Text("Choose one exact source identity")
+                ? Text("Choose cyberware")
                 : Format("{0} · {1} · {2} {3}", source.Name, source.Category, source.SourceBook, source.Page),
             () => Navigation.PushAsync(new Sr5CareerCyberwareCatalogPage(Coordinator)),
             automationId: "career-cyberware-purchase-source-route"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Grade"),
-            grade is null ? Text("Choose one exact grade identity") : grade.Name,
+            grade is null ? Text("Choose a grade") : grade.Name,
             () => Navigation.PushAsync(new Sr5CareerCyberwareGradePage(Coordinator)),
             enabled: source is not null,
             automationId: "career-cyberware-purchase-grade-route"));
@@ -320,19 +312,19 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         Entry essenceDiscount = NativeTheme.TextField(
             "career-cyberware-purchase-essence-discount",
             original.EssenceDiscountPercent.ToString(CultureInfo.InvariantCulture),
-            Text("Integer percentage"));
+            Text("Whole-number percentage"));
         // Both exact domains admit negative values; Android's numeric keyboard
         // is not required to expose a minus sign on every device/locale.
         essenceDiscount.Keyboard = Keyboard.Default;
         essenceDiscount.IsEnabled = snapshot.Preparation!.Settings.AllowEssenceDiscounts;
-        AddEntry(Text("Essence discount percent"), essenceDiscount);
+        AddEntry(Text("Essence discount (%)"), essenceDiscount);
 
         Entry markup = NativeTheme.TextField(
             "career-cyberware-purchase-markup",
             Sr5CareerPriceAdjustmentInput.Format(original.MarkupPercent),
             Text("-99 to 1000; at most two decimal places"));
         markup.Keyboard = Keyboard.Default;
-        AddEntry(Text("Markup percent"), markup);
+        AddEntry(Text("Price adjustment (%)"), markup);
 
         Switch blackMarket = AddSwitch(
             Text("Black-market discount"),
@@ -340,7 +332,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             "career-cyberware-purchase-black-market");
         blackMarket.IsEnabled = source?.BlackMarketEligible == true;
         Switch freeCost = AddSwitch(
-            Text("Free cost"),
+            Text("Free purchase"),
             original.FreeCost,
             "career-cyberware-purchase-free-cost");
 
@@ -351,7 +343,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             preview.Invalidate();
             _quoteAndActions.Clear();
             Label changed = NativeTheme.Body(
-                Text("Configuration changed. Update the exact quote before reviewing or confirming."), NativeTheme.Muted);
+                Text("Your choices changed. Update the price and Essence before reviewing or confirming."), NativeTheme.Muted);
             changed.AutomationId = "career-cyberware-purchase-quote-stale";
             _quoteAndActions.Add(changed);
         }
@@ -362,7 +354,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         blackMarket.Toggled += (_, _) => InvalidateQuote();
         freeCost.Toggled += (_, _) => InvalidateQuote();
 
-        Button apply = NativeTheme.SecondaryButton(Text("Update exact quote"));
+        Button apply = NativeTheme.SecondaryButton(Text("Update price and Essence"));
         apply.AutomationId = "career-cyberware-purchase-update-quote";
         apply.Clicked += async (_, _) => await RunAsync(() =>
         {
@@ -370,7 +362,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             int selectedRating = 0;
             if (source is null || !Sr5CareerCyberwarePurchaseSelectionModel.TryParseRating(
                     source, rating is null ? original.Rating.ToString(CultureInfo.InvariantCulture) : rating.Text, out selectedRating))
-                throw new InvalidOperationException(Text("Choose a rating within the current source range."));
+                throw new InvalidOperationException(Text("Choose a rating within the allowed range."));
             if (!int.TryParse(
                     essenceDiscount.Text,
                     NumberStyles.Integer,
@@ -397,12 +389,12 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void AddQuote(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
-        _quoteAndActions.Add(NativeTheme.Eyebrow(Text("Exact Core quote")));
+        _quoteAndActions.Add(NativeTheme.Eyebrow(Text("Cost and Essence")));
         if (!snapshot.HasMatchingQuote || snapshot.Quote is not { Exact: true } quote)
         {
             Label blocker = NativeTheme.Body(
                 snapshot.Quote is { Exact: false } blocked ? blocked.BlockReason
-                    : Text("The Cyberware configuration changed. Reload the purchase page."),
+                    : Text("This purchase changed. Reload the page to review it again."),
                 NativeTheme.Danger);
             blocker.AutomationId = "career-cyberware-purchase-quote-blocker";
             _quoteAndActions.Add(NativeTheme.Card(blocker));
@@ -419,7 +411,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         if (source.MinimumRating != 0 || source.MaximumRating != 0)
             card.Add(NativeTheme.Metric(Text("Rating"), quote.Rating.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(Text("Base cost"), Nuyen(quote.BaseCost)));
-        card.Add(NativeTheme.Metric(Text("Charged now"), Nuyen(quote.ChargedCost)));
+        card.Add(NativeTheme.Metric(Text("Cost"), Nuyen(quote.ChargedCost)));
         card.Add(NativeTheme.Metric(
             Text("Nuyen after purchase"),
             Nuyen(snapshot.Preparation.AvailableNuyen + quote.NuyenDelta)));
@@ -429,10 +421,10 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             grade.AvailabilityModifier.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(
             Text("Final availability"),
-            Text("Unavailable · Core carries the source expression and grade modifier separately")));
+            Text("Not calculated here. Check availability and purchase timing with your group.")));
         card.Add(NativeTheme.Metric(
-            Text("Karma mutation"),
-            Text("None · this bounded purchase command contains no Karma field")));
+            Text("Karma"),
+            Text("No change")));
         card.Add(NativeTheme.Metric(
             Text("Installed Essence"),
             quote.InstalledEssence.ToString("0.####", CultureInfo.CurrentCulture)));
@@ -440,15 +432,11 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             Text("Essence hole before / after"),
             Format(
                 "{0} / {1}",
-                StoredRating(snapshot.Preparation.EssenceHoleRating),
-                StoredRating(quote.NewEssenceHoleRating))));
+                EssenceHole(snapshot.Preparation.EssenceHoleRating),
+                EssenceHole(quote.NewEssenceHoleRating))));
         card.Add(NativeTheme.Metric(
-            Text("Elapsed time mutation"),
-            Text("Unavailable · this bounded command carries no calendar or elapsed-time mutation")));
-        card.Add(NativeTheme.Metric(
-            Text("Bounded command prerequisites"),
-            Text("Satisfied for this exact Core quote; final availability and elapsed time remain unresolved")));
-        card.Add(NativeTheme.Metric(Text("Quote"), ShortDigest(quote.QuoteDigest)));
+            Text("Calendar and time"),
+            Text("No calendar entry is created and no time is advanced.")));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-cyberware-purchase-quote";
         _quoteAndActions.Add(border);
@@ -460,13 +448,13 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         long appearance = CaptureAppearanceGeneration();
         if (preview.CanReview)
         {
-            Button review = NativeTheme.PrimaryButton(Text("Lock exact review"));
+            Button review = NativeTheme.PrimaryButton(Text("Review purchase"));
             review.AutomationId = "career-cyberware-purchase-review";
             review.Clicked += async (_, _) => await RunAsync(() =>
             {
                 RequireCurrentConfiguration(preview, appearance);
                 if (!preview.CanReview)
-                    throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
+                    throw new InvalidOperationException(Text("Your choices changed. Update the price and Essence before reviewing or confirming."));
                 Sr5CareerCyberwarePurchaseSnapshot reviewed = Coordinator.ReviewCareerCyberwarePurchase(snapshot);
                 _operationNotice = reviewed.Notice;
                 return Task.CompletedTask;
@@ -484,17 +472,20 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         {
             RequireCurrentConfiguration(preview, appearance);
             if (!preview.CanConfirm)
-                throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
+                throw new InvalidOperationException(Text("Your choices changed. Update the price and Essence before reviewing or confirming."));
             bool accepted = await DisplayAlertAsync(
-                Text("Confirm exact Cyberware purchase"),
-                Text("Apply this digest-bound Core quote to the current clean saved Career revision?"),
+                Text("Confirm cyberware purchase"),
+                Format("Buy {0} for {1}? Installed Essence: {2}. This also records a nuyen expense.",
+                    PurchaseDescription(snapshot.Quote!.Name, snapshot.Quote.Rating, snapshot.Quote.GradeName),
+                    Nuyen(snapshot.Quote.ChargedCost),
+                    snapshot.Quote.InstalledEssence.ToString("0.####", CultureInfo.CurrentCulture)),
                 Text("Confirm"),
                 Text("Keep reviewing"));
             if (!accepted)
                 return;
             RequireCurrentConfiguration(preview, appearance);
             if (!preview.CanConfirm)
-                throw new InvalidOperationException(Text("Configuration changed. Update the exact quote before reviewing or confirming."));
+                throw new InvalidOperationException(Text("Your choices changed. Update the price and Essence before reviewing or confirming."));
             Sr5CareerCyberwarePurchaseSnapshot result =
                 await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot);
             _operationNotice = result.Notice;
@@ -508,9 +499,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         CharacterCyberwarePurchaseQuote quote = snapshot.Quote!;
         CharacterCyberwarePurchaseCommand command = snapshot.Checkpoint!.Command!;
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Eyebrow(Text("Review exact diff")));
-        if (quote.Rating != 0)
-            card.Add(NativeTheme.Metric(Text("Rating"), quote.Rating.ToString(CultureInfo.InvariantCulture)));
+        card.Add(NativeTheme.Eyebrow(Text("Review purchase")));
+        card.Add(NativeTheme.Title(PurchaseDescription(quote.Name, quote.Rating, quote.GradeName), 21));
+        card.Add(NativeTheme.Metric(Text("Cost"), Nuyen(quote.ChargedCost)));
         card.Add(NativeTheme.Metric(
             Text("Nuyen before / after"),
             Format(
@@ -521,17 +512,16 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             Text("Essence hole before / after"),
             Format(
                 "{0} / {1}",
-                StoredRating(preparation.EssenceHoleRating),
-                StoredRating(quote.NewEssenceHoleRating))));
+                EssenceHole(preparation.EssenceHoleRating),
+                EssenceHole(quote.NewEssenceHoleRating))));
         card.Add(NativeTheme.Metric(
-            Text("New Cyberware instance"),
-            command.NewInstanceId.Value.ToString("D")));
-        card.Add(NativeTheme.Metric(Text("New Nuyen expense"), command.NewExpenseId.ToString("D")));
+            Text("Installed Essence"),
+            quote.InstalledEssence.ToString("0.####", CultureInfo.CurrentCulture)));
         card.Add(NativeTheme.Metric(
             Text("Expense time"),
             command.ExpenseDate.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)));
         Label sideEffects = NativeTheme.Body(
-            Text("Confirm creates exactly one Cyberware instance and one Nuyen expense in one atomic saved revision. It does not create a calendar entry or apply elapsed time."),
+            Text("Saves one implant and one nuyen expense together. Karma stays the same. No calendar entry is created and no time is advanced."),
             NativeTheme.Muted);
         sideEffects.AutomationId = "career-cyberware-purchase-review-side-effects";
         card.Add(sideEffects);
@@ -543,15 +533,33 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
     private void AddReceipt(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
         CharacterCyberwarePurchaseUndoReceipt receipt = snapshot.Checkpoint!.Receipt!;
+        string purchase = ReceiptPurchaseDescription(snapshot);
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow(Text("Verified Career receipt")));
-        card.Add(NativeTheme.Title(snapshot.Quote?.Name ?? Text("Cyberware purchase"), 21));
+        card.Add(NativeTheme.Eyebrow(Text("Purchase saved")));
+        card.Add(NativeTheme.Title(purchase, 21));
+        card.Add(NativeTheme.Metric(Text("Cost"), Nuyen(-receipt.NuyenDelta)));
         card.Add(NativeTheme.Metric(
-            Text("Saved revision"),
-            receipt.ContentRevision.ToString(CultureInfo.InvariantCulture)));
-        card.Add(NativeTheme.Metric(Text("Instance"), receipt.InstanceId.Value.ToString("D")));
-        card.Add(NativeTheme.Metric(Text("Expense"), receipt.ExpenseId.ToString("D")));
-        card.Add(NativeTheme.Metric(Text("Receipt"), ShortDigest(receipt.ReceiptDigest)));
+            Text("Nuyen before / after"),
+            Format("{0} / {1}", Nuyen(receipt.PreviousAvailableNuyen),
+                Nuyen(receipt.PreviousAvailableNuyen + receipt.NuyenDelta))));
+        // The receipt does not contain installed Essence. A fresh quote can
+        // describe a different purchase after the saved runner has changed.
+        card.Add(NativeTheme.Metric(Text("Installed Essence"), Text("Not recorded on this receipt")));
+        if (snapshot.Preparation is { Exact: true } preparation
+            && preparation.ContentRevision == receipt.ContentRevision
+            && string.Equals(preparation.CharacterDigest, receipt.CharacterDigest, StringComparison.Ordinal))
+        {
+            card.Add(NativeTheme.Metric(
+                Text("Essence hole before / after"),
+                Format("{0} / {1}", EssenceHole(receipt.PreviousEssenceHoleRating),
+                    EssenceHole(preparation.EssenceHoleRating))));
+        }
+        card.Add(NativeTheme.Metric(
+            Text("Expense time"),
+            receipt.ExpenseDate.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)));
+        card.Add(NativeTheme.Body(
+            Text("Keep this receipt on this phone to undo. A later saved change or starting another purchase ends this undo option."),
+            NativeTheme.Muted));
 
         Button undo = NativeTheme.SecondaryButton(Text("Undo this purchase"));
         string? blocker = Coordinator.CareerCyberwarePurchaseBlocker(snapshot);
@@ -560,8 +568,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         undo.Clicked += async (_, _) => await RunAsync(async () =>
         {
             bool accepted = await DisplayAlertAsync(
-                Text("Undo exact Cyberware purchase"),
-                Text("Remove only the Cyberware and expense proven by this receipt in one new atomic saved revision?"),
+                Text("Undo cyberware purchase"),
+                Format("Undo {0}? Remove the implant and its nuyen expense, refund {1}, and restore the previous Essence hole values.",
+                    purchase, Nuyen(-receipt.NuyenDelta)),
                 Text("Undo"),
                 Text("Keep purchase"));
             if (!accepted)
@@ -572,14 +581,14 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         });
         card.Add(undo);
 
-        Button next = NativeTheme.SecondaryButton(Text("Finish receipt and start another purchase"));
+        Button next = NativeTheme.SecondaryButton(Text("Start another purchase"));
         next.IsEnabled = snapshot.IsReady && blocker is null;
         next.AutomationId = "career-cyberware-purchase-reopen";
         next.Clicked += async (_, _) => await RunAsync(async () =>
         {
             bool accepted = await DisplayAlertAsync(
                 Text("Start another purchase"),
-                Text("Close this phone undo receipt and prepare a new purchase from the current saved revision?"),
+                Text("Start a new purchase? This closes the current receipt and ends undo for this purchase on this phone."),
                 Text("Continue"),
                 Text("Keep receipt"));
             if (!accepted)
@@ -596,10 +605,41 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _body.Add(border);
     }
 
+    private static string PurchaseDescription(string name, int rating, string grade)
+    {
+        string ratedName = rating == 0 ? name : Format("{0} · Rating {1}", name, rating);
+        return Format("{0} · {1}", ratedName, grade);
+    }
+
+    private static string ReceiptPurchaseDescription(Sr5CareerCyberwarePurchaseSnapshot snapshot)
+    {
+        CharacterCyberwarePurchaseUndoReceipt receipt = snapshot.Checkpoint!.Receipt!;
+        CharacterCyberwarePurchaseCatalogEntry? source = null;
+        CharacterCyberwarePurchaseGrade? grade = null;
+        // Resolve names only from the original catalog and receipt selection.
+        // Snapshot.Quote is recomputed on load and is not the saved purchase.
+        if (snapshot.Preparation is { Exact: true } preparation
+            && string.Equals(preparation.CatalogDigest, receipt.CatalogDigest, StringComparison.Ordinal)
+            && receipt.Selection.SourceId == receipt.SourceId
+            && receipt.Selection.GradeId == receipt.GradeId)
+        {
+            var sources = preparation.Entries.Where(candidate => candidate.SourceId == receipt.SourceId).Take(2).ToArray();
+            if (sources is [var originalSource])
+            {
+                source = originalSource;
+                var grades = source.Grades.Where(candidate => candidate.Id == receipt.GradeId).Take(2).ToArray();
+                if (grades is [var originalGrade])
+                    grade = originalGrade;
+            }
+        }
+        return PurchaseDescription(source?.Name ?? Text("Cyberware purchase"), receipt.Selection.Rating,
+            grade?.Name ?? Text("Grade unavailable"));
+    }
+
     private void AddRecoveryUnknown()
     {
         Label blocker = NativeTheme.Body(
-            Text("Recovery is locked because neither the exact saved receipt nor an unchanged pre-commit revision can be proven. This phone will not replay the purchase."),
+            Text("The purchase result could not be verified. No purchase will be retried on this phone. Check the saved runner before continuing."),
             NativeTheme.Danger);
         blocker.AutomationId = "career-cyberware-purchase-recovery-unknown";
         _body.Add(NativeTheme.Card(blocker));
@@ -612,7 +652,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 Text("Check the pending implant purchase with its original account before starting another purchase."),
             "Check the earlier cyberware purchase with its original account before starting another purchase." =>
                 Text("Check the earlier cyberware purchase with its original account before starting another purchase."),
-            _ => Text("Cyberware purchase authority unavailable")
+            _ => Text("Cyberware purchase unavailable")
         };
 
     private void AddNotice(string? notice)
@@ -622,22 +662,22 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         string message = notice switch
         {
             Sr5CareerCyberwarePurchaseNotices.DraftRestored =>
-                Text("The phone draft was restored for this exact runner and catalog revision."),
+                Text("Your saved purchase progress was restored."),
             Sr5CareerCyberwarePurchaseNotices.ReviewStale =>
-                Text("The runner or catalog changed. The selection was rebound and the old review was discarded."),
+                Text("The runner or available cyberware changed. Review the current choices again."),
             Sr5CareerCyberwarePurchaseNotices.ReviewReady =>
-                Text("The exact quote and new stable identities are durably reviewed. Confirm separately."),
+                Text("The purchase is ready to confirm. Nothing has been bought yet."),
             Sr5CareerCyberwarePurchaseNotices.CommitApplied =>
-                Text("Core saved the Cyberware, Nuyen expense, Essence bookkeeping, and receipt atomically."),
+                Text("Purchase saved with its nuyen expense and Essence changes."),
             Sr5CareerCyberwarePurchaseNotices.CommitRecovered =>
-                Text("Receipt lookup proved the interrupted purchase was already saved."),
+                Text("The interrupted purchase was already saved. It was not bought again."),
             Sr5CareerCyberwarePurchaseNotices.CommitNotApplied =>
-                Text("Core proved the purchase was not saved. Review the current quote before confirming again."),
+                Text("The purchase was not saved. Review the current cost and Essence before confirming again."),
             Sr5CareerCyberwarePurchaseNotices.UndoApplied =>
-                Text("The receipt-bound Cyberware purchase was undone in one saved revision."),
+                Text("Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored."),
             Sr5CareerCyberwarePurchaseNotices.Reopened =>
-                Text("A new purchase draft is bound to the current saved runner revision."),
-            _ => Text("The purchase outcome is not provable from the current receipt and runner revision.")
+                Text("Choose the next purchase and review its cost and Essence."),
+            _ => Text("The purchase result could not be verified. No purchase will be retried on this phone. Check the saved runner before continuing.")
         };
         Label label = NativeTheme.Body(message, NativeTheme.Muted);
         label.AutomationId = "career-cyberware-purchase-notice";
@@ -647,7 +687,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
     private void AddBlockers(IReadOnlyList<string> blockers)
     {
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Eyebrow(Text("Cyberware purchase authority unavailable")));
+        card.Add(NativeTheme.Eyebrow(Text("Cyberware purchase unavailable")));
         foreach (string blocker in blockers.DefaultIfEmpty(
                      CharacterCyberwarePurchaseBlockers.SourceAuthorityUnavailable))
         {
@@ -689,6 +729,11 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     internal static string StoredRating(int? value)
         => value?.ToString(CultureInfo.InvariantCulture) ?? Text("not present");
+
+    private static string EssenceHole(int? value)
+        => value.HasValue
+            ? (value.Value / 100m).ToString("0.##", CultureInfo.CurrentCulture)
+            : Text("not recorded");
 
     internal static string ShortDigest(string value)
         => value.Length <= 19 ? value : value[..19] + "…";

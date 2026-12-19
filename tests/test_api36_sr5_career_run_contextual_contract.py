@@ -40,7 +40,19 @@ class Sr5CareerRunContextualContractTests(unittest.TestCase):
             ("Sr5CareerVehicleWorkshopPages.cs", "VehicleWorkshop"),
         ):
             page = (native / file).read_text(encoding="utf-8")
-            self.assertIn(f"Coordinator.LoadCareer{loader}()", page)
+            if loader == "VehicleWorkshop":
+                self.assertIn("Coordinator.LoadCareerVehicleWorkshop()", page)
+            else:
+                self.assertIn(f"Coordinator.LoadCareer{loader}Async(token, isCurrentPage)", page)
+                self.assertNotIn(f"Coordinator.LoadCareer{loader}()", page)
+                loading = (native / "RunnerSessionCoordinator.CommerceLoading.cs").read_text(
+                    encoding="utf-8"
+                )
+                method = loading.split(f"LoadCareer{loader}Async(", 1)[1].split(";", 1)[0]
+                self.assertIn("LoadCommerceAsync(", method)
+                self.assertIn("cancellationToken, isCurrentPage)", method)
+                self.assertIn("captured.ContentRevision == State.ContentRevision", method)
+                self.assertIn("captured.SavedRevision == State.SavedRevision", method)
             self.assertIn("!snapshot.IsReady", page)
             self.assertIn("snapshot.Preparation is not", page)
 
@@ -50,12 +62,13 @@ class Sr5CareerRunContextualContractTests(unittest.TestCase):
         )
         load_method = table.split(
             "private async Task LoadLatestAsync(", 1
-        )[1].split("private static bool MatchesCurrent", 1)[0]
-
-        self.assertIn("await _authority\n                .LoadAsync(_lane, cancellationToken);", load_method)
+        )[1].split("private void ClearBeforeRunConditionMonitor(", 1)[0]
+        self.assertIn("return await _authority.LoadAsync(_lane, token);", load_method)
+        self.assertRegex(load_method, r"await Coordinator\.ObserveTableWizardOpeningAsync\(\s*_lane, ReadOpeningAsync, cancellationToken\)")
         self.assertNotIn("ConfigureAwait(false)", load_method)
-        self.assertIn("finally", load_method)
-        self.assertIn("_loading = false;\n                Refresh();", load_method)
+        cleanup = load_method.rsplit("finally", 1)[1]
+        self.assertIn("if (version == Volatile.Read(ref _loadVersion))", cleanup)
+        self.assertRegex(cleanup, r"_loading = false;\s+Refresh\(\);")
 
     def test_before_run_driver_semantics_are_typed_but_not_release_claimed(self) -> None:
         shell = (ROOT / "src/Chummer.Android/Native/PhoneShellPages.cs").read_text(
@@ -179,7 +192,7 @@ class Sr5CareerRunContextualContractTests(unittest.TestCase):
             self.assertIn(f'"{automation_id}"', page)
         self.assertIn("Source availability", page)
         self.assertIn("Grade availability modifier", page)
-        self.assertIn("no calendar or elapsed-time mutation", page)
+        self.assertIn("No calendar entry is created and no time is advanced.", page)
         self.assertNotIn("BuildSectionPage", page)
         self.assertNotIn("OpenSectionAsync", page)
         self.assertIn("sr5-career-installed-gear-unavailable", page)
@@ -189,6 +202,71 @@ class Sr5CareerRunContextualContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertNotIn("career-cyberware-purchase-review-diff", workflow)
+
+    def test_rated_cyberware_review_shows_player_facts_without_internal_identifiers(self) -> None:
+        commerce = (
+            ROOT / "src/Chummer.Android/Native/Sr5CareerCommercePages.cs"
+        ).read_text(encoding="utf-8")
+        purchase = commerce.split("public sealed class Sr5CareerCyberwarePurchasePage", 1)[1]
+        purchase = purchase.split("public sealed class Sr5CareerCyberwareCatalogPage", 1)[0]
+        for internal_value in (
+            'Text("Saved revision")',
+            "preparation.SettingsProfileId",
+            "ShortDigest(preparation.",
+            "ShortDigest(quote.",
+            "ShortDigest(receipt.",
+            "command.NewInstanceId",
+            "command.NewExpenseId",
+            "receipt.InstanceId",
+            "receipt.ExpenseId",
+        ):
+            self.assertNotIn(internal_value, purchase)
+
+        review = purchase.split("private void AddReviewDiff(", 1)[1]
+        review = review.split("private void AddReceipt(", 1)[0]
+        self.assertIn("PurchaseDescription(quote.Name, quote.Rating, quote.GradeName)", review)
+        for fact in ("quote.ChargedCost", "preparation.AvailableNuyen + quote.NuyenDelta",
+                     "quote.InstalledEssence", "quote.NewEssenceHoleRating", "command.ExpenseDate"):
+            self.assertIn(fact, review)
+        self.assertIn("Saves one implant and one nuyen expense together. Karma stays the same.", review)
+        self.assertIn("No calendar entry is created and no time is advanced.", review)
+        self.assertIn('Text("Review purchase")', purchase)
+        self.assertIn("Coordinator.ReviewCareerCyberwarePurchase(snapshot)", purchase)
+        self.assertIn("Buy {0} for {1}? Installed Essence: {2}.", purchase)
+        self.assertIn("await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot)", purchase)
+        # Core stores the hole in hundredths; show Essence units, not the storage rating.
+        self.assertIn('(value.Value / 100m).ToString("0.##", CultureInfo.CurrentCulture)', purchase)
+
+    def test_cyberware_receipt_uses_original_purchase_not_a_recomputed_quote(self) -> None:
+        commerce = (
+            ROOT / "src/Chummer.Android/Native/Sr5CareerCommercePages.cs"
+        ).read_text(encoding="utf-8")
+        receipt = commerce.split("private void AddReceipt(", 1)[1]
+        receipt = receipt.split("private static string PurchaseDescription(", 1)[0]
+        identity = commerce.split("private static string ReceiptPurchaseDescription(", 1)[1]
+        identity = identity.split("private void AddRecoveryUnknown(", 1)[0]
+        # Load can rebind the current selection and calculate a different quote.
+        for current_purchase in ("snapshot.Quote", "snapshot.Selection"):
+            self.assertNotIn(current_purchase, receipt + identity)
+        for original_fact in (
+            "preparation.CatalogDigest, receipt.CatalogDigest",
+            "receipt.Selection.SourceId == receipt.SourceId",
+            "receipt.Selection.GradeId == receipt.GradeId",
+            "candidate.SourceId == receipt.SourceId",
+            "candidate.Id == receipt.GradeId",
+            "receipt.Selection.Rating",
+            'Text("Grade unavailable")',
+        ):
+            self.assertIn(original_fact, identity)
+        self.assertIn("receipt.PreviousAvailableNuyen + receipt.NuyenDelta", receipt)
+        self.assertIn('Text("Not recorded on this receipt")', receipt)
+        self.assertIn("preparation.ContentRevision == receipt.ContentRevision", receipt)
+        self.assertIn("preparation.CharacterDigest, receipt.CharacterDigest", receipt)
+        self.assertIn("A later saved change or starting another purchase ends this undo option.", receipt)
+        self.assertIn("This closes the current receipt and ends undo for this purchase on this phone.", receipt)
+        self.assertIn("Undo {0}? Remove the implant and its nuyen expense, refund {1}", receipt)
+        for automation_id in ("career-cyberware-purchase-undo", "career-cyberware-purchase-reopen"):
+            self.assertIn(f'"{automation_id}"', receipt)
 
 
 if __name__ == "__main__":
