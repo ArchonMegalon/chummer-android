@@ -130,7 +130,16 @@ internal static partial class AfterRunAuthorityHarness
         {
             await using var runtime = new NativeRewardRuntime(contentRoot, implantCommerce: true);
             await runtime.Coordinator.InitializeAsync();
-            await runtime.LoadRunnerAsync();
+            // A runner with no implant catalog is distinct from a resolved, empty catalog.
+            const string emptyInventory = """
+                <character><name>Installed implant draft fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
+                <excon>False</excon><karma>30</karma><nuyen>100000</nuyen><magenabled>False</magenabled><resenabled>False</resenabled><depenabled>False</depenabled>
+                <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
+                <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
+                """;
+            await runtime.LoadRunnerAsync(emptyInventory);
             await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
             var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                 ?? throw new InvalidOperationException("Expected a saved SR5 Career runner.");
@@ -184,8 +193,11 @@ internal static partial class AfterRunAuthorityHarness
                     && journal.Read(entry.Owner, runtime.Id) is null && latest.Document.Content == original.Document.Content
                     && latest.ContentRevision == closed.Receipt!.CommittedRevision,
                     "A resolved no-effect action needs visible feedback without a success, retry, or economic change.");
-                Require(IssuedElements(page).Any(e => e.AutomationId == "sr5-career-implant-commerce-empty")
-                    && !IssuedElements(page).Any(e => e.AutomationId is "sr5-career-implant-commerce-refund"
+                Require(IssuedElements(page).Any(e => e.AutomationId == "sr5-career-implant-commerce-empty"),
+                    "Expected the resolved implant catalog to contain zero installations. " +
+                    IssuedElements(page).OfType<Label>().FirstOrDefault(e =>
+                        e.AutomationId == "sr5-career-implant-commerce-blocker")?.Text);
+                Require(!IssuedElements(page).Any(e => e.AutomationId is "sr5-career-implant-commerce-refund"
                         or "sr5-career-implant-commerce-refund-error" or "sr5-career-implant-commerce-refund-limits")
                     && !HasMessage(Sr5CareerFlowStrings.Text("Refund percentage"))
                     && !IssuedElements(page).OfType<Button>().Single(button =>
@@ -201,14 +213,7 @@ internal static partial class AfterRunAuthorityHarness
 
             // Import two same-name implants materialized by Core, without fixture acquisition receipts.
             var authority = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
-            string implanted = """
-                <character><name>Installed implant draft fixture</name><gameedition>SR5</gameedition>
-                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
-                <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
-                <karma>30</karma><nuyen>100000</nuyen><magenabled>False</magenabled><resenabled>False</resenabled><depenabled>False</depenabled>
-                <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
-                <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
-                """;
+            string implanted = emptyInventory;
             for (int i = 0; i < 2; i++)
             {
                 var preparation = authority.PrepareAugmentation(implanted, 1, CharacterAugmentationKind.Cyberware);

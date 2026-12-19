@@ -284,7 +284,7 @@ internal static class CommerceSelectionRuntimeTests
             => body.Children.OfType<T>().Single(view => view.AutomationId == prefix + suffix);
         CareerImplantCommerceScreen Screen()
             => (CareerImplantCommerceScreen)typeof(CareerImplantCommercePage).GetField("_screen", flags)!.GetValue(page)!;
-        void Lifecycle(string name) => typeof(CareerImplantCommercePage).GetMethod(name, flags)!.Invoke(page, null);
+        void Lifecycle(string name) => typeof(CareerImplantCommercePage).GetMethod(name, flags, Type.EmptyTypes)!.Invoke(page, null);
         void Refresh() => Lifecycle("Refresh");
         string DefaultRefund() => Screen().Catalog!.RefundDefault.ToString(CultureInfo.CurrentCulture);
         Button Sell() => Find<Button>("review-" + Screen().Catalog!.Rows.First().InstanceId!.Value.ToString("D") + "-sell");
