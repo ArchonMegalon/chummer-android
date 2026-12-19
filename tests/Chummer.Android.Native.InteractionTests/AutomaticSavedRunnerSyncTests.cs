@@ -15,6 +15,7 @@ using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
+using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
@@ -28,10 +29,17 @@ internal static partial class AfterRunAuthorityHarness
                 Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_PHASE")!);
             return;
         }
+        string[] scenarios = ["complete", "two-ordinary-saves", "new-edit", "new-save", "workspace", "owner", "owner-aba",
+            "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer", "recovered-home-return"];
+        if (Environment.GetEnvironmentVariable("CHUMMER_AUTOMATIC_SAVED_SYNC_CASE") is { } only)
+        {
+            Require(scenarios.Contains(only), "Unknown automatic saved-runner sync case: " + only);
+            await RunAutomaticSavedRunnerSyncCaseAsync(contentRoot, only);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_ONLY") != "1")
         {
-            foreach (string scenario in new[] { "complete", "two-ordinary-saves", "new-edit", "new-save", "workspace", "owner", "owner-aba",
-            "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer" })
+            foreach (string scenario in scenarios)
                 await RunAutomaticSavedRunnerSyncCaseAsync(contentRoot, scenario);
             await RunSavedRunnerSyncAdmissionCasesAsync();
         }
@@ -46,7 +54,9 @@ internal static partial class AfterRunAuthorityHarness
         typeof(AndroidAccountLinkService).GetMethod("ConfigureRuleEnvironmentTransfers", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(fixture.Account.Account, [fixture.Directory, null, null]);
         int publicationAttempts = 0;
-        bool interrupted = scenario is "unknown" or "recovered" or "recovered-newer";
+        string? publishedOperation = null;
+        string? publishedOriginal = null;
+        bool interrupted = scenario is "unknown" or "recovered" or "recovered-newer" or "recovered-home-return";
         bool recoveryOffline = interrupted;
         fixture.Account.UpsertResponse = request =>
         {
@@ -58,6 +68,8 @@ internal static partial class AfterRunAuthorityHarness
             if (!recover)
             {
                 publicationAttempts++;
+                publishedOperation = envelope.GetProperty("operationId").GetString();
+                publishedOriginal = original;
                 var row = JsonNode.Parse(original)!.AsObject();
                 Require(row["expectedRemoteRevision"]!.GetValue<long>() == fixture.RemoteRevision
                     && row["expectedServerToken"]?.GetValue<string>() == fixture.RemoteToken && publicationAttempts == 1,
@@ -69,6 +81,9 @@ internal static partial class AfterRunAuthorityHarness
                 fixture.Remote = row;
                 if (interrupted) throw new HttpRequestException("Synthetic lost response after accepted commit");
             }
+            else if (scenario == "recovered-home-return")
+                Require(envelope.GetProperty("operationId").GetString() == publishedOperation && original == publishedOriginal,
+                    "Home return looked up a different operation or changed the original publication.");
             return ContinuationJsonResponse(new JsonObject
             {
                 ["operationId"] = envelope.GetProperty("operationId").GetString(),
@@ -219,11 +234,170 @@ internal static partial class AfterRunAuthorityHarness
             recoveryOffline = false;
             await CheckRecoveredSavedRunnerHomeAsync(runtime, fixture, environment, newer: scenario == "recovered-newer");
         }
+        if (scenario == "recovered-home-return")
+        {
+            recoveryOffline = false;
+            await CheckRecoveredSavedRunnerHomeReturnAsync(runtime, fixture, environment);
+            // The save and both read-only lookups each export the current
+            // local snapshot. Only the original save may publish it.
+            Require(publicationAttempts == 1 && fixture.Upserts == 1 && prepare.Calls == 3,
+                $"Expected one publication and three snapshot reads. Got {publicationAttempts} publications and {prepare.Calls} reads.");
+        }
         var cold = new FileWorkspaceStore(fixture.Directory).Get(fixture.Stamp.Owner, fixture.Id).Value!;
         Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2)
             && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2),
             "Background continuation wrote another local revision or checkpoint.");
         Console.WriteLine("PASS production toolbar automatic saved-runner sync: " + scenario);
+    }
+
+    private static async Task CheckRecoveredSavedRunnerHomeReturnAsync(NativeRewardRuntime runtime, RoamingFixture fixture,
+        IOwnerBoundWorkspaceRuleEnvironmentClient environment)
+    {
+        typeof(RunnerSessionCoordinator).GetField("_ruleEnvironments", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(runtime.Coordinator, environment);
+        typeof(RunnerSessionCoordinator).GetField("_ruleEnvironmentJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(runtime.Coordinator, new AndroidRuleEnvironmentTransferJournal(fixture.Directory));
+        CharacterWorkspaceId other;
+        using (fixture.Sync.ObserveSave(fixture.Stamp, fixture.Id, 1, () => false))
+            other = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(ContactsCreationXml, "sr5"), default)).Id;
+        Require(other != fixture.Id && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, other, 1).Success,
+            "Home return needs a second saved runner with its actual imported source binding.");
+        // The shell was initialized before the second import. Refresh its
+        // owner-bound roster before rendering either saved-runner button.
+        await runtime.Shell.SyncWorkspaceContextAsync(fixture.Stamp, fixture.Id, default);
+        await runtime.Presenter.LoadAsync(fixture.Id, default);
+        await runtime.Coordinator.RefreshLocalRunnersAsync();
+        Require(runtime.Coordinator.State.OpenWorkspaces.Any(row => row.Id == other)
+            && runtime.Coordinator.State.OpenWorkspaces.Any(row => row.Id == fixture.Id),
+            "Home return must start with both saved runners visible.");
+        var saved = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!;
+        var otherSaved = fixture.Store.Get(fixture.Stamp.Owner, other).Value!;
+        Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+            "Home return must start with the durable unknown original publication.");
+
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latestEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latestRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int lookups = 0;
+        fixture.Account.BeforeHttpResponse = async () =>
+        {
+            if (fixture.Account.LastContinuationPath?.EndsWith("/recover", StringComparison.Ordinal) != true) return;
+            int lookup = Interlocked.Increment(ref lookups);
+            if (lookup == 1)
+            {
+                firstEntered.TrySetResult();
+                await firstRelease.Task;
+                // Still unknown: require a fresh lookup, not a transport receipt
+                // cached by the departed activation's late response.
+                throw new HttpRequestException("Synthetic lost original lookup response");
+            }
+            else if (lookup == 2) { latestEntered.TrySetResult(); await latestRelease.Task; }
+            else throw new InvalidOperationException("Home return fanned out redundant upload lookups.");
+        };
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            var home = new SavedRunnerSyncHomePage(runtime.Coordinator);
+            var shell = new Shell();
+            shell.Items.Add(new ShellContent { Route = "saved-sync-home", Content = home });
+            shell.Items.Add(new ShellContent { Route = "tablet-build", Content = new ContentPage() });
+            window.Page = shell;
+            try
+            {
+                await AppearHomeAsync();
+                runtime.Coordinator.CheckUploadInBackground();
+                Task originalLookup = runtime.Coordinator.AutomaticSavedRunnerSync;
+                await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                long originalActivation = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+                await OpenFromHomeAsync(other);
+                runtime.Coordinator.CheckUploadInBackground(); // B waits behind A's held lookup.
+                await OpenFromHomeAsync(fixture.Id);
+                Require(runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration != originalActivation,
+                    "Home A -> B -> A must create a new activation, not just reload the presenter.");
+                var section = await home.RenderSyncSectionAsync();
+                var retained = section.Children.OfType<Button>().Single(button => button.AutomationId == "home-sync-saved-runner");
+                string? notice = runtime.Coordinator.Notice;
+                string? toolbar = runtime.Coordinator.ToolbarSaveMessage;
+                Task latestLookup = runtime.Coordinator.AutomaticSavedRunnerSync;
+                for (int request = 0; request < 4; request++) runtime.Coordinator.CheckUploadInBackground();
+                Require(ReferenceEquals(runtime.Coordinator.CheckPendingSyncAsync(), latestLookup),
+                    "Home return must schedule recovery itself; redundant checks must only join it.");
+                Require(lookups == 1 && fixture.Upserts == 1 && !originalLookup.IsCompleted,
+                    "Returning Home overlapped the held original lookup or sent another publication.");
+                firstRelease.TrySetResult();
+                await originalLookup.WaitAsync(TimeSpan.FromSeconds(10));
+                await Task.WhenAny(latestEntered.Task, latestLookup).WaitAsync(TimeSpan.FromSeconds(5));
+                Require(latestEntered.Task.IsCompleted && lookups == 2,
+                    "Returning to A joined only the stale lookup; its new activation never checked the original upload.");
+                Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true
+                    && runtime.Coordinator.ShouldOfferSavedRunnerSync && runtime.Coordinator.Notice == notice
+                    && runtime.Coordinator.ToolbarSaveMessage == toolbar,
+                    "The departed activation settled custody, confirmed the new activation or changed its feedback.");
+                for (int request = 0; request < 4; request++) runtime.Coordinator.CheckUploadInBackground();
+                Require(ReferenceEquals(runtime.Coordinator.CheckPendingSyncAsync(), latestLookup),
+                    "Redundant checks did not join the current activation's lookup.");
+                latestRelease.TrySetResult();
+                await latestLookup.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false
+                    && !runtime.Coordinator.ShouldOfferSavedRunnerSync && runtime.Coordinator.ToolbarSaveMessage is null
+                    && lookups == 2 && fixture.Upserts == 1,
+                    "The current activation failed to settle the same original exactly once without republishing.");
+                int requests = fixture.Account.ContinuationRequests;
+                await ui.BeginAsyncVoid(() => ((IButtonController)retained).SendClicked());
+                runtime.Coordinator.CheckUploadInBackground();
+                await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+                section = await home.RenderSyncSectionAsync();
+                Require(!section.IsVisible && fixture.Account.ContinuationRequests == requests && lookups == 2,
+                    "A retained callback or repeated Home render restarted a confirmed upload check.");
+                var after = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!;
+                var otherAfter = fixture.Store.Get(fixture.Stamp.Owner, other).Value!;
+                Require(after.ContentRevision == saved.ContentRevision && after.SavedRevision == saved.SavedRevision
+                    && JsonSerializer.Serialize(after.Document) == JsonSerializer.Serialize(saved.Document)
+                    && otherAfter.ContentRevision == otherSaved.ContentRevision
+                    && otherAfter.SavedRevision == otherSaved.SavedRevision
+                    && JsonSerializer.Serialize(otherAfter.Document) == JsonSerializer.Serialize(otherSaved.Document),
+                    "Home return replayed a mutation or changed either saved runner.");
+                fixture.AssertRemoteEqualsActualExport();
+            }
+            finally
+            {
+                firstRelease.TrySetResult();
+                latestRelease.TrySetResult();
+                try { await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10)); }
+                finally
+                {
+                    IssuedPageLifecycle(home, "OnDisappearing");
+                    app.CloseWindow(window);
+                    Application.Current = previousApp;
+                }
+            }
+
+            async Task AppearHomeAsync()
+            {
+                await ui.DrainDispatchedAsyncVoidAsync();
+                IssuedPageLifecycle(home, "OnDisappearing");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(ReferenceEquals(Shell.Current?.CurrentPage, home), "The saved runner row must be tapped on Home.");
+            }
+
+            async Task OpenFromHomeAsync(CharacterWorkspaceId id)
+            {
+                var row = runtime.Coordinator.State.OpenWorkspaces.Single(row => row.Id == id);
+                Button button = home.RenderSavedRunnerRow(row);
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(runtime.Coordinator.State.WorkspaceId == id && !ReferenceEquals(Shell.Current?.CurrentPage, home),
+                    "The actual Home row did not activate and navigate to the selected saved runner.");
+                await shell.GoToAsync("//saved-sync-home");
+                await AppearHomeAsync();
+            }
+        });
     }
 
     private static async Task CheckRecoveredSavedRunnerHomeAsync(NativeRewardRuntime runtime, RoamingFixture fixture,
@@ -307,6 +481,16 @@ internal static partial class AfterRunAuthorityHarness
     {
         protected override Task InitializeForAppearanceAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         protected override void Refresh() { }
+
+        internal Button RenderSavedRunnerRow(OpenWorkspaceState workspace)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var body = (VerticalStackLayout)typeof(HomePage).GetField("_body", flags)!.GetValue(this)!;
+            body.Clear();
+            typeof(HomePage).GetMethod("AddSavedRunnerRow", flags)!.Invoke(this, [workspace]);
+            return IssuedElements(this).OfType<Button>().Single(button =>
+                button.AutomationId?.StartsWith("home-open-runner-", StringComparison.Ordinal) == true);
+        }
 
         internal async Task<VerticalStackLayout> RenderSyncSectionAsync()
         {
