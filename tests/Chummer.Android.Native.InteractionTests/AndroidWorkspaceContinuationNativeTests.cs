@@ -119,6 +119,7 @@ internal static partial class AfterRunAuthorityHarness
         await RunNativeCatalogSingleAuthenticationAsync(contentRoot);
         await RunNativeCatalogUiLoadingAsync(contentRoot);
         await RunNativeCatalogEmptyUiAsync(contentRoot);
+        await RunNativeRosterRetryUiAsync(contentRoot);
         await RunNativeUnlinkOffUiAsync(contentRoot);
         await RunNativeCatalogDeadlineAsync(contentRoot);
         await RunNativeCatalogCredentialQueueCancellationAsync(contentRoot);
@@ -242,6 +243,49 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine("PASS actual MAUI account loading: " + entry + "/" + ending);
             }
         });
+    }
+
+    private static async Task RunNativeRosterRetryUiAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            var page = new RunnersPage(fixture.Runtime.Coordinator);
+            Button Refresh() => IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "home-load-online-runners");
+            string retry = PhoneStrings.Get("HomeOnlineRetry", "Retry online runners");
+            fixture.Account.ListStatus = HttpStatusCode.ServiceUnavailable;
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+            Require(fixture.Account.SignedLists == 1 && !fixture.Runtime.Coordinator.OnlineRunnersLoaded
+                && Refresh().Text == retry, "A failed online read offered no retry.");
+            fixture.Account.ListStatus = HttpStatusCode.OK;
+            fixture.Account.Rows = new JsonArray();
+            await ui.BeginAsyncVoid(((IButtonController)Refresh()).SendClicked).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(fixture.Runtime.Coordinator.OnlineRunnersLoaded && Refresh().Text == PhoneStrings.Get("Refresh", "Refresh"),
+                "A successful empty online retry still displayed failure.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+
+            await using var other = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            page = new RunnersPage(other.Runtime.Coordinator);
+            other.Account.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            other.Account.ReleaseList = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await other.Account.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(Refresh().Text != retry, "Retry appeared before the first read finished.");
+                await ui.BeginAsyncVoid(((IButtonController)Refresh()).SendClicked);
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(Refresh().Text == PhoneStrings.Get("Refresh", "Refresh"), "Cancellation was displayed as a failure.");
+            }
+            finally
+            {
+                other.Account.ReleaseList.TrySetResult();
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+        });
+        Console.WriteLine("PASS Home online roster retry follows failure only.");
     }
 
     private static async Task RunNativeCatalogEmptyUiAsync(string contentRoot)

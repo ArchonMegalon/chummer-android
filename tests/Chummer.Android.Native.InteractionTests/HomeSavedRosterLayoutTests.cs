@@ -4,11 +4,97 @@ using System.Security.Cryptography;
 using Chummer.Android.Native;
 using Chummer.Contracts.Workspaces;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static async Task CheckHomeCreationAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (bool linked in new[] { false, true })
+            {
+                using var seed = new ActualAccountFixture();
+                await seed.Owner.InitializeAsync();
+                if (linked) await seed.LinkAsync("native-account-A", "native-grant-A");
+                using var account = seed.Restart();
+                await using var saved = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
+                    accountService: account.Account, localRosterMetadata: true, localRunnerAdoption: true, creationBootstrap: true);
+                HomePage page = linked ? new HomePage(saved.Coordinator) : new RunnersPage(saved.Coordinator);
+                var window = new Window(page);
+                using var alerts = new IssuedPageAlerts(page, window);
+                var navigation = new NavigationPage(new ContentPage()).Navigation;
+                ((NavigationProxy)page.Navigation).Inner = navigation;
+                Button? Find(string id) => IssuedElements(page).OfType<Button>().SingleOrDefault(b => b.AutomationId == id);
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(45));
+                await AccountStartupTask(saved.Coordinator).WaitAsync(TimeSpan.FromSeconds(25));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                const string retryId = "home-local-runner-adoption-retry";
+                Require(Find(retryId) is null, "A loaded empty roster asked for a retry.");
+                if (linked)
+                {
+                    var owner = account.Owner.Capture();
+                    var writer = (SemaphoreSlim)account.Account.GetType()
+                        .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account.Account)!;
+                    var reads = (SemaphoreSlim)account.Owner.GetType()
+                        .GetField("_scheduledReadGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account.Owner)!;
+                    await writer.WaitAsync();
+                    Task<NativeLocalRunnerAdoptionRecoveryState> check;
+                    try
+                    {
+                        check = saved.LocalAdoption!.RecoverPendingStateAsync(owner);
+                        Require(SpinWait.SpinUntil(() => reads.CurrentCount == 0 || check.IsCompleted, TimeSpan.FromSeconds(5))
+                            && !check.IsCompleted, "Credential contention was classified as a roster failure.");
+                    }
+                    finally { writer.Release(); }
+                    Require(await check.WaitAsync(TimeSpan.FromSeconds(5)) == NativeLocalRunnerAdoptionRecoveryState.None,
+                        "An ordinary linked startup invented a transfer.");
+                    string directory = Path.Combine(saved.StateDirectory, "local-runner-book-adoptions",
+                        OriginAdoptionFiles.Digest(owner.Owner.NormalizedValue));
+                    Directory.CreateDirectory(directory);
+                    string invalid = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".json");
+                    File.WriteAllText(invalid, "{");
+                    await saved.Coordinator.RetryLocalRunnerAdoptionsAsync();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    var retry = Find(retryId);
+                    Require(retry is { IsVisible: true } && retry.Text == PhoneStrings.Get("LocalRunnerAdoptionUnavailable",
+                        "Retry loading runners"), "A failed read did not offer recovery.");
+                    Task pending;
+                    using (await account.Owner.PauseScheduledReadsAsync(default))
+                    {
+                        pending = ui.BeginAsyncVoid(((IButtonController)retry!).SendClicked);
+                        Require(!retry.IsVisible && !pending.IsCompleted, "Retry stayed visible while loading.");
+                    }
+                    await pending.WaitAsync(TimeSpan.FromSeconds(30));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(Find(retryId) is { IsVisible: true } && File.ReadAllText(invalid) == "{",
+                        "An unreadable journal was dropped or admitted.");
+                    File.Delete(invalid); // Synthetic fixture only. Next tap should recover the now-readable roster.
+                }
+                for (int attempt = 1; attempt <= 2; attempt++)
+                {
+                    var create = Find("home-new-runner");
+                    Require(create is { IsEnabled: true }, "New runner was unavailable.");
+                    await ui.BeginAsyncVoid(((IButtonController)create!).SendClicked).WaitAsync(TimeSpan.FromSeconds(30));
+                    Require(navigation.ModalStack.Single() is NavigationPage { CurrentPage: NativeDialogPage }
+                        && saved.Coordinator.State.ActiveDialog?.Id == "dialog.new_character"
+                        && alerts.Messages.Count == 0 && Find(retryId) is null, "New runner did not open exactly once.");
+                    // Simulate a platform dismissal without a NativeDialogPage.Closed callback.
+                    await navigation.PopModalAsync();
+                    await saved.Coordinator.CloseDialogAsync();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                IssuedPageLifecycle(page, "OnDisappearing");
+                GC.KeepAlive(window);
+            }
+        });
+        Console.WriteLine("PASS Home New runner, linked credential contention, failure-only retry and modal dismissal.");
+    }
+
     public static async Task RunHomeSavedRosterLayoutAsync(string contentRoot)
     {
+        await CheckHomeCreationAsync(contentRoot);
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -36,6 +122,10 @@ internal static partial class AfterRunAuthorityHarness
                         Render(empty);
                         Button[] buttons = Buttons(empty);
                         var tools = buttons.Single(button => button.AutomationId == "home-runner-tools");
+                    Require(tools.Text == "⋮" && tools.Parent is Grid && Grid.GetColumn(tools) == 1
+                        && tools.MinimumWidthRequest >= 48 && tools.MinimumHeightRequest >= 48
+                        && SemanticProperties.GetDescription(tools) == PhoneStrings.Get("HomeRunnerTools", "More runner actions"),
+                        "The runner menu must be a labelled, tappable overflow button in the header.");
                     var refresh = buttons.Single(button => button.AutomationId == "home-refresh-local-runners");
                     Require(refresh.Parent is VerticalStackLayout { IsVisible: false },
                         "Local file tools crowded the empty runner list.");
@@ -95,8 +185,9 @@ internal static partial class AfterRunAuthorityHarness
                         && !HasLabel(page, "HomeNoRunner", "No runner open")
                         && !HasLabel(page, "HomeStartDetail", "Open a file, link your account, or start a runner."),
                         $"Saved-only Home retained empty Current guidance in {culture}.");
-                    Require(Buttons(page).First().AutomationId!.StartsWith("home-open-runner-", StringComparison.Ordinal),
-                        "The first rendered Home button was not a named saved runner.");
+                    var visible = Buttons(page).Where(b => b.IsVisible && b.Parent is not VerticalStackLayout { IsVisible: false }).ToArray();
+                    Require(visible[0].AutomationId == "home-runner-tools" && IsSavedOpen(visible[1]),
+                        "A named saved runner must be first below the overflow header.");
                     TraceOrder(page, "restarted-saved-only", culture);
                 }
                 Require(persisted.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),
@@ -133,7 +224,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(window);
-                Console.WriteLine("PASS Home empty onboarding; managed account/runtime restart; saved rows before file/new/import/settings; current Creation/Career and distinct other rows; no render mutations or automatic selection");
+                Console.WriteLine("PASS Home empty onboarding; managed account/runtime restart; saved rows after the overflow header and before file/new; current Creation/Career and distinct other rows; no render mutations or automatic selection");
             }
             finally
             {
@@ -156,7 +247,10 @@ internal static partial class AfterRunAuthorityHarness
             Require(saved.Length == expected.Count && expected.All(id => saved.Count(button => button.AutomationId == SavedId(id)) == 1)
                 && saved.All(button => button.IsEnabled && button.IsVisible && !string.IsNullOrWhiteSpace(button.Text)),
                 "Home must render exactly one visible, enabled, named action per other workspace.");
-            foreach (string action in new[] { "home-open-file", "home-new-runner", "home-import-portable-runner", "home-application-settings" })
+            foreach (string option in new[] { "home-import-portable-runner", "home-application-settings" })
+                Require(buttons.Single(button => button.AutomationId == option).Parent is VerticalStackLayout { IsVisible: false },
+                    $"A menu action crowded the roster: {option}.");
+            foreach (string action in new[] { "home-open-file", "home-new-runner" })
             {
                 int index = Array.FindIndex(buttons, button => button.AutomationId == action);
                 Require(index >= 0 && saved.All(button => Array.IndexOf(buttons, button) < index),
