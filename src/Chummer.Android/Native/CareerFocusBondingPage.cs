@@ -21,8 +21,21 @@ public sealed class CareerFocusBondingPage : NativePageBase
         _entry = entry; _selectedFocus = selectedFocus;
         Title = Text("Career · Focus bonding"); AutomationId = "sr5-career-focus-bonding-page";
         Content = new ScrollView { Content = _body };
+        ShowLoading();
     }
     private static string Text(string text) => Sr5CareerFlowStrings.Text(text);
+    private void ShowLoading()
+    {
+        _render++; _screen = null; _notice = null; _editable.Clear(); _body.Clear();
+        _body.Add(NativeTheme.Title(Title));
+        _body.Add(new ActivityIndicator { IsRunning = true, IsVisible = true, AutomationId = "sr5-career-focus-bonding-loading-busy" });
+        Notice(Text("Loading…"), "sr5-career-focus-bonding-loading");
+    }
+    protected override void OnAppearing()
+    {
+        ShowLoading();
+        base.OnAppearing();
+    }
     private Func<bool> CurrentPage()
     {
         long appearance = CaptureAppearanceGeneration(), render = _render;
@@ -38,7 +51,8 @@ public sealed class CareerFocusBondingPage : NativePageBase
         long appearance = CaptureAppearanceGeneration(), render = _render;
         bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _render
             && Coordinator.IsCareerFocusBondingIdentityCurrent(_entry);
-        _screen = await Coordinator.LoadCareerFocusBondingAsync(_entry, CurrentLoad, linked.Token);
+        var screen = await Coordinator.LoadCareerFocusBondingAsync(_entry, CurrentLoad, linked.Token);
+        if (CurrentLoad() && !linked.IsCancellationRequested) _screen = screen;
     }
     protected override void OnDisappearing()
     {

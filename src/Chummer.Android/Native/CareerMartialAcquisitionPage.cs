@@ -27,9 +27,24 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         Title = Text(Sr5CareerWizardPhoneCatalog.MartialArts.Title);
         AutomationId = "sr5-career-martial-page";
         Content = new ScrollView { Content = _body };
+        ShowLoading();
     }
 
     private static string Text(string text) => Sr5CareerFlowStrings.Text(text);
+    private void ShowLoading()
+    {
+        _render++; _screen = null; _notice = null; _actions.Clear(); _body.Clear();
+        _body.Add(NativeTheme.Title(Title));
+        _body.Add(new ActivityIndicator { IsRunning = true, IsVisible = true, AutomationId = "sr5-career-martial-loading-busy" });
+        Notice(Text("Loading…"), "sr5-career-martial-loading");
+    }
+
+    protected override void OnAppearing()
+    {
+        ShowLoading();
+        base.OnAppearing();
+    }
+
     private Func<bool> CurrentPage()
     {
         long appearance = CaptureAppearanceGeneration(), render = _render;
@@ -46,7 +61,11 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _render
             && Coordinator.IsCareerMartialAcquisitionIdentityCurrent(_entry);
         _screen = null;
-        try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, CurrentLoad, linked.Token); }
+        try
+        {
+            var screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, CurrentLoad, linked.Token);
+            if (CurrentLoad() && !linked.IsCancellationRequested) _screen = screen;
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         { if (CurrentLoad()) _notice = Text("Martial arts could not be loaded. Reopen this saved runner and try again."); }
     }
@@ -174,43 +193,51 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
     private void AddChoice(string label, string id, Func<bool> current, Action choose)
     {
         var button = NativeTheme.SecondaryButton(Text(label)); button.AutomationId = id; button.IsEnabled = !_busy;
-        button.Clicked += async (_, _) => await RunAsync(() =>
+        button.Clicked += async (_, _) =>
         {
-            if (current() && !_busy) { _notice = null; choose(); }
-            return Task.CompletedTask;
-        });
+            if (!current() || _busy) return;
+            await RunAsync(() =>
+            {
+                if (current() && !_busy) { _notice = null; choose(); }
+                return Task.CompletedTask;
+            });
+        };
         _actions.Add(button); _body.Add(button);
     }
     private void AddAction(string label, string id, string progress, Func<bool> current, Func<CancellationToken, Task> action)
     {
         var button = NativeTheme.SecondaryButton(Text(label)); button.AutomationId = id; button.IsEnabled = !_busy;
-        button.Clicked += async (_, _) => await RunAsync(async () =>
+        button.Clicked += async (_, _) =>
         {
             if (!current() || _busy || _lifetime is null) return;
-            // Update existing controls without replacing the render that admitted this operation.
-            SetBusy(true, Text(progress)); _notice = null;
-            button.Text = Text(progress);
-            if (_stopWaiting is { } stop)
+            await RunAsync(async () =>
             {
-                _body.Remove(stop);
-                _body.Insert(_body.Children.IndexOf(button) + 1, stop);
-            }
-            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
-            try { await action(operation.Token); }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            { if (current()) _notice = Text("The result could not be checked. Reopen Martial Arts to check the saved result before trying again."); }
-            finally
-            {
-                if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                if (!current() || _busy || _lifetime is null) return;
+                // Update existing controls without replacing the render that admitted this operation.
+                SetBusy(true, Text(progress)); _notice = null;
+                button.Text = Text(progress);
+                if (_stopWaiting is { } stop)
                 {
-                    _screen = null;
-                    try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
-                    catch (Exception error) when (error is not OutOfMemoryException) { }
+                    _body.Remove(stop);
+                    _body.Insert(_body.Children.IndexOf(button) + 1, stop);
                 }
-                button.Text = Text(label);
-                SetBusy(false, Text(progress)); _operation = null;
-            }
-        });
+                using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
+                try { await action(operation.Token); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                { if (current()) _notice = Text("The result could not be checked. Reopen Martial Arts to check the saved result before trying again."); }
+                finally
+                {
+                    if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                    {
+                        _screen = null;
+                        try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
+                        catch (Exception error) when (error is not OutOfMemoryException) { }
+                    }
+                    button.Text = Text(label);
+                    SetBusy(false, Text(progress)); _operation = null;
+                }
+            });
+        };
         _actions.Add(button); _body.Add(button);
     }
     private void Complete(CareerMartialAcquisitionResolution? result, Func<bool> current, CancellationToken token)
