@@ -202,13 +202,175 @@ internal static partial class Program
         Check(VisibleText(page).Contains(Sr5CareerFlowStrings.Text(UnknownPayment)), "a genuinely unread payment state is described as unknown");
         await PaymentReloadAsync(page, coordinator, null);
         Equal((0, 0, 0, 0), PaymentMutations(coordinator), "initial retry cannot mutate a runner");
+
+        // This registered entry also exercises a readable list with missing payment data.
+        await PaymentReadableListReloadAsync();
+        await PaymentAuthoritativeUnavailableAsync();
+        await PaymentReloadFindsPendingAsync();
+        await PaymentReadableListManageAsync();
+        foreach (string selection in new[] { "owner", "workspace", "revision", "departure", "return", "rerender" })
+            await PaymentObsoleteReadableListReloadAsync(selection);
+        foreach (string selection in new[] { "owner", "workspace", "revision", "departure" })
+            foreach (string read in new[] { "payment", "list" })
+                foreach (bool failure in new[] { false, true })
+                    await PaymentStaleReloadAsync(selection, read, failure, readableList: true);
     }
 
-    private static async Task PaymentStaleReloadAsync(string selection, string read, bool failure)
+    private static async Task<CareerLifestylesPage> OpenMissingPaymentStateAsync(RunnerSessionCoordinator coordinator)
+    {
+        coordinator.PaymentStateResults.Enqueue(() => Task.FromResult<CareerLifestylePaymentScreen?>(null));
+        var page = await OpenPaymentPageAsync(coordinator);
+        Check(PaymentHas(page, LifestyleList + "payment-unavailable"), "missing payment state has contextual feedback");
+        Equal(Sr5CareerFlowStrings.Text("Lifestyle payments are unavailable. Viewing this list does not spend Nuyen."),
+            Find<Label>(page, LifestyleList + "payment-unavailable").Text!, "failed read keeps recovery on this page");
+        Check(!PaymentHas(page, LifestyleList + "unavailable") && !PaymentHas(page, LifestyleList + "empty"),
+            "readable lifestyles are neither unavailable nor empty");
+        Check(VisibleText(page).Contains("Payment home " + coordinator.Current.OwnerKey + "/" + coordinator.Current.Workspace),
+            "saved lifestyle remains readable without payment data");
+        Check(Button(page, Payment + "maintenance-open").IsEnabled, "missing payment data does not block Manage");
+        Check(!PaymentHas(page, ReviewPaymentId(coordinator)) && !PaymentHas(page, Payment + "confirm")
+            && !PaymentHas(page, Payment + "recover") && !PaymentHas(page, Payment + "cancel"),
+            "missing payment data grants no payment or discard action");
+        return page;
+    }
+
+    private static async Task PaymentReadableListReloadAsync()
     {
         var coordinator = new RunnerSessionCoordinator();
-        var (page, review, confirm) = await PaymentAfterFailedConfirmAsync(coordinator);
-        PaymentResult(page, CareerLifestylePaymentStatus.Saved);
+        int revision = coordinator.Current.Revision;
+        var page = await OpenMissingPaymentStateAsync(coordinator);
+        var reload = Button(page, LifestyleList + "reload");
+        Equal(PhoneStrings.Get("CareerLifestylesReload", "Reload lifestyles"), reload.Text!, "contextual reload uses existing localized label");
+        Check(reload.IsEnabled, "readable list offers payment-state reload");
+        coordinator.PaymentStateResults.Enqueue(() => Task.FromResult<CareerLifestylePaymentScreen?>(null));
+        await ClickAsync(page, reload);
+        Equal((2, 2, 0, 0, 0, 0), PaymentActivity(coordinator), "unresolved reload only rereads state and saved list");
+        Check(PaymentHas(page, LifestyleList + "payment-unavailable") && Button(page, LifestyleList + "reload").IsEnabled,
+            "reload remains available while payment data is still missing");
+        Check(Button(page, Payment + "maintenance-open").IsEnabled, "Manage remains available after another failed payment read");
+        Check(VisibleText(page).Contains("Payment home " + coordinator.Current.OwnerKey + "/" + coordinator.Current.Workspace),
+            "another failed payment read preserves the readable saved list");
+        var activity = PaymentActivity(coordinator);
+        await ClickAsync(page, reload);
+        Equal(activity, PaymentActivity(coordinator), "detached partial-read reload cannot reread");
+        reload = Button(page, LifestyleList + "reload");
+        await PaymentReloadAsync(page, coordinator, null);
+        Check(!PaymentHas(page, LifestyleList + "payment-unavailable"), "successful payment read clears contextual unavailability");
+        Equal(revision, coordinator.Current.Revision, "read recovery preserves revision");
+
+        await ClickAsync(page, Button(page, ReviewPaymentId(coordinator)));
+        var confirm = Button(page, Payment + "confirm");
+        Check(!PaymentHas(page, LifestyleList + "reload"), "review has no reload that could discard it");
+        activity = PaymentActivity(coordinator);
+        await ClickAsync(page, reload);
+        Equal(activity, PaymentActivity(coordinator), "old reload cannot replace a payment review");
+        Check(ReferenceEquals(confirm, Button(page, Payment + "confirm")), "old reload retains the current review");
+        Equal(0, coordinator.PaymentCancels, "read recovery cannot cancel a review");
+        Equal((1, 0, 0, 0), PaymentMutations(coordinator), "only the explicit new review previews a payment");
+    }
+
+    private static async Task PaymentAuthoritativeUnavailableAsync()
+    {
+        foreach (string reason in new[]
+        {
+            "Lifestyle payments are unavailable. Viewing this list does not spend Nuyen.",
+            "Payments are unavailable because this device cannot safely track saved payments."
+        })
+        {
+            var coordinator = new RunnerSessionCoordinator { CareerLifestylePaymentUnavailableReason = reason };
+            var page = await OpenMissingPaymentStateAsync(coordinator);
+            Check(!PaymentHas(page, LifestyleList + "reload"), "authoritative payment unavailability offers no read retry");
+            Equal(Sr5CareerFlowStrings.Text(reason), Find<Label>(page, LifestyleList + "payment-unavailable").Text!,
+                "authoritative unavailable reason is preserved");
+            Equal((1, 1, 0, 0, 0, 0), PaymentActivity(coordinator), "authoritative unavailability only reads");
+        }
+
+        var changed = new RunnerSessionCoordinator();
+        var changedPage = await OpenMissingPaymentStateAsync(changed);
+        var reload = Button(changedPage, LifestyleList + "reload");
+        changed.CareerLifestylePaymentUnavailableReason = "Lifestyle payments are unavailable. Viewing this list does not spend Nuyen.";
+        var activity = PaymentActivity(changed);
+        await ClickAsync(changedPage, reload);
+        Equal(activity, PaymentActivity(changed), "reload rechecks authoritative unavailability before reading");
+        Check(!PaymentHas(changedPage, LifestyleList + "reload"), "changed authoritative unavailability retires reload");
+    }
+
+    private static async Task PaymentReloadFindsPendingAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenMissingPaymentStateAsync(coordinator);
+        var reload = Button(page, LifestyleList + "reload");
+        coordinator.SeedPaymentPending();
+        var pending = coordinator.PaymentScreen().Pending;
+        await ClickAsync(page, reload);
+        Equal((2, 1, 0, 0, 0, 0), PaymentActivity(coordinator), "discovering pending payment only reads its state, without list reload or dispatch");
+        PaymentResult(page, CareerLifestylePaymentStatus.Pending);
+        Check(Button(page, Payment + "recover").IsEnabled, "newly discovered pending payment offers explicit result lookup");
+        Check(!PaymentHas(page, LifestyleList + "reload") && !PaymentHas(page, ReviewPaymentId(coordinator))
+            && !PaymentHas(page, Payment + "confirm") && !PaymentHas(page, Payment + "cancel"),
+            "pending payment offers no reload, new payment or discard");
+        var activity = PaymentActivity(coordinator);
+        await ClickAsync(page, reload);
+        Equal(activity, PaymentActivity(coordinator), "retired reload cannot replace or recover a pending payment");
+        Equal(pending, coordinator.PaymentScreen().Pending, "read recovery preserves the exact pending command");
+        Equal(0, coordinator.PaymentCancels, "read recovery cannot discard pending state");
+    }
+
+    private static async Task PaymentReadableListManageAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenMissingPaymentStateAsync(coordinator);
+        var reload = Button(page, LifestyleList + "reload");
+        await ClickAsync(page, Button(page, Payment + "maintenance-open"));
+        Check(page.Navigation.NavigationStack.LastOrDefault() is CareerLifestyleMaintenancePage,
+            "Manage opens maintenance while payment data is unavailable");
+        var activity = PaymentActivity(coordinator);
+        await ClickAsync(page, reload);
+        Equal(activity, PaymentActivity(coordinator), "covered page cannot reload");
+        Equal((0, 0, 0, 0), PaymentMutations(coordinator), "Manage navigation never dispatches a payment");
+    }
+
+    private static async Task PaymentObsoleteReadableListReloadAsync(string selection)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenMissingPaymentStateAsync(coordinator);
+        var reload = Button(page, LifestyleList + "reload");
+        if (selection is "departure" or "return")
+        {
+            Lifecycle(page, "OnDisappearing");
+            if (selection == "return")
+            {
+                Lifecycle(page, "OnAppearing");
+                await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        else
+        {
+            coordinator.Current = selection switch
+            {
+                "owner" => coordinator.Current with { OwnerKey = "owner-b" },
+                "workspace" => coordinator.Current with { Workspace = "workspace-b" },
+                "revision" => coordinator.Current with { Revision = coordinator.Current.Revision + 1 },
+                _ => coordinator.Current
+            };
+            // Owner/workspace changes must also be rejected before the UI receives a notification.
+            if (selection is "revision" or "rerender") page.NotifyCoordinatorChanged();
+        }
+        var activity = PaymentActivity(coordinator);
+        var lastAction = page.LastAction;
+        await ClickAsync(page, reload);
+        Equal(activity, PaymentActivity(coordinator), "obsolete partial-read control cannot reload after " + selection);
+        Check(ReferenceEquals(lastAction, page.LastAction), "obsolete reload is rejected before the action runner after " + selection);
+    }
+
+    private static async Task PaymentStaleReloadAsync(string selection, string read, bool failure, bool readableList = false)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        CareerLifestylesPage page;
+        Button? review = null, confirm = null;
+        if (readableList) page = await OpenMissingPaymentStateAsync(coordinator);
+        else (page, review, confirm) = await PaymentAfterFailedConfirmAsync(coordinator);
+        PaymentResult(page, readableList ? null : CareerLifestylePaymentStatus.Saved);
         var priorPayment = coordinator.PaymentScreen();
         var priorList = coordinator.PaymentLifestyles();
         var paymentRead = new TaskCompletionSource<CareerLifestylePaymentScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -253,8 +415,8 @@ internal static partial class Program
             "stale completion cannot restore old diagnostics or payment uncertainty");
         activity = PaymentActivity(coordinator);
         await ClickAsync(page, reload);
-        await ClickAsync(page, confirm);
-        await ClickAsync(page, review);
+        if (confirm is not null) await ClickAsync(page, confirm);
+        if (review is not null) await ClickAsync(page, review);
         Equal(activity, PaymentActivity(coordinator), "old runner controls remain retired after rerender or reappearance");
         if (selection != "departure")
         {
@@ -262,7 +424,8 @@ internal static partial class Program
             PaymentResult(fresh, null);
             Check(Button(fresh, ReviewPaymentId(coordinator)).IsEnabled, "current runner can load without inheriting a receipt");
         }
-        Equal((1, 1, 0, 1), PaymentMutations(coordinator), "identity changes cannot transfer or resubmit the saved payment");
+        Equal(readableList ? (0, 0, 0, 0) : (1, 1, 0, 1), PaymentMutations(coordinator),
+            "identity changes cannot transfer or resubmit a payment");
     }
 
     private static async Task PaymentRevisionReloadAsync()

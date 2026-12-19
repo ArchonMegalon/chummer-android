@@ -218,21 +218,17 @@ public sealed class CareerLifestylesPage : NativePageBase
         {
             AddNotice(PhoneStrings.Get("CareerLifestylesLoadFailed", "The saved lifestyles could not be loaded."),
                 "sr5-career-lifestyles-unavailable");
-            AddAction(PhoneStrings.Get("CareerLifestylesReload", "Reload lifestyles"), "sr5-career-lifestyles-reload", Current,
-                async token =>
-                {
-                    if (Coordinator.CaptureCareerSocialEntry() is not { } fresh || !Current()) return;
-                    AdoptEntry(fresh);
-                    _notice = null;
-                    await LoadAsync(Current, token);
-                }, PhoneStrings.Get("CareerLifestylesReloading", "Loading saved lifestyles…"));
+            AddReloadAction(Current);
         }
         else
         {
             if (_payment is null)
+            {
                 AddNotice(Coordinator.CareerLifestylePaymentUnavailableReason
-                    ?? "Payments are unavailable. Reopen Lifestyles and check any earlier payment result before starting another payment.",
+                    ?? "Lifestyle payments are unavailable. Viewing this list does not spend Nuyen.",
                     "sr5-career-lifestyles-payment-unavailable");
+                if (Coordinator.CareerLifestylePaymentUnavailableReason is null) AddReloadAction(Current);
+            }
             AddAction("Manage lifestyles", "sr5-career-lifestyle-maintenance-open", Current,
                 async token =>
                 {
@@ -246,6 +242,21 @@ public sealed class CareerLifestylesPage : NativePageBase
                     "sr5-career-lifestyles-empty");
             foreach (var lifestyle in screen.Section.Lifestyles) AddLifestyle(lifestyle, Current);
         }
+    }
+
+    private void AddReloadAction(Func<bool> currentPage)
+    {
+        AddAction(PhoneStrings.Get("CareerLifestylesReload", "Reload lifestyles"), "sr5-career-lifestyles-reload", currentPage,
+            async token =>
+            {
+                // Reload only missing reads, never replace a review or a pending result.
+                if (_review is not null || _payment?.Pending is not null
+                    || _screen is not null && (_payment is not null || Coordinator.CareerLifestylePaymentUnavailableReason is not null)
+                    || !currentPage() || Coordinator.CaptureCareerSocialEntry() is not { } fresh || !currentPage()) return;
+                AdoptEntry(fresh);
+                _notice = null;
+                await LoadAsync(currentPage, token);
+            }, PhoneStrings.Get("CareerLifestylesReloading", "Loading saved lifestyles…"));
     }
 
     private void AddLifestyle(CharacterLifestyleSummary lifestyle, Func<bool> currentPage)
