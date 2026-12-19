@@ -4,6 +4,46 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
+// Display/admission only. Recovery never substitutes a fresh quote for the
+// saved action, or treats its historical balance as the runner's live balance.
+internal sealed record Sr5CareerAttributeRecoveryView(
+    bool CanChoose,
+    bool CanResume,
+    bool CanCheck,
+    CharacterCareerAttributeAdvanceQuote? ReviewedQuote,
+    int? AvailableKarma)
+{
+    public static Sr5CareerAttributeRecoveryView Create(
+        bool checkpointReady,
+        Guid currentOwnerId,
+        Sr5CareerRunnerBinding binding,
+        CareerAttributeAdvanceEditorState editor,
+        Sr5CareerAttributeCheckpoint? checkpoint,
+        bool ownsReviewed,
+        bool ownsCurrentRunner)
+    {
+        bool current = checkpointReady && currentOwnerId != Guid.Empty
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId == editor.WorkspaceId
+            && binding.ContentRevision == binding.SavedRevision
+            && !binding.IsDirty && string.IsNullOrWhiteSpace(binding.Error);
+        bool revisionMatches = current && binding.ContentRevision == editor.ContentRevision;
+        bool owned = current && checkpoint is not null
+            && checkpoint.Draft.OwnerId == currentOwnerId
+            && checkpoint.Draft.WorkspaceId == binding.WorkspaceId;
+        bool resume = owned && revisionMatches && ownsReviewed
+            && checkpoint!.Phase == Sr5CareerCheckpointPhase.Reviewed;
+        bool check = owned && ownsCurrentRunner
+            && checkpoint!.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied);
+        var quote = check ? checkpoint!.Draft.Quote : null;
+        var liveQuotes = check && revisionMatches
+            ? editor.Attributes.Where(candidate => candidate.Identity == quote!.Identity).Take(2).ToArray()
+            : [];
+        return new(current && revisionMatches && checkpoint is null, resume, check, quote,
+            liveQuotes.Length == 1 ? liveQuotes[0].AvailableKarma : null);
+    }
+}
+
 /// <summary>
 /// A reviewed SR5 attribute advancement. The draft retains the exact typed
 /// Core quote and plan; Android never rebuilds costs or legality itself.
