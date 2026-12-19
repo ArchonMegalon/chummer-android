@@ -7,6 +7,7 @@ using Chummer.Application.LifeModules;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
@@ -19,6 +20,42 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Maui.Storage;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
+
+public class CyberwareCommercePresenterProbe : DispatchProxy
+{
+    internal ICharacterOverviewPresenter Inner = null!;
+    internal readonly List<CyberwareCommerceRequest> Requests = [];
+    internal int Saves;
+    internal Func<Task>? AfterSave;
+    internal Task? SaveTransition;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == nameof(ICharacterOverviewPresenter.ApplyCyberwareCommerceEditAsync))
+            Requests.Add((CyberwareCommerceRequest)args![0]!);
+        if (method.Name == nameof(ICharacterOverviewPresenter.SaveAsync)) return SaveAsync(method, args);
+        return method.Invoke(Inner, args);
+    }
+
+    private async Task SaveAsync(MethodInfo method, object?[]? args)
+    {
+        Saves++;
+        await (Task)method.Invoke(Inner, args)!;
+        RequireSaved();
+        if (AfterSave is { } afterSave)
+        {
+            SaveTransition = afterSave();
+            await SaveTransition;
+        }
+    }
+
+    private void RequireSaved()
+    {
+        if (Inner.State.IsDirty || Inner.State.Error is not null || Inner.State.ContentRevision != Inner.State.SavedRevision)
+            throw new InvalidOperationException("The cyberware fixture save failed.");
+    }
+}
 
 public interface IAfterRunCalendarProjectionClient : IChummerClient, IOwnerBoundWorkspaceProjectionClient,
     IOwnerBoundWorkspaceDisplayObservationClient, IOwnerBoundWorkspaceRefreshObservationClient,
@@ -241,8 +278,230 @@ internal static partial class AfterRunAuthorityHarness
                 var reward = await runtime.PrepareRewardAsync();
                 await reward.ConfirmAsync();
             });
+            // The collections editor requires a simple, source-priced item. Keep the
+            // two installed Simrigs above for the separate implant ledger route.
+            const string dataLock = """
+                <cyberwares><cyberware>
+                <guid>71111111-1111-1111-1111-111111111111</guid>
+                <sourceid>eb9e691a-8002-4138-ac8d-d9714d398b1e</sourceid><name>Data Lock</name>
+                <improvementsource>Cyberware</improvementsource><grade>Standard</grade><rating>2</rating>
+                <minrating>1</minrating><maxrating>12</maxrating><cost>Rating * 1000</cost><ess>0.1</ess>
+                <capacity>[1]</capacity><discountedcost>False</discountedcost>
+                <addtoparentess>False</addtoparentess><children />
+                </cyberware>
+                <cyberware>
+                <guid>73333333-3333-3333-3333-333333333333</guid>
+                <sourceid>b57eadaa-7c3b-4b80-8d79-cbbd922c1196</sourceid>
+                <name>Essence Hole</name><rating>10</rating>
+                </cyberware></cyberwares>
+                """;
+            await VerifyCyberwareCommerceReviewsAsync(ui, contentRoot,
+                emptyInventory.Replace("<cyberwares/>", dataLock, StringComparison.Ordinal));
         });
         Console.WriteLine("PASS installed implant recovery preserves unknown outcomes and explains confirmed no change.");
+    }
+
+    private static async Task VerifyCyberwareCommerceReviewsAsync(IssuedPageUiContext ui,
+        string contentRoot, string implanted)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var presenterField = typeof(RunnerSessionCoordinator).GetField("_presenter", flags)!;
+        var propagate = typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", true)!
+            .GetMethod("PropagateUpClicked")!;
+        Guid implantId = Guid.Parse(System.Xml.Linq.XElement.Parse(implanted)
+            .Element("cyberwares")!.Elements("cyberware").Single(item => (string?)item.Element("name") == "Data Lock")
+            .Element("guid")!.Value);
+        var linked = new OwnerScope("cyberware-review-linked");
+        var local = OwnerScope.LocalSingleUser;
+        foreach (string action in new[] { "upgrade", "sell" })
+        foreach (var (owner, scenario) in new[]
+        {
+            (local, "confirm"), (linked, "confirm"), (local, "cancel"),
+            (linked, "before-owner"), (local, "before-departure"),
+            (local, "review-owner"), (linked, "review-owner-aba"), (local, "review-revision"),
+            (linked, "review-workspace-aba"), (local, "review-reappearance"), (linked, "review-navigation"),
+            (local, "review-input"), (linked, "review-input-aba"),
+            (linked, "save-owner-aba"), (local, "save-navigation"), (linked, "save-revision")
+        })
+        {
+            // Each shell must start under the same owner as the runner it opens.
+            var owners = new ControlledLinkedOwner();
+            owners.Set(owner);
+            // The post-save revision case also writes an independent linked reward.
+            await using var runtime = new NativeRewardRuntime(contentRoot, implantCommerce: true,
+                ownerBoundRewards: owner == linked && scenario == "save-revision",
+                linkedOwners: owner == linked || scenario.Contains("owner", StringComparison.Ordinal) ? owners : null);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync(implanted);
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var coordinator = runtime.Coordinator;
+            var originalId = runtime.Id;
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(x => x.Id == originalId));
+            WorkspaceStoredDocument ReadOriginal() =>
+                (owner == local ? store.Get(originalId) : store.Get(owner, originalId)).Value
+                ?? throw new InvalidOperationException("Expected the original runner in the current owner's store.");
+            var editor = await coordinator.PrepareCyberwareCommerceEditAsync(implantId)
+                ?? throw new InvalidOperationException("Core did not prepare the installed cyberware editor.");
+            var snapshot = editor.Semantics.Snapshot!;
+            Require(editor.Semantics.UpgradeExact && editor.Semantics.SellExact,
+                $"Data Lock unavailable. Upgrade {editor.Semantics.UpgradeBlockReason} Sell {editor.Semantics.SellBlockReason}");
+            var originalOwner = coordinator.State.DisplayOwnerContext;
+            var startActivation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+            var page = new CyberwareCommercePage(coordinator, editor);
+            var root = new ContentPage();
+            var navigation = new NavigationPage(root);
+            await navigation.PushAsync(page, false);
+            var window = new Window(navigation);
+            var reviews = new List<AlertArguments>();
+            using var alerts = new IssuedPageAlerts(page, window, reviews.Add);
+            await alerts.PreflightAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+            var refund = body.Children.OfType<Entry>().Single(e => e.AutomationId!.Contains("refund-percent"));
+            Require(CyberwareCommercePage.TryReadPercentage(refund.Text, out decimal displayedRefund)
+                && displayedRefund == CharacterCyberwareCommerceRules.DefaultRefundPercentage, "Unexpected refund amount.");
+            var grade = body.Children.OfType<Picker>().Single();
+            if (action == "upgrade")
+                grade.SelectedIndex = snapshot.GradeOptions.ToList().FindIndex(option => option.Id != snapshot.CurrentGradeId
+                    && CharacterCyberwareCommerceRules.QuoteUpgrade(editor.Semantics, option.Id, snapshot.CurrentRating,
+                        displayedRefund, false).Exact);
+            Require(action != "upgrade" || grade.SelectedIndex >= 0, "Fixture needs an exact different upgrade grade.");
+            var quote = action == "upgrade"
+                ? CharacterCyberwareCommerceRules.QuoteUpgrade(editor.Semantics, snapshot.GradeOptions[grade.SelectedIndex].Id,
+                    snapshot.CurrentRating, displayedRefund, false)
+                : CharacterCyberwareCommerceRules.QuoteSale(editor.Semantics, displayedRefund);
+            var button = body.Children.OfType<Button>().Single(b => b.AutomationId == $"cyberware-commerce-{action}-{implantId:N}");
+            Require(button.IsEnabled, "Current local/linked runner lost the original commerce action.");
+            // Deliver the original registered handler even when MAUI disables the Button.
+            // This models a retained callback, not an ordinary Android disabled tap.
+            void Deliver() => propagate.Invoke(button, null);
+            var presenter = DispatchProxy.Create<ICharacterOverviewPresenter, CyberwareCommercePresenterProbe>();
+            var probe = (CyberwareCommercePresenterProbe)presenter;
+            probe.Inner = runtime.Presenter;
+            presenterField.SetValue(coordinator, presenter);
+            Page expectedTop = page;
+            Task? pending = null;
+            bool reviewAnswered = false;
+            try
+            {
+                async Task ChangeAsync(string change)
+                {
+                    switch (change)
+                    {
+                        case "owner":
+                        case "owner-aba":
+                            var other = new OwnerScope("cyberware-review-other");
+                            owners.Set(other);
+                            if (change == "owner-aba") owners.Set(owner);
+                            else
+                                Require(store.CreateWorkspaceDocument(other, originalId, ReadOriginal().Document).Success
+                                    && store.SaveCheckpoint(other, originalId, 1).Success,
+                                    "Could not prepare the same workspace ID in another owner namespace.");
+                            await runtime.Presenter.LoadAsync(originalId, default);
+                            Require(coordinator.State.WorkspaceId == originalId
+                                && coordinator.State.DisplayOwnerContext != originalOwner,
+                                "Owner transition did not retain the workspace with a different stamp.");
+                            if (!scenario.StartsWith("save-", StringComparison.Ordinal))
+                                Require(coordinator.State.ContentRevision == editor.ContentRevision,
+                                    "Owner regression must defeat workspace/revision-only checks.");
+                            break;
+                        case "revision":
+                            var priorRevision = ReadOriginal().ContentRevision;
+                            var reward = await runtime.PrepareRewardAsync();
+                            await reward.ConfirmAsync();
+                            Require(ReadOriginal().ContentRevision == priorRevision + 1,
+                                $"Expected one saved reward. {reward.Status}");
+                            await runtime.Presenter.LoadAsync(originalId, default);
+                            Require(coordinator.State.ContentRevision == priorRevision + 1,
+                                "The open runner did not reload the new revision.");
+                            break;
+                        case "workspace-aba":
+                            await runtime.LoadRunnerAsync(implanted);
+                            await runtime.Presenter.LoadAsync(originalId, default);
+                            break;
+                        case "departure": IssuedPageLifecycle(page, "OnDisappearing"); break;
+                        case "reappearance":
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            IssuedPageLifecycle(page, "OnAppearing");
+                            break;
+                        case "navigation":
+                            expectedTop = new ContentPage();
+                            await navigation.PushAsync(expectedTop, false);
+                            break;
+                        case "input":
+                            if (action == "upgrade") IssuedElements(page).OfType<Switch>().Single().IsToggled = true;
+                            else refund.Text = "40";
+                            break;
+                        case "input-aba":
+                            string original = refund.Text;
+                            refund.Text = "40";
+                            refund.Text = original;
+                            break;
+                        default: throw new InvalidOperationException(change);
+                    }
+                }
+
+                if (scenario.StartsWith("save-", StringComparison.Ordinal))
+                    probe.AfterSave = () => ChangeAsync(scenario[5..]);
+                if (scenario.StartsWith("before-", StringComparison.Ordinal))
+                    await ChangeAsync(scenario[7..]);
+                var before = ReadOriginal();
+                pending = ui.BeginAsyncVoid(Deliver);
+                if (scenario.StartsWith("before-", StringComparison.Ordinal))
+                    Require(reviews.Count == 0, "A retained stale action opened a review.");
+                else
+                {
+                    Require(reviews.Count == 1 && !pending.IsCompleted && probe.Requests.Count == 0,
+                        "Confirmation must precede all commerce dispatch.");
+                    Require(!grade.IsEnabled && !refund.IsEnabled && body.Children.OfType<Button>().All(b => !b.IsEnabled),
+                        "Confirmation left commerce inputs or another action enabled.");
+                    Deliver();
+                    Require(reviews.Count == 1 && probe.Requests.Count == 0, "Repeated callback escaped the page action gate.");
+                    if (scenario.StartsWith("review-", StringComparison.Ordinal)) await ChangeAsync(scenario[7..]);
+                    before = ReadOriginal();
+                    reviewAnswered = true;
+                    reviews.Single().SetResult(scenario != "cancel");
+                }
+                await JoinIssuedPageAsync(pending);
+                if (probe.AfterSave is not null)
+                    await (probe.SaveTransition ?? throw new InvalidOperationException("Missing post-save transition."));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                bool submitted = scenario == "confirm" || scenario.StartsWith("save-", StringComparison.Ordinal);
+                Require(probe.Requests.Count == (submitted ? 1 : 0) && probe.Saves == (submitted ? 1 : 0),
+                    $"{owner}/{action}/{scenario}: wrong dispatch/save count.");
+                Require(ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), scenario == "confirm" ? root : expectedTop),
+                    $"{owner}/{action}/{scenario}: unexpected page after commerce. " +
+                    $"Revision {editor.ContentRevision} → {coordinator.State.ContentRevision}, saved {coordinator.State.SavedRevision}, " +
+                    $"stored {ReadOriginal().ContentRevision}, dirty {coordinator.State.IsDirty}, " +
+                    $"owner current {coordinator.IsCareerNavigationOwnerCurrent(originalOwner)}, " +
+                    $"activation {startActivation} → {coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration}, " +
+                    $"error {coordinator.State.Error ?? "<none>"}, alerts {reviews.Count}, " +
+                    $"top {navigation.Navigation.NavigationStack.LastOrDefault()?.GetType().Name}.");
+                if (!submitted) RequireSameRewardDocument(before, ReadOriginal());
+                else
+                {
+                    Require(probe.Requests.Single().QuoteDigest == quote.QuoteDigest,
+                        $"{owner}/{action}/{scenario}: commerce did not use the reviewed quote.");
+                    Require(ReadOriginal().ContentRevision == before.ContentRevision + (scenario == "save-revision" ? 2 : 1),
+                        $"{owner}/{action}/{scenario}: unexpected revision in the original workspace.");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(Deliver));
+                    Require(probe.Requests.Count == 1 && probe.Saves == 1 && reviews.Count == 1
+                        && ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), scenario == "confirm" ? root : expectedTop),
+                        "A retained completed action repeated review, dispatch or navigation.");
+                }
+                ui.AssertHealthy();
+            }
+            finally
+            {
+                if (!reviewAnswered) foreach (var review in reviews) review.SetResult(false);
+                if (pending is not null) await JoinIssuedPageAsync(pending);
+                IssuedPageLifecycle(page, "OnDisappearing");
+                presenterField.SetValue(coordinator, runtime.Presenter);
+                GC.KeepAlive(window);
+            }
+            Console.WriteLine($"PASS cyberware retained action: {owner}/{action}/{scenario}");
+        }
     }
 
     public static async Task RunRewardWizardStagesAsync(string contentRoot)
@@ -1763,7 +2022,8 @@ internal static partial class AfterRunAuthorityHarness
             Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null,
             ICharacterCareerFocusBondingService? focusBonding = null,
             ICharacterCareerCustomDrugPurchaseService? dosePurchases = null, bool implantCommerce = false,
-            Func<IServiceProvider, IDesktopWorkspaceRoamingSync>? persistenceRoamingFactory = null)
+            Func<IServiceProvider, IDesktopWorkspaceRoamingSync>? persistenceRoamingFactory = null,
+            bool ownerBoundRewards = false)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1934,7 +2194,7 @@ internal static partial class AfterRunAuthorityHarness
                 var reputationService = reputation ? _provider.GetRequiredService<ICharacterCareerReputationService>() : null;
                 if (reputationService is not null && reputationDecorator is not null)
                     reputationService = reputationDecorator(reputationService);
-                ICharacterAfterRunRewardService rewardService = runContacts
+                ICharacterAfterRunRewardService rewardService = runContacts || ownerBoundRewards
                     ? new WorkspaceCharacterAfterRunRewardService(store,
                         (IOwnerContextLeaseAccessor)_provider.GetRequiredService<IOwnerContextAccessor>())
                     : new WorkspaceCharacterAfterRunRewardService(store);

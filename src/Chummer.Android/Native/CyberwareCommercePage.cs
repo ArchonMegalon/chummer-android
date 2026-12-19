@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 
@@ -7,6 +8,8 @@ namespace Chummer.Android.Native;
 public sealed class CyberwareCommercePage : NativePageBase
 {
     private readonly CyberwareCommerceEditorState _state;
+    private readonly OwnerContextStamp? _ownerContext;
+    private readonly long _activationGeneration;
     private readonly CharacterCyberwareCommerceSnapshot? _snapshot;
     private readonly Picker _grade;
     private readonly Entry _rating;
@@ -14,6 +17,8 @@ public sealed class CyberwareCommercePage : NativePageBase
     private readonly Switch _freeCost;
     private readonly Button _upgrade;
     private readonly Button _sell;
+    private long _editGeneration;
+    private bool _attempted;
 
     public CyberwareCommercePage(
         RunnerSessionCoordinator coordinator,
@@ -26,6 +31,8 @@ public sealed class CyberwareCommercePage : NativePageBase
         }
 
         _state = state;
+        _ownerContext = coordinator.State.DisplayOwnerContext;
+        _activationGeneration = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         _snapshot = state.Semantics.Snapshot;
         string token = state.CyberwareId.ToString("N");
         Title = PhoneStrings.Get("EditorUXCyberwareCommerceTitle", "Upgrade or sell cyberware");
@@ -115,15 +122,44 @@ public sealed class CyberwareCommercePage : NativePageBase
         _sell.AutomationId = $"cyberware-commerce-sell-{token}";
         _sell.Clicked += async (_, _) => await RunAsync(SellAsync);
         body.Add(_sell);
+        _grade.SelectedIndexChanged += (_, _) => _editGeneration++;
+        _rating.TextChanged += (_, _) => _editGeneration++;
+        _refundPercentage.TextChanged += (_, _) => _editGeneration++;
+        _freeCost.Toggled += (_, _) => _editGeneration++;
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
     }
 
     protected override void Refresh() => RefreshEnabledState();
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    private bool MatchesRunner()
+        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _state.WorkspaceId
+           && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _activationGeneration;
+
+    private bool CurrentPage(long appearance)
+        => IsCurrentAppearanceGeneration(appearance) && MatchesRunner()
+           && Navigation.ModalStack.Count == 0
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool CanReview(long appearance)
+        => !_attempted && CurrentPage(appearance)
+           && Coordinator.State.ContentRevision == _state.ContentRevision;
+
+    private bool CanDismiss(long appearance)
+    {
+        var saved = Coordinator.State;
+        return CurrentPage(appearance) && saved.Error is null && !saved.IsDirty
+            && _state.ContentRevision < long.MaxValue && saved.ContentRevision == _state.ContentRevision + 1
+            && saved.SavedRevision == saved.ContentRevision;
+    }
 
     private void RefreshEnabledState()
     {
-        bool revisionMatches = Coordinator.State.WorkspaceId == _state.WorkspaceId
+        // Navigation can run Refresh before this page becomes the stack's top.
+        // The action itself must also own the current appearance and top page.
+        bool revisionMatches = !_attempted && MatchesRunner() && !IsPageActionRunning
             && Coordinator.State.ContentRevision == _state.ContentRevision;
         _grade.IsEnabled = revisionMatches && _state.Semantics.UpgradeExact;
         _rating.IsEnabled = revisionMatches && _state.Semantics.UpgradeExact;
@@ -136,6 +172,10 @@ public sealed class CyberwareCommercePage : NativePageBase
 
     private async Task UpgradeAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanReview(appearance)) return;
+        long editGeneration = _editGeneration;
+        bool freeCost = _freeCost.IsToggled;
         if (_snapshot is null
             || _grade.SelectedIndex < 0
             || _grade.SelectedIndex >= _snapshot.GradeOptions.Count
@@ -152,7 +192,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             grade.Id,
             rating,
             percentage,
-            _freeCost.IsToggled);
+            freeCost);
         if (!quote.Exact)
         {
             await DisplayAlertAsync(PhoneStrings.Get("EditorUXCyberwareUpgradeUnavailable", "Upgrade unavailable"), quote.BlockReason, PhoneStrings.Get("EditorUXOK", "OK"));
@@ -164,11 +204,12 @@ public sealed class CyberwareCommercePage : NativePageBase
             PhoneStrings.Format("EditorUXCyberwareUpgradeQuote", "Grade: {0}. Rating: {1}. Nuyen change: {2}. Essence Hole change: {3}. Continue?", quote.GradeName, quote.Rating.ToString(CultureInfo.InvariantCulture), quote.NuyenDelta.ToString(CultureInfo.InvariantCulture), quote.EssenceDelta.ToString(CultureInfo.InvariantCulture)),
             PhoneStrings.Get("EditorUXUpgrade", "Upgrade"),
             PhoneStrings.Get("EditorUXCancel", "Cancel"));
-        if (!confirmed)
+        if (!confirmed || !CanReview(appearance) || editGeneration != _editGeneration)
         {
             return;
         }
 
+        _attempted = true;
         await Coordinator.ApplyCyberwareCommerceEditAsync(new CyberwareCommerceRequest(
             _state.WorkspaceId,
             _state.ContentRevision,
@@ -177,10 +218,10 @@ public sealed class CyberwareCommercePage : NativePageBase
             grade.Id,
             rating,
             percentage,
-            _freeCost.IsToggled,
+            freeCost,
             Confirmed: true,
             QuoteDigest: quote.QuoteDigest));
-        if (Coordinator.State.Error is null)
+        if (CanDismiss(appearance))
         {
             await Navigation.PopAsync();
         }
@@ -188,6 +229,9 @@ public sealed class CyberwareCommercePage : NativePageBase
 
     private async Task SellAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanReview(appearance)) return;
+        long editGeneration = _editGeneration;
         if (_snapshot is null || !TryReadPercentage(_refundPercentage.Text, out decimal percentage))
         {
             await DisplayAlertAsync(PhoneStrings.Get("EditorUXInvalidCyberwareSale", "Check sale percentage"), PhoneStrings.Get("EditorUXCyberwareSaleInput", "Enter a valid sale percentage (0.00–9999.99)."), PhoneStrings.Get("EditorUXOK", "OK"));
@@ -208,11 +252,12 @@ public sealed class CyberwareCommercePage : NativePageBase
             PhoneStrings.Format("EditorUXCyberwareSaleQuote", "Permanently remove this cyberware and receive {0} Nuyen?", quote.NuyenDelta.ToString(CultureInfo.InvariantCulture)),
             PhoneStrings.Get("EditorUXSell", "Sell"),
             PhoneStrings.Get("EditorUXCancel", "Cancel"));
-        if (!confirmed)
+        if (!confirmed || !CanReview(appearance) || editGeneration != _editGeneration)
         {
             return;
         }
 
+        _attempted = true;
         await Coordinator.ApplyCyberwareCommerceEditAsync(new CyberwareCommerceRequest(
             _state.WorkspaceId,
             _state.ContentRevision,
@@ -224,7 +269,7 @@ public sealed class CyberwareCommercePage : NativePageBase
             FreeCost: false,
             Confirmed: true,
             QuoteDigest: quote.QuoteDigest));
-        if (Coordinator.State.Error is null)
+        if (CanDismiss(appearance))
         {
             await Navigation.PopAsync();
         }
