@@ -150,7 +150,8 @@
   <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Wähle eine Gruppe, um die nächste Stufe und die Karmakosten zu prüfen. Du gibst erst beim Bestätigen Karma aus.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Fertigkeitsgruppe</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Gespeicherte Fertigkeitsgruppe</value></data>
-  <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>{0} Fertigkeitsgruppenangebot(e) wurden ausgelassen, weil die exakte Instanz nicht reproduziert werden konnte.</value></data>
+  <data name="No skill groups are available to advance." xml:space="preserve"><value>Keine Fertigkeitsgruppe zum Steigern verfügbar.</value></data>
+  <data name="Some skill groups are unavailable ({0})." xml:space="preserve"><value>Einige Fertigkeitsgruppen sind nicht verfügbar ({0}).</value></data>
   <data name="No exact skill-group quote is available." xml:space="preserve"><value>Es ist kein exaktes Fertigkeitsgruppenangebot verfügbar.</value></data>
   <data name="Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}" xml:space="preserve"><value>Gruppe {0} → {1} · Kostenstufe {2} → {3} · {4} aktivierte(s) Mitglied(er) · Maximum {5}</value></data>
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>Dieser Runner hat sich geändert. Fertigkeitsgruppensteigerung erneut öffnen.</value></data>

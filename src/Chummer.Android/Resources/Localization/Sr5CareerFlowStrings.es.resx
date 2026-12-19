@@ -150,7 +150,8 @@
   <data name="Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm." xml:space="preserve"><value>Elige un grupo para revisar el siguiente nivel y su coste en karma. Solo gastarás karma al confirmar.</value></data>
   <data name="Skill group" xml:space="preserve"><value>Grupo de habilidades</value></data>
   <data name="Saved skill group" xml:space="preserve"><value>Grupo de habilidades guardado</value></data>
-  <data name="{0} skill-group quote(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>Se omitieron {0} cotización(es) de grupo de habilidades porque no se pudo reproducir la autoridad exacta.</value></data>
+  <data name="No skill groups are available to advance." xml:space="preserve"><value>No hay grupos de habilidades disponibles para mejorar.</value></data>
+  <data name="Some skill groups are unavailable ({0})." xml:space="preserve"><value>Algunos grupos de habilidades no están disponibles ({0}).</value></data>
   <data name="No exact skill-group quote is available." xml:space="preserve"><value>No hay ninguna cotización exacta de grupo de habilidades disponible.</value></data>
   <data name="Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}" xml:space="preserve"><value>Grupo {0} → {1} · nivel de coste {2} → {3} · {4} miembro(s) habilitado(s) · máximo {5}</value></data>
   <data name="This runner changed. Reopen skill-group advancement." xml:space="preserve"><value>Este runner cambió. Vuelve a abrir la mejora de grupo de habilidades.</value></data>

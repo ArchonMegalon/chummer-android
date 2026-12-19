@@ -109,12 +109,19 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 1 of 3")));
         _choices = new VerticalStackLayout { Spacing = 14 };
         body.Add(_choices);
-        _choices.Add(NativeTheme.Title(Text("Choose a skill group")));
-        _choices.Add(NativeTheme.Body(
+        _choices.Add(NativeTheme.Title(Text(editor.SkillGroups.Count > 0
+            ? "Choose a skill group" : "Advance skill group")));
+        VerticalStackLayout selection = new()
+        {
+            Spacing = 14,
+            IsVisible = editor.SkillGroups.Count > 0
+        };
+        _choices.Add(selection);
+        selection.Add(NativeTheme.Body(
             Text("Choose a group to review its next rating and Karma cost. You spend Karma only when you confirm."),
             NativeTheme.Muted));
 
-        _choices.Add(NativeTheme.FieldLabel(Text("Skill group")));
+        selection.Add(NativeTheme.FieldLabel(Text("Skill group")));
         _groups = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-skill-group-picker",
@@ -125,7 +132,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _groups.SelectedIndexChanged += (_, _) => SelectSkillGroup();
-        _choices.Add(_groups);
+        selection.Add(_groups);
 
         _rating = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _rating.AutomationId = "sr5-career-skill-group-rating";
@@ -143,7 +150,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         {
             Label omitted = NativeTheme.Body(
                 Format(
-                    "{0} skill-group quote(s) were omitted because exact authority could not be reproduced.",
+                    "Some skill groups are unavailable ({0}).",
                     editor.OmittedSkillGroupCount.ToString(CultureInfo.InvariantCulture)),
                 NativeTheme.Danger);
             omitted.AutomationId = "sr5-career-skill-group-omitted";
@@ -225,6 +232,10 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         bool revisionMatches = sr5
             && Coordinator.State.WorkspaceId == _editor.WorkspaceId
             && Coordinator.State.ContentRevision == _editor.ContentRevision;
+        bool hasGroups = _editor.SkillGroups.Count > 0;
+        bool showEmptyState = revisionMatches && !hasGroups
+            && _editor.OmittedSkillGroupCount == 0
+            && _checkpoint is null && !_checkpointBlocked;
         bool reviewedOwned = _checkpoint is not null
             && _recoveryDraft is not null
             && _checkpoint.MatchesActionDraft(_recoveryDraft)
@@ -236,20 +247,24 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         bool canCheck = _checkpointLoaded && checkingPrior && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
         _choices.IsVisible = _checkpointLoaded && !checkingPrior;
-        _review.IsVisible = _choices.IsVisible;
+        _review.IsVisible = _choices.IsVisible && hasGroups;
         _pendingSummary.Text = canCheck ? SkillGroupLabel(_checkpoint!.Draft.Quote) : string.Empty;
         _pendingSummary.IsVisible = canCheck;
         _groups.IsEnabled = _checkpointLoaded && revisionMatches && _checkpoint is null && _editor.SkillGroups.Count > 0;
-        _rating.Text = _selected is null
-            ? Text("No exact skill-group quote is available.")
-            : Format(
-                "Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}",
-                _selected.GroupRating.ToString(CultureInfo.InvariantCulture),
-                _selected.TargetGroupRating.ToString(CultureInfo.InvariantCulture),
-                _selected.CostRating.ToString(CultureInfo.InvariantCulture),
-                _selected.TargetCostRating.ToString(CultureInfo.InvariantCulture),
-                _selected.EnabledMemberCount.ToString(CultureInfo.InvariantCulture),
-                _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture));
+        _rating.IsVisible = hasGroups || showEmptyState;
+        _rating.Text = showEmptyState
+            ? Text("No skill groups are available to advance.")
+            : _selected is null
+                ? (hasGroups ? Text("No exact skill-group quote is available.") : string.Empty)
+                : Format(
+                    "Group {0} → {1} · cost rating {2} → {3} · {4} enabled member(s) · maximum {5}",
+                    _selected.GroupRating.ToString(CultureInfo.InvariantCulture),
+                    _selected.TargetGroupRating.ToString(CultureInfo.InvariantCulture),
+                    _selected.CostRating.ToString(CultureInfo.InvariantCulture),
+                    _selected.TargetCostRating.ToString(CultureInfo.InvariantCulture),
+                    _selected.EnabledMemberCount.ToString(CultureInfo.InvariantCulture),
+                    _selected.RatingMaximum.ToString(CultureInfo.InvariantCulture));
+        _cost.IsVisible = hasGroups;
         _cost.Text = _selected is null
             ? string.Empty
             : Format(
@@ -262,7 +277,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             : !revisionMatches
                 ? Text("This runner changed. Reopen skill-group advancement.")
                 : _selected is null
-                    ? Text("No exact skill-group projection is available.")
+                    ? (hasGroups ? Text("No exact skill-group projection is available.") : string.Empty)
                     : Sr5CareerSkillGroupDraft.BlockerText(_selected.Blocker);
         _review.IsEnabled = _checkpointLoaded && !_checkpointBlocked && revisionMatches
             && _checkpoint is null
