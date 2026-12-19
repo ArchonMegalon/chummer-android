@@ -80,7 +80,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         body.Add(NativeTheme.Eyebrow(Text("SR5 Career · After Run · 1 of 7")));
         body.Add(NativeTheme.Title(Text("Choose the completed run")));
         body.Add(NativeTheme.Body(
-            WizardStrings.Get("AfterRun.Choose.Intro", "Choose a recorded completed run. Your runner file alone is not a run record."),
+            Text("Choose a recorded completed run. Your runner file alone is not a run record."),
             NativeTheme.Muted));
         _savedReceipt = new(coordinator, () =>
         {
@@ -109,7 +109,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             RunAsync, page => Navigation.PushAsync(page));
         body.Add(_injuries);
         body.Add(_naturalRecovery);
-        body.Add(NativeTheme.Body(WizardStrings.Get("AfterRun.PlayChanges.Intro", "Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.")));
+        body.Add(NativeTheme.Body(Text("Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.")));
         _proposals = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-after-run-proposal-picker",

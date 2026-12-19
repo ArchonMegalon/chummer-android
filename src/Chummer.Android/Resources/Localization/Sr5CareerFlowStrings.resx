@@ -5723,4 +5723,20 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Implant action" xml:space="preserve"><value>Implant action</value></data>
   <data name="Upgrade implant rating" xml:space="preserve"><value>Upgrade implant rating</value></data>
   <data name="This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner." xml:space="preserve"><value>This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner.</value></data>
+  <data name="This advancement was not saved. Discard the old review, then review the advancement again." xml:space="preserve"><value>This advancement was not saved. Discard the old review, then review the advancement again.</value></data>
+  <data name="This review uses an earlier version. Discard it, then review the advancement again before spending Karma." xml:space="preserve"><value>This review uses an earlier version. Discard it, then review the advancement again before spending Karma.</value></data>
+  <data name="The purchase result is not verified. Selections are locked to prevent a second charge." xml:space="preserve"><value>The purchase result is not verified. Selections are locked to prevent a second charge.</value></data>
+  <data name="Return to the workshop and edit the reviewed purchase to change these choices." xml:space="preserve"><value>Return to the workshop and edit the reviewed purchase to change these choices.</value></data>
+  <data name="The vehicle workshop draft is no longer available." xml:space="preserve"><value>The vehicle workshop draft is no longer available.</value></data>
+  <data name="Search qualities" xml:space="preserve"><value>Search qualities</value></data>
+  <data name="No matching qualities" xml:space="preserve"><value>No matching qualities</value></data>
+  <data name="Try again" xml:space="preserve"><value>Try again</value></data>
+  <data name="Choose a recorded completed run. Your runner file alone is not a run record." xml:space="preserve"><value>Choose a recorded completed run. Your runner file alone is not a run record.</value></data>
+  <data name="Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences." xml:space="preserve"><value>Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.</value></data>
+  <data name="Prepare gear, check wounds and review contacts." xml:space="preserve"><value>Prepare gear, check wounds and review contacts.</value></data>
+  <data name="Record rewards and settle the run." xml:space="preserve"><value>Record rewards and settle the run.</value></data>
+  <data name="Plan, edit or remove calendar entries." xml:space="preserve"><value>Plan, edit or remove calendar entries.</value></data>
+  <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Open an SR5 runner in Career to use the table.</value></data>
+  <data name="Save your runner to continue." xml:space="preserve"><value>Save your runner to continue.</value></data>
+  <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Reopen your saved runner to continue.</value></data>
 </root>

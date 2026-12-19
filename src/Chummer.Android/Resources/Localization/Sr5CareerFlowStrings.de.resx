@@ -5725,4 +5725,20 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Implant action" xml:space="preserve"><value>Implantataktion</value></data>
   <data name="Upgrade implant rating" xml:space="preserve"><value>Implantatstufe erhöhen</value></data>
   <data name="This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner." xml:space="preserve"><value>Diese Änderung ist nicht verfügbar, weil ihre Auswirkungen auf Essenz und Spezialattribute für diesen Runner noch nicht geprüft werden können.</value></data>
+  <data name="This advancement was not saved. Discard the old review, then review the advancement again." xml:space="preserve"><value>Die Steigerung wurde nicht gespeichert. Verwirf die alte Vorschau und prüfe die Steigerung erneut.</value></data>
+  <data name="This review uses an earlier version. Discard it, then review the advancement again before spending Karma." xml:space="preserve"><value>Diese Vorschau ist veraltet. Verwirf sie und prüfe die Steigerung erneut, bevor du Karma ausgibst.</value></data>
+  <data name="The purchase result is not verified. Selections are locked to prevent a second charge." xml:space="preserve"><value>Der Kauf konnte noch nicht bestätigt werden. Die Auswahl ist gesperrt, damit du nicht doppelt zahlst.</value></data>
+  <data name="Return to the workshop and edit the reviewed purchase to change these choices." xml:space="preserve"><value>Kehre zur Werkstatt zurück und bearbeite den geprüften Kauf, um diese Auswahl zu ändern.</value></data>
+  <data name="The vehicle workshop draft is no longer available." xml:space="preserve"><value>Der Entwurf aus der Fahrzeugwerkstatt ist nicht mehr verfügbar.</value></data>
+  <data name="Search qualities" xml:space="preserve"><value>Vor- und Nachteile suchen</value></data>
+  <data name="No matching qualities" xml:space="preserve"><value>Keine passenden Vor- und Nachteile</value></data>
+  <data name="Try again" xml:space="preserve"><value>Erneut versuchen</value></data>
+  <data name="Choose a recorded completed run. Your runner file alone is not a run record." xml:space="preserve"><value>Wähle einen dokumentierten, abgeschlossenen Run. Die Runnerdatei allein ist kein Run-Nachweis.</value></data>
+  <data name="Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences." xml:space="preserve"><value>Erfasse Schüsse und Nachladen in Play. Vergleiche gespeicherte und aktuelle Play-Munition und Wunden und bestätige, um beides gemeinsam zu speichern. Der Munitionsvorrat bleibt unverändert. Öffne danach Nach dem Run erneut für Belohnungen und Folgen.</value></data>
+  <data name="Prepare gear, check wounds and review contacts." xml:space="preserve"><value>Ausrüstung vorbereiten, Wunden und Kontakte prüfen.</value></data>
+  <data name="Record rewards and settle the run." xml:space="preserve"><value>Belohnungen erfassen und den Run abrechnen.</value></data>
+  <data name="Plan, edit or remove calendar entries." xml:space="preserve"><value>Termine planen, ändern oder löschen.</value></data>
+  <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Öffne einen SR5-Runner im Karrieremodus, um zu spielen.</value></data>
+  <data name="Save your runner to continue." xml:space="preserve"><value>Speichere deinen Runner, um fortzufahren.</value></data>
+  <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Öffne deinen gespeicherten Runner erneut, um fortzufahren.</value></data>
 </root>

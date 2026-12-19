@@ -145,6 +145,22 @@ internal sealed class CatalogUsage
             }
         }
         var expressionSymbol = model.GetSymbolInfo(expression).Symbol;
+        // A renderer's read-only expression property can supply a finite set of
+        // notices (e.g. unavailable payments). Never infer keys across a DTO.
+        if (expressionSymbol is IPropertySymbol
+            {
+                IsVirtual: false, IsOverride: false, IsAbstract: false, SetMethod: null,
+                Type.SpecialType: SpecialType.System_String
+            } property
+            && SymbolEqualityComparer.Default.Equals(property.ContainingType,
+                model.GetEnclosingSymbol(expression.SpanStart)?.ContainingType)
+            && property.DeclaringSyntaxReferences is [var propertyReference]
+            && propertyReference.GetSyntax() is PropertyDeclarationSyntax { ExpressionBody.Expression: { } propertyBody }
+            && visiting.Add(property))
+        {
+            try { return AddKeys(propertyBody, models[propertyBody.SyntaxTree], keys, compilation, visiting); }
+            finally { visiting.Remove(property); }
+        }
         if (expressionSymbol is IParameterSymbol cached && parameterCache.TryGetValue(cached, out var saved))
         { keys.UnionWith(saved.Keys); return saved.Complete; }
         if (expressionSymbol is IParameterSymbol parameter && visiting.Add(parameter))

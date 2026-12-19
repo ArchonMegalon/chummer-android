@@ -186,7 +186,7 @@ public sealed class PhoneTablePage : NativePageBase
 
         View beforeRun = NativeTheme.NavigationRow(
             Text("Before Run"),
-            PhoneStrings.Get("TableBeforeRun", "Prepare gear, check wounds and review contacts."),
+            Text("Prepare gear, check wounds and review contacts."),
             () => Navigation.PushAsync(new Sr5TableWizardPage(
                 Coordinator,
                 Sr5TableWizardLane.BeforeRun)),
@@ -195,7 +195,7 @@ public sealed class PhoneTablePage : NativePageBase
         _body.Add(beforeRun);
         View afterRun = NativeTheme.NavigationRow(
             Text("After Run"),
-            PhoneStrings.Get("TableAfterRun", "Record rewards and settle the run."),
+            Text("Record rewards and settle the run."),
             async () =>
             {
                 Sr5AfterRunSettlementCoordinator authority = new(
@@ -220,7 +220,7 @@ public sealed class PhoneTablePage : NativePageBase
         }
         View downtime = NativeTheme.NavigationRow(
             Text("Downtime calendar"),
-            PhoneStrings.Get("TableDowntime", "Plan, edit or remove calendar entries."),
+            Text("Plan, edit or remove calendar entries."),
             () => Navigation.PushAsync(new Sr5DowntimeCalendarWizardPage(Coordinator)),
             automationId: "phone-table-downtime");
         downtime.IsEnabled = hasExactSr5CareerAuthority;
@@ -238,10 +238,10 @@ public sealed class PhoneTablePage : NativePageBase
         {
             string reason = Coordinator.State.Profile?.Created != true
                 || !Sr5CareerWizardCatalog.IsSr5CareerRunner(true, Coordinator.State.Rules?.GameEdition)
-                ? PhoneStrings.Get("TableNeedsCareer", "Open an SR5 runner in Career to use the table.")
+                ? Text("Open an SR5 runner in Career to use the table.")
                 : Coordinator.State.IsDirty
-                    ? PhoneStrings.Get("TableSaveRunner", "Save your runner to continue.")
-                    : PhoneStrings.Get("TableReopenRunner", "Reopen your saved runner to continue.");
+                    ? Text("Save your runner to continue.")
+                    : Text("Reopen your saved runner to continue.");
             Label blocker = NativeTheme.Body(reason, NativeTheme.Muted);
             blocker.AutomationId = "phone-table-unavailable-authorities";
             _body.Add(blocker);

@@ -5682,8 +5682,8 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
   <data name="Add lifestyle" xml:space="preserve"><value>Añadir estilo de vida</value></data>
   <data name="Checking saved contact selection…" xml:space="preserve"><value>Comprobando la selección de contactos guardada…</value></data>
   <data name="Couldn’t confirm the contact selection. Check again before making changes." xml:space="preserve"><value>No se pudo confirmar la selección de contactos. Vuelve a comprobarla antes de hacer cambios.</value></data>
-  <data name="Reviewed {0} {1} → {2}&#10;Cost {3} Karma · Expected balance {4} Karma" xml:space="preserve"><value>Revisión de {0} de {1} a {2}
-Coste de {3} de Karma · Saldo previsto de {4} de Karma</value></data>
+  <data name="Reviewed {0} {1} → {2}&#10;Cost {3} Karma · Expected balance {4} Karma" xml:space="preserve"><value>Revisión de {0} ({1} → {2})
+Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Purchase saved and linked to this training plan." xml:space="preserve"><value>Compra guardada y vinculada a este plan de entrenamiento.</value></data>
   <data name="This training plan matches a past purchase." xml:space="preserve"><value>Este plan de entrenamiento coincide con una compra anterior.</value></data>
   <data name="Edit purchase" xml:space="preserve"><value>Editar compra</value></data>
@@ -5724,4 +5724,20 @@ Coste de {3} de Karma · Saldo previsto de {4} de Karma</value></data>
   <data name="Implant action" xml:space="preserve"><value>Acción sobre el implante</value></data>
   <data name="Upgrade implant rating" xml:space="preserve"><value>Aumentar el nivel del implante</value></data>
   <data name="This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner." xml:space="preserve"><value>Este cambio no está disponible porque aún no se pueden comprobar sus efectos sobre la Esencia y los atributos especiales de este runner.</value></data>
+  <data name="This advancement was not saved. Discard the old review, then review the advancement again." xml:space="preserve"><value>La mejora no se guardó. Descarta la revisión anterior y vuelve a revisar la mejora.</value></data>
+  <data name="This review uses an earlier version. Discard it, then review the advancement again before spending Karma." xml:space="preserve"><value>Esta revisión corresponde a una versión anterior. Descártala y vuelve a revisar la mejora antes de gastar karma.</value></data>
+  <data name="The purchase result is not verified. Selections are locked to prevent a second charge." xml:space="preserve"><value>Aún no se ha podido confirmar la compra. Las opciones están bloqueadas para evitar un segundo cobro.</value></data>
+  <data name="Return to the workshop and edit the reviewed purchase to change these choices." xml:space="preserve"><value>Vuelve al taller y edita la compra revisada para cambiar estas opciones.</value></data>
+  <data name="The vehicle workshop draft is no longer available." xml:space="preserve"><value>El borrador del taller de vehículos ya no está disponible.</value></data>
+  <data name="Search qualities" xml:space="preserve"><value>Buscar cualidades</value></data>
+  <data name="No matching qualities" xml:space="preserve"><value>No hay cualidades coincidentes</value></data>
+  <data name="Try again" xml:space="preserve"><value>Reintentar</value></data>
+  <data name="Choose a recorded completed run. Your runner file alone is not a run record." xml:space="preserve"><value>Elige una misión completada y registrada. El archivo de tu personaje por sí solo no acredita una misión.</value></data>
+  <data name="Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences." xml:space="preserve"><value>Registra los disparos y las recargas en Play. Compara la munición y las heridas guardadas con las actuales de Play y confirma para guardarlas juntas. Las existencias de munición no cambian. Después, vuelve a Después de la misión para las recompensas y consecuencias.</value></data>
+  <data name="Prepare gear, check wounds and review contacts." xml:space="preserve"><value>Prepara el equipo, revisa heridas y consulta contactos.</value></data>
+  <data name="Record rewards and settle the run." xml:space="preserve"><value>Registra recompensas y liquida la misión.</value></data>
+  <data name="Plan, edit or remove calendar entries." xml:space="preserve"><value>Planifica, edita o elimina eventos del calendario.</value></data>
+  <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Abre un runner de SR5 en Carrera para usar la mesa.</value></data>
+  <data name="Save your runner to continue." xml:space="preserve"><value>Guarda el runner para continuar.</value></data>
+  <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Vuelve a abrir el runner guardado para continuar.</value></data>
 </root>
