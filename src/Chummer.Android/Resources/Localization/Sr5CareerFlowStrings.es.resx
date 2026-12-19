@@ -5703,4 +5703,17 @@ Coste de {3} de Karma · Saldo previsto de {4} de Karma</value></data>
   <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Elige el tamaño, la visibilidad, la flexibilidad y el control de cada montaje.</value></data>
   <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Elige un vehículo o un dron, añade mejoras y consulta el precio.</value></data>
   <data name="No Echo choices are available with the current sources." xml:space="preserve"><value>No hay opciones de eco disponibles con las fuentes actuales.</value></data>
+  <data name="Check whether this quality change was saved. Checking will not apply it again." xml:space="preserve"><value>Comprueba si se guardó el cambio de cualidad. La comprobación no volverá a aplicarlo.</value></data>
+  <data name="Reopen Qualities with the original runner and account to check this change." xml:space="preserve"><value>Vuelve a abrir Cualidades con el runner y la cuenta originales para comprobar este cambio.</value></data>
+  <data name="Resume this quality review or discard it. Your runner has not changed." xml:space="preserve"><value>Reanuda o descarta esta revisión. Tu runner sigue igual.</value></data>
+  <data name="Saved quality changes could not be checked. Reopen Qualities to try again." xml:space="preserve"><value>No se pudieron comprobar los cambios guardados. Vuelve a abrir Cualidades para intentarlo de nuevo.</value></data>
+  <data name="The review could not be discarded. Reopen Qualities to check it." xml:space="preserve"><value>No se pudo descartar la revisión. Vuelve a abrir Cualidades para comprobarla.</value></data>
+  <data name="This discards the review. Your qualities and Karma stay the same." xml:space="preserve"><value>Se descartará la revisión. Tus cualidades y tu Karma seguirán igual.</value></data>
+  <data name="This quality change was not saved. Resume the review to confirm it." xml:space="preserve"><value>No se guardó el cambio de cualidad. Reanuda la revisión para confirmarlo.</value></data>
+  <data name="This quality review is out of date. Reopen Qualities to check it." xml:space="preserve"><value>Esta revisión está desactualizada. Vuelve a abrir Cualidades para comprobarla.</value></data>
+  <data name="Your quality change could not be checked. Reopen Qualities to try again." xml:space="preserve"><value>No se pudo comprobar el cambio de cualidad. Vuelve a abrir Cualidades para intentarlo de nuevo.</value></data>
+  <data name="Your quality change could not be checked. Try again or reopen Qualities." xml:space="preserve"><value>No se pudo comprobar el cambio de cualidad. Inténtalo de nuevo o vuelve a abrir Cualidades.</value></data>
+  <data name="Your quality change is saved. View the result or undo it." xml:space="preserve"><value>Se ha guardado el cambio de cualidad. Puedes ver el resultado o deshacer el cambio.</value></data>
+  <data name="Your quality review could not be saved. Reopen Qualities to check it." xml:space="preserve"><value>No se pudo guardar la revisión. Vuelve a abrir Cualidades para comprobarla.</value></data>
+  <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Se ha deshecho el cambio. Vuelve a abrir Cualidades para comprobar el resultado.</value></data>
 </root>

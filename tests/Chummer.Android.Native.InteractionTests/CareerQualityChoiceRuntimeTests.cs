@@ -167,6 +167,9 @@ internal static partial class AfterRunAuthorityHarness
                     Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(held), out blocker), blocker);
                     await AssertCareerQualityReviewFeedbackAsync(ui, runtime, presenter, editor, selected);
                     await AssertCareerQualitySearchResumeAsync(ui, runtime, editor, selected, authority, journal, live);
+                    foreach (var recovering in new[] { selected, family.Options.First(quote =>
+                        quote.Operation == CharacterCareerQualityOperation.RemoveLevel) })
+                        await AssertCareerQualityRecoveryDisplayAsync(ui, runtime, presenter, editor, recovering);
                 }
 
                 var before = files.Get(runtime.Id).Value!;
@@ -232,7 +235,10 @@ internal static partial class AfterRunAuthorityHarness
                 revisionSearch.Text = "no-such-quality-after-save";
                 Require(ReferenceEquals(SelectedCareerQualityQuote(revisionPage), selected)
                     && revisionSearch.Text == selected.Definition.Name && !revisionSearch.IsEnabled
-                    && !MinimalVisible(revisionPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsEnabled,
+                    && !IssuedElements(revisionPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsVisible
+                    && !IssuedElements(revisionPage).OfType<Picker>().Any(picker => picker.IsVisible)
+                    && string.IsNullOrEmpty(IssuedElements(revisionPage).OfType<Label>()
+                        .Single(x => x.AutomationId == "sr5-career-quality-summary").Text),
                     "A new saved revision admitted a late search or lost the old exact selection.");
                 IssuedPageLifecycle(revisionPage, "OnDisappearing");
                 var xml = XElement.Parse(saved.Document.Content);
@@ -277,18 +283,38 @@ internal static partial class AfterRunAuthorityHarness
                     var levelPicker = MinimalVisible(stale).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-level-picker");
                     var search = MinimalVisible(stale).OfType<SearchBar>().Single(x => x.AutomationId == "sr5-career-quality-search");
                     string heldSearch = search.Text;
-                    int heldQualityIndex = qualityPicker.SelectedIndex, heldLevelIndex = levelPicker.SelectedIndex;
+                    var recoveryBackend = new MemoryBackend();
+                    var recoveryJournal = new Sr5CareerQualityCheckpointStore(recoveryBackend, reopenedLive,
+                        new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+                    var recoveryDraft = await reopenedAuthority.ReviewAsync(reopenedEditor, currentFamily.Options[0], Guid.NewGuid(), DateTime.Now);
+                    Require(recoveryJournal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(recoveryDraft), out _, out savedBlocker), savedBlocker);
+                    string recoveryBytes = recoveryBackend.Read();
+                    var recoveryPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, reopenedEditor, reopenedAuthority, recoveryJournal, reopenedLive);
+                    var recoveryNavigation = new NavigationPage(new ContentPage());
+                    await recoveryNavigation.PushAsync(recoveryPage, false);
+                    var recoveryWindow = new Window(recoveryNavigation);
+                    using var recoveryAlerts = new IssuedPageAlerts(recoveryPage, recoveryWindow);
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(recoveryPage, "OnAppearing")));
+                    Require(IssuedElements(recoveryPage).OfType<Label>().Single(x => x.AutomationId == "sr5-career-quality-summary").IsVisible,
+                        "SETUP: original owner could not view the retained review.");
                     owners.Set(new OwnerScope("quality-choice-other"));
                     owners.Set(OwnerScope.LocalSingleUser);
                     // Do not refresh first: callbacks must reject the lost owner themselves.
                     levelPicker.SelectedIndex = (levelPicker.SelectedIndex + 1) % currentFamily.Options.Count;
                     qualityPicker.SelectedIndex = (qualityPicker.SelectedIndex + 1) % currentGroups.Count;
                     search.Text = "no quality should match this stale search";
+                    IssuedElements(recoveryPage).OfType<SearchBar>().Single().Text = "late recovery search after owner ABA";
+                    Require(!IssuedElements(recoveryPage).OfType<Label>().Single(x => x.AutomationId == "sr5-career-quality-summary").IsVisible
+                        && !IssuedElements(recoveryPage).OfType<Picker>().Any(picker => picker.IsVisible || picker.Items.Count != 0)
+                        && !IssuedElements(recoveryPage).OfType<Button>().Any(button => button.IsVisible)
+                        && recoveryBackend.Read() == recoveryBytes, "Owner ABA exposed another owner's review or changed its journal.");
+                    IssuedPageLifecycle(recoveryPage, "OnDisappearing");
                     Require(ReferenceEquals(SelectedCareerQualityQuote(stale), heldSelection)
                         && search.Text == heldSearch && !search.IsEnabled
-                        && qualityPicker.SelectedIndex == heldQualityIndex && levelPicker.SelectedIndex == heldLevelIndex
+                        && qualityPicker.SelectedIndex == -1 && levelPicker.SelectedIndex == -1
+                        && qualityPicker.Items.Count == 0 && levelPicker.Items.Count == 0
                         && !qualityPicker.IsEnabled && !levelPicker.IsEnabled
-                        && !MinimalVisible(stale).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsEnabled
+                        && !IssuedElements(stale).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsVisible
                         && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value))
                         && string.IsNullOrEmpty(backend.Read()), "Owner ABA changed selection, revived admission or modified retained bytes.");
                     IssuedPageLifecycle(stale, "OnDisappearing");
@@ -394,9 +420,15 @@ internal static partial class AfterRunAuthorityHarness
         }
         var shortEditor = editor with { Quotes = groups.Take(10).SelectMany(group => group.Options).ToArray() };
         var shortPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, shortEditor, authority, journal, live);
+        var shortNavigation = new NavigationPage(new ContentPage());
+        await shortNavigation.PushAsync(shortPage, false);
+        var shortWindow = new Window(shortNavigation);
+        using var shortAlerts = new IssuedPageAlerts(shortPage, shortWindow);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(shortPage, "OnAppearing")));
         Require(!IssuedElements(shortPage).OfType<SearchBar>().Single().IsVisible
             && IssuedElements(shortPage).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker").Items.Count == 10,
             "A short picker should remain simple.");
+        IssuedPageLifecycle(shortPage, "OnDisappearing");
         var incomplete = new Sr5CareerQualityWizardPage(runtime.Coordinator,
             editor with { OmittedCandidateCount = 1 }, authority, journal, live);
         Require(!IssuedElements(incomplete).OfType<SearchBar>().Single().IsEnabled
@@ -485,6 +517,115 @@ internal static partial class AfterRunAuthorityHarness
         Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(checkpoint), out blocker), blocker);
         foreach (var openPage in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
             IssuedPageLifecycle(openPage, "OnDisappearing");
+    }
+
+    private static async Task AssertCareerQualityRecoveryDisplayAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, RunnerSessionSr5CareerQualityPresenter presenter,
+        CareerQualityEditorState editor, CharacterCareerQualityQuote original)
+    {
+        var files = new FileWorkspaceStore(runtime.StateDirectory);
+        byte[] before = JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value);
+        var delayed = new DelayedCareerQualityReviewPresenter(presenter);
+        var authority = new Sr5CareerQualityCoordinator(delayed, presenter);
+        var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
+        var backend = new QualityReadFaultBackend();
+        var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+        var qualities = Element<Picker>("sr5-career-quality-picker");
+        var levels = Element<Picker>("sr5-career-quality-level-picker");
+        var summary = Element<Label>("sr5-career-quality-summary");
+        var search = Element<SearchBar>("sr5-career-quality-search");
+        AssertLocked(showOriginal: false);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        bool discard = false;
+        using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(discard));
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var alternate = Sr5CareerQualityWizardPage.SelectableChoices(editor).SelectMany(group => group.Options)
+            .First(quote => quote.Definition.SourceId != original.Definition.SourceId);
+        search.Text = alternate.Definition.Name;
+        SelectCareerQualityQuote(page, editor, alternate);
+        var draft = await new Sr5CareerQualityCoordinator(presenter, presenter)
+            .ReviewAsync(editor, original, Guid.NewGuid(), DateTime.Now);
+        Require(journal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(draft), out var checkpoint, out var blocker), blocker);
+        IssuedPageLifecycle(page, "OnDisappearing");
+        var read = backend.HoldNextRead();
+        Task pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+        try
+        {
+            AssertLocked(showOriginal: false);
+            await read.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            AssertLocked(showOriginal: false);
+        }
+        finally { read.Release.TrySetResult(); await JoinIssuedPageAsync(pending); }
+        AssertLocked(showOriginal: true);
+        Require(Element<Button>("sr5-career-quality-resume").IsEnabled
+            && Element<Button>("sr5-career-quality-abandon-reviewed").IsEnabled
+            && string.IsNullOrEmpty(search.Text)
+            && Sr5CareerQualityCheckpoint.QuotesMatch(SelectedCareerQualityQuote(page)!, original),
+            "Recovery lost the original review, full-catalog restoration or valid resume/discard actions.");
+        string retained = backend.Read();
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Element<Button>(
+            "sr5-career-quality-abandon-reviewed")).SendClicked()));
+        Require(backend.Read() == retained, "Cancelling discard changed the retained review.");
+
+        Require(journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(checkpoint), out _, out blocker), blocker);
+        IssuedPageLifecycle(page, "OnDisappearing");
+        var lookup = delayed.HoldNextLoad();
+        pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+        try
+        {
+            await lookup.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            AssertLocked(showOriginal: true);
+            Require(!IssuedElements(page).OfType<Button>().Any(button => button.IsVisible && button.IsEnabled),
+                "A pending result lookup exposed an action.");
+        }
+        finally { lookup.Release.TrySetResult(); await JoinIssuedPageAsync(pending); }
+        AssertLocked(showOriginal: true);
+        Require(journal.TryRead(out var reviewed, out blocker) && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed,
+            "Read-only recovery did not restore the original uncommitted review: " + blocker);
+        discard = true;
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Element<Button>(
+            "sr5-career-quality-abandon-reviewed")).SendClicked()));
+        Require(string.IsNullOrEmpty(backend.Read()) && qualities.IsVisible && search.IsEnabled
+            && string.IsNullOrEmpty(search.Text) && Element<Button>("sr5-career-quality-review").IsEnabled
+            && Sr5CareerQualityCheckpoint.QuotesMatch(SelectedCareerQualityQuote(page)!, original)
+            && delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0
+            && before.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+            "Discard/search restoration replayed recovery, changed the runner or lost the original choice.");
+        IssuedPageLifecycle(page, "OnDisappearing");
+        backend.ReadFailures = 1;
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        AssertLocked(showOriginal: false);
+        Require(!IssuedElements(page).OfType<Button>().Any(button => button.IsVisible && button.IsEnabled),
+            "A failed journal read exposed an action.");
+        IssuedPageLifecycle(page, "OnDisappearing");
+
+        T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == id);
+        void AssertLocked(bool showOriginal)
+        {
+            // Exercise queued callbacks from the old picker, including before
+            // the journal task has returned and during authoritative lookup.
+            qualities.SelectedIndex = 0;
+            levels.SelectedIndex = 0;
+            search.Text = "late old-picker search";
+            Require(!qualities.IsVisible && !levels.IsVisible && !search.IsVisible
+                && qualities.Items.Count == 0 && levels.Items.Count == 0
+                && qualities.SelectedIndex == -1 && levels.SelectedIndex == -1
+                && !Element<Button>("sr5-career-quality-review").IsVisible,
+                "Recovery exposed a catalog choice, stale picker value or ordinary Review action.");
+            Require(summary.IsVisible == showOriginal && (showOriginal
+                ? summary.Text.Contains(QualityCatalogStrings.Name(original.Definition.SourceId, original.Definition.Name), StringComparison.Ordinal)
+                    && summary.Text.Contains(Sr5CareerQualityWizardPage.OperationLabel(original.Operation), StringComparison.Ordinal)
+                    && summary.Text.Contains($"{original.LevelBefore} → {original.LevelAfter}", StringComparison.Ordinal)
+                    && summary.Text.Contains($"Karma {original.AvailableKarma} → {original.AvailableKarma + original.CharacterKarmaDelta}", StringComparison.Ordinal)
+                : string.IsNullOrEmpty(summary.Text)), "Recovery displayed an alternate choice or lost the original reviewed change.");
+            string copy = Element<Label>("sr5-career-quality-recovery").Text;
+            Require(!new[] { "durable", "atomic", "commit", "checkpoint", "lock", "authority" }
+                .Any(term => copy.Contains(term, StringComparison.OrdinalIgnoreCase)), "Recovery guidance exposed implementation terms.");
+        }
     }
 
     private static async Task AssertCareerQualityReviewFeedbackAsync(IssuedPageUiContext ui,
@@ -646,9 +787,17 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class QualityReadFaultBackend : ISr5CareerCheckpointBackend
     {
         private string _value = string.Empty;
+        private DelayedCareerQualityReviewPresenter.Gate? _nextRead;
+        internal DelayedCareerQualityReviewPresenter.Gate HoldNextRead() => _nextRead = new(fail: false);
         public int ReadFailures { get; set; }
         public string Read()
         {
+            var gate = Interlocked.Exchange(ref _nextRead, null);
+            if (gate is not null)
+            {
+                gate.Entered.TrySetResult();
+                gate.Release.Task.GetAwaiter().GetResult();
+            }
             if (ReadFailures == 0) return _value;
             ReadFailures--;
             throw new IOException("Synthetic quality checkpoint read failure.");
@@ -666,11 +815,23 @@ internal static partial class AfterRunAuthorityHarness
             internal bool Fail => fail;
         }
         private Gate? _next;
+        private Gate? _nextLoad;
         internal int ReviewCalls, ConfirmCalls, CorrectionCalls;
         internal CareerQualityDraft? Requested;
         internal Gate HoldNext(bool fail) => _next = new(fail);
+        internal Gate HoldNextLoad() => _nextLoad = new(fail: false);
         public Sr5CareerRunnerBinding Binding => inner.Binding;
-        public Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct) => inner.LoadAsync(ct);
+        public async Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
+        {
+            var gate = _nextLoad;
+            _nextLoad = null;
+            if (gate is not null)
+            {
+                gate.Entered.TrySetResult();
+                await gate.Release.Task.WaitAsync(ct);
+            }
+            return await inner.LoadAsync(ct);
+        }
         public Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
             => inner.ReadRecoverySnapshotAsync(ct);
         public async Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct)
