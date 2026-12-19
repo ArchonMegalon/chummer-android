@@ -5716,4 +5716,12 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Your quality change is saved. View the result or undo it." xml:space="preserve"><value>Your quality change is saved. View the result or undo it.</value></data>
   <data name="Your quality review could not be saved. Reopen Qualities to check it." xml:space="preserve"><value>Your quality review could not be saved. Reopen Qualities to check it.</value></data>
   <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Your undo is saved. Reopen Qualities to check the result.</value></data>
+  <data name="Enter a valid refund percentage." xml:space="preserve"><value>Enter a valid refund percentage.</value></data>
+  <data name="Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators." xml:space="preserve"><value>Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators.</value></data>
+  <data name="{0} · copy {1} of {2}" xml:space="preserve"><value>{0} · copy {1} of {2}</value></data>
+  <data name="Selected implant: {0} · reference: {1}" xml:space="preserve"><value>Selected implant: {0} · reference: {1}</value></data>
+  <data name="Pending action: {0} · implant reference: {1} · action reference: {2}" xml:space="preserve"><value>Pending action: {0} · implant reference: {1} · action reference: {2}</value></data>
+  <data name="Implant action" xml:space="preserve"><value>Implant action</value></data>
+  <data name="Upgrade implant rating" xml:space="preserve"><value>Upgrade implant rating</value></data>
+  <data name="This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner." xml:space="preserve"><value>This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner.</value></data>
 </root>

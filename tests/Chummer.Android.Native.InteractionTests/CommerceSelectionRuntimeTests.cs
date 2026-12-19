@@ -254,6 +254,7 @@ internal static class CommerceSelectionRuntimeTests
             }
         }
         finally { CultureInfo.CurrentCulture = original; }
+        VerifyImplantPresentation(catalog);
 
         void Check(string text, decimal? expected)
         {
@@ -265,6 +266,64 @@ internal static class CommerceSelectionRuntimeTests
                     && ratio == expected / 100m)),
                 $"Incorrect implant refund for '{text}' in {CultureInfo.CurrentCulture.Name}.");
         }
+    }
+
+    private static void VerifyImplantPresentation(CharacterCareerImplantCommerceCatalog emptyCatalog)
+    {
+        var first = new CharacterCareerImplantCommerceRow(Guid.Parse("11111111-1111-4111-8111-111111111111"), "Cat's Eyes", [], []);
+        var second = first with { InstanceId = Guid.Parse("11111111-1111-4111-8111-222222222222") };
+        var unique = first with { InstanceId = Guid.Parse("33333333-3333-4333-8333-333333333333"), Name = "Data Lock" };
+        var catalog = emptyCatalog with { Rows = [second, first, unique] };
+        const string known = "Additional Essence loss or sub-centi-Essence rounding needs the full special-attribute authority.";
+        const string explanation = "This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner.";
+        const string fallback = "This implant action is unavailable. Refresh and review again.";
+        var original = CultureInfo.CurrentCulture;
+        var originalUi = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (string locale in new[] { "en-US", "de-DE", "es-ES" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                string firstLabel = CareerImplantCommercePage.InstalledLabel(catalog, first);
+                string secondLabel = CareerImplantCommercePage.InstalledLabel(catalog, second);
+                Require(firstLabel.Contains(first.Name, StringComparison.Ordinal) && firstLabel != secondLabel
+                    && CareerImplantCommercePage.InstalledLabel(catalog, unique) == unique.Name
+                    && !firstLabel.Contains(first.InstanceId!.Value.ToString("D"), StringComparison.Ordinal)
+                    && CareerImplantCommercePage.InstalledLabel(catalog with { Rows = [unique, first, second] }, first) == firstLabel,
+                    locale + ": installed implant labels lost names, copy distinction, stable order or UUID privacy.");
+                var request = new CharacterCareerImplantCommerceRequest(catalog.Binding.WorkspaceId,
+                    Guid.Parse("44444444-4444-4444-8444-444444444444"), first.InstanceId!.Value,
+                    "sell", 25m, Guid.NewGuid(), DateTimeOffset.UnixEpoch);
+                string pending = CareerImplantCommercePage.PendingIdentity(request);
+                Require(pending.Contains(CareerImplantCommercePage.DisplayReference(request.InstanceId), StringComparison.Ordinal)
+                    && pending.Contains(CareerImplantCommercePage.DisplayReference(request.OperationId), StringComparison.Ordinal)
+                    && pending.Contains(Sr5CareerFlowStrings.Text("Sell implant"), StringComparison.Ordinal)
+                    && !pending.Contains(request.InstanceId.ToString("D"), StringComparison.Ordinal)
+                    && !pending.Contains(request.OperationId.ToString("D"), StringComparison.Ordinal)
+                    && pending != CareerImplantCommercePage.PendingIdentity(request with { InstanceId = second.InstanceId!.Value })
+                    && pending != CareerImplantCommercePage.PendingIdentity(request with { OperationId = Guid.NewGuid() }),
+                    locale + ": pending recovery lost item/action distinction or exposed a UUID.");
+                foreach (var (actionId, label) in new[] { ("grade:retained-id", "Upgrade implant grade"),
+                    ("rating:2", "Upgrade implant rating"), ("UnknownImplementationAction", "Implant action") })
+                {
+                    string action = CareerImplantCommercePage.PendingIdentity(request with { ActionId = actionId });
+                    Require(action.Contains(Sr5CareerFlowStrings.Text(label), StringComparison.Ordinal)
+                        && !action.Contains(actionId, StringComparison.Ordinal), locale + ": pending action lost its readable operation label.");
+                }
+                Require(CareerImplantCommercePage.PlayerBlocker(known) == Sr5CareerFlowStrings.Text(explanation)
+                    && CareerImplantCommercePage.PlayerBlocker("InternalException: workspace=" + request.InstanceId) == Sr5CareerFlowStrings.Text(fallback)
+                    && CareerImplantCommercePage.PlayerBlocker(known + " InternalException") == Sr5CareerFlowStrings.Text(fallback)
+                    && CareerImplantCommercePage.PlayerBlocker(null) == Sr5CareerFlowStrings.Text(fallback),
+                    locale + ": blocker copy exposed unknown diagnostics or lost the known explanation.");
+                foreach (string source in new[] { "{0} · copy {1} of {2}", "Selected implant: {0} · reference: {1}",
+                    "Pending action: {0} · implant reference: {1} · action reference: {2}", "Implant action", "Upgrade implant rating",
+                    explanation, "Enter a valid refund percentage.",
+                    "Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators." })
+                    Require(locale == "en-US" || Sr5CareerFlowStrings.Text(source) != source,
+                        locale + ": implant presentation copy fell back to English: " + source);
+            }
+        }
+        finally { CultureInfo.CurrentCulture = original; CultureInfo.CurrentUICulture = originalUi; }
     }
 
     internal static async Task VerifyInstalledImplantDraftAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui,
@@ -287,7 +346,7 @@ internal static class CommerceSelectionRuntimeTests
         void Lifecycle(string name) => typeof(CareerImplantCommercePage).GetMethod(name, flags, Type.EmptyTypes)!.Invoke(page, null);
         void Refresh() => Lifecycle("Refresh");
         string DefaultRefund() => Screen().Catalog!.RefundDefault.ToString(CultureInfo.CurrentCulture);
-        Button Sell() => Find<Button>("review-" + Screen().Catalog!.Rows.First().InstanceId!.Value.ToString("D") + "-sell");
+        Button Sell(int index = 0) => Find<Button>("review-" + Screen().Catalog!.Rows[index].InstanceId!.Value.ToString("D") + "-sell");
         async Task ClickAsync(Button button)
         {
             Require(button.IsEnabled, "Expected an eligible installed implant action.");
@@ -303,6 +362,8 @@ internal static class CommerceSelectionRuntimeTests
         void RequireDefault(string reason)
         {
             Require(Find<Entry>("refund").Text == DefaultRefund(), reason);
+            Require(!Find<Label>("refund-error").IsVisible && !Find<Label>("refund-limits").IsVisible,
+                "A fresh refund draft exposed validation or technical limits.");
             Require(!Find<Button>("stop").IsVisible, "Idle implant page offered Stop waiting.");
         }
         try
@@ -312,9 +373,21 @@ internal static class CommerceSelectionRuntimeTests
             Require(rows.Count == 2 && rows.Select(row => row.Name).Distinct().Count() == 1,
                 "Draft fixture must contain two same-name installed implants.");
             foreach (var row in rows)
-                Require(Find<Label>("item-" + row.InstanceId!.Value.ToString("D")).Text!
-                    .Contains(row.InstanceId.Value.ToString("D"), StringComparison.Ordinal),
-                    "Same-name implants need visible saved identities.");
+            {
+                string label = Find<Label>("item-" + row.InstanceId!.Value.ToString("D")).Text!;
+                Require(label.Contains(row.Name, StringComparison.Ordinal)
+                    && !label.Contains(row.InstanceId.Value.ToString("D"), StringComparison.Ordinal),
+                    "Same-name implants need readable labels while keeping exact automation identities.");
+                foreach (var action in row.Actions.Where(action => !action.Supported || action.Blocker is { Length: > 0 }))
+                {
+                    string suffix = "review-" + row.InstanceId.Value.ToString("D") + "-" + action.Id;
+                    Require(Find<Button>(suffix).IsEnabled == CareerImplantCommerceModel.CanReview(row, action)
+                        && Find<Label>(suffix + "-blocker").Text == CareerImplantCommercePage.PlayerBlocker(action.Blocker),
+                        "Presenting an implant blocker changed eligibility or exposed raw diagnostics.");
+                }
+            }
+            Require(rows.Select(row => Find<Label>("item-" + row.InstanceId!.Value.ToString("D")).Text).Distinct().Count() == 2,
+                "Same-name implant copies have indistinguishable labels.");
             RequireDefault("Initial refund did not use the live catalog default.");
 
             var replaced = Find<Entry>("refund");
@@ -324,36 +397,59 @@ internal static class CommerceSelectionRuntimeTests
             replaced.Text = "99";
             Refresh();
             Require(Find<Entry>("refund").Text == exactRefund, "A replaced refund Entry changed the current draft.");
-            await ClickAsync(Sell());
+            await ClickAsync(Sell(1));
             var review = (CareerImplantCommerceReview)typeof(CareerImplantCommercePage).GetField("_review", flags)!.GetValue(page)!;
             Require(review.Preview.Quote.Canonical.RefundPercentage == 2.5m
+                && review.Preview.Command.Request.InstanceId == rows[1].InstanceId
+                && review.Preview.Quote.Item.InstanceId == rows[1].InstanceId
                 && !body.Children.OfType<Entry>().Any(), "Review lost the entered percentage or retained editable terms.");
+            Require(Find<Label>("identity").Text!.Contains(CareerImplantCommercePage.InstalledLabel(Screen().Catalog!, rows[1]), StringComparison.Ordinal)
+                && !Find<Label>("identity").Text!.Contains(rows[1].InstanceId!.Value.ToString("D"), StringComparison.Ordinal),
+                "Review lost the selected copy's readable identity or exposed its UUID.");
             foreach (string suffix in new[] { "identity", "source", "action", "grade", "terms", "nuyen", "cost", "credit",
                 "essence", "bookkeeping", "consequences" })
                 Require(!string.IsNullOrWhiteSpace(Find<Label>(suffix).Text), "Review lost implant quote detail: " + suffix);
+            Require(Find<Label>("grade").Text!.Contains(review.Preview.Quote.Item.Snapshot.CurrentGradeName, StringComparison.Ordinal)
+                && Find<Label>("terms").Text!.Contains(review.Preview.Quote.Item.Snapshot.CurrentRating.ToString(CultureInfo.CurrentCulture), StringComparison.Ordinal),
+                "Review omitted available grade or rating details for the selected implant copy.");
             await ClickAsync(Find<Button>("cancel-review"));
             Require(Find<Entry>("refund").Text == exactRefund
                 && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
                 "Cancel review reset the raw refund or retained confirmation.");
             Require(await coordinator.ConfirmCareerImplantCommerceAsync(review, () => true, CancellationToken.None) is null,
                 "Canceled implant review retained confirmation authority.");
+            await ClickAsync(Sell(1));
+            var repeated = (CareerImplantCommerceReview)typeof(CareerImplantCommercePage).GetField("_review", flags)!.GetValue(page)!;
+            Require(!ReferenceEquals(repeated, review) && repeated.Preview.Command.Request.InstanceId == rows[1].InstanceId
+                && repeated.Preview.Quote.Canonical.RefundPercentage == 2.5m,
+                "Re-review did not bind the same implant and preserved refund to a new review.");
+            await ClickAsync(Find<Button>("cancel-review"));
+            Require(Find<Entry>("refund").Text == exactRefund, "Repeated review cancellation reset the refund draft.");
 
             foreach (string invalid in new[] { "", "2,5001", "10000", "not a percentage" })
             {
                 Find<Entry>("refund").Text = invalid;
                 await ClickAsync(Sell());
                 Require(Find<Label>("refund-error").IsVisible && Find<Entry>("refund").Text == invalid
+                    && Find<Label>("refund-limits").IsVisible
+                    && Find<Label>("refund-error").Text == Sr5CareerFlowStrings.Text("Enter a valid refund percentage.")
+                    && Find<Label>("refund-limits").Text == Sr5CareerFlowStrings.Format(
+                        "Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators.",
+                        Screen().Catalog!.RefundMinimum, Screen().Catalog!.RefundMaximum, Screen().Catalog!.RefundDecimalPlaces)
                     && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
                     "Invalid refund was replaced or admitted to review: " + invalid);
                 await ClickAsync(Find<Button>("reload"));
                 Require(Find<Entry>("refund").Text == invalid, "Catalog refresh replaced invalid raw input: " + invalid);
                 await ClickAsync(Sell());
                 Require(Find<Label>("refund-error").IsVisible
+                    && Find<Label>("refund-limits").IsVisible
                     && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
                     "Restored refund draft bypassed validation against the reloaded catalog.");
             }
 
             Find<Entry>("refund").Text = "63,25";
+            Require(!Find<Label>("refund-error").IsVisible && !Find<Label>("refund-limits").IsVisible,
+                "Correcting a refund left stale inline validation visible.");
             await changeRevisionAsync();
             await ui.DrainDispatchedAsyncVoidAsync();
             // A new appearance refreshes the same selection's revision without a test-injected entry.
@@ -363,10 +459,15 @@ internal static class CommerceSelectionRuntimeTests
             RequireDefault("An external runner revision retained the old refund draft.");
 
             Find<Entry>("refund").Text = "37,50";
+            var soldId = Screen().Catalog!.Rows[0].InstanceId;
+            var remaining = rows.Single(row => row.InstanceId != soldId);
             await ClickAsync(Sell());
             await ClickAsync(Find<Button>("confirm"));
-            Require(Screen().Catalog!.Rows.Count == 1 && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text),
+            Require(Screen().Catalog!.Rows.Count == 1 && Screen().Catalog!.Rows[0].InstanceId == remaining.InstanceId
+                && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text),
                 "Confirmed sale did not leave the other installed implant and saved feedback.");
+            Require(Find<Label>("item-" + remaining.InstanceId!.Value.ToString("D")).Text == remaining.Name,
+                "The surviving unique implant retained an unnecessary copy label or identifier.");
             RequireDefault("A completed implant action retained its refund draft.");
 
             var departed = Find<Entry>("refund");

@@ -173,7 +173,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         {
             AddNotice(Sr5CareerFlowStrings.Text("An implant action is pending. Check its original result before starting another."),
                 "sr5-career-implant-commerce-pending");
-            AddNotice(Sr5CareerFlowStrings.Format("Saved item: {0}", pending.Command.Request.InstanceId.ToString("D")),
+            AddNotice(PendingIdentity(pending.Command.Request),
                 "sr5-career-implant-commerce-pending-identity");
             AddAction("Check implant result", "sr5-career-implant-commerce-recover", "Checking the saved implant result…",
                 currentPage, async token => await CompleteAsync(
@@ -181,8 +181,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         }
         else if (_review is { } review)
         {
-            var quote = review.Preview.Quote;
-            AddQuote(quote);
+            AddQuote(review);
             AddAction("Confirm implant action", "sr5-career-implant-commerce-confirm",
                 "Saving confirmed implant action…", currentPage, async token =>
                 {
@@ -223,18 +222,22 @@ public sealed class CareerImplantCommercePage : NativePageBase
                 var refundError = NativeTheme.Body(string.Empty, NativeTheme.Muted);
                 refundError.AutomationId = "sr5-career-implant-commerce-refund-error";
                 refundError.IsVisible = false;
+                var refundLimits = NativeTheme.Body(Sr5CareerFlowStrings.Format(
+                    "Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators.",
+                    catalog.RefundMinimum, catalog.RefundMaximum, catalog.RefundDecimalPlaces), NativeTheme.Muted);
+                refundLimits.AutomationId = "sr5-career-implant-commerce-refund-limits";
+                refundLimits.IsVisible = false;
                 refund.TextChanged += (_, args) =>
                 {
                     if (!currentPage() || !Coordinator.IsCareerSocialEntryCurrent(draftEntry)) return;
                     _refundDraftEntry = draftEntry;
                     _refundDraft = args.NewTextValue;
                     refundError.IsVisible = false;
+                    refundLimits.IsVisible = false;
                 };
                 _body.Add(refundError);
-                AddNotice(Sr5CareerFlowStrings.Format("Allowed refund: {0} to {1}; decimal places: {2}.",
-                    catalog.RefundMinimum, catalog.RefundMaximum, catalog.RefundDecimalPlaces),
-                    "sr5-career-implant-commerce-refund-limits");
-                foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, currentPage);
+                _body.Add(refundLimits);
+                foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, refundLimits, currentPage);
             }
             AddAction("Refresh installed implants", "sr5-career-implant-commerce-reload",
                 "Checking installed implants…", currentPage, _ => Task.CompletedTask);
@@ -243,7 +246,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         {
             AddNotice(Sr5CareerFlowStrings.Text("Installed implant actions are unavailable. Reopen this page with the current saved SR5 Career runner."),
                 "sr5-career-implant-commerce-unavailable");
-            if (_screen?.Blocker is { } blocker) AddNotice(blocker, "sr5-career-implant-commerce-blocker");
+            if (_screen?.Blocker is { } blocker) AddNotice(PlayerBlocker(blocker), "sr5-career-implant-commerce-blocker");
             AddAction("Retry", "sr5-career-implant-commerce-reload", "Checking installed implants…",
                 currentPage, _ => Task.CompletedTask);
         }
@@ -269,29 +272,30 @@ public sealed class CareerImplantCommercePage : NativePageBase
     }
 
     private void AddInstalled(CareerImplantCommerceScreen screen, CharacterCareerImplantCommerceRow row,
-        Entry refund, Label refundError, Func<bool> currentPage)
+        Entry refund, Label refundError, Label refundLimits, Func<bool> currentPage)
     {
-        _body.Add(NativeTheme.FieldLabel(row.Name));
         string identity = row.InstanceId?.ToString("D") ?? "missing";
+        var title = NativeTheme.FieldLabel(InstalledLabel(screen.Catalog!, row));
         if (row.InstanceId is not null)
-            AddNotice(Sr5CareerFlowStrings.Format("Saved item: {0}", identity),
-                "sr5-career-implant-commerce-item-" + identity);
-        foreach (string blocker in row.Blockers) AddNotice(blocker, "sr5-career-implant-commerce-row-blocker");
+            title.AutomationId = "sr5-career-implant-commerce-item-" + identity;
+        _body.Add(title);
+        foreach (string blocker in row.Blockers) AddNotice(PlayerBlocker(blocker), "sr5-career-implant-commerce-row-blocker");
         foreach (var action in row.Actions)
         {
-            // IDs, labels and unsupported reasons are supplied by Core. No UI support matrix.
+            // Core supplies IDs, labels and eligibility; only blocker presentation is adapted here.
             var button = NativeTheme.SecondaryButton(action.Name);
             button.AutomationId = "sr5-career-implant-commerce-review-" + row.InstanceId?.ToString("D") + "-" + action.Id;
             button.IsEnabled = CareerImplantCommerceModel.CanReview(row, action);
-            if (action.Blocker is { Length: > 0 } blocker)
-                AddNotice(blocker, button.AutomationId + "-blocker");
+            if (!action.Supported || action.Blocker is { Length: > 0 })
+                AddNotice(PlayerBlocker(action.Blocker), button.AutomationId + "-blocker");
             button.Clicked += async (_, _) =>
             {
                 if (!currentPage() || _operation is not null || screen.Catalog is not { } catalog) return;
                 if (!TryReadRefund(refund.Text, catalog, out decimal percentage))
                 {
-                    refundError.Text = Sr5CareerFlowStrings.Text("Enter a refund percentage using the displayed limits.");
+                    refundError.Text = Sr5CareerFlowStrings.Text("Enter a valid refund percentage.");
                     refundError.IsVisible = true;
+                    refundLimits.IsVisible = true;
                     refund.Focus();
                     return;
                 }
@@ -301,8 +305,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
                     if (!currentPage()) return;
                     if (_review is { } previous) Coordinator.CancelCareerImplantCommerce(previous);
                     _review = result?.Review;
-                    _notice = result?.Review is not null ? null : result?.Blocker
-                        ?? Sr5CareerFlowStrings.Text("This implant action is unavailable. Refresh and review again.");
+                    _notice = result?.Review is not null ? null : PlayerBlocker(result?.Blocker);
                 });
             };
             if (button.IsEnabled) _actions.Add(button);
@@ -314,15 +317,56 @@ public sealed class CareerImplantCommercePage : NativePageBase
         => Sr5PlayDecimalInput.TryParse(text, out percentage, catalog.RefundDecimalPlaces)
             && percentage >= catalog.RefundMinimum && percentage <= catalog.RefundMaximum;
 
-    private void AddQuote(CharacterCareerImplantCommerceQuote quote)
+    internal static string PlayerBlocker(string? blocker)
+        => Sr5CareerFlowStrings.Text(blocker switch
+        {
+            "Additional Essence loss or sub-centi-Essence rounding needs the full special-attribute authority."
+                => "This change is unavailable because its effects on Essence and special attributes cannot be verified for this runner.",
+            _ => "This implant action is unavailable. Refresh and review again."
+        });
+
+    internal static string InstalledLabel(CharacterCareerImplantCommerceCatalog catalog, CharacterCareerImplantCommerceRow row)
     {
+        // Catalog rows expose no grade/rating/location. Distinguish same-name copies by their
+        // stable instance order, keeping the exact row and instance ID in each action's closure and ID.
+        var copies = catalog.Rows.Where(candidate => string.Equals(candidate.Name, row.Name,
+            StringComparison.CurrentCultureIgnoreCase)).OrderBy(candidate => candidate.InstanceId).ToList();
+        return copies.Count > 1
+            ? Sr5CareerFlowStrings.Format("{0} · copy {1} of {2}", row.Name,
+                copies.FindIndex(candidate => ReferenceEquals(candidate, row)) + 1, copies.Count)
+            : row.Name;
+    }
+
+    // Display references are never used to bind an item, operation or automation selector.
+    internal static string DisplayReference(Guid id)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(id.ToByteArray()))[..8];
+
+    internal static string PendingIdentity(CharacterCareerImplantCommerceRequest request)
+        => Sr5CareerFlowStrings.Format("Pending action: {0} · implant reference: {1} · action reference: {2}",
+            ActionLabel(request.ActionId), DisplayReference(request.InstanceId), DisplayReference(request.OperationId));
+
+    // Names only; these prefixes never determine availability or permission to submit.
+    private static string ActionLabel(string? actionId)
+        => Sr5CareerFlowStrings.Text(actionId switch
+        {
+            "sell" => "Sell implant",
+            { } id when id.StartsWith("grade:", StringComparison.Ordinal) => "Upgrade implant grade",
+            { } id when id.StartsWith("rating:", StringComparison.Ordinal) => "Upgrade implant rating",
+            _ => "Implant action"
+        });
+
+    private void AddQuote(CareerImplantCommerceReview review)
+    {
+        var quote = review.Preview.Quote;
+        var catalog = review.Screen.Catalog;
         var canonical = quote.Canonical;
-        _body.Add(NativeTheme.FieldLabel(quote.Item.Name));
-        AddNotice(Sr5CareerFlowStrings.Format("Saved item: {0}", quote.Item.InstanceId.ToString("D")),
+        var row = catalog?.Rows.FirstOrDefault(candidate => candidate.InstanceId == quote.Item.InstanceId);
+        string label = row is not null ? InstalledLabel(catalog!, row) : quote.Item.Name;
+        AddNotice(Sr5CareerFlowStrings.Format("Selected implant: {0} · reference: {1}", label, DisplayReference(quote.Item.InstanceId)),
             "sr5-career-implant-commerce-identity");
         AddNotice(Sr5CareerFlowStrings.Format("Implant: {0}", quote.Item.Name),
             "sr5-career-implant-commerce-source");
-        AddNotice(Sr5CareerFlowStrings.Text(canonical.Action == CharacterCyberwareCommerceAction.Sell ? "Sell implant" : "Upgrade implant grade"),
+        AddNotice(ActionLabel(review.Preview.Command.Request.ActionId),
             "sr5-career-implant-commerce-action");
         AddNotice(Sr5CareerFlowStrings.Format("Grade: {0} → {1}", quote.Item.Snapshot.CurrentGradeName, canonical.GradeName),
             "sr5-career-implant-commerce-grade");
