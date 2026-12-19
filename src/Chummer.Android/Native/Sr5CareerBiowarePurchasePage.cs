@@ -155,9 +155,7 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
             return;
         }
         var nameComparer = StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: true);
-        var entries = preparation.Entries.Where(row => row.Kind == _kind
-            && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating)
-            .OrderBy(row => row.Name, nameComparer).ThenBy(row => row.SourceId).ToArray();
+        var entries = Sr5CareerAugmentationSelection.OrderedChoices(preparation, _kind);
         if (entries.Length == 0 || snapshot.Selection is not { } selected)
         {
             _body.Add(NativeTheme.Body(PurchaseText("No supported Bioware purchases are available for this runner."), NativeTheme.Muted));

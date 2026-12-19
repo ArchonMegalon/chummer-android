@@ -250,10 +250,34 @@ internal static partial class AfterRunAuthorityHarness
                     <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
                     <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
                     """;
+                await runtime.LoadRunnerAsync(xml);
+                var service = runtime.Services.GetRequiredService<Sr5CareerAugmentationPurchaseService>();
+                var admission = runtime.Services.GetRequiredService<CareerCommerceOwnerAdmission>();
                 foreach (var kind in new[] { CharacterAugmentationKind.Bioware, CharacterAugmentationKind.Cyberware })
                 {
                     var preparation = authority.PrepareAugmentation(xml, 1, kind);
                     Require(preparation.Exact, string.Join("; ", preparation.Blockers));
+                    Require(admission.TryEnter(runtime.Coordinator.State.DisplayOwnerContext!.Value, runtime.Id, out var lease),
+                        "Initial implant choice fixture owner lease refused.");
+                    using (lease)
+                    {
+                        var captured = service.CaptureLoad(runtime.Id, kind);
+                        var available = service.PrepareLoad(captured)!;
+                        var firstTwo = available.Entries.Where(row => row.Kind == kind && row.Grades.Count > 0
+                                && row.MinimumRating <= row.MaximumRating)
+                            .OrderBy(row => row.Name, StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: true))
+                            .ThenBy(row => row.SourceId).Take(2).ToArray();
+                        Require(firstTwo.Length == 2 && firstTwo[0].SourceId != firstTwo[1].SourceId,
+                            "Initial implant choice fixture needs two distinct eligible sources.");
+                        // Reverse real Core choices so catalog order cannot accidentally satisfy the regression.
+                        var draft = service.CompleteLoad(captured, available with { Entries = [firstTwo[1], firstTwo[0]] });
+                        Require(draft.Selection == Sr5CareerAugmentationSelection.ForSource(firstTwo[0]),
+                            $"New {kind} should open at the first displayed choice, regardless of raw catalog order.");
+                        var chosen = Sr5CareerAugmentationSelection.ForSource(firstTwo[1]) with
+                            { GradeId = firstTwo[1].Grades.Last().Id };
+                        Require(service.Select(draft, chosen).Selection == chosen,
+                            $"Choosing another {kind} source and grade must preserve the player's selection.");
+                    }
                     var unrestricted = preparation.Entries.First(row => string.IsNullOrWhiteSpace(row.ForcedGrade)
                         && row.Grades.Count(g => g.Name == "Standard") == 1 && row.Grades.Any(g => g.Name == "Alphaware"));
                     var standard = unrestricted.Grades.Single(g => g.Name == "Standard");
@@ -1369,6 +1393,8 @@ internal static partial class AfterRunAuthorityHarness
                             RequireSameRewardDocument(beforeRecovery, reopened.Get(workspace).Value!);
                             var next = await cold.Coordinator.LoadCareerAugmentationPurchaseAsync(
                                 CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+                            next = await cold.Coordinator.SelectCareerAugmentationPurchaseAsync(next,
+                                Sr5CareerAugmentationSelection.ForSource(next.Preparation!.Entries.Single(e => e.Name == "Simrig")), () => true, CancellationToken.None);
                             Require(next.Pending is null && next.CanReview, "Cancelled purchase still blocks a new review.");
                         }
                     }
@@ -1581,6 +1607,8 @@ internal static partial class AfterRunAuthorityHarness
             Sr5CareerCyberwarePurchaseSelectionModel.ForSource(sourceToBuy));
         var oldReview = runtime.Coordinator.ReviewCareerCyberwarePurchase(selected);
         var typedReview = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+        typedReview = await runtime.Coordinator.SelectCareerAugmentationPurchaseAsync(typedReview,
+            Sr5CareerAugmentationSelection.ForSource(typedReview.Preparation!.Entries.Single(e => e.Name == "Simrig")), () => true, CancellationToken.None);
         typedReview = await runtime.Coordinator.ReviewCareerAugmentationPurchaseAsync(typedReview, () => true, CancellationToken.None);
 
         // A pre-existing v1 command may be uncertain before either new page has opened.
@@ -1612,6 +1640,8 @@ internal static partial class AfterRunAuthorityHarness
         runtime.Settings.Remove(foreignKey); // Fixture cleanup, never a recovery action.
 
         var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
+        draft = await runtime.Coordinator.SelectCareerAugmentationPurchaseAsync(draft,
+            Sr5CareerAugmentationSelection.ForSource(draft.Preparation!.Entries.Single(e => e.Name == "Simrig")), () => true, CancellationToken.None);
         var review = await runtime.Coordinator.ReviewCareerAugmentationPurchaseAsync(draft, () => true, CancellationToken.None);
         var pending = new Sr5CareerAugmentationPending(review.Command!, owner.IsLocalSingleUser)
         { WorkspaceIncarnationId = store.Get(workspace).Value!.LocalHistory!.IncarnationId };

@@ -65,8 +65,7 @@ public sealed class Sr5CareerAugmentationPurchaseService(
             return Bind(Sr5CareerAugmentationPurchaseSnapshot.Blocked(workspace, blocker));
         if (preparation is null || preparation.Kind != captured.Kind || preparation.ContentRevision != current.ContentRevision
             || preparation.CharacterXml != current.Document.Content) throw Stale();
-        var first = preparation.Entries.FirstOrDefault(row => row.Kind == captured.Kind
-            && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating);
+        var first = Sr5CareerAugmentationSelection.OrderedChoices(preparation, captured.Kind).FirstOrDefault();
         return Draft(current, preparation, first is null ? null : Sr5CareerAugmentationSelection.ForSource(first));
     }
 
