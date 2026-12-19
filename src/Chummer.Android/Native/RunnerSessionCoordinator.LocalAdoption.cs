@@ -18,6 +18,11 @@ public sealed partial class RunnerSessionCoordinator
         && IsWorkspaceOwnerInitialized();
     internal bool HasPendingLocalRunnerAdoption => _localRunnerAdoptionRecoveryPending;
 
+    // Keep the safety gate closed across owner changes and in-flight reads.
+    // Only the owner of the last completed check can act on its result.
+    internal bool CanRetryLocalRunnerAdoption => _localRunnerAdoptionRecoveryPending
+        && _localRunnerAdoptionRecoveryOwner is { } owner && IsNativePersistenceOwnerCurrent(owner);
+
     // Display evidence only. The existing recovery gate also blocks unreadable
     // state, and must not be replaced with a PendingTransfer-only check.
     internal NativeLocalRunnerAdoptionRecoveryState LocalRunnerAdoptionRecoveryState
@@ -46,9 +51,9 @@ public sealed partial class RunnerSessionCoordinator
         // A completed read for an old epoch cannot admit the current owner's startup.
         if (!IsNativePersistenceOwnerCurrent(owner.Value))
             recovery = NativeLocalRunnerAdoptionRecoveryState.Unavailable;
-        _localRunnerAdoptionRecoveryOwner = owner;
         _localRunnerAdoptionRecoveryState = recovery;
         _localRunnerAdoptionRecoveryPending = recovery != NativeLocalRunnerAdoptionRecoveryState.None;
+        _localRunnerAdoptionRecoveryOwner = owner;
         ShowLocalRunnerAdoptionRecoveryNotice();
         return !_localRunnerAdoptionRecoveryPending;
     }

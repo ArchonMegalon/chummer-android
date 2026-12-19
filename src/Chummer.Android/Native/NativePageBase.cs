@@ -6,7 +6,7 @@ namespace Chummer.Android.Native;
 public abstract class NativePageBase : ContentPage
 {
     private int _subscribed;
-    private bool _dialogVisible;
+    private bool _openingDialog;
     private int _appearanceRefreshActive;
     private long _appearanceGeneration;
     private CancellationTokenSource? _appearanceLifetime;
@@ -564,15 +564,19 @@ public abstract class NativePageBase : ContentPage
     protected async Task ShowActiveDialogAsync()
     {
         DesktopDialogState? dialog = Coordinator.State.ActiveDialog;
-        if (_dialogVisible || dialog is null || Navigation.ModalStack.Count > 0)
+        if (_openingDialog || dialog is null || Navigation.ModalStack.Count > 0)
         {
             return;
         }
 
-        _dialogVisible = true;
-        NativeDialogPage page = new(Coordinator, dialog);
-        page.Closed += (_, _) => _dialogVisible = false;
-        await Navigation.PushModalAsync(new NavigationPage(page));
+        // Guard reentrant pushes. Once navigation completes the modal stack
+        // owns visibility, including dismissals that bypass the page callback.
+        _openingDialog = true;
+        try
+        {
+            await Navigation.PushModalAsync(new NavigationPage(new NativeDialogPage(Coordinator, dialog)));
+        }
+        finally { _openingDialog = false; }
     }
 
     private void OnCoordinatorChanged(object? sender, EventArgs args)

@@ -3500,7 +3500,31 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     }
 
     public async Task CreateRunnerAsync(CancellationToken cancellationToken = default)
-        => await ExecuteCommandAsync("new_character", cancellationToken);
+    {
+        if (!TryCaptureWorkspaceOwner(out var owner)) return;
+        // A linked Home can appear before account startup has admitted the
+        // presenters. Join that work before issuing a creation command once.
+        if (_workspaceOwnerInitializationPending || WorkspaceOwnerNeedsInitialization())
+        {
+            await _initializeGate.WaitAsync(cancellationToken);
+            try
+            {
+                if (!TryCaptureWorkspaceOwner(out var current) || current != owner
+                    || LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer)
+                    return;
+                if (_workspaceOwnerInitializationPending || WorkspaceOwnerNeedsInitialization())
+                    _workspaceOwnerInitializationPending = !await InitializeWorkspaceOwnerAsync(cancellationToken);
+            }
+            finally { _initializeGate.Release(); }
+        }
+        await WithWorkspaceActivationGateAsync(async () =>
+        {
+            if (_workspaceOwnerInitializationPending || HasPendingLocalRunnerAdoption
+                || !TryCaptureWorkspaceOwner(out var current) || current != owner || WorkspaceOwnerNeedsInitialization())
+                return;
+            await ExecuteCommandCoreAsync("new_character", cancellationToken);
+        }, cancellationToken);
+    }
 
     public async Task<NativeWorkspaceActivationReceipt?> SwitchWorkspaceAsync(
         OpenWorkspaceState workspace,

@@ -74,6 +74,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
         if (Coordinator.HasPendingLocalRunnerAdoption)
         {
             _runners = [];
+            if (!Coordinator.CanRetryLocalRunnerAdoption) return;
             if (Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer)
                 _body.Add(NativeTheme.Body(PhoneStrings.Get("LocalRunnerAdoptionPending",
                     "Your original runner is safe. Resume the move to your account.")));
@@ -151,8 +152,7 @@ internal sealed class LocalRunnerAdoptionPage : NativePageBase
             var review = check.Review;
             if (review is null)
             {
-                _status = PhoneStrings.Get("LocalRunnerAdoptionUnavailable",
-                    "Retry loading runners");
+                _status = PhoneStrings.Get("LocalRunnerAdoptionReload", "Reload list");
                 _statusOwner = runner.Owner;
                 return;
             }

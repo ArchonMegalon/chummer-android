@@ -184,13 +184,20 @@ public sealed class AndroidLocalRunnerAdoptionService(
             {
                 if (owner.Owner.UsesLocalSingleUserValue) return NativeLocalRunnerAdoptionRecoveryState.None;
                 string directory = OwnerDirectory(owner.Owner.NormalizedValue);
-                string[] paths;
-                using (var lease = Acquire(owner))
+                // Account startup may still hold the credential gate. Wait on this
+                // worker only for discovery, never around a claim or placement.
+                string[] Discover()
                 {
-                    if (!Directory.Exists(directory)) return NativeLocalRunnerAdoptionRecoveryState.None;
-                    paths = Directory.EnumerateFiles(directory, "*.json").Take(MaximumJournals + 1).ToArray();
-                    if (paths.Length > MaximumJournals) throw new InvalidDataException("Too many pending runner adoptions.");
+                    using var lease = Acquire(owner);
+                    ct.ThrowIfCancellationRequested();
+                    return Directory.Exists(directory)
+                        ? Directory.EnumerateFiles(directory, "*.json").Take(MaximumJournals + 1).ToArray()
+                        : [];
                 }
+                var paths = owners is AndroidAccountOwnerContextAccessor account
+                    ? account.RunScheduledRead(owner, Discover, ct)
+                    : Discover();
+                if (paths.Length > MaximumJournals) throw new InvalidDataException("Too many pending runner adoptions.");
                 var unclaimed = new List<LocalRunnerBookAdoptionJournal>();
                 foreach (string path in paths)
                 {

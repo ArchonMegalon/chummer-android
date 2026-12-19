@@ -34,6 +34,10 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
     private Button? _onlineRunnersRefreshButton;
     private CancellationTokenSource? _automaticRosterRead;
     private OwnerContextStamp? _rosterAttempt;
+    private OwnerContextStamp? _failedRosterOwner;
+    private bool _openingRunner;
+    private Button? _runnerToolsButton;
+    private Button? _rosterRecovery;
     internal Task AutomaticRosterLoad { get; private set; } = Task.CompletedTask;
     private readonly VerticalStackLayout _runnerTools = new() { Spacing = 8 };
     private bool _toolsExpanded;
@@ -612,7 +616,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         _startupProgress.IsRunning = false;
         RetireRunnerActionButtons();
         _body.Clear();
-        _body.Add(NativeTheme.Title(PhoneStrings.Get("HomeYourRunners", "Your runners")));
+        AddRunnerHeader();
 
         OpenWorkspaceState[] otherRunners = Coordinator.State.OpenWorkspaces
             .Where(workspace => workspace.Id != Coordinator.State.WorkspaceId).ToArray();
@@ -735,7 +739,28 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         Button create = NativeTheme.SecondaryButton(PhoneStrings.Get("NewRunner", "New runner"));
         create.AutomationId = "home-new-runner";
         TrackRunnerAction(create);
-        create.Clicked += async (_, _) => await RunAsync(() => Coordinator.CreateRunnerAsync());
+        long creationAppearance = CaptureAppearanceGeneration();
+        create.Clicked += async (_, _) =>
+        {
+            if (!IsCurrentAppearanceGeneration(creationAppearance) || !_runnerActionButtons.ContainsKey(create)) return;
+            await RunAsync(async () =>
+            {
+                _openingRunner = true;
+                RefreshFeedback();
+                try
+                {
+                    await Coordinator.CreateRunnerAsync();
+                    if (IsCurrentAppearanceGeneration(creationAppearance) && Coordinator.State.ActiveDialog is null)
+                    {
+                        string message = Coordinator.LocalRunnerAdoptionRecoveryState == NativeLocalRunnerAdoptionRecoveryState.PendingTransfer
+                            ? PhoneStrings.Get("LocalRunnerAdoptionPending", "Your original runner is safe. Resume the move to your account.")
+                            : PhoneStrings.Get("HomeLoadFailed", "Your runners could not be opened.");
+                        await DisplayAlertAsync(create.Text, message, "OK");
+                    }
+                }
+                finally { _openingRunner = false; }
+            });
+        };
         quick.Add(open);
         quick.Add(create, 1);
         _body.Add(quick);
@@ -743,7 +768,6 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         AddOnlineSection();
         AddSavedRestoreSection();
         Coordinator.CheckUploadInBackground();
-        AddRunnerTools();
         var portableImport = NativeTheme.SecondaryButton(PhoneStrings.Get("HomePortableImport", "Import runner with rules"));
         portableImport.AutomationId = "home-import-portable-runner";
         portableImport.IsEnabled = _portableImportOperation is null;
@@ -802,11 +826,19 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             local.Clicked += async (_, _) => await Navigation.PushAsync(new LocalRunnerAdoptionPage(Coordinator, _runnerRoute));
             _runnerTools.Add(local);
         }
-        if (Coordinator.HasPendingLocalRunnerAdoption)
+        _rosterRecovery = null;
+        if (Coordinator.CanRetryLocalRunnerAdoption)
         {
             var retry = NativeTheme.SecondaryButton(LocalRunnerAdoptionPage.RecoveryAction(Coordinator));
             retry.AutomationId = "home-local-runner-adoption-retry";
-            retry.Clicked += async (_, _) => await RunAsync(() => Coordinator.RetryLocalRunnerAdoptionsAsync());
+            _rosterRecovery = retry;
+            var retryOwner = Coordinator.LinkedRosterOwner;
+            retry.Clicked += async (_, _) =>
+            {
+                if (!IsCurrentAppearanceGeneration(portableAppearance) || !_body.Contains(retry)
+                    || !Coordinator.CanRetryLocalRunnerAdoption || Coordinator.LinkedRosterOwner != retryOwner) return;
+                await RunAsync(() => Coordinator.RetryLocalRunnerAdoptionsAsync());
+            };
             _body.Add(retry);
         }
 
@@ -1385,6 +1417,8 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
     private void UpdateHomeTransferControls()
     {
         bool available = !IsPageActionRunning && !Coordinator.State.IsBusy;
+        if (_rosterRecovery is { } retry)
+            retry.IsVisible = available && Coordinator.CanRetryLocalRunnerAdoption;
         foreach (var (button, eligible) in _runnerActionButtons)
             button.IsEnabled = available && eligible;
         if (_portableExportButton is { } export)
@@ -1402,6 +1436,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
 
     private string? PortableTransferStatusMessage()
     {
+        if (_openingRunner) return PhoneStrings.Get("HomeLoading", "Opening your runners…");
         string? transfer = _portableExportInProgress
             ? PortableExportProgressMessage()
             : _localRefreshInProgress
@@ -1793,6 +1828,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         _automaticRosterRead?.Cancel();
         _automaticRosterRead = null;
         _rosterAttempt = null;
+        _failedRosterOwner = null;
     }
 
     private void EnsureOnlineRoster()
@@ -1826,6 +1862,8 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
                 if (ReferenceEquals(_automaticRosterRead, read))
                 {
                     _automaticRosterRead = null;
+                    _failedRosterOwner = !read.IsCancellationRequested && Coordinator.LinkedRosterOwner == expected
+                        && !Coordinator.OnlineRunnersLoaded ? expected : null;
                     if (IsCurrentAppearanceGeneration(appearance) && _onlineRunnersRefreshButton is { } button)
                     {
                         button.IsEnabled = true;
@@ -1839,31 +1877,59 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
 
     private string OnlineRefreshLabel() => _automaticRosterRead is not null
         ? PhoneStrings.Get("CancelLoadingAccountData", "Loading… Cancel")
-        : Coordinator.OnlineRunnersLoaded
-            ? PhoneStrings.Get("Refresh", "Refresh")
-            : PhoneStrings.Get("HomeOnlineRetry", "Retry online runners");
+        : !Coordinator.OnlineRunnersLoaded && _failedRosterOwner is { } failed && failed == Coordinator.LinkedRosterOwner
+            ? PhoneStrings.Get("HomeOnlineRetry", "Retry online runners")
+            : PhoneStrings.Get("Refresh", "Refresh");
 
-    private void AddRunnerTools()
+    private void AddRunnerHeader()
     {
-        var toggle = NativeTheme.SecondaryButton(string.Empty);
-        toggle.AutomationId = "home-runner-tools";
-        void ShowTools()
+        var header = new Grid
         {
-            _runnerTools.IsVisible = _toolsExpanded;
-            toggle.Text = _toolsExpanded ? PhoneStrings.Get("HomeHideTools", "Fewer actions")
-                : PhoneStrings.Get("HomeRunnerTools", "More runner actions");
-        }
-        ShowTools();
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+            ColumnSpacing = 8
+        };
+        var title = NativeTheme.Title(PhoneStrings.Get("HomeYourRunners", "Your runners"));
+        title.VerticalOptions = LayoutOptions.Center;
+        header.Add(title);
+        var toggle = NativeTheme.SecondaryButton("⋮");
+        toggle.AutomationId = "home-runner-tools";
+        toggle.FontSize = 26;
+        toggle.BorderWidth = 0;
+        toggle.Padding = new Thickness(6, 0);
+        toggle.MinimumWidthRequest = toggle.MinimumHeightRequest = 48;
+        _runnerToolsButton = toggle;
         toggle.Clicked += (_, _) =>
         {
-            if (!_body.Contains(toggle)) return;
-            _toolsExpanded = !_toolsExpanded;
-            ShowTools();
-            RefreshFeedback();
+            if (ReferenceEquals(_runnerToolsButton, toggle) && _body.Contains(header))
+            {
+                SetRunnerMenuVisible(!_toolsExpanded);
+                RefreshFeedback();
+            }
         };
-        _body.Add(toggle);
+        header.Add(toggle, 1);
+        _body.Add(header);
         _runnerTools.Clear();
+        _runnerTools.HorizontalOptions = LayoutOptions.End;
+        _runnerTools.MaximumWidthRequest = 360;
         _body.Add(_runnerTools);
+        SetRunnerMenuVisible(_toolsExpanded);
+    }
+
+    private void SetRunnerMenuVisible(bool visible)
+    {
+        _toolsExpanded = _runnerTools.IsVisible = visible;
+        if (_runnerToolsButton is { } toggle)
+            SemanticProperties.SetDescription(toggle, visible
+                ? PhoneStrings.Get("HomeHideTools", "Fewer actions")
+                : PhoneStrings.Get("HomeRunnerTools", "More runner actions"));
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (!_toolsExpanded) return base.OnBackButtonPressed();
+        SetRunnerMenuVisible(false);
+        RefreshFeedback();
+        return true;
     }
 
     private void AddOnlineSection()
