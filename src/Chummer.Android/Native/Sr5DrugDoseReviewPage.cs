@@ -14,29 +14,74 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
     private string? _notice;
     private long _render;
     private long _appearance;
+    private readonly long _initialNavigationAppearance;
+    private long _readAppearance;
+    private Task? _appearanceRead;
+    private Task? _initialNavigationCompletion;
 
     internal Sr5DrugDoseReviewPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
         _entry = entry;
+        _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         Title = Text("Play · Saved doses");
         AutomationId = "sr5-play-drug-dose-page";
         Content = new ScrollView { Content = _body };
     }
 
+    private bool IsTopPage() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
     private bool Current(bool requireRevision = true) => _lifetime is { IsCancellationRequested: false }
-        && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+        && IsTopPage()
         && Coordinator.IsDrugDoseCurrent(_entry, requireRevision);
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
-        var appearance = ++_appearance;
+        ++_appearance;
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _readAppearance = CaptureAppearanceGeneration();
+        _appearanceRead = null;
         _busy = true;
         Refresh();
-        try { await LoadAsync(_lifetime.Token); }
-        finally { if (appearance == _appearance) _busy = false; }
+        return EnsureAppearanceReadAsync(_readAppearance);
+    }
+
+    // MAUI can announce appearance before PushAsync promotes this page to the top.
+    // Only that first deferred read needs a post-push render; reuse any admitted read.
+    internal Task CompleteInitialNavigationAsync()
+    {
+        long appearance = _initialNavigationAppearance;
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance) || !IsTopPage()
+            || _lifetime is not { IsCancellationRequested: false })
+            return Task.CompletedTask;
+        return _initialNavigationCompletion ??= _appearanceRead ?? CompleteInitialNavigationCoreAsync(appearance);
+    }
+
+    private async Task CompleteInitialNavigationCoreAsync(long appearance)
+    {
+        await EnsureAppearanceReadAsync(appearance);
+        if (IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+            && _lifetime is { IsCancellationRequested: false })
+            await RefreshAfterBackgroundReadAsync(appearance);
+    }
+
+    private Task EnsureAppearanceReadAsync(long appearance)
+    {
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance) || !Current(false)
+            || _lifetime is not { IsCancellationRequested: false } lifetime) return Task.CompletedTask;
+        return _appearanceRead ??= ReadAppearanceAsync(appearance, lifetime.Token);
+    }
+
+    private async Task ReadAppearanceAsync(long appearance, CancellationToken token)
+    {
+        try { await LoadAsync(token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            if (IsCurrentAppearanceGeneration(appearance) && !token.IsCancellationRequested) _busy = false;
+        }
     }
 
     private async Task LoadAsync(CancellationToken token)
