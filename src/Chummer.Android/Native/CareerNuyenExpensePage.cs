@@ -25,6 +25,7 @@ public sealed class CareerNuyenExpensePage : NativePageBase
     private bool _attempted;
     private bool _saving;
     private bool _recorded;
+    private long _editGeneration;
 
     public CareerNuyenExpensePage(
         RunnerSessionCoordinator coordinator,
@@ -143,7 +144,7 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         _options.AutomationId = "career-nuyen-expense-options-toggle";
         _options.Clicked += (_, _) =>
         {
-            if (_attempted || !MatchesRunner()) return;
+            if (_attempted || IsPageActionRunning || !MatchesRunner()) return;
             _optionsBody.IsVisible = !_optionsBody.IsVisible;
             _options.Text = Text(_optionsBody.IsVisible ? "Fewer options" : "More options");
         };
@@ -151,16 +152,28 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         body.Add(_optionsBody);
         Content = new ScrollView { Content = body };
         LoadSelection();
-        _amount.TextChanged += (_, _) => RefreshEnabledState();
-        _reason.TextChanged += (_, _) => RefreshEnabledState();
-        _date.DateSelected += (_, _) => RefreshEnabledState();
+        _amount.TextChanged += (_, _) => OnEditChanged();
+        _reason.TextChanged += (_, _) => OnEditChanged();
+        _date.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(DatePicker.Date)) OnEditChanged();
+        };
         _time.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(TimePicker.Time)) RefreshEnabledState();
+            if (args.PropertyName == nameof(TimePicker.Time)) OnEditChanged();
         };
     }
 
     protected override void Refresh() => RefreshEnabledState();
+
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    private void OnEditChanged()
+    {
+        // Even a delayed native change that is later reversed retires its review.
+        _editGeneration++;
+        RefreshEnabledState();
+    }
 
     private static string ExpenseLabel(CharacterCareerNuyenExpenseEntry expense)
     {
@@ -171,12 +184,11 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 
     private void SelectExpense()
     {
+        _editGeneration++;
         if (_attempted || !MatchesRunner()) return;
-        if (_expenses.SelectedIndex >= 0 && _expenses.SelectedIndex < _editor.Expenses.Count)
-        {
-            _selected = _editor.Expenses[_expenses.SelectedIndex];
-            LoadSelection();
-        }
+        _selected = _expenses.SelectedIndex >= 0 && _expenses.SelectedIndex < _editor.Expenses.Count
+            ? _editor.Expenses[_expenses.SelectedIndex] : null;
+        LoadSelection();
     }
 
     private void LoadSelection()
@@ -212,14 +224,13 @@ public sealed class CareerNuyenExpensePage : NativePageBase
             Content = NativeTheme.Body(_saveStatus.Text, NativeTheme.Muted);
             return;
         }
-        if (_selected is null)
-            return;
-        bool current = !_attempted;
-        bool valid = TryReadEdit(_selected, out decimal amount, out DateTime localDate)
+        bool current = !_attempted && !IsPageActionRunning;
+        bool valid = _selected is not null
+            && TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             && CharacterCareerNuyenExpenseEditRules.TryEdit(_selected, amount, _reason.Text, localDate, out _);
         _expenses.IsEnabled = current;
-        _amount.IsEnabled = current && _selected.AmountEditable;
-        _amountHint.IsVisible = !_selected.AmountEditable;
+        _amount.IsEnabled = current && _selected is { AmountEditable: true };
+        _amountHint.IsVisible = _selected is { AmountEditable: false };
         _reason.IsEnabled = current;
         _date.IsEnabled = current;
         _time.IsEnabled = current;
@@ -243,7 +254,9 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 
     private async Task SaveAsync()
     {
-        if (_selected is null || _attempted || !MatchesRunner()) return;
+        if (_selected is null || _attempted || !MatchesRunner()
+            || Navigation.ModalStack.Count != 0
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
         if (!TryReadEdit(_selected, out decimal amount, out DateTime localDate)
             || !CharacterCareerNuyenExpenseEditRules.TryEdit(
                 _selected, amount, _reason.Text, localDate, out CharacterCareerNuyenExpenseEditResult? edit))
@@ -255,11 +268,30 @@ public sealed class CareerNuyenExpensePage : NativePageBase
             _editor.WorkspaceId, _editor.ContentRevision, _editor.AvailableNuyen,
             _selected, amount, _reason.Text ?? string.Empty, localDate);
         long appearance = CaptureAppearanceGeneration();
-        if (!await DisplayAlertAsync(Text("Review entry"),
+        long editGeneration = _editGeneration;
+        bool contextChanged = false;
+        void OnReviewContextChanged(object? sender, EventArgs args)
+        {
+            // A runner switch away and back must not revive this confirmation.
+            if (!MatchesRunner()) Volatile.Write(ref contextChanged, true);
+        }
+        bool confirmed;
+        Coordinator.Changed += OnReviewContextChanged;
+        try
+        {
+            confirmed = await DisplayAlertAsync(Text("Review entry"),
                 CareerExpenseReviewText.Correction("Nuyen", _selected.Amount,
                     edit!.Expense.Amount, edit.NuyenDelta, edit.Expense.Reason, localDate),
-                Text("Confirm"), Text("Cancel"))
+                Text("Confirm"), Text("Cancel"));
+        }
+        finally
+        {
+            Coordinator.Changed -= OnReviewContextChanged;
+        }
+        if (!confirmed || Volatile.Read(ref contextChanged)
+            || _attempted || editGeneration != _editGeneration
             || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
+            || Navigation.ModalStack.Count != 0
             || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
         _attempted = true;
         _saving = true;

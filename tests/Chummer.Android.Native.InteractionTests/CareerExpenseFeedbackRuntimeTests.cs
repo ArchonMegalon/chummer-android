@@ -5,6 +5,7 @@ using Chummer.Android.Native;
 using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -16,7 +17,15 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             foreach (string currency in new[] { "karma", "nuyen" })
-            foreach (string scenario in new[] { "saved", "departure", "shell-failure", "owner-aba-before", "owner-aba-during" })
+            foreach (string scenario in new[]
+            {
+                "saved", "departure", "shell-failure", "owner-aba-before", "owner-aba-during",
+                "review-confirm", "review-cancel", "review-amount", "review-reason",
+                "review-date", "review-date-cleared", "review-time", "review-input-aba", "review-selection",
+                "review-selection-aba", "review-selection-cleared", "review-owner-aba",
+                "review-runner", "review-runner-aba", "review-navigation",
+                "review-departure", "review-reappearance"
+            })
             {
                 NativePageBase? page = null;
                 bool observing = false;
@@ -71,6 +80,7 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.LoadRunnerAsync(xml);
                 var c = runtime.Coordinator;
                 var store = new FileWorkspaceStore(runtime.StateDirectory);
+                var originalId = runtime.Id;
                 var before = store.Get(runtime.Id).Value!;
                 runtime.Presenter.StateChanged += (_, _) =>
                 {
@@ -99,7 +109,13 @@ internal static partial class AfterRunAuthorityHarness
                 var navigation = new NavigationPage(root);
                 await navigation.PushAsync(page, false);
                 var window = new Window(navigation);
-                using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(true));
+                bool deferReview = scenario.StartsWith("review-", StringComparison.Ordinal);
+                var reviews = new List<AlertArguments>();
+                using var alerts = new IssuedPageAlerts(page, window, args =>
+                {
+                    reviews.Add(args);
+                    if (!deferReview) args.SetResult(true);
+                });
                 await alerts.PreflightAsync();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                 var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
@@ -129,8 +145,107 @@ internal static partial class AfterRunAuthorityHarness
                     .Single(x => x.AutomationId == prefix + "-save-status").IsVisible,
                     "Invalid amount silently disables Save.");
                 amount.Text = (oldAmount + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                body.Children.OfType<Editor>().Single(x => x.AutomationId == prefix + "-reason").Text = "Edited synthetic expense";
+                var reason = body.Children.OfType<Editor>().Single(x => x.AutomationId == prefix + "-reason");
+                var date = options.Children.OfType<DatePicker>().Single();
+                var time = options.Children.OfType<TimePicker>().Single();
+                string expectedReason = "Edited synthetic expense";
+                decimal expectedDelta = 1;
+                reason.Text = expectedReason;
                 Require(gain.IsEnabled, "Actual saved runner cannot record a saved expense edit.");
+                Task? pendingReview = null;
+                if (deferReview)
+                {
+                    pendingReview = ui.BeginAsyncVoid(() => ((IButtonController)gain).SendClicked());
+                    Require(reviews.Count == 1 && !pendingReview.IsCompleted
+                        && !gain.IsEnabled && !picker.IsEnabled && !amount.IsEnabled && !reason.IsEnabled
+                        && !date.IsEnabled && !time.IsEnabled && !toggle.IsEnabled
+                        && !progress.IsRunning && !progress.IsVisible,
+                        "Review must own one confirmation, freeze the draft and leave persistence idle.");
+                    ((IButtonController)gain).SendClicked();
+                    ((IButtonController)gain).SendClicked();
+                    Require(reviews.Count == 1 && !pendingReview.IsCompleted,
+                        "Repeated Save taps opened overlapping expense reviews.");
+                    switch (scenario)
+                    {
+                        // Delayed native/binding callbacks can still change disabled controls.
+                        case "review-amount": amount.Text = (oldAmount + 2).ToString(System.Globalization.CultureInfo.InvariantCulture); break;
+                        case "review-reason": reason.Text = "Later unreviewed expense"; break;
+                        case "review-date": date.Date = date.Date!.Value.AddDays(-1); break;
+                        case "review-date-cleared": date.Date = null; break;
+                        case "review-time": time.Time = time.Time == TimeSpan.Zero ? TimeSpan.FromMinutes(1) : TimeSpan.Zero; break;
+                        case "review-input-aba":
+                            reason.Text = "Temporary unreviewed expense";
+                            reason.Text = expectedReason;
+                            break;
+                        case "review-selection":
+                        case "review-selection-aba":
+                            Require(picker.ItemsSource.Count > 1, "Fixture needs two saved expenses for selection review.");
+                            picker.SelectedIndex = (editableIndex + 1) % picker.ItemsSource.Count;
+                            if (scenario == "review-selection-aba")
+                            {
+                                picker.SelectedIndex = editableIndex;
+                                amount.Text = (oldAmount + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                reason.Text = expectedReason;
+                            }
+                            break;
+                        case "review-selection-cleared": picker.SelectedIndex = -1; break;
+                        case "review-owner-aba":
+                            OwnerScope original = owners.Current;
+                            owners.Set(new OwnerScope("expense-review-other"));
+                            owners.Set(original);
+                            break;
+                        case "review-runner":
+                        case "review-runner-aba":
+                            await runtime.LoadRunnerAsync(xml);
+                            Require(runtime.Id != originalId, "Runner-switch setup reused the original workspace.");
+                            if (scenario == "review-runner-aba")
+                                await runtime.Presenter.LoadAsync(originalId, default);
+                            break;
+                        case "review-navigation": await navigation.PushAsync(new ContentPage(), false); break;
+                        case "review-departure": IssuedPageLifecycle(page, "OnDisappearing"); break;
+                        case "review-reappearance":
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            IssuedPageLifecycle(page, "OnAppearing");
+                            break;
+                    }
+                    RequireSameRewardDocument(before, store.Get(originalId).Value!);
+                    if (scenario != "review-confirm")
+                    {
+                        var activeBeforeConfirmation = store.Get(runtime.Id).Value!;
+                        reviews[0].SetResult(scenario != "review-cancel");
+                        await JoinIssuedPageAsync(pendingReview);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        RequireSameRewardDocument(before, store.Get(originalId).Value!);
+                        RequireSameRewardDocument(activeBeforeConfirmation, store.Get(runtime.Id).Value!);
+                        Require(reviews.Count == 1 && alerts.Titles.Count == 1 && pendingObservations == 0
+                            && !progress.IsRunning && !progress.IsVisible
+                            && navigation.Navigation.NavigationStack.Count == (scenario == "review-navigation" ? 3 : 2),
+                            "Canceled/stale review wrote an expense, displayed another alert or navigated away.");
+                        if (scenario != "review-cancel")
+                        {
+                            if (scenario == "review-selection-cleared")
+                            {
+                                Require(!gain.IsEnabled, "Cleared selection retained a saveable expense.");
+                                ((IButtonController)gain).SendClicked();
+                                await ui.DrainDispatchedAsyncVoidAsync();
+                                Require(reviews.Count == 1, "Cleared selection opened a review for the old expense.");
+                                RequireSameRewardDocument(before, store.Get(originalId).Value!);
+                            }
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            Console.WriteLine($"PASS Career {currency}/{scenario}: stale confirmation rejected without writes or navigation.");
+                            continue;
+                        }
+                        Require(gain.IsEnabled && picker.IsEnabled && amount.IsEnabled && reason.IsEnabled
+                            && date.IsEnabled && time.IsEnabled && toggle.IsEnabled,
+                            "A genuine cancel consumed the save attempt or left editing frozen.");
+                        expectedDelta = 2;
+                        expectedReason = "Edited synthetic expense after cancel";
+                        amount.Text = (oldAmount + expectedDelta).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        reason.Text = expectedReason;
+                        deferReview = false;
+                        pendingReview = null;
+                    }
+                }
                 if (scenario == "owner-aba-before")
                 {
                     OwnerScope original = owners.Current;
@@ -150,16 +265,22 @@ internal static partial class AfterRunAuthorityHarness
                     continue;
                 }
                 observing = true;
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)gain).SendClicked()));
+                if (pendingReview is not null)
+                {
+                    reviews[0].SetResult(true);
+                    await JoinIssuedPageAsync(pendingReview);
+                }
+                else
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)gain).SendClicked()));
                 observing = false;
-                if (scenario is "saved" or "departure")
+                if (scenario is "saved" or "departure" or "review-confirm" or "review-cancel")
                     Require(shellListsAfterSave == 0,
                         "An exact durable economy save unnecessarily repeated shell roster/inbound synchronization.");
                 if (scenario == "shell-failure")
                     Require(shellListsAfterSave > 0, "An incomplete shell skipped its required refresh.");
                 Require(pendingObservations > 0 && !progress.IsRunning && !progress.IsVisible,
                     "Booking did not show bounded save feedback or left its spinner active.");
-                Require(navigation.Navigation.NavigationStack.Count == (scenario == "saved" ? 1 : 2),
+                Require(navigation.Navigation.NavigationStack.Count == (scenario is "saved" or "review-confirm" or "review-cancel" ? 1 : 2),
                     "Booking failed to continue, or a late completion navigated a departed/failed page.");
                 var after = store.Get(runtime.Id).Value!;
                 ((IButtonController)gain).SendClicked();
@@ -172,16 +293,18 @@ internal static partial class AfterRunAuthorityHarness
                     Require(after.ContentRevision == before.ContentRevision + 1
                         && after.SavedRevision == after.ContentRevision
                         && decimal.Parse(savedXml.Element(currency)!.Value, System.Globalization.CultureInfo.InvariantCulture)
-                            == decimal.Parse(oldXml.Element(currency)!.Value, System.Globalization.CultureInfo.InvariantCulture) + 1
+                            == decimal.Parse(oldXml.Element(currency)!.Value, System.Globalization.CultureInfo.InvariantCulture) + expectedDelta
                         && savedXml.Element("expenses")!.Elements("expense").Count()
                             == oldXml.Element("expenses")!.Elements("expense").Count()
-                        && savedXml.Element("expenses")!.Elements("expense").Count(x => x.Element("reason")?.Value == "Edited synthetic expense") == 1
+                        && savedXml.Element("expenses")!.Elements("expense").Count(x => x.Element("reason")?.Value == expectedReason) == 1
                         && XNode.DeepEquals(oldXml.Element("improvements"), savedXml.Element("improvements")),
                         "Expense edit changed the wrong balance, grants, expense count or durable revision.");
                     await runtime.Presenter.LoadAsync(runtime.Id, default);
                     RequireSameRewardDocument(after, store.Get(runtime.Id).Value!);
                 }
                 Require(!gain.IsEnabled, "Retained completed/uncertain expense edit can be submitted again.");
+                Require(reviews.Count == (scenario == "review-cancel" ? 2 : 1),
+                    "Expense edit reused a canceled review or opened a duplicate confirmation.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 Console.WriteLine($"PASS Career {currency}/{scenario}: actual Core/native handler, visible saving, frozen inputs, one submission, safe return and retained saved state.");
             }
