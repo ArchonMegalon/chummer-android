@@ -1712,7 +1712,8 @@ internal static partial class AfterRunAuthorityHarness
             Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null,
             Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null,
             ICharacterCareerFocusBondingService? focusBonding = null,
-            ICharacterCareerCustomDrugPurchaseService? dosePurchases = null, bool implantCommerce = false)
+            ICharacterCareerCustomDrugPurchaseService? dosePurchases = null, bool implantCommerce = false,
+            Func<IServiceProvider, IDesktopWorkspaceRoamingSync>? persistenceRoamingFactory = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1755,6 +1756,8 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 if (persistenceRoaming is not null)
                     services.Replace(ServiceDescriptor.Singleton(persistenceRoaming));
+                if (persistenceRoamingFactory is not null)
+                    services.Replace(ServiceDescriptor.Singleton<IDesktopWorkspaceRoamingSync>(persistenceRoamingFactory));
                 if (reputation)
                 {
                     Settings.Set("sr5.career.owner.v1", OwnerId.ToString("D"));
@@ -1822,6 +1825,10 @@ internal static partial class AfterRunAuthorityHarness
                     services.AddSingleton<Sr5CareerAugmentationPurchaseService>();
                 }
                 _provider = services.BuildServiceProvider();
+                // Persistence and the native coordinator must share the sync
+                // built from this runtime's retained store and rule services.
+                if (persistenceRoamingFactory is not null)
+                    persistenceRoaming = _provider.GetRequiredService<IDesktopWorkspaceRoamingSync>();
                 if (beforeRunGear)
                     beforeRunGearService ??= _provider.GetRequiredService<ICharacterCareerGearEquipmentService>();
                 Client = _provider.GetRequiredService<IChummerClient>();

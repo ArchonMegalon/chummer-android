@@ -354,6 +354,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (scenario == "retained-offline-open")
                     Directory.Delete(Path.Combine(directory.FullName, "amended-sources"), recursive: true);
                 await Child("reopen");
+                if (scenario == "retained-offline-open") await Child("confirm");
                 if (scenario is "offline" or "coalesced") await Child("unmodified");
                 Console.WriteLine("PASS fresh-process saved runner: " + scenario);
             }
@@ -472,9 +473,19 @@ internal static partial class AfterRunAuthorityHarness
             if (loseResponse) throw new HttpRequestException("Synthetic accepted write with lost response");
             return ContinuationJsonResponse(proof);
         };
+        RetainedSyncInterruptedTransport? amendedUpload = null;
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
             persistenceRoaming: sync, accountService: account.Account, retainedStateDirectory: statePath, localRosterMetadata: true,
-            retainedRuleSources: retained);
+            retainedRuleSources: retained, persistenceRoamingFactory: retained ? services =>
+            {
+                var retainedStore = services.GetRequiredService<IWorkspaceStore>();
+                var queries = services.GetRequiredService<ICharacterFileQueries>();
+                var rules = new WorkspaceRuleEnvironmentClient(retainedStore, account.Owner,
+                    services.GetRequiredService<ICharacterSourceDataResolver>(), queries);
+                amendedUpload = new RetainedSyncInterruptedTransport(account.Transport, queries, statePath);
+                return sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
+                    new WorkspaceContinuationExportService(retainedStore, account.Owner), amendedUpload, statePath, rules);
+            } : null);
         WorkspaceStoredDocument ReadLocal() => retained
             ? ((FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>())
                 .WithCurrentRuleEnvironment(account.Owner, owner, id, (saved, _) => saved)
@@ -560,6 +571,8 @@ internal static partial class AfterRunAuthorityHarness
             {
                 Require(offlineLists > 0 && publishAttempts == 0 && recoveries == 0 && sync.ReadPendingSync(owner, id) == false,
                     "Retained offline Save did not attempt preflight or dispatched an original publication.");
+                Require(amendedUpload is { Attempts: 0, LegacyAttempts: 0, Lookups: 0 },
+                    "Retained offline Save reached the amended publication transport.");
                 RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
                 Observe("local-checkpoint");
                 File.WriteAllBytes(Path.Combine(packet, "retained-record.json"), File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)));
@@ -570,9 +583,19 @@ internal static partial class AfterRunAuthorityHarness
         }
         id = new(File.ReadAllText(Path.Combine(packet, "workspace")));
         string before = File.ReadAllText(Path.Combine(packet, "local.json"));
-        RetainedSyncInterruptedTransport? amendedUpload = null;
+        if (retained && phase == "confirm")
+        {
+            // Only the synthetic server's observed request survives here. The
+            // new coordinator must recover custody from the production journal.
+            using var upload = JsonDocument.Parse(File.ReadAllText(Path.Combine(packet, "interrupted-upload.json")));
+            amendedUpload!.Operation = upload.RootElement.GetProperty("Operation").GetGuid();
+            amendedUpload.Environment = upload.RootElement.GetProperty("Environment").Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
+            amendedUpload.Owner = owner;
+            Require(amendedUpload.Operation != Guid.Empty && amendedUpload.Environment.OwnerId == owner.Owner.NormalizedValue
+                && amendedUpload.Environment.WorkspaceId == id, "Cold recovery lost the original server request identity.");
+        }
         if (scenario == "remote-conflict") remote!["serverToken"] = new string('f', 64);
-        offline = scenario is "offline-open" or "retained-offline-open" or "unknown-newer-offline";
+        offline = phase != "confirm" && scenario is ("offline-open" or "retained-offline-open" or "unknown-newer-offline");
         loseResponse = scenario is "unknown-offline" or "unknown-newer-offline";
         await runtime.Coordinator.InitializeAsync();
         if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator) is Task hydration)
@@ -636,9 +659,24 @@ internal static partial class AfterRunAuthorityHarness
             finally { release.TrySetResult(); }
         }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        if (retained && phase == "confirm")
+        {
+            Require(amendedUpload!.Attempts == 0 && amendedUpload.LegacyAttempts == 0 && amendedUpload.Lookups == 1
+                && amendedUpload.CheckedOperation == amendedUpload.Operation && amendedUpload.CheckedWorkspace == id
+                && amendedUpload.CheckedOwner == owner && sync.ReadPendingSync(owner, id) == true
+                && publishAttempts == 0 && publishes == 0 && recoveries == 0
+                && runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync
+                && JsonSerializer.Serialize(ReadLocal()) == before,
+                "Cold native reopen must check the same interrupted original without publishing or changing local data.");
+            RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
+            await CheckAmendedConfirmedReturnAsync(runtime, account, owner, id, packet, amendedUpload);
+            Observe("confirmed-return-checked");
+            return;
+        }
         if (retained)
         {
             Require(offlineLists > offlineListsBeforeOpen && publishAttempts == 0 && recoveries == 0
+                && amendedUpload is { Attempts: 0, LegacyAttempts: 0, Lookups: 0 }
                 && sync.ReadPendingSync(owner, id) == false && runtime.Coordinator.CanSyncSavedRunner,
                 "Fresh retained reopen must attempt offline preflight, keep the saved-runner action and remain unsent.");
             RequireRetainedSavedRunnerEdit(runtime, account.Owner, owner, id, packet);
@@ -647,7 +685,7 @@ internal static partial class AfterRunAuthorityHarness
                 "Unsuccessful reopen sync changed the durable retained record or binding.");
             offline = false;
             Observe("offline-reopen-verified");
-            amendedUpload = await CheckAmendedReconnectAsync(runtime, account, owner, id, packet);
+            await CheckAmendedReconnectAsync(runtime, owner, id, packet, amendedUpload!);
             Observe("reconnect-checked");
         }
         if (scenario == "unknown-newer-offline")
@@ -708,42 +746,41 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine($"OBSERVATION reopen process {Environment.ProcessId}: {scenario}/{phase}, publications={publishes}, recoveries={recoveries}, local bytes unchanged");
         if (amendedUpload is not null)
         {
-            await CheckAmendedConfirmedReturnAsync(runtime, account, owner, id, packet, amendedUpload);
-            Observe("confirmed-return-checked");
+            File.WriteAllText(Path.Combine(packet, "interrupted-upload.json"),
+                JsonSerializer.Serialize(new { amendedUpload.Operation, amendedUpload.Environment }));
         }
     }
 
     // Exercise the real retained export and lineage checks after the failed
     // offline preflight. First simulate a lost response and an uncertain lookup.
-    private static async Task<RetainedSyncInterruptedTransport> CheckAmendedReconnectAsync(NativeRewardRuntime runtime,
-        ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet)
+    private static async Task CheckAmendedReconnectAsync(NativeRewardRuntime runtime,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet, RetainedSyncInterruptedTransport transport)
     {
-        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
-        var queries = runtime.Services.GetRequiredService<ICharacterFileQueries>();
-        var rules = new WorkspaceRuleEnvironmentClient(store, account.Owner, runtime.SourceResolver, queries);
-        var transport = new RetainedSyncInterruptedTransport(account.Transport, queries, runtime.StateDirectory);
-        var sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
-            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
-        bool StillSelected() => account.Owner.Capture() == owner && runtime.Coordinator.State.WorkspaceId == id
-            && runtime.Coordinator.State.ContentRevision == 2 && runtime.Coordinator.State.SavedRevision == 2;
-        var result = await sync.SynchronizeSavedRunnerAsync(owner, id, 2, StillSelected);
+        var sync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
+        Require(runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync,
+            "Offline reopen did not expose the native saved-runner action.");
+        await runtime.Coordinator.SyncSavedRunnerAsync();
         Require(transport.Attempts == 1 && transport.Operation != Guid.Empty && transport.Owner == owner
             && transport.ExpectedRevision == 1 && transport.ExpectedToken == new string('a', 64)
-            && transport.LegacyAttempts == 0 && result.Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
-            && transport.Environment is not null && sync.ReadPendingSync(owner, id) == true,
+            && transport.LegacyAttempts == 0 && transport.Lookups == 0
+            && transport.Environment is not null && sync.ReadPendingSync(owner, id) == true
+            && runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && runtime.Coordinator.Notice == PhoneStrings.SavedRunnerOnlineUnconfirmed(true)
+            && sync.RecoveryMessage?.Contains("check the upload", StringComparison.OrdinalIgnoreCase) == true,
             $"Expected a single interrupted amended upload. Attempts={transport.Attempts}, archive checked={transport.Environment is not null}. "
             + sync.RecoveryMessage);
 
-        // A new coordinator must find the original operation and check it
-        // without creating a second publication or dropping the pending record.
-        var restarted = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
-            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
-        var checkedResult = await restarted.SynchronizeSavedRunnerAsync(owner, id, 2, StillSelected);
-        Require(checkedResult.Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
-            && transport.Attempts == 1 && transport.LegacyAttempts == 0 && transport.Lookups == 1
+        // The native retry must look up the original operation, display its
+        // unresolved outcome and keep custody without another publication.
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(transport.Attempts == 1 && transport.LegacyAttempts == 0 && transport.Lookups == 1
             && transport.Operation == transport.CheckedOperation && transport.CheckedWorkspace == id
-            && transport.CheckedOwner == owner && restarted.ReadPendingSync(owner, id) == true,
-            "Interrupted sync must look up the original operation and keep its identity. " + restarted.RecoveryMessage);
+            && transport.CheckedOwner == owner && sync.ReadPendingSync(owner, id) == true
+            && runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && runtime.Coordinator.Notice == PhoneStrings.SavedRunnerOnlineUnconfirmed(true)
+            && sync.RecoveryMessage?.Contains("Online save unconfirmed", StringComparison.Ordinal) == true
+            && sync.RecoveryMessage.Contains("Don’t upload it again", StringComparison.Ordinal),
+            "Native retry must retain the original and display unresolved-upload guidance. " + sync.RecoveryMessage);
         byte[] record = File.ReadAllBytes(Path.Combine(packet, "retained-record.json"));
         using var retained = JsonDocument.Parse(record);
         var savedBinding = retained.RootElement.GetProperty("RetainedRuleSources")
@@ -756,29 +793,27 @@ internal static partial class AfterRunAuthorityHarness
             && JsonSerializer.Serialize(sent.RequiredAssets) == JsonSerializer.Serialize(savedBinding.RequiredAssets)
             && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
             "The reconnect changed the saved runner or omitted its original rule inputs.");
-        Console.WriteLine("OBSERVATION amended reconnect: retained export verified, interrupted original checked without replay");
-        return transport;
+        Console.WriteLine("OBSERVATION amended coordinator reconnect: retained export verified, interrupted original checked without replay, recovery guidance visible");
     }
 
     private static async Task CheckAmendedConfirmedReturnAsync(NativeRewardRuntime runtime,
         ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet,
         RetainedSyncInterruptedTransport interrupted)
     {
-        var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
-        var rules = new WorkspaceRuleEnvironmentClient(store, account.Owner, runtime.SourceResolver,
-            runtime.Services.GetRequiredService<ICharacterFileQueries>());
         var transport = new RetainedSyncConfirmedTransport(account, interrupted, runtime.StateDirectory,
             (await account.Transport.ListContinuationsAsync(owner)).Single());
-        var sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner,
-            new WorkspaceContinuationExportService(store, account.Owner), transport, runtime.StateDirectory, rules);
+        interrupted.Confirmed = transport;
+        var sync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
         bool StillSelected(long revision) => account.Owner.Capture() == owner
             && runtime.Coordinator.State.WorkspaceId == id && runtime.Coordinator.State.ContentRevision == revision
             && runtime.Coordinator.State.SavedRevision == revision;
-        var confirmed = await sync.SynchronizeSavedRunnerAsync(owner, id, 2, () => StillSelected(2));
-        Require(confirmed.Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
-            && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('b', 64)
-            && transport.Attempts == 0 && transport.Lookups == 1 && interrupted.Attempts == 1
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(StillSelected(2) && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('b', 64)
+            && transport.Attempts == 0 && transport.Lookups == 1 && interrupted.Attempts == 0 && interrupted.Lookups == 1
             && sync.ReadPendingSync(owner, id) == false
+            && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) == true
+            && runtime.Coordinator.ToolbarSaveMessage is null
             && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
             "The exact original receipt did not advance the base without replay or local changes. " + sync.RecoveryMessage);
@@ -787,11 +822,9 @@ internal static partial class AfterRunAuthorityHarness
         var persistence = (IOwnerBoundWorkspacePersistencePresenter)runtime.Presenter;
         var profile = runtime.Coordinator.State.Profile!;
         // Metadata and checkpoint each have their own post-commit sync callback.
-        // Defer both as the native toolbar does for Save. Only the explicit
-        // amended transport below knows the just-confirmed remote revision.
-        var localSync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
+        // Defer both as the native toolbar does for Save, then invoke native Sync.
         bool SameRunner() => account.Owner.Capture() == owner && runtime.Coordinator.State.WorkspaceId == id;
-        using (localSync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
+        using (sync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
         {
             var edited = await persistence.UpdateMetadataAsync(owner, id, 2,
                 new UpdateWorkspaceMetadata(profile.Name, profile.Alias, "Later confirmed modification")
@@ -800,7 +833,7 @@ internal static partial class AfterRunAuthorityHarness
                 "The independent owner-bound metadata edit did not create the next dirty revision.");
         }
         Require(account.ContinuationRequests == requests, "The later metadata edit entered the original account transport.");
-        using (localSync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
+        using (sync.ObserveSave(owner, id, 3, SameRunner, deferUntilSaved: true))
         {
             var observed = await persistence.ObserveSaveAsync(owner, id, 3, default);
             Require(observed.CanonicalResult is { Success: true, Value: { ContentRevision: 3, SavedRevision: 3 } receipt }
@@ -815,20 +848,23 @@ internal static partial class AfterRunAuthorityHarness
         Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json")),
             "The later local Save lost its retained amendments.");
         byte[] record = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
-        var second = await sync.SynchronizeSavedRunnerAsync(owner, id, 3, () => StillSelected(3));
-        Require(second.Outcome == DesktopWorkspaceRoamingOutcome.Applied && transport.Attempts == 1
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(transport.Attempts == 1
             && transport.Lookups == 1 && transport.Remote.RemoteRevision == 3
-            && transport.Remote.ServerToken == new string('c', 64) && interrupted.Attempts == 2
+            && transport.Remote.ServerToken == new string('c', 64) && interrupted.Attempts == 1
             && interrupted.ExpectedRevision == 2 && interrupted.ExpectedToken == new string('b', 64)
-            && sync.ReadPendingSync(owner, id) == false,
-            "The later saved edit conflicted or failed to use the acknowledged CAS base. " + sync.RecoveryMessage);
-        var unchanged = await sync.SynchronizeSavedRunnerAsync(owner, id, 3, () => StillSelected(3));
-        Require(unchanged.Outcome == DesktopWorkspaceRoamingOutcome.AlreadyCurrent
-            && transport.Attempts == 1 && transport.Lookups == 1 && interrupted.LegacyAttempts == 0
             && sync.ReadPendingSync(owner, id) == false
+            && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) == true,
+            "The later saved edit conflicted or failed to use the acknowledged CAS base. " + sync.RecoveryMessage);
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(transport.Attempts == 1 && transport.Lookups == 1 && interrupted.LegacyAttempts == 0
+            && sync.ReadPendingSync(owner, id) == false
+            && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) == true
             && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
             "Confirmed retained sync replayed a write, lost custody, or changed the local runner.");
-        Console.WriteLine("OBSERVATION amended return: original confirmed, later metadata/save published with acknowledged CAS, exact no-op");
+        Console.WriteLine("OBSERVATION amended coordinator return: cold original confirmed, later metadata/save published with acknowledged CAS, exact no-op");
     }
 
     // Synthetic server boundary only. Use the production journal's exact original
@@ -872,7 +908,7 @@ internal static partial class AfterRunAuthorityHarness
                 && expectedRevision == 2 && expectedToken == new string('b', 64), "Later upload reused an operation or stale CAS.");
             // Reuse the existing archive import/digest guards, including rejection
             // of a plain upload. Exact asset digests/order retain the applied 80-nuyen amendments.
-            await interrupted.PublishOriginalContinuationAsync(owner, operation, continuation, transfer, bytes,
+            await interrupted.CaptureInterruptedPublicationAsync(owner, operation, continuation, transfer, bytes,
                 expectedRevision, expectedToken, ct);
             var sent = interrupted.Environment!;
             var xml = XElement.Parse(continuation.Snapshot.Workspace.Document.Content);
@@ -932,12 +968,23 @@ internal static partial class AfterRunAuthorityHarness
         internal long ExpectedRevision;
         internal string? ExpectedToken;
         internal WorkspaceCurrentRuleEnvironmentBinding? Environment;
+        internal RetainedSyncConfirmedTransport? Confirmed;
 
         public Task<IReadOnlyList<AndroidWorkspaceContinuationItem>> ListContinuationsAsync(
             OwnerContextStamp originalOwner, CancellationToken cancellationToken = default)
-            => roster.ListContinuationsAsync(originalOwner, cancellationToken);
+            => (Confirmed as IAndroidWorkspaceContinuationTransport ?? roster).ListContinuationsAsync(originalOwner, cancellationToken);
 
         public Task<AndroidWorkspaceContinuationWriteResult> PublishOriginalContinuationAsync(
+            OwnerContextStamp owner, Guid operationId, WorkspaceContinuationExport continuation,
+            WorkspaceRuleEnvironmentTransfer? transfer, ReadOnlyMemory<byte> bytes,
+            long expectedRemoteRevision, string? expectedServerToken, CancellationToken ct = default)
+            => Confirmed is { } confirmed
+                ? confirmed.PublishOriginalContinuationAsync(owner, operationId, continuation, transfer, bytes,
+                    expectedRemoteRevision, expectedServerToken, ct)
+                : CaptureInterruptedPublicationAsync(owner, operationId, continuation, transfer, bytes,
+                    expectedRemoteRevision, expectedServerToken, ct);
+
+        internal Task<AndroidWorkspaceContinuationWriteResult> CaptureInterruptedPublicationAsync(
             OwnerContextStamp owner, Guid operationId, WorkspaceContinuationExport continuation,
             WorkspaceRuleEnvironmentTransfer? transfer, ReadOnlyMemory<byte> bytes,
             long expectedRemoteRevision, string? expectedServerToken, CancellationToken ct = default)
@@ -977,6 +1024,8 @@ internal static partial class AfterRunAuthorityHarness
         public Task<AndroidWorkspaceContinuationWriteResult> RecoverOriginalContinuationAsync(
             OwnerContextStamp owner, CharacterWorkspaceId workspaceId, Guid operationId, CancellationToken ct = default)
         {
+            if (Confirmed is { } confirmed)
+                return confirmed.RecoverOriginalContinuationAsync(owner, workspaceId, operationId, ct);
             Lookups++;
             CheckedOperation = operationId;
             CheckedWorkspace = workspaceId;
