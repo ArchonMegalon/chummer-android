@@ -271,7 +271,16 @@ public sealed partial class RunnerSessionCoordinator
 
     // A check can finish the original receipt, never prepare or send a replacement.
     // Share the Save tail so a new revision cannot overtake the original lookup.
-    private (OwnerContextStamp Owner, CharacterWorkspaceId Id, long Revision, long At)? _lastUploadLookup;
+    private (SavedRunnerSyncConfirmation Confirmation, long At)? _lastUploadLookup;
+    private sealed record UploadLookupRequest(SavedRunnerSyncConfirmation Confirmation,
+        NativeSyncDisplay? Display, string? Notice, ToolbarSaveOutcome? Save, CancellationToken Cancellation);
+    private UploadLookupRequest? _activeUploadLookup;
+    private UploadLookupRequest? _queuedUploadLookup;
+
+    private bool IsUploadLookupCurrent(UploadLookupRequest request)
+        => !request.Cancellation.IsCancellationRequested
+            && IsSavedRunnerSyncConfirmationCurrent(request.Confirmation)
+            && ReferenceEquals(_syncDisplay, request.Display);
 
     internal void CheckUploadInBackground()
         => _ = QueueUploadLookup(automatic: true, _lifetime.Token);
@@ -284,67 +293,106 @@ public sealed partial class RunnerSessionCoordinator
         var original = State;
         var confirmation = new SavedRunnerSyncConfirmation(original, CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration);
         if (_continuationRoaming is null || original.IsDirty || original.SavedRevision < 1
-            || original.ContentRevision != original.SavedRevision || original.WorkspaceId is not { } id
+            || original.ContentRevision != original.SavedRevision || original.WorkspaceId is null
             || original.DisplayOwnerContext is not { IsValid: true } owner || owner.Owner.IsLocalSingleUser
             || ct.IsCancellationRequested || !IsNativePersistenceOwnerCurrent(owner)) return Task.CompletedTask;
         lock (_toolbarSaveSync)
         {
-            if (Volatile.Read(ref _toolbarSaveBusy) != 0 || !AutomaticSavedRunnerSync.IsCompleted)
+            if (Volatile.Read(ref _toolbarSaveBusy) != 0 || Volatile.Read(ref _automaticSavedRunnerSyncBusy) != 0)
                 return AutomaticSavedRunnerSync;
-            if (automatic && _lastUploadLookup is { } recent && recent.Owner == owner && recent.Id == id
-                && recent.Revision == original.SavedRevision && Environment.TickCount64 - recent.At < 30_000)
+            var request = new UploadLookupRequest(confirmation, _syncDisplay, _notice, CurrentToolbarSaveOutcome, ct);
+            if (!IsUploadLookupCurrent(request)) return Task.CompletedTask;
+            if (_activeUploadLookup is { } active && IsUploadLookupCurrent(active)
+                || _queuedUploadLookup is { } queued && IsUploadLookupCurrent(queued))
+                return AutomaticSavedRunnerSync;
+            if (automatic && _lastUploadLookup is { } recent
+                && IsSavedRunnerSyncConfirmationCurrent(recent.Confirmation)
+                && Environment.TickCount64 - recent.At < 30_000)
                 return Task.CompletedTask;
-            _lastUploadLookup = (owner, id, original.SavedRevision, Environment.TickCount64);
-            var prior = _syncDisplay;
-            var priorNotice = _notice;
-            var priorSave = CurrentToolbarSaveOutcome;
+
+            // Keep one waiting request, replacing departed activations. Repeated
+            // Home renders join it; no completion schedules its own retry.
+            bool alreadyQueued = _queuedUploadLookup is not null;
+            _queuedUploadLookup = request;
+            if (alreadyQueued) return AutomaticSavedRunnerSync;
+            Task previous = AutomaticSavedRunnerSync;
             AutomaticSavedRunnerSync = Task.Run(async () =>
             {
+                await previous.ConfigureAwait(false);
+                UploadLookupRequest next;
+                lock (_toolbarSaveSync)
+                {
+                    next = _queuedUploadLookup!;
+                    _queuedUploadLookup = null;
+                    _activeUploadLookup = next;
+                }
                 try
                 {
-                    using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
-                    lifetime.CancelAfter(TimeSpan.FromSeconds(30));
-                    bool Current() => !lifetime.IsCancellationRequested && ReferenceEquals(State.Session, original.Session)
-                        && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == confirmation.Activation
-                        && ReferenceEquals(_syncDisplay, prior) && IsNativePersistenceOwnerCurrent(owner)
-                        && State.WorkspaceId == id && State.DisplayOwnerContext == owner
-                        && State.ContentRevision == original.ContentRevision && State.SavedRevision == original.SavedRevision;
-                    if (!Current()) return;
-                    bool? pending = _continuationRoaming.ReadPendingSync(owner, id);
-                    if (!Current()) return;
-                    if (pending != false && Interlocked.Exchange(ref _savedRunnerSyncConfirmation, null) is not null)
-                        NotifyChanged();
-                    if (pending != true) return;
-                    string? attention = null;
-                    var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
-                        original.ContentRevision, original.SavedRevision, Current, lifetime.Token,
-                        message => attention = message).ConfigureAwait(false);
-                    if (attention is null)
-                        await ConfirmSavedRunnerSyncAsync(confirmation, result, Current).ConfigureAwait(false);
-                    if (!Current() || attention is null && !result.Success) return;
+                    await RecoverUploadLookupAsync(next).ConfigureAwait(false);
+                }
+                finally
+                {
                     lock (_toolbarSaveSync)
                     {
-                        if (!Current()) return;
-                        if (priorSave is { RequiresReview: false } && ReferenceEquals(CurrentToolbarSaveOutcome, priorSave))
-                        {
-                            if (attention is null) _toolbarSaveOutcomes.Remove((owner.Owner, id));
-                            else _toolbarSaveOutcomes[(owner.Owner, id)] = priorSave with { Message = attention };
-                        }
-                        if (ReferenceEquals(_notice, priorNotice))
-                        {
-                            if (attention is not null) BeginSyncDisplay(original, attention, recovery: true).Terminal = true;
-                            else if (prior is not null && ReferenceEquals(prior.Text, priorNotice) && IsSyncDisplayCurrent(prior))
-                                _notice = null;
-                        }
+                        if (ReferenceEquals(_activeUploadLookup, next)) _activeUploadLookup = null;
                     }
-                    NotifyChanged();
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    // Unknown stays pending in the journal. Never infer rejection from a timeout.
                 }
             });
             return AutomaticSavedRunnerSync;
+        }
+    }
+
+    private async Task RecoverUploadLookupAsync(UploadLookupRequest request)
+    {
+        try
+        {
+            var confirmation = request.Confirmation;
+            var original = confirmation.Original;
+            var owner = original.DisplayOwnerContext!.Value;
+            var id = original.WorkspaceId!.Value;
+            var prior = request.Display;
+            var priorSave = request.Save;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(request.Cancellation, _lifetime.Token);
+            lifetime.CancelAfter(TimeSpan.FromSeconds(30));
+            bool Current() => !lifetime.IsCancellationRequested && IsUploadLookupCurrent(request);
+            if (!Current()) return;
+            lock (_toolbarSaveSync)
+            {
+                if (!Current()) return;
+                _lastUploadLookup = (confirmation, Environment.TickCount64);
+            }
+            bool? pending = _continuationRoaming!.ReadPendingSync(owner, id);
+            if (!Current()) return;
+            if (pending != false && Interlocked.Exchange(ref _savedRunnerSyncConfirmation, null) is not null)
+                NotifyChanged();
+            if (pending != true) return;
+            string? attention = null;
+            var result = await _continuationRoaming.RecoverPendingOutboundAsync(owner, id,
+                original.ContentRevision, original.SavedRevision, Current, lifetime.Token,
+                message => attention = message).ConfigureAwait(false);
+            if (attention is null)
+                await ConfirmSavedRunnerSyncAsync(confirmation, result, Current).ConfigureAwait(false);
+            if (!Current() || attention is null && !result.Success) return;
+            lock (_toolbarSaveSync)
+            {
+                if (!Current()) return;
+                if (priorSave is { RequiresReview: false } && ReferenceEquals(CurrentToolbarSaveOutcome, priorSave))
+                {
+                    if (attention is null) _toolbarSaveOutcomes.Remove((owner.Owner, id));
+                    else _toolbarSaveOutcomes[(owner.Owner, id)] = priorSave with { Message = attention };
+                }
+                if (ReferenceEquals(_notice, request.Notice))
+                {
+                    if (attention is not null) BeginSyncDisplay(original, attention, recovery: true).Terminal = true;
+                    else if (prior is not null && ReferenceEquals(prior.Text, request.Notice) && IsSyncDisplayCurrent(prior))
+                        _notice = null;
+                }
+            }
+            NotifyChanged();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Unknown stays pending in the journal. Never infer rejection from a timeout.
         }
     }
 }
