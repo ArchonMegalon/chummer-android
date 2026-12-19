@@ -121,11 +121,11 @@ internal static partial class AfterRunAuthorityHarness
                         if (cancel)
                         {
                             IssuedPageLifecycle(page, "OnDisappearing");
-                            var departedBody = body.Children.ToArray();
+                            var departedCatalogBody = body.Children.ToArray();
                             listRelease.Set();
                             await JoinIssuedPageAsync(loading);
                             await ui.DrainDispatchedAsyncVoidAsync();
-                            Require(body.Children.SequenceEqual(departedBody), "A departed martial catalog read rendered its stale return.");
+                            Require(body.Children.SequenceEqual(departedCatalogBody), "A departed martial catalog read rendered its stale return.");
                             listRelease.Reset();
                             gate.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
                             loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
