@@ -21,31 +21,91 @@ public sealed class CareerSpellLearningPage : NativePageBase
     private Button? _cancel;
     private long _renderGeneration;
     private string? _notice;
+    private readonly long _initialNavigationAppearance;
+    private long _readAppearance;
+    private Task? _appearanceRead;
+    private Task? _initialNavigationCompletion;
+
+    private bool IsTopPage() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
 
     internal CareerSpellLearningPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
         _entry = entry;
+        _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         Title = Sr5CareerFlowStrings.Text("Career · Learn spells");
         AutomationId = "sr5-career-spell-learning-page";
         Content = new ScrollView { Content = _body };
     }
 
-    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
+        _operation?.Cancel();
         _lifetime?.Cancel();
         _lifetime?.Dispose();
-        _lifetime = new();
-        long appearance = CaptureAppearanceGeneration(), render = ++_renderGeneration;
-        bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_review is { } review) Coordinator.CancelCareerSpellLearning(review);
+        _review = null;
+        _screen = null;
+        _receipt = null;
+        _notice = null;
+        // Only a new appearance may adopt a revision, within the original owner/workspace activation.
+        if (_readAppearance != 0 && Coordinator.CaptureCareerSocialEntry() is { } fresh
             && Coordinator.IsCareerSpellLearningIdentityCurrent(_entry)
-            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-        using var load = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+            && Coordinator.IsCareerSpellLearningIdentityCurrent(fresh)) _entry = fresh;
+        _readAppearance = CaptureAppearanceGeneration();
+        _appearanceRead = null;
+        return EnsureAppearanceReadAsync(_readAppearance);
+    }
+
+    // OnAppearing can run before PushAsync attaches this page. Only that deferred read needs a render here.
+    internal Task CompleteInitialNavigationAsync()
+    {
+        long appearance = _initialNavigationAppearance;
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance) || !IsTopPage())
+            return Task.CompletedTask;
+        return _initialNavigationCompletion ??= _appearanceRead ?? CompleteInitialNavigationCoreAsync(appearance);
+    }
+
+    private async Task CompleteInitialNavigationCoreAsync(long appearance)
+    {
+        await EnsureAppearanceReadAsync(appearance);
+        if (IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+            && Coordinator.IsCareerSpellLearningIdentityCurrent(_entry))
+            await RefreshAfterBackgroundReadAsync(appearance);
+    }
+
+    private Task EnsureAppearanceReadAsync(long appearance)
+    {
+        if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance) || !IsTopPage()
+            || !Coordinator.IsCareerSpellLearningIdentityCurrent(_entry)
+            || _lifetime is not { IsCancellationRequested: false } lifetime) return Task.CompletedTask;
+        return _appearanceRead ??= ReadAppearanceAsync(appearance, lifetime.Token);
+    }
+
+    private async Task ReadAppearanceAsync(long appearance, CancellationToken cancellationToken)
+    {
+        var entry = _entry;
+        long render = ++_renderGeneration;
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
+            && Coordinator.IsCareerSpellLearningIdentityCurrent(entry) && IsTopPage();
+        using var load = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
-        AddNotice(Sr5CareerFlowStrings.Text("Checking spell learning…"), "sr5-career-spell-learning-progress");
+        var progress = NativeTheme.Body(Sr5CareerFlowStrings.Text("Checking spell learning…"), NativeTheme.Muted);
+        progress.AutomationId = "sr5-career-spell-learning-progress";
+        _body.Add(progress);
         var stop = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         stop.AutomationId = "sr5-career-spell-learning-stop";
-        stop.Clicked += (_, _) => { if (Current()) { stop.IsEnabled = false; load.Cancel(); } };
+        stop.Clicked += (_, _) =>
+        {
+            if (!Current() || load.IsCancellationRequested) return;
+            stop.IsEnabled = false;
+            stop.IsVisible = false;
+            progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
+            _notice = Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.");
+            load.Cancel();
+        };
         _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.Clicked += async (_, _) => { if (Current()) await Navigation.PopAsync(); };
@@ -60,12 +120,13 @@ public sealed class CareerSpellLearningPage : NativePageBase
 
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
     {
-        if (!currentPage()) return;
+        if (!currentPage() || token.IsCancellationRequested) return;
         if (_review is { } review) Coordinator.CancelCareerSpellLearning(review);
         _review = null;
         _screen = null;
-        var screen = await Coordinator.LoadCareerSpellLearningAsync(_entry, currentPage, token);
-        if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+        var entry = _entry;
+        var screen = await Coordinator.LoadCareerSpellLearningAsync(entry, currentPage, token);
+        if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(entry)) _screen = screen;
     }
 
     protected override void OnDisappearing()
@@ -175,8 +236,11 @@ public sealed class CareerSpellLearningPage : NativePageBase
             select.AutomationId = "sr5-career-spell-learning-select";
             select.IsEnabled = false;
             _body.Add(select);
-            AddAction("Retry", "sr5-career-spell-learning-reload", "Checking spell learning…", currentPage,
-                _ => Task.CompletedTask);
+            AddAction("Retry", "sr5-career-spell-learning-reload", "Checking spell learning…", currentPage, _ =>
+            {
+                _notice = null;
+                return Task.CompletedTask;
+            });
         }
 
         _progress = NativeTheme.Body("", NativeTheme.Muted);

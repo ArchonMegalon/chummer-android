@@ -13,15 +13,24 @@ public sealed partial class RunnerSessionCoordinator
     internal List<CareerSpellLearningReview> SpellCancellations { get; } = [];
     internal List<CareerSpellLearningReview> SpellConfirmations { get; } = [];
     internal CareerSpellLearningReview? LastSpellReview { get; private set; }
+    internal List<CareerSocialEntry> SpellReads { get; } = [];
+    internal List<CancellationToken> SpellReadTokens { get; } = [];
+    internal Queue<Task<CareerSpellLearningScreen?>> SpellReadResponses { get; } = [];
 
     internal bool IsCareerSpellLearningIdentityCurrent(CareerSocialEntry entry)
-        => IsCareerSocialEntryCurrent(entry);
+        // Selection identity survives a revision change; an issued screen does not.
+        => entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
 
     internal int SpellReadFailures { get; set; }
 
     internal async Task<CareerSpellLearningScreen?> LoadCareerSpellLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
     {
+        if (!currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
+        SpellReads.Add(entry);
+        SpellReadTokens.Add(token);
+        // Deliberately allow an uncooperative read to finish after cancellation or departure.
+        if (SpellReadResponses.TryDequeue(out var response)) return await response;
         await WaitForLearningResponseAsync(token);
         if (SpellReadFailures > 0)
         {

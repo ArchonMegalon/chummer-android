@@ -32,6 +32,9 @@ internal static partial class Program
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            foreach (bool beforeTop in new[] { false, true })
+                await Case($"{culture}: initial spell cancellation (before top={beforeTop})",
+                    () => OnContactsUiThreadAsync(() => SpellInitialCancellationAsync(beforeTop)));
             foreach (bool edit in new[] { false, true })
                 foreach (string recovery in new[] { "clear", "unknown", "pending" })
                     await Case($"{culture}: {(edit ? "edit" : "add")} preview failure / {recovery} journal",
@@ -87,6 +90,17 @@ internal static partial class Program
         await Case("spell read failure and retry", SpellReadRetryAsync);
         await Case("spell chooser paging, filters and detached rows", SpellChooserAsync);
         await Case("spell review date, cancellation and exact confirmation", SpellReviewAsync);
+        foreach (bool beforeTop in new[] { false, true })
+            foreach (bool held in new[] { false, true })
+                await Case($"spell navigation (before top={beforeTop}, held={held})",
+                    () => OnContactsUiThreadAsync(() => SpellNavigationAsync(beforeTop, held)));
+        await Case("spell navigation preserves active preview", () => OnContactsUiThreadAsync(SpellNavigationDuringPreviewAsync));
+        foreach (bool reenter in new[] { false, true })
+            foreach (bool failure in new[] { false, true })
+                await Case($"spell departure (reentry={reenter}, late failure={failure})",
+                    () => OnContactsUiThreadAsync(() => SpellDepartureAsync(reenter, failure)));
+        foreach (string change in new[] { "owner", "workspace", "revision" })
+            await Case($"spell identity change / {change}", () => OnContactsUiThreadAsync(() => SpellIdentityChangeAsync(change)));
         await Case("complex form read failure and retry", ComplexFormReadRetryAsync);
         await Case("complex form chooser paging, filters and detached rows", ComplexFormChooserAsync);
         await Case("complex form review date, retained input, cancellation and exact confirmation", ComplexFormReviewAsync);

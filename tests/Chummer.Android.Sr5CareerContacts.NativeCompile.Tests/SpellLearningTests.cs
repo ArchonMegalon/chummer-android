@@ -29,8 +29,176 @@ internal static partial class Program
         _ = new NavigationPage(page);
         Lifecycle(page, "OnAppearing");
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
         LearningFooterIdle(page, SpellPrefix);
         return page;
+    }
+
+    private static TaskCompletionSource<CareerSpellLearningScreen?> HoldSpellRead(RunnerSessionCoordinator coordinator)
+    {
+        var response = new TaskCompletionSource<CareerSpellLearningScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.SpellReadResponses.Enqueue(response.Task);
+        return response;
+    }
+
+    private static async Task SpellNavigationAsync(bool beforeTop, bool held)
+    {
+        var coordinator = SpellCoordinator();
+        var response = held ? HoldSpellRead(coordinator) : null;
+        var page = new CareerSpellLearningPage(coordinator, coordinator.Current);
+        var navigation = new NavigationPage(new ContentPage());
+        if (!beforeTop) await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        var appearance = page.AppearanceRead;
+        if (beforeTop)
+        {
+            await appearance.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(0, coordinator.SpellReads.Count, "before-top appearance defers the catalog read");
+            await navigation.PushAsync(page, animated: false);
+        }
+        var originalRow = SpellRows(page).FirstOrDefault();
+        var completion = page.CompleteInitialNavigationAsync();
+        var progress = Find<Label>(page, SpellPrefix + "progress");
+        var duplicate = page.CompleteInitialNavigationAsync();
+        Check(ReferenceEquals(completion, duplicate), "overlapping navigation callbacks share completion");
+        Equal(1, coordinator.SpellReads.Count, "both navigation orders read the catalog once");
+        if (response is not null)
+        {
+            Check(!completion.IsCompleted && progress.IsVisible, "held catalog keeps visible progress");
+            Check(ReferenceEquals(progress, Find<Label>(page, SpellPrefix + "progress")), "duplicate callback preserves loading controls");
+            response.SetResult(new(coordinator.Current, null, coordinator.SpellCatalog));
+        }
+        await Task.WhenAll(appearance, completion, duplicate).WaitAsync(TimeSpan.FromSeconds(5));
+        if (originalRow is not null)
+            Check(ReferenceEquals(originalRow, SpellRows(page).First()), "ordinary navigation must not rerender ready controls");
+        var row = SpellRows(page).First(x => x.IsEnabled);
+        await page.CompleteInitialNavigationAsync();
+        Check(ReferenceEquals(row, SpellRows(page).First(x => x.IsEnabled)), "late completion preserves current gestures");
+        Equal(1, coordinator.SpellReads.Count, "completion never rereads a ready catalog");
+        LearningFooterIdle(page, SpellPrefix);
+        Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count, "navigation never purchases learning");
+    }
+
+    private static async Task SpellNavigationDuringPreviewAsync()
+    {
+        var coordinator = SpellCoordinator();
+        var page = new CareerSpellLearningPage(coordinator, coordinator.Current);
+        _ = new NavigationPage(page);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        var row = SpellRows(page).First(x => x.IsEnabled);
+        var response = coordinator.PauseLearningResponse();
+        var preview = ClickAsync(page, row);
+        await page.CompleteInitialNavigationAsync();
+        await page.CompleteInitialNavigationAsync();
+        Check(!preview.IsCompleted && ReferenceEquals(row, SpellRows(page).First(x => x.AutomationId == row.AutomationId)),
+            "normal navigation completion cannot replace an active preview gesture");
+        response.SetResult();
+        await preview;
+        Equal(1, coordinator.SpellReads.Count, "navigation during preview cannot reload the catalog");
+        Equal(1, coordinator.SpellPreviews.Count, "the active gesture completes exactly one review");
+        await CheckLearningConfirmationAsync(page, SpellPrefix, coordinator, () => coordinator.SpellConfirmations.Count);
+        Equal(1, coordinator.SpellConfirmations.Count, "navigation cannot reissue a purchase");
+    }
+
+    private static async Task SpellInitialCancellationAsync(bool beforeTop)
+    {
+        var coordinator = SpellCoordinator();
+        var response = HoldSpellRead(coordinator);
+        var page = new CareerSpellLearningPage(coordinator, coordinator.Current);
+        var navigation = new NavigationPage(new ContentPage());
+        if (!beforeTop) await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        if (beforeTop) await navigation.PushAsync(page, animated: false);
+        var completion = page.CompleteInitialNavigationAsync();
+        var stop = Button(page, SpellPrefix + "stop");
+        ((IButtonController)stop).SendClicked();
+        Check(coordinator.SpellReadTokens.Single().IsCancellationRequested, "initial Stop waiting cancels the catalog read");
+        Check(!completion.IsCompleted, "uncooperative response is still held");
+        Equal(Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked."),
+            Find<Label>(page, SpellPrefix + "progress").Text, "cancellation immediately displays localized feedback");
+        Check(!stop.IsVisible && !stop.IsEnabled, "Stop waiting becomes inactive immediately");
+        response.SetResult(new(coordinator.Current, null, coordinator.SpellCatalog));
+        await Task.WhenAll(page.AppearanceRead, completion).WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(0, SpellRows(page).Length, "a late canceled catalog cannot appear successful");
+        Check(VisibleText(page).Contains(Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.")),
+            "canceled read retains its localized notice");
+        Check(Button(page, SpellPrefix + "reload").IsEnabled, "canceled initial read offers Retry");
+        Equal(1, coordinator.SpellReads.Count, "cancellation cannot automatically repeat the read");
+        await ClickAsync(page, Button(page, SpellPrefix + "reload"));
+        Equal(2, coordinator.SpellReads.Count, "explicit Retry issues one fresh read");
+        Check(SpellRows(page).Any(x => x.IsEnabled), "explicit Retry restores the chooser");
+        Check(!VisibleText(page).Contains(Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending learning result before trying again.")),
+            "a successful Retry leaves no stale cancellation message");
+        Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count, "initial cancellation and Retry never purchase learning");
+    }
+
+    private static async Task SpellDepartureAsync(bool reenter, bool failure)
+    {
+        var coordinator = SpellCoordinator();
+        var oldEntry = coordinator.Current;
+        var oldResponse = HoldSpellRead(coordinator);
+        var page = new CareerSpellLearningPage(coordinator, oldEntry);
+        var navigation = new NavigationPage(new ContentPage());
+        Lifecycle(page, "OnAppearing");
+        await navigation.PushAsync(page, animated: false);
+        var oldCompletion = page.CompleteInitialNavigationAsync();
+        var oldStop = Button(page, SpellPrefix + "stop");
+        Lifecycle(page, "OnDisappearing");
+        Check(coordinator.SpellReadTokens.Single().IsCancellationRequested, "departure cancels the initial read");
+        TaskCompletionSource<CareerSpellLearningScreen?>? currentResponse = null;
+        if (reenter)
+        {
+            coordinator.Current = oldEntry with { Revision = oldEntry.Revision + 1 };
+            currentResponse = HoldSpellRead(coordinator);
+            Lifecycle(page, "OnAppearing");
+            Equal(coordinator.Current, coordinator.SpellReads.Last(), "real reappearance reads the fresh revision of the same identity");
+        }
+        var currentProgress = Find<Label>(page, SpellPrefix + "progress");
+        await page.CompleteInitialNavigationAsync();
+        if (failure) oldResponse.SetException(new IOException("Late old catalog failure"));
+        else oldResponse.SetResult(new(oldEntry, null, coordinator.SpellCatalog));
+        await oldCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(ReferenceEquals(currentProgress, Find<Label>(page, SpellPrefix + "progress")), "stale completion cannot replace current controls");
+        ((IButtonController)oldStop).SendClicked();
+        if (currentResponse is not null)
+        {
+            Check(!page.AppearanceRead.IsCompleted && !coordinator.SpellReadTokens.Last().IsCancellationRequested,
+                "old response and Stop waiting cannot finish or cancel the new appearance");
+            currentResponse.SetResult(new(coordinator.Current, null, coordinator.SpellCatalog));
+            await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(SpellRows(page).Any(x => x.IsEnabled), "fresh reappearance supplies its own chooser");
+        }
+        else Equal(0, SpellRows(page).Length, "departed page cannot accept a late catalog");
+        Equal(reenter ? 2 : 1, coordinator.SpellReads.Count, "only real appearances read the catalog");
+        Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count, "departure and return never purchase learning");
+    }
+
+    private static async Task SpellIdentityChangeAsync(string change)
+    {
+        var coordinator = SpellCoordinator();
+        var entry = coordinator.Current;
+        var response = HoldSpellRead(coordinator);
+        var page = new CareerSpellLearningPage(coordinator, entry);
+        _ = new NavigationPage(page);
+        Lifecycle(page, "OnAppearing");
+        coordinator.Current = change switch
+        {
+            "owner" => entry with { OwnerKey = "owner-b" },
+            "workspace" => entry with { Workspace = "workspace-b" },
+            _ => entry with { Revision = entry.Revision + 1 }
+        };
+        response.SetResult(new(entry, null, coordinator.SpellCatalog));
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+        Equal(0, SpellRows(page).Length, "changed binding rejects the old catalog");
+        Equal(1, coordinator.SpellReads.Count, "navigation callback cannot adopt a changed revision or identity");
+        Lifecycle(page, "OnDisappearing");
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(change == "revision" ? 2 : 1, coordinator.SpellReads.Count, "reappearance only rereads within the same identity");
+        Equal(change == "revision", SpellRows(page).Any(x => x.IsEnabled), "only the original owner and workspace can reopen learning");
+        Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count, "identity changes never purchase learning");
     }
 
     private static Button[] SpellRows(CareerSpellLearningPage page)
