@@ -157,6 +157,9 @@ internal static partial class AfterRunAuthorityHarness
                 "Resume replaced the original review or failed to navigate.");
             f.Navigation.Stack.RemoveAt(f.Navigation.Stack.Count - 1);
             var window = new Window(f.Page);
+            // Attaching the window installs its own navigation proxy.
+            // Keep the fixture stack in place for the next review.
+            ((NavigationProxy)f.Page.Navigation).Inner = f.Navigation;
             using var alerts = new IssuedPageAlerts(f.Page, window, confirm: args => args.SetResult(true));
             await alerts.PreflightAsync();
             await f.CallAsync("AbandonReviewedAsync");
@@ -276,7 +279,10 @@ internal static partial class AfterRunAuthorityHarness
             category.SelectedIndex = 1;
             var quote = controls.OfType<Button>().Single(row => row.AutomationId == "sr5-career-knowledge-custom-quote");
             Require(!quote.IsEnabled, "Pending recovery enabled named quote creation.");
-            await ui.BeginAsyncVoid(() => ((IButtonController)quote).SendClicked());
+            // MAUI can suppress a disabled click before it reaches the async handler.
+            // Drain any work it did admit, then exercise the review guard directly.
+            ((IButtonController)quote).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync();
             await CallAsync("OpenReviewAsync");
             Require(typeof(Sr5CareerKnowledgeSkillWizardPage).GetField("_selected", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(Page) is null && Navigation.Stack.Count == 1,
