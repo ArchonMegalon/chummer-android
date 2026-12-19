@@ -7,6 +7,7 @@ using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Storage;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -214,7 +215,12 @@ internal static partial class AfterRunAuthorityHarness
         Require(fresh.Skills.Single(row => row.Identity == skill.Identity).TotalBaseRating == 6,
             "The live editor did not advance beyond the original quote.");
         var reopened = new Sr5CareerActiveSkillWizardPage(runtime.Coordinator, fresh);
-        var recovery = new NavigationPage(reopened);
+        // Continue belongs to the receipt recovered by the current chooser.
+        // Leave the previous navigation stack before re-entering the wizard.
+        IssuedPageLifecycle(receiptPage, "OnDisappearing");
+        var recoveryRoot = new ContentPage();
+        var recovery = new NavigationPage(recoveryRoot);
+        await recovery.PushAsync(reopened, false);
         var recoveryWindow = new Window(recovery);
         using (var alerts = new IssuedPageAlerts(reopened, recoveryWindow))
         {
@@ -231,7 +237,8 @@ internal static partial class AfterRunAuthorityHarness
             RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
             IssuedPageLifecycle(reopened, "OnDisappearing");
         }
-        using (var alerts = new IssuedPageAlerts(receiptPage, window))
+        receiptPage = (Sr5CareerActiveSkillReceiptPage)recovery.CurrentPage;
+        using (var alerts = new IssuedPageAlerts(receiptPage, recoveryWindow))
         {
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
             RequireCompactCareerDetails(receiptPage, "sr5-career-active-skill-receipt-details",
@@ -243,14 +250,36 @@ internal static partial class AfterRunAuthorityHarness
             var next = MinimalVisible(receiptPage).OfType<Button>().Single(x =>
                 x.AutomationId == "sr5-career-active-skill-receipt-acknowledge");
             Require(next.Text == "Continue", "Receipt still asks the player to acknowledge technical evidence.");
-            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked()));
-            Require(alerts.Titles.Count == 0 && ReferenceEquals(navigation.CurrentPage, root),
-                "Continue failed to finish the saved advancement.");
+            // Continue checks for a linked Downtime plan before clearing the receipt.
+            // Use the real store under this test runner's private directory.
+            var prior = FileSystem.Current;
+            var setCurrent = typeof(FileSystem).GetMethod("SetCurrent",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                ?? throw new InvalidOperationException("MAUI file system adapter unavailable.");
+            try
+            {
+                setCurrent.Invoke(null, [new SkillTestFileSystem(runtime.StateDirectory)]);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked()));
+            }
+            finally
+            {
+                setCurrent.Invoke(null, [prior]);
+            }
+            Require(alerts.Titles.Count == 0 && ReferenceEquals(recovery.CurrentPage, recoveryRoot),
+                "Continue failed to finish the saved advancement. " + string.Join(" / ", alerts.Messages));
         }
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
         foreach (var page in new NativePageBase[] { choose, reviewPage, receiptPage })
             IssuedPageLifecycle(page, "OnDisappearing");
         Console.WriteLine("PASS compact Career skill: real choose/review/save/Continue, visible rating/cost/balance, IDs collapsed, exact expandable details, no write on disclosure/acknowledgement.");
+    }
+
+    private sealed class SkillTestFileSystem(string directory) : IFileSystem
+    {
+        public string AppDataDirectory => directory;
+        public string CacheDirectory => throw new NotSupportedException();
+        public Task<Stream> OpenAppPackageFileAsync(string filename) => throw new NotSupportedException();
+        public Task<bool> AppPackageFileExistsAsync(string filename) => throw new NotSupportedException();
     }
 
     private static void RequireCompactCareerDetails(ContentPage page, string detailsId, string primaryId, string exactIdentity)

@@ -2,6 +2,7 @@ using Chummer.Android.Native;
 
 internal static partial class Program
 {
+    private const string ManageLifestyles = "sr5-career-lifestyle-maintenance-open";
     private const string Payment = "sr5-career-lifestyle-payment-";
     private const string LifestyleList = "sr5-career-lifestyles-";
     private const string UnknownPayment = "The payment result could not be checked. Reopen Lifestyles and check the original result before starting another payment.";
@@ -221,13 +222,14 @@ internal static partial class Program
         coordinator.PaymentStateResults.Enqueue(() => Task.FromResult<CareerLifestylePaymentScreen?>(null));
         var page = await OpenPaymentPageAsync(coordinator);
         Check(PaymentHas(page, LifestyleList + "payment-unavailable"), "missing payment state has contextual feedback");
-        Equal(Sr5CareerFlowStrings.Text("Lifestyle payments are unavailable. Viewing this list does not spend Nuyen."),
+        Equal(Sr5CareerFlowStrings.Text(coordinator.CareerLifestylePaymentUnavailableReason
+            ?? "Lifestyle payments are unavailable. Viewing this list does not spend Nuyen."),
             Find<Label>(page, LifestyleList + "payment-unavailable").Text!, "failed read keeps recovery on this page");
         Check(!PaymentHas(page, LifestyleList + "unavailable") && !PaymentHas(page, LifestyleList + "empty"),
             "readable lifestyles are neither unavailable nor empty");
         Check(VisibleText(page).Contains("Payment home " + coordinator.Current.OwnerKey + "/" + coordinator.Current.Workspace),
             "saved lifestyle remains readable without payment data");
-        Check(Button(page, Payment + "maintenance-open").IsEnabled, "missing payment data does not block Manage");
+        Check(Button(page, ManageLifestyles).IsEnabled, "missing payment data does not block Manage");
         Check(!PaymentHas(page, ReviewPaymentId(coordinator)) && !PaymentHas(page, Payment + "confirm")
             && !PaymentHas(page, Payment + "recover") && !PaymentHas(page, Payment + "cancel"),
             "missing payment data grants no payment or discard action");
@@ -247,7 +249,7 @@ internal static partial class Program
         Equal((2, 2, 0, 0, 0, 0), PaymentActivity(coordinator), "unresolved reload only rereads state and saved list");
         Check(PaymentHas(page, LifestyleList + "payment-unavailable") && Button(page, LifestyleList + "reload").IsEnabled,
             "reload remains available while payment data is still missing");
-        Check(Button(page, Payment + "maintenance-open").IsEnabled, "Manage remains available after another failed payment read");
+        Check(Button(page, ManageLifestyles).IsEnabled, "Manage remains available after another failed payment read");
         Check(VisibleText(page).Contains("Payment home " + coordinator.Current.OwnerKey + "/" + coordinator.Current.Workspace),
             "another failed payment read preserves the readable saved list");
         var activity = PaymentActivity(coordinator);
@@ -321,7 +323,7 @@ internal static partial class Program
         var coordinator = new RunnerSessionCoordinator();
         var page = await OpenMissingPaymentStateAsync(coordinator);
         var reload = Button(page, LifestyleList + "reload");
-        await ClickAsync(page, Button(page, Payment + "maintenance-open"));
+        await ClickAsync(page, Button(page, ManageLifestyles));
         Check(page.Navigation.NavigationStack.LastOrDefault() is CareerLifestyleMaintenancePage,
             "Manage opens maintenance while payment data is unavailable");
         var activity = PaymentActivity(coordinator);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
