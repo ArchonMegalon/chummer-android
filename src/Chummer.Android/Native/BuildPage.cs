@@ -1664,7 +1664,8 @@ public sealed class BuildPage : NativePageBase
                 : Coordinator.State.Error ?? Coordinator.Surface.Error!;
             _body.Add(NativeTheme.Body(message, NativeTheme.Danger));
         }
-        else if (!string.IsNullOrWhiteSpace(Coordinator.Notice))
+        else if (!string.IsNullOrWhiteSpace(Coordinator.Notice)
+            && !PhoneStrings.IsRedundantRosterNotice(Coordinator.Notice, Coordinator.State.OpenWorkspaces.Count))
         {
             _body.Add(NativeTheme.Body(ReadableNotice!, NativeTheme.Muted));
         }

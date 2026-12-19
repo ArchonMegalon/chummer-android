@@ -7,7 +7,7 @@ namespace Chummer.Android.Native;
 /// Resource-backed native phone copy. Callers provide an explicit English fallback so a missing
 /// or damaged satellite assembly remains usable and can be detected by completeness tests.
 /// </summary>
-public static class PhoneStrings
+public static partial class PhoneStrings
 {
     internal static string CollectionToggleLabel(string? label, string fallback) =>
         string.IsNullOrWhiteSpace(label) ? fallback : label switch
@@ -44,17 +44,6 @@ public static class PhoneStrings
         _ => Get("CharacterPdfPreparationFailed", "The current character sheet could not be prepared. Please try again.")
     };
 
-    internal static string? RunnerDisplayRefusal(string? error) => error switch
-    {
-        Chummer.Application.Workspaces.WorkspaceDisplayRefusal.ObservationEnded => Get(
-            "RunnerDisplayObservationEnded", "This view has ended. Return to saved runners and select the runner again to start a new read-only check."),
-        Chummer.Application.Workspaces.WorkspaceDisplayRefusal.IncompleteProjection => Get(
-            "RunnerDisplayProjectionIncomplete", "This runner's details could not be displayed. Keep the saved runner. Check for an app update in Settings; if the problem continues, use Report a problem."),
-        Chummer.Application.Workspaces.WorkspaceDisplayRefusal.Unavailable => Get(
-            "RunnerDisplayUnavailable", "This runner could not be verified for the current account and rules. Check your account in Settings. If its rules are missing, open it on the source device with its original rules and transfer it again. Keep the saved runner."),
-        _ => null
-    };
-
     // The shared presenter retains canonical English feedback. Translate only
     // exact known notices at the display boundary, never the underlying state
     // or arbitrary exception/user text. In particular this grants no save or
@@ -79,10 +68,24 @@ public static class PhoneStrings
             case "Workspace verification unavailable. Recent-file attribution was not recorded.":
                 return Get("RunnerNoticeVerificationUnavailable",
                     "Workspace verification unavailable. Recent-file attribution was not recorded.");
-            case "Restored 1 runner dossier.":
-                return Get("RunnerNoticeRestoredOne", "Restored 1 runner dossier.");
         }
 
+        return RestoredRunnerCount(notice) switch
+        {
+            1 => Get("RunnerNoticeRestoredOne", "Restored 1 runner dossier."),
+            int count => Format("RunnerNoticeRestoredMany", "Restored {0} runner dossiers.", count),
+            null => notice
+        };
+    }
+
+    // The roster and sheet already show the result of a normal restore.
+    // Keep an empty or mismatched count visible, along with any extra context.
+    internal static bool IsRedundantRosterNotice(string? notice, int openRunnerCount)
+        => openRunnerCount > 0 && RestoredRunnerCount(notice) == openRunnerCount;
+
+    private static int? RestoredRunnerCount(string? notice)
+    {
+        if (notice == "Restored 1 runner dossier.") return 1;
         const string prefix = "Restored ";
         const string suffix = " runner dossiers.";
         if (notice is not null && notice.StartsWith(prefix, StringComparison.Ordinal)
@@ -94,10 +97,10 @@ public static class PhoneStrings
             if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int count)
                 && count != 1
                 && digits.SequenceEqual(count.ToString(CultureInfo.InvariantCulture).AsSpan()))
-                return Format("RunnerNoticeRestoredMany", "Restored {0} runner dossiers.", count);
+                return count;
         }
 
-        return notice;
+        return null;
     }
 
     // Display only. Workspace selection/deletion must continue using the retained

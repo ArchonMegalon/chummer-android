@@ -860,6 +860,14 @@ internal static partial class AfterRunAuthorityHarness
             "Missing catalog and empty journals did not route to the actual local reward page.");
         var rewardBody = (VerticalStackLayout)((ScrollView)((ContentPage)reward).Content!).Content;
         var view = rewardBody.Children.OfType<Sr5AfterRunRewardView>().Single();
+        Require(ReferenceEquals(rewardBody.Children[0], view),
+            "After Run placed supporting actions before the current local reward stage.");
+        Require(rewardBody.Children.Count == 5
+                && rewardBody.Children[1] is Sr5AfterRunSavedReceiptAction
+                && rewardBody.Children[2] is Sr5AfterRunInjuriesView
+                && rewardBody.Children[3] is Button { AutomationId: "sr5-after-run-reward-natural-recovery" }
+                && rewardBody.Children[4] is Label { Text.Length: > 0 },
+            "Reward-first entry removed or reordered the supporting receipt, injuries, Play action or description.");
         Require(RewardElement<Button>(view, "sr5-reward-preview").IsEnabled
                 && !RewardElement<Button>(view, "sr5-reward-confirm").IsEnabled,
             "Factory did not hand its prepared editable model to the actual native reward controls.");

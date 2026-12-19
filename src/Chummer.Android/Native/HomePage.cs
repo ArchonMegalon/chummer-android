@@ -1653,9 +1653,10 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         {
             _announcedTransferFeedback = null;
         }
+        var state = Coordinator.State;
+        if (PhoneStrings.IsRedundantRosterNotice(Coordinator.Notice, state.OpenWorkspaces.Count)) return;
         string? notice = ReadableNotice;
         if (string.IsNullOrWhiteSpace(notice)) return;
-        var state = Coordinator.State;
         bool unsavedSwitch = HasUnsavedWorkspaceSwitchNotice;
         var label = NativeTheme.Body(notice);
         label.AutomationId = "home-action-notice";
