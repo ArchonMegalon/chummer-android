@@ -444,6 +444,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunCareerMagicCorePersistenceAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--career-deferred-echo-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerDeferredEchoCorePersistenceAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-magic-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerMagicNativeAsync(args[1]);
