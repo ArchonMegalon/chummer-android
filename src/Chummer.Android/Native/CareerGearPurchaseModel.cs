@@ -47,9 +47,27 @@ internal sealed record CareerGearPurchaseInput(CharacterCareerGearPurchaseCatalo
                 ? Autosoft is null && AutosoftHost is null
                 : Autosoft is not null && Row.AutosoftChoices?.Contains(Autosoft) == true
                     && AutosoftHost is not null && Row.AutosoftHosts?.Contains(AutosoftHost) == true)
-            && decimal.TryParse(Quantity, NumberStyles.Number, CultureInfo.CurrentCulture, out quantity)
-            && decimal.TryParse(MarkupPercent, NumberStyles.Number, CultureInfo.CurrentCulture, out markup);
-        // The catalog describes the controls; Core Preview validates exact inputs and funds.
+            && TryAmount(Quantity, out quantity)
+            && TryAmount(MarkupPercent, out markup);
+    }
+
+    private static bool TryAmount(string? text, out decimal amount)
+    {
+        amount = 0m;
+        if (string.IsNullOrWhiteSpace(text) || text.Contains('\0')) return false;
+        // A misplaced group separator must never turn 2.5 into 25. Allow a signed
+        // markup, and leave all price, range and increment rules to Core.
+        const NumberStyles style = NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite
+            | NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        var culture = CultureInfo.CurrentCulture;
+        if (!decimal.TryParse(text, style, culture, out decimal parsed)) return false;
+        string separator = culture.NumberFormat.NumberDecimalSeparator;
+        int point = text.IndexOf(separator, StringComparison.Ordinal);
+        // Decimal.TryParse can silently round a long fraction to fit the coefficient.
+        if (point >= 0 && text.AsSpan(point + separator.Length).TrimEnd().TrimEnd('0').Length > parsed.Scale)
+            return false;
+        amount = parsed;
+        return true;
     }
 
     // Restore UI intent against a newly read catalog, never an old authority or quote.

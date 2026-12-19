@@ -5,6 +5,29 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void VerifyGearAmounts(CareerGearPurchaseInput input)
+    {
+        var original = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var (culture, point, group) in new[] { ("en-US", ".", ","), ("de-DE", ",", ".") })
+            {
+                System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+                var local = input with { Quantity = "2", MarkupPercent = "-2" + point + "50" };
+                Require(local.TryValues(out var count, out var markup) && count == 2m && markup == -2.50m,
+                    "Use the entered local price adjustment including its sign.");
+                foreach (string invalid in new[] { "2" + group + "5", "1" + group + "000" + point + "5",
+                    "3" + point + new string('0', 29) + "1", "5-", "1\0" })
+                {
+                    Require(!(local with { Quantity = invalid }).TryValues(out _, out _)
+                            && !(local with { MarkupPercent = invalid }).TryValues(out _, out _),
+                        "Do not silently remove separators or round user-entered gear amounts.");
+                }
+            }
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = original; }
+    }
+
     // Managed navigation with the existing isolated Core runtime. Native Android
     // lifecycle/input acceptance remains a separate downstream check.
     public static async Task RunBeforeRunPurchaseEntryAsync(string contentRoot)
@@ -111,6 +134,28 @@ internal static partial class AfterRunAuthorityHarness
                         await Click(Find(shop, "sr5-career-gear-change-item"));
                         await Click(Find(shop, "sr5-career-gear-select-0"));
                         Require(ReferenceEquals(screen.Input?.Row, stock), "The first button must select the standard flashlight.");
+                    var options = ((VerticalStackLayout)((ScrollView)shop.Content!).Content).Children;
+                    var details = options.OfType<VerticalStackLayout>().Single(v => v.AutomationId == "sr5-career-gear-details");
+                    var toggle = Find(shop, "sr5-career-gear-toggle-details");
+                    var quantity = options.OfType<Entry>().Single(e => e.AutomationId == "sr5-career-gear-quantity");
+                    var markup = options.OfType<Entry>().Single(e => e.AutomationId == "sr5-career-gear-markup");
+                    Require(!details.IsVisible && !options.OfType<Picker>().Any(p => p.AutomationId == "sr5-career-gear-rating")
+                            && options.IndexOf(Find(shop, "sr5-career-gear-preview")) < options.IndexOf(toggle),
+                        "An unrated item must offer review without an empty rating choice or expanded limits.");
+                    quantity.Text = "2";
+                    markup.Text = "-5";
+                    var edited = screen.Input!;
+                    Require(toggle.IsEnabled, "Item details must be accessible.");
+                    ((IButtonController)toggle).SendClicked();
+                    Require(details.IsVisible && details.Children.OfType<Label>().Any(l => l.AutomationId == "sr5-career-gear-quantity-limits")
+                            && details.Children.OfType<Label>().Any(l => l.AutomationId == "sr5-career-gear-markup-limits"),
+                        "The catalog limits must be available on demand.");
+                    Require(toggle.IsEnabled, "Item details must be accessible.");
+                    ((IButtonController)toggle).SendClicked();
+                    Require(!details.IsVisible && ReferenceEquals(edited, screen.Input) && edited.Quantity == "2"
+                            && edited.MarkupPercent == "-5" && quantity.Text == "2" && markup.Text == "-5",
+                        "Viewing the limits must preserve the current quantity and signed markup.");
+                    VerifyGearAmounts(edited);
                         await Click(Find(shop, "sr5-career-gear-change-item"));
                         Require(screen.Input is null && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
                             "Switching items without confirming must not purchase either item.");

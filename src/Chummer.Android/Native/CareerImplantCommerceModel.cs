@@ -13,7 +13,7 @@ internal sealed record CareerImplantCommerceReview(CareerImplantCommerceScreen S
     CharacterCareerImplantCommercePreview Preview);
 internal sealed record CareerImplantCommercePreviewState(CharacterCareerImplantCommerceOutcome Outcome,
     CareerImplantCommerceReview? Review = null, string? Blocker = null);
-internal enum CareerImplantCommerceStatus { Pending, Saved }
+internal enum CareerImplantCommerceStatus { Pending, Saved, NotApplied }
 internal sealed record CareerImplantCommerceResolution(CareerImplantCommerceStatus Status,
     CareerSocialEntry Entry, CareerImplantCommercePending? Pending,
     CharacterCareerImplantCommerceReceipt? Receipt = null);

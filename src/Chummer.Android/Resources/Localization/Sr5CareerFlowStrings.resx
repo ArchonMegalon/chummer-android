@@ -1553,6 +1553,7 @@ Group name: {8}</value></data>
   <data name="Stopped waiting. Check any pending implant result before trying again." xml:space="preserve"><value>Stopped waiting. Check any pending implant result before trying again.</value></data>
   <data name="Stopping. Any submitted implant action still needs its result checked." xml:space="preserve"><value>Stopping. Any submitted implant action still needs its result checked.</value></data>
   <data name="The implant result could not be checked. Reopen this page before starting another operation." xml:space="preserve"><value>The implant result could not be checked. Reopen this page before starting another operation.</value></data>
+  <data name="This action did not change your implant or Nuyen." xml:space="preserve"><value>This action did not change your implant or Nuyen.</value></data>
   <data name="The original implant result is unresolved. Check it again before starting another action." xml:space="preserve"><value>The original implant result is unresolved. Check it again before starting another action.</value></data>
   <data name="This implant action is unavailable. Refresh and review again." xml:space="preserve"><value>This implant action is unavailable. Refresh and review again.</value></data>
   <data name="Upgrade implant grade" xml:space="preserve"><value>Upgrade implant grade</value></data>
