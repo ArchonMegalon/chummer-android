@@ -116,7 +116,8 @@ public sealed class Sr5CareerReputationView : ContentView
         _historySource = _model.History; _supersededSource = _model.SupersededHistory;
         _historyEntries = _model.History.Concat(_model.SupersededHistory)
             .OrderByDescending(e => e.Command.Binding.WorkspaceRevision).Skip(_historyPage * PageSize).Take(PageSize).ToArray();
-        _history.ItemsSource = _historyEntries.Select(e => Format("HistoryRow", e.Command.Binding.WorkspaceRevision,
+        _history.ItemsSource = _historyEntries.Select(e => Format("HistoryRow",
+            e.Phase == Sr5CareerReputationPhase.Applied ? e.Receipt!.CommittedWorkspaceRevision : e.Command.Binding.WorkspaceRevision,
             T(e.Phase == Sr5CareerReputationPhase.Applied ? "Recorded" : "Superseded"), e.Command.Request.Reason)).ToArray();
         _history.SelectedIndex = -1;
     }

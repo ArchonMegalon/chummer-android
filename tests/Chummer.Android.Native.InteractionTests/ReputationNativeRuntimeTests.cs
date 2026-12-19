@@ -94,9 +94,28 @@ internal static partial class AfterRunAuthorityHarness
         var reopened = await runtime.Coordinator.PrepareCareerReputationEntryAsync();
         Require(reopened.History.Count == 1 && reopened.CanEdit && !reopened.CanFinish,
             "Reconstructed entry lost history or auto-resumed a write.");
-        await reopened.ResumeHistoryAsync(model.OperationId);
+        var reopenedView = new Sr5CareerReputationView(reopened, action => action(), () => Task.CompletedTask);
+        var historyPicker = ReputationElement<Picker>(reopenedView, "history");
+        var resume = ReputationElement<Button>(reopenedView, "resume");
+        string expectedHistoryRow = string.Format(CultureInfo.CurrentCulture,
+            PhoneStrings.Get("ReputationWizardHistoryRow", "HistoryRow"), saved.SavedRevision,
+            PhoneStrings.Get("ReputationWizardRecorded", "Recorded"), model.Checkpoint!.Command.Request.Reason);
+        Require(historyPicker.IsVisible && historyPicker.IsEnabled && historyPicker.Items.Count == 1
+                && historyPicker.Items[0] == expectedHistoryRow,
+            "Reentered reputation picker did not show the actual committed character save.");
+        Require(historyPicker.SelectedIndex == -1 && !resume.IsEnabled,
+            "Reentered reputation history selected or resumed an operation automatically.");
+        historyPicker.SelectedIndex = 0;
+        Require(historyPicker.SelectedIndex == 0 && resume.IsEnabled,
+            "Selecting the saved reputation receipt did not enable explicit history resume.");
+        await ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked());
+        await ui.DrainDispatchedAsyncVoidAsync();
         Require(reopened.CanFinish && reopened.Checkpoint?.CommandDigest == model.Checkpoint?.CommandDigest,
             "Explicit receipt history resume did not preserve the original operation.");
+        Require(reopened.OperationId == model.OperationId
+                && reopened.Checkpoint?.Receipt?.CommittedWorkspaceRevision == saved.SavedRevision
+                && historyPicker.Items.Count == 1 && historyPicker.Items[0] == expectedHistoryRow,
+            "Picker resume changed the operation or disagreed with its committed character save.");
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
         Require(!reward.CanContinue, "Child save left the old reward handoff current.");
         await navigation.PopAsync();
