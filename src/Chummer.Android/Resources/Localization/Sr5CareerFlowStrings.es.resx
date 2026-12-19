@@ -5646,6 +5646,15 @@ No se añadió ninguna especialización. No se gastó Karma.</value></data>
     <value>{0}: {1} → {2} · {3} Karma</value>
   </data>
   <data name="Choices could not be loaded." xml:space="preserve"><value>No se pudieron cargar las opciones.</value></data>
+  <data name="Cost percentage" xml:space="preserve"><value>Porcentaje del coste</value></data>
+  <data name="Roommates" xml:space="preserve"><value>Compañeros de piso</value></data>
+  <data name="Split cost with roommates" xml:space="preserve"><value>Compartir el coste con los compañeros de piso</value></data>
+  <data name="Use trust fund" xml:space="preserve"><value>Usar el fondo fiduciario</value></data>
+  <data name="Area increase" xml:space="preserve"><value>Mejora de la zona</value></data>
+  <data name="Comforts increase" xml:space="preserve"><value>Mejora de las comodidades</value></data>
+  <data name="Security increase" xml:space="preserve"><value>Mejora de la seguridad</value></data>
+  <data name="Bonus lifestyle points" xml:space="preserve"><value>Puntos de estilo de vida adicionales</value></data>
+  <data name="Enter whole numbers for area, comforts, security and bonus lifestyle points." xml:space="preserve"><value>Introduce números enteros para la zona, las comodidades, la seguridad y los puntos de estilo de vida adicionales.</value></data>
   <data name="Enter a valid percentage and whole number of roommates." xml:space="preserve"><value>Introduce un porcentaje válido y un número entero de compañeros de piso.</value></data>
   <data name="This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources." xml:space="preserve"><value>Este estilo de vida guardado solo se puede consultar aquí porque sus opciones no se pueden comprobar con las fuentes actuales del runner.</value></data>
   <data name="This saved lifestyle cannot be safely selected for editing. It can only be viewed here." xml:space="preserve"><value>Este estilo de vida guardado no se puede seleccionar con seguridad para editarlo. Aquí solo se puede consultar.</value></data>
