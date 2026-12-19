@@ -110,7 +110,47 @@ internal static partial class AfterRunAuthorityHarness
                     Require(navigation.CurrentPage is CareerGearPurchasePage, "Before Run must open the shipping Career gear shop.");
                     var shop = (CareerGearPurchasePage)navigation.CurrentPage;
                     Require(ReferenceEquals(Field(shop, "_entry"), originalEntry), "The shop must receive the exact displayed entry.");
-                    IssuedPageLifecycle(parent, "OnDisappearing"); appeared = shop; await Appear(shop);
+                    IssuedPageLifecycle(parent, "OnDisappearing");
+                    appeared = shop;
+                    async Task CancelCatalogWait(bool reload)
+                    {
+                        var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
+                        await activation.WaitAsync();
+                        Button back;
+                        try
+                        {
+                            Task loading = reload
+                                ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, "sr5-career-gear-reload")).SendClicked())
+                                : ui.BeginAsyncVoid(() => IssuedPageLifecycle(shop, "OnAppearing"));
+                            Require(!loading.IsCompleted, "The catalog must wait for workspace activation.");
+                            back = Find(shop, "sr5-career-gear-back");
+                            Require(back.IsEnabled && ((ScrollView)shop.Content!).Content!.IsEnabled
+                                && IssuedElements(shop).OfType<ActivityIndicator>().Any(x => x.IsRunning)
+                                && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-confirm" or "sr5-career-gear-reload"),
+                                "While the catalog loads, offer Back without a duplicate load or purchase.");
+                            // The loading callback still owns the UI pump. Join both callbacks after leaving.
+                            ((IButtonController)back).SendClicked();
+                            await Task.Yield();
+                            Require(ReferenceEquals(navigation.CurrentPage, parent), "Back must leave without waiting for the catalog.");
+                            IssuedPageLifecycle(shop, "OnDisappearing");
+                            await loading.WaitAsync(TimeSpan.FromSeconds(5));
+                            Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!,
+                                "Leaving must discard the waiting screen and release its controls.");
+                        }
+                        finally { activation.Release(); }
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        await navigation.PushAsync(shop);
+                        await Appear(shop);
+                        await Click(back);
+                        Require(ReferenceEquals(navigation.CurrentPage, shop) && Find(shop, "sr5-career-gear-reload").IsEnabled,
+                            "A detached Back button cannot leave or disable the next appearance.");
+                    }
+                    if (!linked)
+                    {
+                        await CancelCatalogWait(reload: false);
+                        await CancelCatalogWait(reload: true);
+                    }
+                    else await Appear(shop);
                     var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
                     Require(screen.Entry == originalEntry && screen.CatalogResult?.Catalog is not null,
                         "The real catalog must bind the original saved owner, runner and revision.");

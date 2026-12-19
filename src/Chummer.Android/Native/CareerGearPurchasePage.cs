@@ -34,11 +34,17 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     protected override void OnAppearing()
     {
+        ShowCatalogWait();
+        base.OnAppearing();
+    }
+
+    private void ShowCatalogWait()
+    {
         _body.Clear();
         _openingProgress.IsRunning = true;
         _body.Add(_openingProgress);
         Notice(Text("Loading the gear catalog…"), "sr5-career-gear-opening-status");
-        base.OnAppearing();
+        AddBack(() => _openingProgress.IsRunning);
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
@@ -46,9 +52,10 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = new();
+        using var loading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         long appearance = CaptureAppearanceGeneration();
         await LoadAsync(() => IsCurrentAppearanceGeneration(appearance)
-            && Coordinator.IsCareerGearPurchaseIdentityCurrent(_entry), cancellationToken);
+            && Coordinator.IsCareerGearPurchaseIdentityCurrent(_entry), loading.Token);
     }
 
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
@@ -60,8 +67,10 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _catalogLoadFailed = false;
         try
         {
-            var screen = await Coordinator.LoadCareerGearPurchaseAsync(_entry, currentPage, token);
-            if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+            // A synchronous Core catalog read may finish after the page is gone.
+            // Stop waiting here while the coordinator retains its workspace lock until the read exits.
+            var screen = await Coordinator.LoadCareerGearPurchaseAsync(_entry, currentPage, token).WaitAsync(token);
+            if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -76,6 +85,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = null;
+        _busy = false;
+        _body.IsEnabled = true;
         if (_review is { } review) Coordinator.CancelCareerGearPurchase(review);
         _review = null;
         _screen = null;
@@ -134,14 +145,44 @@ public sealed class CareerGearPurchasePage : NativePageBase
         else if (screen.Input is { } input) RenderOptions(screen, input, Current);
         else RenderCatalog(screen, catalog, Current);
 
-        Action(_completedPurchase?.Status == CareerGearPurchaseStatus.Saved ? "Shop for more gear" : "Reload catalog", "sr5-career-gear-reload", Current, token =>
+        var reload = NativeTheme.SecondaryButton(Text(_completedPurchase?.Status == CareerGearPurchaseStatus.Saved
+            ? "Shop for more gear" : "Reload catalog"));
+        reload.AutomationId = "sr5-career-gear-reload";
+        reload.Clicked += async (_, _) =>
         {
-            if (_completedPurchase is not null) _notice = null;
-            return LoadAsync(Current, token);
-        });
+            if (!Current() || _busy || _lifetime is not { } lifetime) return;
+            await RunAsync(async () =>
+            {
+                if (!Current() || !ReferenceEquals(lifetime, _lifetime)) return;
+                _busy = true;
+                try
+                {
+                    if (_completedPurchase is not null) _notice = null;
+                    ShowCatalogWait();
+                    await LoadAsync(Current, lifetime.Token);
+                }
+                finally
+                {
+                    if (ReferenceEquals(lifetime, _lifetime)) _busy = false;
+                }
+            });
+        };
+        _body.Add(reload);
+        AddBack(() => Current() && !_busy);
+    }
+
+    private void AddBack(Func<bool> available)
+    {
         var back = NativeTheme.SecondaryButton(Text("Back"));
         back.AutomationId = "sr5-career-gear-back";
-        back.Clicked += async (_, _) => { if (Current() && !_busy) await Navigation.PopAsync(); };
+        back.Clicked += async (_, _) =>
+        {
+            if (!available() || !_body.Children.Contains(back) || !back.IsEnabled || Navigation.ModalStack.Count != 0
+                || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+            back.IsEnabled = false;
+            try { await Navigation.PopAsync(); }
+            finally { back.IsEnabled = true; }
+        };
         _body.Add(back);
     }
 
@@ -419,7 +460,6 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 "sr5-career-gear-confirm" => "Saving reviewed purchase…",
                 "sr5-career-gear-recover" => "Checking original purchase receipt…",
                 "sr5-career-gear-preview" => "Reviewing purchase cost…",
-                "sr5-career-gear-reload" => "Loading the gear catalog…",
                 _ => "Updating gear shop…"
             });
             string idleText = button.Text;
@@ -452,8 +492,11 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 progress.IsRunning = false;
                 _body.Children.Remove(status);
                 _body.Children.Remove(progress);
-                _busy = false;
-                _body.IsEnabled = true;
+                if (_lifetime?.Token == token)
+                {
+                    _busy = false;
+                    _body.IsEnabled = true;
+                }
             }
         };
         _body.Add(button);
