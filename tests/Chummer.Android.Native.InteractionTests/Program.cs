@@ -782,6 +782,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunCareerQualityAsync(args[1]);
             return;
         }
+        if (args.Length == 1 && args[0] == "--career-knowledge-recovery")
+        {
+            await AfterRunAuthorityHarness.RunSr5KnowledgeRecoveryPageAsync();
+            return;
+        }
         if (args.Length == 3 && args[0] == "--career-saved-profile-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerSavedProfileAsync(args[1], args[2]);
