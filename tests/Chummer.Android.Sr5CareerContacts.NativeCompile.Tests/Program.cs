@@ -68,10 +68,10 @@ internal static partial class Program
         {
             string read = actionsRead ? "actions" : "list";
             await Case($"held initial contacts {read} read shares navigation and renders loading",
-                () => HeldContactsAppearanceAsync(actionsRead));
+                () => OnContactsUiThreadAsync(() => HeldContactsAppearanceAsync(actionsRead)));
             foreach (bool failure in new[] { false, true })
                 await Case($"contacts Close and return during held {read} read (stale failure={failure})",
-                    () => HeldContactsReturnAsync(actionsRead, failure));
+                    () => OnContactsUiThreadAsync(() => HeldContactsReturnAsync(actionsRead, failure)));
         }
         foreach (string change in new[] { "owner", "workspace", "revision", "departure" })
             await Case($"retained contact draft / {change} during reload", () => RetainedDraftChangeAsync(change));
@@ -117,6 +117,38 @@ internal static partial class Program
         }
     }
 
+    // Android resumes page awaits on its UI context. A console runner otherwise lets
+    // appearance and both navigation callbacks mutate the same MAUI tree in parallel.
+    // Pump callbacks on this thread; already completed reads still complete inline.
+    private static Task OnContactsUiThreadAsync(Func<Task> test)
+    {
+        var previous = SynchronizationContext.Current;
+        using var context = new ContactsUiContext();
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            var task = test();
+            _ = task.ContinueWith(_ => context.Complete(), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            context.Drain();
+            task.GetAwaiter().GetResult();
+            return Task.CompletedTask;
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private sealed class ContactsUiContext : SynchronizationContext, IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object? State)> _callbacks = new();
+        public override void Post(SendOrPostCallback callback, object? state) => _callbacks.Add((callback, state));
+        internal void Complete() => _callbacks.CompleteAdding();
+        internal void Drain()
+        {
+            foreach (var (callback, state) in _callbacks.GetConsumingEnumerable()) callback(state);
+        }
+        public void Dispose() => _callbacks.Dispose();
+    }
+
     private static async Task<CareerContactsPage> OpenAsync(RunnerSessionCoordinator coordinator)
     {
         var page = new CareerContactsPage(coordinator, coordinator.Current);
@@ -159,18 +191,30 @@ internal static partial class Program
     private static async Task CloseContactsAsync(CareerContactsPage page,
         Microsoft.Maui.Controls.NavigationPage navigation, Microsoft.Maui.Controls.Button close)
     {
-        // Close bypasses the action gate, so LastAction does not observe its async handler.
-        var popped = new TaskCompletionSource<Microsoft.Maui.Controls.Page>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnPopped(object? sender, Microsoft.Maui.Controls.NavigationEventArgs args)
-            => popped.TrySetResult(args.Page);
-        navigation.Popped += OnPopped;
+        // Close bypasses the action gate. Observe the real stack/current-page change;
+        // the headless NavigationPage has no native handler to report Popped.
+        var stack = navigation.Navigation.NavigationStack;
+        int remaining = stack.Count - 1;
+        var destination = stack[^2];
+        var popped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ObservePop()
+        {
+            if (ReferenceEquals(navigation.CurrentPage, destination)
+                && navigation.Navigation.NavigationStack.Count == remaining
+                && !navigation.Navigation.NavigationStack.Contains(page)) popped.TrySetResult();
+        }
+        void OnCurrentPageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(Microsoft.Maui.Controls.NavigationPage.CurrentPage)) ObservePop();
+        }
+        navigation.PropertyChanged += OnCurrentPageChanged;
         try
         {
             ((Microsoft.Maui.Controls.IButtonController)close).SendClicked();
-            Check(ReferenceEquals(page, await popped.Task.WaitAsync(TimeSpan.FromSeconds(5))),
-                "loading Close pops the current contacts page");
+            ObservePop();
+            await popped.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        finally { navigation.Popped -= OnPopped; }
+        finally { navigation.PropertyChanged -= OnCurrentPageChanged; }
         // This headless harness drives lifecycle explicitly, as OpenAsync does.
         Lifecycle(page, "OnDisappearing");
         Check(!navigation.Navigation.NavigationStack.Contains(page), "Close returns to the preceding page");
@@ -251,6 +295,7 @@ internal static partial class Program
 
         await navigation.PushAsync(page, animated: false);
         Lifecycle(page, "OnAppearing");
+        Check(page.AppearanceRead.IsCompletedSuccessfully, "unheld return completes synchronously");
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
         await page.CompleteInitialNavigationAsync();
         Equal(3, coordinator.ListReadCount, "next synchronous appearance still reads once");
