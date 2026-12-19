@@ -163,9 +163,7 @@ public sealed partial class CreationGearPage
         }
         var preview = NativeTheme.PrimaryButton(LoadoutCopy("Preview", "Preview weapons and armor"));
         preview.AutomationId = "creation-loadout-preview";
-        preview.IsEnabled = state.Correction is not null
-            ? !SameLoadoutChoices(state.Inputs.OriginalSelections, LoadoutChoices(state))
-            : _newLoadout.Count > 0;
+        preview.IsEnabled = HasLoadoutChanges(state);
         preview.Clicked += async (_, _) => { if (Current()) await RunAsync(() => PreviewLoadoutAsync(state, appearance)); };
         body.Add(preview);
         _loadoutAction = preview;
@@ -300,6 +298,11 @@ public sealed partial class CreationGearPage
         pages.Add(next);
         body.Add(pages);
     }
+
+    private bool HasLoadoutChanges(CharacterCreationLoadoutState state)
+        => state.Correction is not null
+            ? !SameLoadoutChoices(state.Inputs.OriginalSelections, LoadoutChoices(state))
+            : _newLoadout.Count > 0;
 
     private CharacterCreationLoadoutSelections LoadoutChoices(CharacterCreationLoadoutState state)
     {

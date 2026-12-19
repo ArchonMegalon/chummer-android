@@ -46,6 +46,24 @@ internal static partial class AfterRunAuthorityHarness
             const string flashlight = "gear:c49a893a-d445-4aac-bec0-c8501cba4c2c";
             const string prefix = "creation-gear-basket-gear-c49a893a-d445-4aac-bec0-c8501cba4c2c";
             Button Button(string id) => MinimalVisible(page).OfType<Button>().Single(item => item.AutomationId == id);
+            var copy = AndroidSurfaceStrings.Resolve();
+            string[] BudgetText()
+            {
+                var header = MinimalVisible(page).OfType<Border>().Single(x => x.AutomationId == "creation-gear-saved-draft");
+                return MinimalVisible(header).OfType<Label>().Select(label => label.Text ?? "").ToArray();
+            }
+            var openingBudget = BudgetText();
+            Require(openingBudget.Contains(copy["Gear.BasketCost"]), "The initial basket price is missing.");
+            void CheckPendingBudget(int lines)
+            {
+                string[] header = BudgetText();
+                int index = Array.IndexOf(header, copy["Common.Lines"]);
+                Require(index >= 0 && index + 1 < header.Length && header[index + 1] == lines.ToString(copy.DisplayCulture)
+                    && header.Contains(copy["Gear.CoreWillCalculate"])
+                    && !header.Contains(copy["Gear.BasketCost"]) && !header.Contains(copy["Common.Remaining"])
+                    && !header.Contains(CreationFlowStrings.Get("Gear.SavedBasket", "missing")),
+                    "The budget must count draft lines and withhold saved amounts until review.");
+            }
             SearchBar Search() => MinimalVisible(page).OfType<SearchBar>().Single(item => item.AutomationId == "creation-gear-search");
             var search = Search();
             var catalog = MinimalVisible(page).OfType<Button>()
@@ -104,6 +122,7 @@ internal static partial class AfterRunAuthorityHarness
             StableCatalog();
             void EmptyBasket()
             {
+                Require(BudgetText().SequenceEqual(openingBudget), "Undoing an edit lost the original budget.");
                 Require(MinimalVisible(page).Any(item => item.AutomationId == "creation-gear-basket-empty"),
                     "Removing the last item did not restore the empty basket.");
                 if (!saved)
@@ -160,6 +179,7 @@ internal static partial class AfterRunAuthorityHarness
                 "Unselected equipment needs an add affordance and its original accessible name.");
             void CheckLine(int expected)
             {
+                CheckPendingBudget(1);
                 var card = MinimalVisible(page).OfType<Border>().Single(item => item.AutomationId == line);
                 Require(MinimalVisible(card).OfType<Label>().Any(label => label.Text == expected.ToString(CultureInfo.InvariantCulture))
                     && !MinimalVisible(page).Any(item => item.AutomationId == "creation-gear-basket-empty")
@@ -180,6 +200,18 @@ internal static partial class AfterRunAuthorityHarness
             EmptyBasket();
             Require(Marker() == "+" && SemanticProperties.GetDescription(add) == initialDescription,
                 "Removing equipment left an old quantity in the catalog or accessibility description.");
+            if (!saved)
+            {
+                var category = MinimalVisible(page).OfType<Button>().FirstOrDefault(item =>
+                    item.AutomationId?.StartsWith("creation-loadout-category-", StringComparison.Ordinal) == true);
+                if (category is not null) ((IButtonController)category).SendClicked();
+                var weapon = MinimalVisible(page).OfType<Button>().First(item => item.IsEnabled
+                    && item.AutomationId?.StartsWith("creation-loadout-add-", StringComparison.Ordinal) == true);
+                ((IButtonController)weapon).SendClicked();
+                CheckPendingBudget(0);
+                ((IButtonController)Button(weapon.AutomationId!.Replace("loadout-add-", "loadout-remove-", StringComparison.Ordinal))).SendClicked();
+                EmptyBasket();
+            }
             RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
             owners.Set(ContactsOwnerA);
             owners.Set(ContactsOwnerB);
