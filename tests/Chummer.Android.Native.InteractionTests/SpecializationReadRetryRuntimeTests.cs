@@ -34,7 +34,7 @@ internal static partial class AfterRunAuthorityHarness
             var revision = coordinator.State.ContentRevision;
             var files = new FileWorkspaceStore(runtime.StateDirectory);
             var saved = files.Get(runtime.Id).Value ?? throw new InvalidOperationException("Missing saved runner.");
-            foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "owner" })
+            foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "receipt", "owner" })
             {
                 var store = new MemoryBackend();
                 var journal = new Sr5CareerSpecializationJournal(store, new MemoryBackend(), new MemoryBackend(),
@@ -81,7 +81,56 @@ internal static partial class AfterRunAuthorityHarness
                         "A retry must never dispatch a purchase or recover a previous one.");
                     Require(!retry.IsVisible && !retry.IsEnabled && !Control<Button>("apply").IsEnabled,
                         "The retry or confirmation stayed active after completion.");
-                    if (scenario == "retry")
+                    if (scenario == "receipt")
+                    {
+                        // Recover a saved purchase on the real page, without performing a purchase.
+                        var catalog = service.Catalog!;
+                        var skill = catalog.Skills.Single() with
+                        {
+                            AvailableOptions = [],
+                            Selection = new("Urban", CharacterCareerSkillSpecializationOptionKind.Custom, null)
+                        };
+                        Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(skill, out var quote) && quote.CanAdd,
+                            "The specialization fixture needs an available quote.");
+                        var request = new CharacterCareerSpecializationRequest(runtime.Id, Guid.NewGuid(), skill.Identity,
+                            quote.Selection, Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 19, 9, 0, 0));
+                        var command = new CharacterCareerSpecializationCommand(request, catalog.Binding, quote)
+                            { ExplicitlyConfirmed = true };
+                        Require(journal.TryBegin(command, host.LocalOwnerId, out var entry, out var blocker), blocker);
+                        service.Expected = entry;
+                        host.Recovering = true;
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        var review = Control<Label>("review-status");
+                        var status = Control<Label>("recovery");
+                        var done = Control<Button>("receipt-acknowledge");
+                        var resolve = Control<Button>("resolve");
+                        string? retained = store.Read();
+                        Require(done.IsVisible && done.IsEnabled && review.Text.Contains("Urban", StringComparison.Ordinal)
+                            && service.Lookups == 1 && retained is not null, "Missing recovered receipt.");
+                        string savedStatus = status.Text;
+                        var notify = typeof(RunnerSessionCoordinator).GetMethod("NotifyChanged",
+                            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                        notify.Invoke(coordinator, null);
+                        Require(done.IsVisible && done.IsEnabled, "An unrelated notification retired a current receipt.");
+                        host.OtherOwner = true;
+                        notify.Invoke(coordinator, null);
+                        Require(string.IsNullOrEmpty(review.Text) && status.Text != savedStatus && !done.IsVisible
+                            && !resolve.IsVisible && !Control<Button>("apply").IsEnabled, "A foreign receipt stayed visible.");
+                        host.OtherOwner = false;
+                        notify.Invoke(coordinator, null);
+                        Require(!done.IsVisible && string.IsNullOrEmpty(review.Text) && resolve.IsEnabled
+                            && service.Lookups == 1 && store.Read() == retained, "A stale result returned without verification.");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked()));
+                        Require(service.Lookups == 2 && done.IsEnabled && done.IsVisible && status.Text == savedStatus
+                            && store.Read() == retained && service.OtherCalls == 0, "Recovery changed or repeated the purchase.");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        Require(string.IsNullOrEmpty(review.Text) && !done.IsVisible && store.Read() == retained,
+                            "Leaving the page retained private receipt details or changed the saved operation.");
+                        host.Recovering = false;
+                        Console.WriteLine("PASS specialization receipt hidden across accounts until original lookup, no repeat purchase.");
+                    }
+                    else if (scenario == "retry")
                         Require(picker.IsEnabled && picker.Items.Count == 1 && picker.SelectedIndex == 0
                             && Control<Button>("quote").IsEnabled, "Choices did not return on the current page.");
                     else
@@ -109,7 +158,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         public Sr5CareerRunnerBinding Binding => new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding;
         public Guid LocalOwnerId { get; } = Guid.NewGuid();
-        public OwnerContextStamp? DisplayOwner => coordinator.State.DisplayOwnerContext;
+        internal bool OtherOwner;
+        internal bool Recovering;
+        public OwnerContextStamp? DisplayOwner => OtherOwner ? null : coordinator.State.DisplayOwnerContext;
         public bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease)
         {
             bool current = coordinator.TryAcquireDamageJournalOwner(expected, workspace, out var acquired);
@@ -117,7 +168,8 @@ internal static partial class AfterRunAuthorityHarness
             return current;
         }
         public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token)
-            => throw new InvalidOperationException("Reading choices cannot refresh a committed purchase.");
+            => Recovering && owner == DisplayOwner && workspace == Binding.WorkspaceId ? Task.CompletedTask
+                : throw new InvalidOperationException("Reading choices cannot refresh a committed purchase.");
     }
 
     private sealed class DelayedSpecializationRead(long revision) : ICharacterCareerSpecializationService
@@ -126,6 +178,7 @@ internal static partial class AfterRunAuthorityHarness
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Reads;
         internal int OtherCalls;
+        internal CharacterCareerSpecializationCatalog? Catalog;
 
         public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
@@ -133,8 +186,9 @@ internal static partial class AfterRunAuthorityHarness
                 return new(CharacterCareerSpecializationOutcome.Unavailable);
             Entered.TrySetResult();
             if (!Release.Task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException();
+            string digest = new('a', 64), generation = Guid.NewGuid().ToString("N");
             var binding = new CharacterCareerSpecializationBinding(owner.Owner.NormalizedValue, owner.Owner.IsLocalSingleUser,
-                workspace, revision, revision, "source", "auxiliary", "environment", "runtime", "slot", "generation")
+                workspace, revision, revision, digest, digest, digest, digest, generation, generation)
                 { OwnerAuthorityInstanceId = owner.AuthorityInstanceId, OwnerTransitionRevision = owner.TransitionRevision };
             var option = new CharacterCareerSkillSpecializationOption(OptionIdentity: "sneaking-urban", Name: "Urban",
                 Kind: CharacterCareerSkillSpecializationOptionKind.SourceCatalog, SourceAnchor: "skills.xml:sneaking:urban");
@@ -146,7 +200,8 @@ internal static partial class AfterRunAuthorityHarness
                 EnabledSkillGroupMemberCount: 2, SkillSpecializationsBlocked: false, SkillCategorySpecializationsBlocked: false,
                 new CharacterCareerSkillSpecializationSettings(7, 3, true), Modifiers: [], AvailableOptions: [option],
                 new(option.Name, option.Kind, option.OptionIdentity), "character", "source", "rule");
-            return new(CharacterCareerSpecializationOutcome.Available, new(binding, [skill], 0));
+            Catalog = new(binding, [skill], 0);
+            return new(CharacterCareerSpecializationOutcome.Available, Catalog);
         }
 
         private Exception Unexpected()
@@ -161,7 +216,24 @@ internal static partial class AfterRunAuthorityHarness
             CancellationToken cancellationToken = default) => throw Unexpected();
         public CharacterCareerSpecializationResult CancelUnadmittedOriginal(OwnerContextStamp currentOwner,
             CharacterCareerSpecializationCommand originalCommand, CancellationToken cancellationToken = default) => throw Unexpected();
+        internal SpecializationJournalEntry? Expected;
+        internal int Lookups;
         public CharacterCareerSpecializationResult Lookup(OwnerContextStamp owner, string originalOwnerId, bool trustedLocalOwner,
-            CharacterWorkspaceId workspace, Guid operationId, string commandDigest, string incarnationId, string slotGeneration) => throw Unexpected();
+            CharacterWorkspaceId workspace, Guid operationId, string commandDigest, string incarnationId, string slotGeneration)
+        {
+            if (Expected is not { } entry) throw Unexpected();
+            var command = entry.Command;
+            var binding = command.Binding;
+            if (operationId != command.Request.OperationId || commandDigest != entry.CommandDigest
+                || workspace != binding.WorkspaceId || incarnationId != binding.IncarnationId
+                || slotGeneration != binding.SlotGeneration || originalOwnerId != binding.OwnerId
+                || trustedLocalOwner != binding.TrustedLocalOwner || !CharacterCareerSpecializationTransaction.MatchesOwner(owner.Owner, binding))
+                throw Unexpected();
+            Interlocked.Increment(ref Lookups);
+            var receipt = CharacterCareerSpecializationTransaction.Seal(command, CharacterCareerSpecializationOutcome.Applied,
+                binding.ContentRevision + 1, "saved-runner");
+            return new(CharacterCareerSpecializationOutcome.Recorded, receipt, receipt.CommittedRevision,
+                Original: CharacterCareerSpecializationTransaction.Original(receipt));
+        }
     }
 }

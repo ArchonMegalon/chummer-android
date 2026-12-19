@@ -142,6 +142,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         Coordinator.Changed -= OnCurrentViewBindingChanged;
         _operation?.Cancel();
+        RetireDisplayedResult();
         ClearCatalog();
         base.OnDisappearing();
     }
@@ -309,14 +310,22 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             if (!IsCurrentAppearanceGeneration(appearance)) return;
             bool staleCatalog = _catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true;
             bool staleRetry = _catalogRetryContext is { } retryContext && !retryContext();
-            if (!staleCatalog && !staleRetry) return;
-            if (staleRetry) _status.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
-            ClearCatalog();
-            Refresh();
+            if (staleCatalog || staleRetry || _locked || _outcome is not null) Refresh();
         }
         // Retire stale saved names even while the base page defers its normal action refresh.
         if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(Invalidate);
         else Invalidate();
+    }
+
+    private void RetireDisplayedResult()
+    {
+        // Keep the durable operation and purchase lock. Only a fresh lookup may
+        // put the receipt back on screen, even if the original runner returns.
+        _outcome = null;
+        _review.Text = string.Empty;
+        _status.Text = string.Empty;
+        _acknowledge.IsVisible = _acknowledge.IsEnabled = false;
+        _receiptStep.IsVisible = false;
     }
 
     private void ClearCatalog()
@@ -327,6 +336,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _preview = null;
         _skills.ItemsSource = null;
         _options.ItemsSource = null;
+        if (!string.IsNullOrEmpty(_custom.Text)) _custom.Text = string.Empty;
         _currentSpecializations.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
     }
 
@@ -340,6 +350,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     protected override void Refresh()
     {
         if (_loading is null) return;
+        bool bound = _authority?.IsCurrent == true;
+        if (!bound && (_locked || _outcome is not null)) RetireDisplayedResult();
         if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
         if (_catalogRetryContext is { } retryContext && !retryContext())
         {
@@ -360,7 +372,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             : selected.CurrentSpecializations.Count == 0 ? Text("No saved specializations for this skill.")
             : string.Join("\n", selected.CurrentSpecializations.Select(name => $"• {name}"));
         _loading.IsRunning = _busy; _loading.IsVisible = _busy;
-        bool current = !_busy && _authority?.IsCurrent == true;
+        bool current = !_busy && bound;
         _retryCatalog.IsVisible = retryChoices;
         _retryCatalog.IsEnabled = current && _retryCatalog.IsVisible;
         bool choose = current && !_locked && _catalog is not null;
@@ -372,13 +384,13 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _confirm.IsVisible = _preview is not null && !_locked;
         _reviewStep.IsVisible = _confirm.IsVisible;
         _confirm.IsEnabled = choose && _preview is not null;
-        _resolve.IsVisible = _locked && _legacy is null && !hasVerifiedResult;
+        _resolve.IsVisible = bound && _locked && _legacy is null && !hasVerifiedResult;
         _resolve.IsEnabled = current && _resolve.IsVisible;
         _exclude.IsVisible = _locked && _outcome?.Journal?.Phase == SpecializationJournalPhase.Applying;
         _exclude.IsEnabled = current && _exclude.IsVisible;
         _acknowledge.IsVisible = hasVerifiedResult; _acknowledge.IsEnabled = current && _acknowledge.IsVisible;
         _receiptStep.IsVisible = _acknowledge.IsVisible;
-        _abandon.IsVisible = _legacy is { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1 };
+        _abandon.IsVisible = bound && _legacy is { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1 };
         _abandon.IsEnabled = current && _abandon.IsVisible;
         if (!_locked && _preview is null) _review.Text = string.Empty;
     }
