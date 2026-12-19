@@ -123,6 +123,78 @@ public class AfterRunCalendarProjectionProxy : DispatchProxy
 
 internal static partial class AfterRunAuthorityHarness
 {
+    public static async Task RunImplantRecoveryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            await using var runtime = new NativeRewardRuntime(contentRoot, implantCommerce: true);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            var entry = runtime.Coordinator.CaptureCareerSocialEntry()
+                ?? throw new InvalidOperationException("Expected a saved SR5 Career runner.");
+            var service = runtime.Services.GetRequiredService<ICharacterCareerImplantCommerceService>();
+            var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
+            var original = store.Get(runtime.Id).Value!;
+            var journal = new CareerImplantCommerceJournal(Path.Combine(runtime.StateDirectory, "career-implant-commerce"));
+
+            // Simulate process loss after the intent was recorded, before an economic dispatch.
+            var request = new CharacterCareerImplantCommerceRequest(runtime.Id, Guid.NewGuid(), Guid.NewGuid(),
+                "sell", 25m, Guid.NewGuid(), DateTimeOffset.UnixEpoch);
+            string digest = CharacterCareerImplantCommerceTransaction.Hash("unsubmitted implant sale");
+            var binding = CharacterCareerImplantCommerceTransaction.Bind(entry.Owner, original,
+                new(true, [], digest, "profile", digest, [], []), digest);
+            var command = new CharacterCareerImplantCommerceCommand(request, binding, digest, ExplicitlyConfirmed: true);
+            var pending = new CareerImplantCommercePending(command, CharacterCareerImplantCommerceTransaction.CommandDigest(command));
+            journal.Create(pending);
+
+            var page = new CareerImplantCommercePage(runtime.Coordinator, entry);
+            var navigation = new NavigationPage(page);
+            const string recover = "sr5-career-implant-commerce-recover";
+            const string saved = "sr5-career-implant-commerce-saved";
+            string notApplied = Sr5CareerFlowStrings.Text("This action did not change your implant or Nuyen.");
+            bool HasMessage(string text) => IssuedElements(page).OfType<Label>().Any(label => label.Text == text);
+            async Task CheckAsync()
+            {
+                var check = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == recover);
+                Require(check.IsEnabled, "An unresolved implant action must be checkable.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await page.CompleteInitialNavigationAsync();
+                await ui.DrainDispatchedAsyncVoidAsync();
+                // A missing receipt on entry must leave the exact intent available for reconciliation.
+                var missing = service.Lookup(entry.Owner, runtime.Id, request.OperationId, pending.CommandDigest);
+                Require(missing.Receipt is null && journal.Read(entry.Owner, runtime.Id) == pending && !HasMessage(notApplied)
+                    && !IssuedElements(page).Any(e => e.AutomationId == saved)
+                    && store.Get(runtime.Id).Value!.ContentRevision == original.ContentRevision,
+                    "An unanswered lookup cannot be shown as success or proof of no change.");
+
+                // The user checks once. Only Core can serialize and fence this exact command.
+                await CheckAsync();
+                var closed = service.Lookup(entry.Owner, runtime.Id, request.OperationId, pending.CommandDigest);
+                Require(closed.Outcome == CharacterCareerImplantCommerceOutcome.NeverApplied
+                    && closed.Receipt is { NeverApplied: true, Quote: null }, "Core must resolve the unsubmitted action.");
+                var latest = store.Get(runtime.Id).Value!;
+                Require(HasMessage(notApplied) && !IssuedElements(page).Any(e => e.AutomationId is saved or recover)
+                    && journal.Read(entry.Owner, runtime.Id) is null && latest.Document.Content == original.Document.Content
+                    && latest.ContentRevision == closed.Receipt!.CommittedRevision,
+                    "A resolved no-effect action needs visible feedback without a success, retry, or economic change.");
+                ui.AssertHealthy();
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                GC.KeepAlive(navigation);
+            }
+        });
+        Console.WriteLine("PASS installed implant recovery preserves unknown outcomes and explains confirmed no change.");
+    }
+
     public static async Task RunRewardWizardStagesAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -1609,7 +1681,7 @@ internal static partial class AfterRunAuthorityHarness
             Func<ISr5CareerAugmentationPurchaseJournal, ISr5CareerAugmentationPurchaseJournal>? augmentationJournalDecorator = null,
             Func<ICharacterCareerMartialAcquisitionService, ICharacterCareerMartialAcquisitionService>? martialAcquisitionDecorator = null,
             ICharacterCareerFocusBondingService? focusBonding = null,
-            ICharacterCareerCustomDrugPurchaseService? dosePurchases = null)
+            ICharacterCareerCustomDrugPurchaseService? dosePurchases = null, bool implantCommerce = false)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -1905,6 +1977,10 @@ internal static partial class AfterRunAuthorityHarness
                         ? _provider.GetRequiredService<Sr5CareerCyberwarePurchaseService>() : null,
                     commerceOwnerAdmission: careerAugmentationPurchases
                         ? _provider.GetRequiredService<CareerCommerceOwnerAdmission>() : null,
+                    careerImplantCommerce: implantCommerce
+                        ? _provider.GetRequiredService<ICharacterCareerImplantCommerceService>() : null,
+                    careerImplantCommerceJournal: implantCommerce
+                        ? new CareerImplantCommerceJournal(Path.Combine(StateDirectory, "career-implant-commerce")) : null,
                     careerGearPurchases: careerGearPurchases
                         ? _provider.GetRequiredService<ICharacterCareerGearPurchaseService>() : null,
                     careerGearPurchaseJournal: careerGearPurchases

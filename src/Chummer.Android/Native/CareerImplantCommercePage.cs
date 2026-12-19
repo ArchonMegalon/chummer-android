@@ -370,8 +370,12 @@ public sealed class CareerImplantCommercePage : NativePageBase
         if (result is null) return Task.CompletedTask;
         _entry = result.Entry;
         _receipt = result.Receipt;
-        _notice = result.Status == CareerImplantCommerceStatus.Pending
-            ? Sr5CareerFlowStrings.Text("The original implant result is unresolved. Check it again before starting another action.") : null;
+        _notice = result.Status switch
+        {
+            CareerImplantCommerceStatus.NotApplied => Sr5CareerFlowStrings.Text("This action did not change your implant or Nuyen."),
+            CareerImplantCommerceStatus.Pending => Sr5CareerFlowStrings.Text("The original implant result is unresolved. Check it again before starting another action."),
+            _ => null
+        };
         return Task.CompletedTask; // ExecuteAsync reloads the resolved entry or original pending intent.
     }
 

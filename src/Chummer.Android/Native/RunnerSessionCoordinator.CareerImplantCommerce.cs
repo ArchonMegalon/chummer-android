@@ -235,7 +235,9 @@ public sealed partial class RunnerSessionCoordinator
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh)) return unresolved;
             NotifyChanged();
             // A sealed no-op resolves pending state but must never display an economic success/quote.
-            return new(CareerImplantCommerceStatus.Saved, fresh, null, receipt.NeverApplied ? null : receipt);
+            return receipt.NeverApplied
+                ? new(CareerImplantCommerceStatus.NotApplied, fresh, null)
+                : new(CareerImplantCommerceStatus.Saved, fresh, null, receipt);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return unresolved; }
     }

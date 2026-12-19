@@ -317,6 +317,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunBeforeRunNavigation9597Async(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--implant-recovery-content-root")
+        {
+            await AfterRunAuthorityHarness.RunImplantRecoveryAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--before-run-purchase-content-root")
         {
             await AfterRunAuthorityHarness.RunBeforeRunPurchaseEntryAsync(args[1]);
