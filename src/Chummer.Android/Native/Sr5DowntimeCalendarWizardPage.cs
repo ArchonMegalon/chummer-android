@@ -261,7 +261,6 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             // calendar on return without adopting a replacement owner/activation.
             if (_returningFromDowntimeAction)
             {
-                _returningFromDowntimeAction = false;
                 if (_lifestyleEntry is { } entry && EntryIsCurrent()
                     && Coordinator.IsCareerLifestylePaymentIdentityCurrent(entry)
                     && _load?.Binding is { } binding
@@ -269,6 +268,14 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                     _loaded = false;
             }
             if (!_loaded) await LoadCalendarAsync(cancellationToken, readOnly: false);
+            else if (_trainingRefreshPending && _lifestyleEntry is { } trainingEntry
+                && Coordinator.IsCareerLifestylePaymentIdentityCurrent(trainingEntry) && CurrentBindingMatches())
+                await LoadTrainingPlansAsync(cancellationToken);
+            // Completion reviews also change only the local plan. Keep the pending
+            // refresh across a canceled appearance, without rereading/recovering Calendar.
+            cancellationToken.ThrowIfCancellationRequested();
+            _returningFromDowntimeAction = false;
+            _trainingRefreshPending = false;
         }
         finally { _loadGate.Release(); }
     }
