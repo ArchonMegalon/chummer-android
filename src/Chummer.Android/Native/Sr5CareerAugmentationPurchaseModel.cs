@@ -86,8 +86,21 @@ public sealed record Sr5CareerAugmentationPurchaseSnapshot(
 public static class Sr5CareerAugmentationSelection
 {
     public static CharacterAugmentationPurchaseSelection ForSource(CharacterAugmentationPurchaseCatalogEntry source)
-        => new(source.Kind, source.SourceId, source.Grades.First().Id, source.MinimumRating,
+        => new(source.Kind, source.SourceId, InitialGrade(source), source.MinimumRating,
             1, 0, false, 0m, false);
+
+    private static Guid InitialGrade(CharacterAugmentationPurchaseCatalogEntry source)
+    {
+        // Only a new, unrestricted choice gets a default. Keep Core's order for special grades.
+        if (string.IsNullOrWhiteSpace(source.ForcedGrade)
+            && !source.BannedGrades.Contains("Standard", StringComparer.OrdinalIgnoreCase))
+        {
+            var standard = source.Grades.Where(grade => grade.Name == "Standard").Take(2).ToArray();
+            if (standard.Length == 1)
+                return standard[0].Id;
+        }
+        return source.Grades.First().Id;
+    }
 
     public static bool IsAdmitted(CharacterAugmentationPurchasePreparation preparation,
         CharacterAugmentationPurchaseSelection selection)
