@@ -56,6 +56,235 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    internal static async Task RunCareerDeferredEchoCorePersistenceAsync(string contentRoot)
+    {
+        if (!Path.IsPathFullyQualified(contentRoot) || !Directory.Exists(Path.Combine(contentRoot, "data")))
+            throw new ArgumentException("Supply an explicit sealed Chummer directory containing data/.", nameof(contentRoot));
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            string directory = Directory.CreateTempSubdirectory("chummer-career-deferred-echo-").FullName;
+            Console.WriteLine($"RUN CareerMagic.Core.DeferredEcho.Persistence state={directory}");
+            try
+            {
+                await RunMagicCoreDeferredEchoAsync(contentRoot, directory, ui);
+                Directory.Delete(directory, recursive: true);
+                Console.WriteLine("PASS CareerMagic.Core.DeferredEcho.Persistence");
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine($"FAIL CareerMagic.Core.DeferredEcho.Persistence: {error.Message}; state={directory}");
+                throw;
+            }
+        });
+    }
+
+    private static async Task RunMagicCoreDeferredEchoAsync(string contentRoot, string directory, IssuedPageUiContext ui)
+    {
+        CharacterWorkspaceId id;
+        OwnerContextStamp originalOwner;
+        CharacterCareerInitiationPlan gradePlan, echoPlan;
+        CharacterCareerInitiationEntry gradeReceipt, echoReceipt;
+        WorkspaceStoredDocument committed;
+        var owners = new ControlledLinkedOwner();
+        await using (var first = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedStateDirectory: directory))
+        {
+            await first.Coordinator.InitializeAsync();
+            await AccountStartupTask(first.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await first.LoadRunnerAsync(MagicCoreTechnomancerRunner(contentRoot));
+            id = first.Id;
+            originalOwner = owners.Capture();
+            using var services = MagicCoreServices(first, owners);
+            var adapter = services.GetRequiredService<ICareerMagicTransactions>();
+            var before = MagicCoreSaved(first, owners);
+            // Earn the empty grade through the production adapter, with Core's actual price and receipt.
+            var gradeQuote = adapter.QuoteInitiation(originalOwner, id, new(Guid.Empty)
+                { Mode = CharacterCareerInitiationMode.GradeOnly })
+                ?? throw new InvalidOperationException("SETUP: no real Submersion quote.");
+            Require(gradeQuote.CanApply && gradeQuote.Family == CharacterCareerInitiationFamily.Resonance
+                && gradeQuote.CurrentGrade == 0 && gradeQuote.NextGrade == 1 && gradeQuote.KarmaCost > 0
+                && gradeQuote.NuyenCost == 0 && before.ContentRevision == 1 && before.SavedRevision == 1,
+                "SETUP: grade-only Submersion was not admitted: " + string.Join(";", gradeQuote.Blockers));
+            gradePlan = new(Guid.NewGuid(), gradeQuote, new DateTime(2026, 12, 19));
+            var earned = adapter.CommitInitiation(originalOwner, gradePlan);
+            Require(earned.Outcome == CharacterCareerInitiationOutcome.Applied && earned.Entry is not null,
+                "SETUP: real grade-only purchase failed: " + JsonSerializer.Serialize(earned));
+            gradeReceipt = earned.Entry!;
+            var graded = MagicCoreSaved(first, owners);
+            var gradedRoot = XElement.Parse(graded.Document.Content);
+            Require(graded.ContentRevision == gradePlan.TargetWorkspaceRevision && graded.SavedRevision == graded.ContentRevision
+                && MagicCoreNumber(graded, "submersiongrade") == 1
+                && MagicCoreNumber(graded, "karma") == MagicCoreNumber(before, "karma") - gradeQuote.KarmaCost
+                && MagicCoreNumber(graded, "nuyen") == MagicCoreNumber(before, "nuyen")
+                && !gradedRoot.Element("metamagics")!.HasElements && gradeReceipt.BenefitId == Guid.Empty
+                && Guid.Parse(gradedRoot.Element("initiationgrades")!.Elements().Single().Element("guid")!.Value) == gradeReceipt.GradeId
+                && Guid.Parse(gradedRoot.Element("expenses")!.Elements().Single().Element("guid")!.Value) == gradeReceipt.KarmaExpenseId
+                && CharacterCareerInitiationRules.Same(graded.Document.AuxiliaryState.CharacterCareerInitiationTransactions!.Single(), gradeReceipt),
+                "SETUP: grade-only purchase did not save exactly one paid grade without an Echo.");
+            await first.Presenter.LoadAsync(id, default);
+
+            var navigation = new NavigationPage(new ContentPage());
+            var page = new CareerMagicPage(first.Coordinator);
+            await navigation.PushAsync(page, animated: false);
+            using var alerts = new IssuedPageAlerts(page, new Window(navigation));
+            await alerts.PreflightAsync();
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await MagicCoreClickAsync(page, ui, "career-magic-initiation");
+                await MagicCorePickAsync(page, ui, "career-submersion-mode", 2);
+                var deferred = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+                var grades = deferred.SubmersionGrades!.ToArray();
+                Require(deferred.Selection.Mode == CharacterCareerInitiationMode.DeferredBenefit
+                    && deferred.Selection.TargetGradeId is null && deferred.Selection.BenefitSourceId == Guid.Empty
+                    && grades.Single() is { FirstBenefitPending: true, Blockers.Count: 0 }
+                    && grades[0].GradeId == gradeReceipt.GradeId && !MagicCoreHas(page, "career-magic-review-initiation"),
+                    "Deferred Echo defaulted a selection or lost the eligible saved grade.");
+                await MagicCorePickAsync(page, ui, "career-submersion-grade", 0);
+                var choices = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation").Benefits
+                    .Where(x => x.Kind == CharacterCareerInitiationBenefitKind.Echo).OrderBy(x => x.Blockers.Count > 0).ToArray();
+                var context = first.Services.GetRequiredService<ICharacterSourceDataResolver>().TryCreateContext(graded.Document.Content)
+                    as ICharacterCareerInitiationSourceContext
+                    ?? throw new InvalidOperationException("SETUP: no canonical Echo source context.");
+                Require(context.TryResolveCareerInitiationSources(out var sources) && sources?.Echoes is not null,
+                    "SETUP: complete Echo sources unavailable.");
+                var sourceId = Guid.Parse("4550fe9d-e5da-4b01-8115-14f7a0dfab1c"); // SR5 Firewall Upgrade
+                var source = sources!.Echoes!.Single(x => Guid.Parse(XElement.Parse(x.Xml).Element("id")!.Value) == sourceId);
+                var echo = choices.Single(x => x.SourceId == sourceId);
+                Require(source.Enabled && echo.Blockers.Count == 0
+                    && XNode.DeepEquals(XElement.Parse(echo.SourceXml), XElement.Parse(source.Xml)),
+                    "SETUP: stock Firewall Echo is not source-admitted: " + string.Join(";", echo.Blockers));
+                await MagicCorePickAsync(page, ui, "career-magic-benefit", Array.IndexOf(choices, echo));
+                var selected = MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
+                Require(selected.CanApply && selected.Selection == new CharacterCareerInitiationSelection(sourceId)
+                    { Mode = CharacterCareerInitiationMode.DeferredBenefit, TargetGradeId = gradeReceipt.GradeId }
+                    && selected.CurrentGrade == 1 && selected.NextGrade == 1 && selected.KarmaCost == 0 && selected.NuyenCost == 0,
+                    "Deferred Echo did not quote the selected grade and source without another charge: " + string.Join(";", selected.Blockers));
+                await MagicCoreClickAsync(page, ui, "career-magic-review-initiation");
+                echoPlan = MagicCoreField<CareerMagicReview>(page, "_review").Initiation
+                    ?? throw new InvalidOperationException("Actual Echo review issued no initiation plan.");
+                Require(CharacterCareerInitiationRules.Same(echoPlan.Quote, selected), "Echo review changed the selected quote.");
+                MagicCoreSameSaved(graded, MagicCoreSaved(first, owners), "Echo selection/review wrote the runner");
+                await MagicCoreClickAsync(page, ui, "career-magic-confirm");
+                Require(MagicCoreField<CareerMagicResolution>(page, "_resolution").Status == CareerMagicStatus.Saved
+                    && MagicCoreHas(page, "career-magic-forward"), "Actual deferred Echo confirmation did not save: " + MinimalVisibleText(page));
+                committed = MagicCoreSaved(first, owners);
+                var root = XElement.Parse(committed.Document.Content);
+                var ledger = committed.Document.AuxiliaryState.CharacterCareerInitiationTransactions!;
+                echoReceipt = ledger.Single(x => x.Plan.TransactionId == echoPlan.TransactionId);
+                var owned = root.Element("metamagics")!.Elements().Single();
+                Require(committed.ContentRevision == echoPlan.TargetWorkspaceRevision && committed.SavedRevision == committed.ContentRevision
+                    && MagicCoreNumber(committed, "submersiongrade") == 1 && MagicCoreNumber(committed, "karma") == MagicCoreNumber(graded, "karma")
+                    && MagicCoreNumber(committed, "nuyen") == MagicCoreNumber(graded, "nuyen")
+                    && XNode.DeepEquals(root.Element("initiationgrades"), gradedRoot.Element("initiationgrades"))
+                    && XNode.DeepEquals(root.Element("expenses"), gradedRoot.Element("expenses"))
+                    && Guid.Parse(owned.Element("sourceid")!.Value) == sourceId && Guid.Parse(owned.Element("guid")!.Value) == echoReceipt.BenefitId
+                    && owned.Element("grade")!.Value == "1" && owned.Element("improvementsource")!.Value == "Echo"
+                    && echoReceipt.GradeId == gradeReceipt.GradeId && echoReceipt.KarmaExpenseId == Guid.Empty && echoReceipt.NuyenExpenseId is null
+                    && ledger.Count == 2 && CharacterCareerInitiationRules.Same(ledger[0], gradeReceipt)
+                    && CharacterCareerInitiationTransaction.IsValidLedger(id, committed.ContentRevision, ledger),
+                    "Deferred Echo changed the paid grade/balances/expenses or failed to save exactly one chosen Echo and receipt.");
+                Require(CharacterCareerInitiationRules.Same(services.GetRequiredService<CareerMagicPendingStore>()
+                    .Read(originalOwner, id)?.Initiation, echoPlan) && owners.ActiveLeases == 0,
+                    "Saved Echo lost its original recovery plan or retained an owner lease.");
+                // Leave the saved intent for recovery after disposing this entire managed graph.
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        }
+
+        var freshOwners = new ControlledLinkedOwner();
+        await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners, retainedStateDirectory: directory);
+        await fresh.Coordinator.InitializeAsync();
+        await AccountStartupTask(fresh.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        fresh.Id = id;
+        await fresh.Presenter.LoadAsync(id, default);
+        using var reopened = MagicCoreServices(fresh, freshOwners);
+        var freshAdapter = reopened.GetRequiredService<ICareerMagicTransactions>();
+        var owner = freshOwners.Capture();
+        Require(owner.AuthorityInstanceId != originalOwner.AuthorityInstanceId, "SETUP: reused the old owner authority.");
+        MagicCoreSameSaved(committed, MagicCoreSaved(fresh, freshOwners), "Graph reconstruction changed the saved Echo");
+        var freshNavigation = new NavigationPage(new ContentPage());
+        var freshPage = new CareerMagicPage(fresh.Coordinator);
+        await freshNavigation.PushAsync(freshPage, animated: false);
+        using var freshAlerts = new IssuedPageAlerts(freshPage, new Window(freshNavigation));
+        await freshAlerts.PreflightAsync();
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(freshPage, "OnAppearing")));
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-recover");
+            var resolution = MagicCoreField<CareerMagicResolution>(freshPage, "_resolution");
+            Require(resolution.Status == CareerMagicStatus.Saved && resolution.Pending.Operation == echoPlan.TransactionId
+                && CharacterCareerInitiationRules.Same(resolution.Pending.Initiation, echoPlan),
+                "Fresh page did not recover the original deferred Echo operation.");
+            foreach (var receipt in new[] { gradeReceipt, echoReceipt })
+            {
+                var found = freshAdapter.LookupInitiation(owner, receipt.Plan);
+                Require(found.Outcome == CharacterCareerInitiationOutcome.Replayed && found.CurrentRevision == committed.ContentRevision
+                    && CharacterCareerInitiationRules.Same(found.Entry, receipt), "Fresh adapter lost an original Submersion receipt.");
+            }
+            var replay = freshAdapter.CommitInitiation(owner, echoPlan);
+            Require(replay.Outcome == CharacterCareerInitiationOutcome.Replayed && CharacterCareerInitiationRules.Same(replay.Entry, echoReceipt),
+                "Exact deferred Echo retry did not return the original receipt.");
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-forward");
+            var blocked = freshAdapter.QuoteInitiation(owner, id, echoPlan.Quote.Selection);
+            Require(blocked is { CanApply: false } && blocked.Blockers.Contains("submersion_grade_occupied_extra_echo_unsupported")
+                && blocked.SubmersionGrades?.Single() is { FirstBenefitPending: false } occupied
+                && occupied.GradeId == gradeReceipt.GradeId
+                && blocked.Benefits.Single(x => x.SourceId == echoPlan.Quote.Selection.BenefitSourceId).Blockers.Count == 0,
+                "The occupied grade admitted another first Echo (or blocked only the repeatable Firewall source).");
+            Require(reopened.GetRequiredService<CareerMagicPendingStore>().Read(owner, id) is null && freshOwners.ActiveLeases == 0,
+                "Recovered Echo retained its pending intent or owner lease.");
+            MagicCoreSameSaved(committed, MagicCoreSaved(fresh, freshOwners), "Recovery/replay/blocked extra Echo changed or charged the runner");
+        }
+        finally { IssuedPageLifecycle(freshPage, "OnDisappearing"); }
+    }
+
+    private static string MagicCoreTechnomancerRunner(string contentRoot)
+    {
+        var root = XElement.Parse(MagicCoreRunner(contentRoot));
+        foreach (var (name, value) in new[] { ("name", "Native Core Career technomancer"), ("adept", "False"), ("magenabled", "False"),
+            ("technomancer", "True"), ("resenabled", "True"), ("metatypecategory", "Metahuman"), ("submersiongrade", "0") })
+            root.SetElementValue(name, value);
+        var human = XDocument.Load(Path.Combine(contentRoot, "data", "metatypes.xml")).Root!.Element("metatypes")!
+            .Elements("metatype").Single(x => x.Element("id")!.Value == root.Element("metatypeguid")!.Value);
+        root.Element("attributes")!.Elements().Where(x => x.Element("name")!.Value is "MAG" or "MAGAdept").Remove();
+        root.Element("attributes")!.Add(new XElement("attribute", new XElement("name", "RES"),
+            new XElement("metatypemin", human.Element("resmin")!.Value), new XElement("metatypemax", human.Element("resmax")!.Value),
+            new XElement("metatypeaugmax", human.Element("resaug")!.Value),
+            new XElement("base", 6 - int.Parse(human.Element("resmin")!.Value, CultureInfo.InvariantCulture)),
+            new XElement("karma", 0), new XElement("totalvalue", 6)));
+        var talent = XDocument.Load(Path.Combine(contentRoot, "data", "qualities.xml")).Root!.Element("qualities")!
+            .Elements("quality").Single(x => x.Element("name")?.Value == "Technomancer");
+        Guid talentId = Guid.NewGuid();
+        root.Element("qualities")!.Add(new XElement("quality", new XElement("guid", talentId),
+            new XElement("sourceid", talent.Element("id")!.Value), new XElement(talent.Element("name")!),
+            new XElement(talent.Element("source")!), new XElement(talent.Element("page")!), new XElement("extra", ""),
+            new XElement(talent.Element("bonus")!)));
+        // Saved stock-talent effects only; the real RES evaluator authenticates these against the supplied sources.
+        var template = new XElement(root.Element("improvements")!.Elements().Single());
+        template.SetElementValue("addtorating", 0); // As persisted by the SR5 creation projector.
+        root.Element("improvements")!.RemoveNodes();
+        foreach (var bonus in talent.Element("bonus")!.Elements())
+        {
+            if (bonus.Name == "addgear") continue; // No gear is needed for this isolated saved RES fixture.
+            var (type, target, unique, value, rating, condition) = bonus.Name.LocalName switch
+            {
+                "enableattribute" => ("Attribute", bonus.Element("name")!.Value, "enableattribute", "0", 0, ""),
+                "enabletab" => ("SpecialTab", "Technomancer", "enabletab", "0", 0, ""),
+                "unlockskills" => ("SpecialSkills", bonus.Value, "", "0", 1, ""),
+                "specificskill" => ("Skill", bonus.Element("name")!.Value, "", bonus.Element("bonus")!.Value, 1, bonus.Element("condition")!.Value),
+                _ => throw new InvalidOperationException("SETUP: unsupported stock Technomancer fixture bonus: " + bonus.Name)
+            };
+            var effect = new XElement(template);
+            foreach (var (name, text) in new[] { ("sourcename", talentId.ToString("D")), ("improvementttype", type),
+                ("improvedname", target), ("unique", unique), ("val", value), ("condition", condition) })
+                effect.SetElementValue(name, text);
+            effect.SetElementValue("rating", rating);
+            root.Element("improvements")!.Add(effect);
+        }
+        return root.ToString(SaveOptions.DisableFormatting);
+    }
+
     private static async Task RunMagicCoreBlockedAdjustmentAsync(string contentRoot, IssuedPageUiContext ui,
         string adjustment, string drift)
     {
