@@ -17,21 +17,27 @@ internal static class Program
         try
         {
             if (args is ["--apply", var applyRoot]) await ApplyAndLoseReply(applyRoot);
+            else if (args is ["--apply-later-karma", var rewardRoot]) await ApplyAndLoseReply(rewardRoot, awardLaterKarma: true);
             else if (args is ["--recover", var recoveryRoot]) await Recover(recoveryRoot);
             else if (args is ["--training", var trainingRoot]) await ReopenTraining(trainingRoot);
             else if (args.Length == 0)
             {
-                string root = Path.Combine(Path.GetTempPath(), "android-skill-group-retained-" + Guid.NewGuid().ToString("N"));
-                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(root);
-                else Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                try
+                foreach (string applyMode in new[] { "--apply", "--apply-later-karma" })
                 {
-                    await Child("--apply", root);
-                    await Child("--recover", root);
-                    await Child("--training", root);
-                    Console.WriteLine("PASS: lost SR5 group reply recovered after restart, acknowledged in Career and linked on a second restart from Downtime. One advance, one debit.");
+                    string root = Path.Combine(Path.GetTempPath(), "android-skill-group-retained-" + Guid.NewGuid().ToString("N"));
+                    if (OperatingSystem.IsWindows()) Directory.CreateDirectory(root);
+                    else Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    try
+                    {
+                        await Child(applyMode, root);
+                        await Child("--recover", root);
+                        await Child("--training", root);
+                        Console.WriteLine(applyMode == "--apply"
+                            ? "PASS: lost SR5 group reply recovered after restart, acknowledged in Career and linked on a second restart from Downtime. One advance, one debit."
+                            : "PASS: lost SR5 group reply recovered after an unrelated +5 Karma reward and restarts in Career and Downtime. Original 10 Karma charge once, 35 live Karma, R+2.");
+                    }
+                    finally { Directory.Delete(root, recursive: true); }
                 }
-                finally { Directory.Delete(root, recursive: true); }
             }
             else throw new ArgumentException("Run without arguments; child modes are private fixture transport.");
             return 0;
@@ -63,7 +69,7 @@ internal static class Program
         Verify.Equal(0, child.ExitCode, mode + "\n" + await stdout + "\n" + await stderr);
     }
 
-    private static async Task ApplyAndLoseReply(string root)
+    private static async Task ApplyAndLoseReply(string root, bool awardLaterKarma = false)
     {
         Verify.True(Path.IsPathFullyQualified(root) && Directory.Exists(root)
             && !Directory.EnumerateFileSystemEntries(root).Any(), "Apply requires a new empty private fixture directory.");
@@ -117,9 +123,24 @@ internal static class Program
         Verify.Equal(Sr5CareerCheckpointPhase.Applying, pending.Phase);
         Verify.True(pending.Receipt is null && pending.Version == applying.Version, "Lost reply must leave Applying unchanged.");
         AssertSavedOnce(runner.Read(), before.Document.Content, draft, presenter.LastResult.Receipt!);
+        CharacterAfterRunRewardReceipt? reward = null;
+        if (awardLaterKarma)
+        {
+            var journal = new CheckpointFile(Path.Combine(root, "checkpoint.json"));
+            var mutation = new CheckpointFile(Path.Combine(root, "mutation-owner.json"));
+            string pendingBytes = journal.Read(), mutationBytes = mutation.Read();
+            // A separate production transaction advances the saved runner, while Android still has no purchase reply.
+            reward = runner.CommitUnrelatedKarmaReward();
+            Verify.True(reward.OperationId != draft.Plan.TransactionId && reward.RewardId != draft.Plan.TransactionId);
+            Verify.Equal(pendingBytes, journal.Read(), "The unrelated reward must not resolve the lost Career reply.");
+            Verify.Equal(mutationBytes, mutation.Read(), "The unrelated reward must not clear the Android mutation owner.");
+            Verify.Equal(1, presenter.AdvanceCalls);
+            Verify.Equal(0, presenter.LookupCalls);
+            AssertSavedOnce(runner.Read(), before.Document.Content, draft, presenter.LastResult.Receipt!, reward);
+        }
         // Oracle only: recovery must use Core Lookup and the real Applying journal, never this receipt as authority.
         var oracle = new Oracle(Environment.ProcessId, runner.Id, runner.Owners.Capture(), before.Document.Content,
-            presenter.LastResult, WorkspaceBytes(runner.State));
+            presenter.LastResult, WorkspaceBytes(runner.State), reward);
         new CheckpointFile(Path.Combine(root, "oracle.json")).Write(JsonSerializer.Serialize(oracle));
         Verify.True(new CheckpointFile(Path.Combine(root, "mutation-owner.json")).Read().Length > 0,
             "Applying must retain the durable mutation owner across process exit.");
@@ -155,8 +176,9 @@ internal static class Program
         Verify.Equal(pending.Draft.ToCommand(), presenter.LastLookupCommand);
         Verify.Equal(CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed, presenter.LastResult!.Outcome);
         Verify.Equal(oracle.Applied.CommandDigest, presenter.LastResult.CommandDigest);
+        AssertLookupRevision(presenter.LastResult, pending.Draft, oracle);
         Verify.Equal(oracle.Applied.Receipt, recovered.Receipt, "Lookup must recover the exact committed Core receipt.");
-        AssertSavedOnce(runner.Read(), oracle.BeforeXml, pending.Draft, recovered.Receipt!);
+        AssertSavedOnce(runner.Read(), oracle.BeforeXml, pending.Draft, recovered.Receipt!, oracle.Reward);
         AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
         Verify.True(checkpoints.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(pending),
             recovered, out var applied, out blocker), blocker);
@@ -172,11 +194,12 @@ internal static class Program
         Verify.Equal(oracle.Applied.Receipt, repeated.Receipt);
         Verify.Equal(0, presenter.AdvanceCalls);
         Verify.Equal(2, presenter.LookupCalls);
+        AssertLookupRevision(presenter.LastResult!, pending.Draft, oracle);
         var reopenedQuote = (await presenter.LoadSkillGroupsAsync(default))!.SkillGroups.Single();
         Verify.Equal(2, reopenedQuote.GroupRating);
         Verify.Equal(1, reopenedQuote.KarmaPoints);
-        Verify.Equal(30, reopenedQuote.AvailableKarma);
-        AssertSavedOnce(runner.Read(), oracle.BeforeXml, pending.Draft, repeated.Receipt!);
+        Verify.Equal(oracle.Reward is null ? 30 : 35, reopenedQuote.AvailableKarma);
+        AssertSavedOnce(runner.Read(), oracle.BeforeXml, pending.Draft, repeated.Receipt!, oracle.Reward);
         AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
 
         // Acknowledging a standalone Career receipt removes the ordinary checkpoint.
@@ -185,6 +208,7 @@ internal static class Program
             persisted.Receipt!, out blocker), blocker);
         Verify.Equal(string.Empty, journal.Read());
         new CheckpointFile(Path.Combine(root, "ack-process")).Write(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
     }
 
     private static async Task ReopenTraining(string root)
@@ -220,6 +244,8 @@ internal static class Program
         Verify.Equal(draft.ToCommand(), presenter.LastLookupCommand);
         Verify.Equal(0, presenter.AdvanceCalls);
         Verify.Equal(1, presenter.LookupCalls);
+        AssertLookupRevision(presenter.LastResult!, draft, oracle);
+        AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
         var accepted = plans.LinkSkillGroup(plan, account, runner.Id.Value, link with { Receipt = receipt });
         var reopened = Sr5DowntimeTrainingStore.CreateDefault(root).Read(account, runner.Id.Value).Single();
         Verify.True(reopened.IsExact() && accepted.Digest == reopened.Digest);
@@ -227,10 +253,30 @@ internal static class Program
         Verify.Equal(oracle.Applied.Receipt, reopened.SkillGroupAdvancement!.Receipt);
         Verify.Equal(link.GmDecision, reopened.SkillGroupAdvancement.GmDecision);
         Verify.Equal(link.CompletedOn, reopened.SkillGroupAdvancement.CompletedOn);
+        AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
+        var repeated = await coordinator.LookupTrainingReceiptAsync(reopened.SkillGroupAdvancement.Checkpoint);
+        Verify.Equal(receipt, repeated, "Repeated Downtime lookup must preserve the original purchase receipt.");
+        Verify.Equal(draft.ToCommand(), presenter.LastLookupCommand);
+        Verify.Equal(0, presenter.AdvanceCalls);
+        Verify.Equal(2, presenter.LookupCalls);
+        AssertLookupRevision(presenter.LastResult!, draft, oracle);
         Verify.Equal(string.Empty, checkpoint.Read());
         Verify.Equal(string.Empty, mutation.Read());
-        AssertSavedOnce(runner.Read(), oracle.BeforeXml, draft, receipt!);
+        AssertSavedOnce(runner.Read(), oracle.BeforeXml, draft, receipt!, oracle.Reward);
         AssertWorkspaceBytes(oracle.WorkspaceBytes, runner.State);
+    }
+
+    private static void AssertLookupRevision(CharacterCareerSkillGroupAdvanceResult result,
+        Sr5CareerSkillGroupDraft draft, Oracle oracle)
+    {
+        Verify.Equal(CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed, result.Outcome);
+        Verify.Equal(draft.WorkspaceId, result.WorkspaceId);
+        Verify.Equal(draft.Quote.Identity, result.Identity);
+        Verify.Equal(draft.Plan.TransactionId, result.TransactionId);
+        Verify.Equal(draft.ExpectedContentRevision, result.ExpectedWorkspaceRevision);
+        Verify.Equal(draft.ExpectedContentRevision + (oracle.Reward is null ? 1 : 2), result.CurrentWorkspaceRevision);
+        Verify.Equal(oracle.Applied.CommandDigest, result.CommandDigest);
+        Verify.Equal(oracle.Applied.Receipt, result.Receipt);
     }
 
     private static Sr5CareerSkillGroupCheckpointStore Checkpoints(string root, CorePresenter presenter,
@@ -240,26 +286,30 @@ internal static class Program
             new Sr5CareerMutationOwnerStore(new CheckpointFile(Path.Combine(root, "mutation-owner.json"))));
 
     private static void AssertSavedOnce(WorkspaceStoredDocument saved, string beforeXml,
-        Sr5CareerSkillGroupDraft draft, CharacterCareerSkillGroupAdvanceReceipt receipt)
+        Sr5CareerSkillGroupDraft draft, CharacterCareerSkillGroupAdvanceReceipt receipt,
+        CharacterAfterRunRewardReceipt? reward = null)
     {
         Verify.True(CharacterCareerSkillGroupAdvanceRules.IsCoherent(receipt), "Receipt must be Core-coherent.");
-        Verify.Equal(draft.ExpectedContentRevision + 1, saved.ContentRevision);
+        Verify.Equal(draft.ExpectedContentRevision + (reward is null ? 1 : 2), saved.ContentRevision);
         Verify.Equal(saved.ContentRevision, saved.SavedRevision);
         var before = XElement.Parse(beforeXml);
         var after = XElement.Parse(saved.Document.Content);
         XElement Group(XElement root) => root.Element("newskills")!.Element("groups")!.Elements("group")
             .Single(group => Guid.Parse(group.Element("id")!.Value) == draft.Quote.Identity.InternalId);
-        Verify.Equal("30", after.Element("karma")!.Value);
+        Verify.Equal(reward is null ? "30" : "35", after.Element("karma")!.Value);
         Verify.Equal("1", Group(after).Element("karma")!.Value);
         Verify.Equal(1, receipt.GroupRatingBefore);
         Verify.Equal(2, receipt.GroupRatingAfter);
         Verify.Equal(draft.Quote.KarmaPoints + 1, receipt.GroupKarmaAfter);
+        Verify.Equal(40, receipt.CharacterKarmaBefore);
+        Verify.Equal(30, receipt.CharacterKarmaAfter, "The original receipt must not absorb the later reward.");
         Verify.Equal(draft.Quote.AvailableKarma - draft.Quote.KarmaCost, receipt.CharacterKarmaAfter);
         var expenses = after.Element("expenses")!.Elements("expense").ToArray();
-        Verify.Equal(before.Element("expenses")!.Elements("expense").Count() + 1, expenses.Length);
+        Verify.Equal(before.Element("expenses")!.Elements("expense").Count() + (reward is null ? 1 : 2), expenses.Length);
         var expense = expenses.Single(row => Guid.Parse(row.Element("guid")!.Value) == draft.Plan.ExpenseId);
         Verify.Equal(draft.Plan.ExpenseAmount.ToString(CultureInfo.InvariantCulture), expense.Element("amount")!.Value);
         Verify.Equal(-10, receipt.ExpenseAmount);
+        Verify.Equal(draft.Plan.ExpenseId, receipt.ExpenseId);
         Verify.Equal(draft.Plan.TransactionId, receipt.TransactionId);
         var ledger = after.Element("androidcareerskillgroupadvanceledger")!;
         Verify.Equal(1, ledger.Elements("entry").Count());
@@ -268,7 +318,30 @@ internal static class Program
         Verify.Equal(digest, entry.Element("commanddigest")!.Value);
         Verify.Equal(draft.Binding.BindingDigest, entry.Element("bindingdigest")!.Value);
         Verify.Equal(receipt, JsonSerializer.Deserialize<CharacterCareerSkillGroupAdvanceReceipt>(entry.Element("receiptjson")!.Value));
-        // Everything outside the one debit, one group purchase, one expense and receipt is preserved.
+        if (reward is not null)
+        {
+            Verify.Equal(draft.ExpectedContentRevision + 1, reward.ExpectedWorkspaceRevision);
+            Verify.Equal(saved.ContentRevision, reward.CommittedWorkspaceRevision);
+            Verify.Equal(30, reward.KarmaBefore);
+            Verify.Equal(35, reward.KarmaAfter);
+            Verify.Equal(5, reward.Command.KarmaAmount);
+            Verify.Equal(0, reward.Command.NuyenAmount);
+            Verify.Equal(reward.NuyenBefore, reward.NuyenAfter);
+            Verify.True(reward.NuyenExpenseId is null && reward.KarmaExpenseId is not null
+                && reward.KarmaExpenseId != receipt.ExpenseId);
+            var rewardExpense = expenses.Single(row => Guid.Parse(row.Element("guid")!.Value) == reward.KarmaExpenseId);
+            Verify.Equal("5", rewardExpense.Element("amount")!.Value);
+            Verify.Equal("Karma", rewardExpense.Element("type")!.Value);
+            Verify.Equal("ManualAdd", rewardExpense.Element("undo")!.Element("karmatype")!.Value);
+            Verify.Equal(reward.Command.Reason, rewardExpense.Element("reason")!.Value);
+            var rewards = saved.Document.AuxiliaryState.CharacterAfterRunRewardReceipts!;
+            Verify.Equal(1, rewards.Count);
+            Verify.Equal(JsonSerializer.Serialize(reward), JsonSerializer.Serialize(rewards.Single()),
+                "Recovery must preserve the separate reward receipt exactly.");
+            // Normalize only this parsed assertion copy; no saved document is edited or written.
+            rewardExpense.Remove();
+        }
+        // Everything outside the purchase and optional independent reward is preserved.
         after.Element("karma")!.Value = before.Element("karma")!.Value;
         Group(after).Element("karma")!.Value = Group(before).Element("karma")!.Value;
         expense.Remove();
@@ -286,7 +359,8 @@ internal static class Program
             "Lookup/checkpoint recovery must not change workspace records or retained source bytes.");
 
     private sealed record Oracle(int ProcessId, CharacterWorkspaceId Workspace, Chummer.Application.Owners.OwnerContextStamp WriterOwner,
-        string BeforeXml, CharacterCareerSkillGroupAdvanceResult Applied, Dictionary<string, string> WorkspaceBytes);
+        string BeforeXml, CharacterCareerSkillGroupAdvanceResult Applied, Dictionary<string, string> WorkspaceBytes,
+        CharacterAfterRunRewardReceipt? Reward = null);
 
     private sealed class CorePresenter : ISr5CareerSkillGroupPresenter
     {
