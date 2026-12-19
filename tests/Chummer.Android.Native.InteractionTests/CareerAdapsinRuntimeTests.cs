@@ -410,6 +410,52 @@ internal static partial class AfterRunAuthorityHarness
                                 }
                             }
                             finally { CultureInfo.CurrentCulture = priorSortingCulture; }
+                            // Presentation fixtures cover fixed nonzero ratings even if the current
+                            // Core catalog only exposes fixed zero and adjustable ranges.
+                            foreach (var (minimum, maximum, selectedRating) in new[] { (0, 0, 0), (3, 3, 3), (0, 6, 0), (1, 6, 4) })
+                            {
+                                var ratingSelection = quote.Selection with { Rating = selectedRating };
+                                var ratingSnapshot = snapshot with
+                                {
+                                    Preparation = exact with { Entries = [source with { MinimumRating = minimum, MaximumRating = maximum }] },
+                                    Selection = ratingSelection,
+                                    Quote = quote with { Selection = ratingSelection },
+                                    Command = command with { Selection = ratingSelection }
+                                };
+                                foreach (var status in new[] { Sr5CareerAugmentationPurchaseStatus.Editing,
+                                    Sr5CareerAugmentationPurchaseStatus.Editing, Sr5CareerAugmentationPurchaseStatus.Reviewed })
+                                {
+                                    await Show(ratingSnapshot with { Status = status });
+                                    Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text == page.Title
+                                            || l.Text == Sr5CareerFlowStrings.Text("SR5 Career")),
+                                        "Implant purchase repeated the native title or internal Career eyebrow.");
+                                    var ratingEntries = IssuedElements(page).OfType<Entry>()
+                                        .Where(e => e.AutomationId == prefix + "rating").ToArray();
+                                    bool adjustable = minimum != maximum && status == Sr5CareerAugmentationPurchaseStatus.Editing;
+                                    Require(ratingEntries.Length == (adjustable ? 1 : 0),
+                                        "Fixed or reviewed implant ratings must not render an editable field.");
+                                    if (adjustable)
+                                        Require(ratingEntries[0].IsEnabled && ratingEntries[0].Text == selectedRating.ToString(CultureInfo.InvariantCulture),
+                                            "An adjustable implant rating lost its selected value or editing control.");
+                                    var ratingLabels = IssuedElements(page).OfType<Label>()
+                                        .Where(l => l.Text == Sr5CareerFlowStrings.Text("Rating")).ToArray();
+                                    int metrics = minimum == maximum && selectedRating == 0 ? 0
+                                        : minimum == maximum && status == Sr5CareerAugmentationPurchaseStatus.Editing ? 2 : 1;
+                                    Require(ratingLabels.Length == metrics && ratingLabels.All(label =>
+                                            ((Layout)label.Parent).Children.OfType<Label>().Any(value => !ReferenceEquals(value, label)
+                                                && value.Text == selectedRating.ToString(CultureInfo.InvariantCulture))),
+                                        "Fixed zero must stay implicit; nonzero selection and quote metrics must retain the exact rating.");
+                                    Require(Control<Button>(status == Sr5CareerAugmentationPurchaseStatus.Editing ? "review" : "confirm").IsEnabled,
+                                        "Simplifying rating presentation disabled an admitted review or confirmation path.");
+                                }
+                                if (minimum != maximum)
+                                {
+                                    await Show(ratingSnapshot);
+                                    Control<Entry>("rating").Text = "5";
+                                    Require(!Control<Button>("review").IsEnabled,
+                                        "An adjustable rating edit retained a review action for the obsolete quote.");
+                                }
+                            }
                             await Show(snapshot);
                             Essence(currentEssence);
                             var nuyen = IssuedElements(page).OfType<Label>().Single(l => l.Text == Sr5CareerFlowStrings.Text("Available nuyen"));
@@ -507,7 +553,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                 }
             });
-            Console.WriteLine("PASS augmentation editing summary: exact/unknown/zero Essence, blocked/allowed/review/receipt states, lazy complete exclusions, repeated renders and stale callbacks in bioware and typed cyberware.");
+            Console.WriteLine("PASS augmentation editing summary: fixed/adjustable ratings, exact/unknown/zero Essence, blocked/allowed/review/receipt states, lazy complete exclusions, repeated renders and stale callbacks in bioware and typed cyberware.");
         }
         finally { CultureInfo.CurrentUICulture = priorCulture; Application.Current = priorApplication; }
     }

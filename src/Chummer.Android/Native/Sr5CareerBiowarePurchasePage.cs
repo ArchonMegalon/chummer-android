@@ -114,8 +114,6 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
     {
         bool Current() => generation == _generation && IsCurrentAppearanceGeneration(appearance);
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("SR5 Career")));
-        _body.Add(NativeTheme.Title(PurchaseText("Buy bioware")));
         if (!string.IsNullOrWhiteSpace(snapshot.Notice)) _body.Add(NativeTheme.Body(PurchaseText(snapshot.Notice), NativeTheme.Muted));
         foreach (var blocker in snapshot.Blockers) _body.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         if (snapshot.Pending is not null)
@@ -174,8 +172,11 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         var gradePicker = Picker("Grade", "bioware-purchase-grade", grades.Select(grade => grade.Name).ToArray(),
             Array.FindIndex(grades, grade => grade.Id == selected.GradeId));
         _body.Add(NativeTheme.Body($"{source.Category} · {source.SourceBook} {source.Page}", NativeTheme.Muted));
-        var rating = Input(Format("Rating ({0}–{1})", source.MinimumRating, source.MaximumRating), "bioware-purchase-rating", selected.Rating);
-        rating.IsEnabled = source.MinimumRating != source.MaximumRating;
+        Entry? rating = null;
+        if (source.MinimumRating != source.MaximumRating)
+            rating = Input(Format("Rating ({0}–{1})", source.MinimumRating, source.MaximumRating), "bioware-purchase-rating", selected.Rating);
+        else if (selected.Rating != 0)
+            _body.Add(NativeTheme.Metric(Text("Rating"), selected.Rating.ToString(CultureInfo.InvariantCulture)));
         var quantity = Input("Quantity", "bioware-purchase-quantity", selected.Quantity);
         _body.Add(NativeTheme.Body(Text("The quote checks how many of this implant the runner can install."), NativeTheme.Muted));
         var essenceDiscount = Input("Essence discount (%)", "bioware-purchase-essence-discount", selected.EssenceDiscountPercent);
@@ -203,7 +204,7 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
             quoteBody.Clear();
             quoteBody.Add(NativeTheme.Body(Text("Update the quote to review these options."), NativeTheme.Muted));
         }
-        rating.TextChanged += (_, _) => Invalidate();
+        if (rating is not null) rating.TextChanged += (_, _) => Invalidate();
         quantity.TextChanged += (_, _) => Invalidate();
         essenceDiscount.TextChanged += (_, _) => Invalidate();
         markup.TextChanged += (_, _) => Invalidate();
@@ -220,7 +221,7 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         AddAction("Update quote", "bioware-purchase-quote", async () =>
         {
             if (gradePicker.SelectedIndex < 0 || gradePicker.SelectedIndex >= grades.Length
-                || !Sr5CareerAugmentationSelection.TryInteger(rating.Text, out int level)
+                || !Sr5CareerAugmentationSelection.TryInteger(rating is null ? selected.Rating.ToString(CultureInfo.InvariantCulture) : rating.Text, out int level)
                 || !Sr5CareerAugmentationSelection.TryInteger(quantity.Text, out int count)
                 || !Sr5CareerAugmentationSelection.TryInteger(essenceDiscount.Text, out int discount)
                 || !Sr5CareerPriceAdjustmentInput.TryParse(markup.Text, out decimal adjustment))
@@ -259,7 +260,8 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         if (!quote.Allowed) { body.Add(NativeTheme.Body(quote.BlockReason ?? "This purchase is unavailable.", NativeTheme.Danger)); return; }
         var source = snapshot.Preparation!.Entries.Single(row => row.SourceId == quote.Selection.SourceId);
         body.Add(NativeTheme.Title($"{source.Name} · {quote.GradeName}", 20));
-        body.Add(NativeTheme.Metric(Text("Rating"), quote.Selection.Rating.ToString(CultureInfo.InvariantCulture)));
+        if (source.MinimumRating != source.MaximumRating || quote.Selection.Rating != 0)
+            body.Add(NativeTheme.Metric(Text("Rating"), quote.Selection.Rating.ToString(CultureInfo.InvariantCulture)));
         body.Add(NativeTheme.Metric(Text("Quantity"), quote.Selection.Quantity.ToString(CultureInfo.InvariantCulture)));
         body.Add(NativeTheme.Metric(Text("Essence discount (%)"), quote.Selection.EssenceDiscountPercent.ToString(CultureInfo.InvariantCulture)));
         body.Add(NativeTheme.Metric(Text("Price adjustment (%)"), Number(quote.Selection.MarkupPercent)));
