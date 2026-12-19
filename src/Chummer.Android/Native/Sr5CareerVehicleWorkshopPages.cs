@@ -25,12 +25,6 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
     {
         ++_confirmationRenderGeneration;
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Vehicle workshop")));
-        _body.Add(NativeTheme.Title(Text("Build a vehicle or drone")));
-        _body.Add(NativeTheme.Body(
-            Text("Choose one exact source chassis, compose modifications and weapon mounts, review Core's cost and legality, then confirm one atomic saved purchase."),
-            NativeTheme.Muted));
-
         CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
         if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
@@ -39,11 +33,13 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             return;
         }
         AddBinding(preparation);
-        AddNotice(_operationNotice ?? snapshot.Notice);
+        string notice = _operationNotice ?? snapshot.Notice;
+        _operationNotice = null;
+        AddNotice(notice);
         if (snapshot.IsRecoveryUnknown)
         {
             Label locked = NativeTheme.Body(
-                Text("The purchase outcome is uncertain. This draft is locked so the mutation cannot be replayed."),
+                Text("We could not verify this purchase. It is locked to prevent a second charge."),
                 NativeTheme.Danger);
             locked.AutomationId = "career-vehicle-workshop-recovery-unknown";
             _body.Add(NativeTheme.Card(locked));
@@ -58,6 +54,13 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
             && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        if (snapshot.CanConfirm)
+        {
+            AddQuote(snapshot);
+            AddReviewedActions(snapshot, entry, CurrentPage);
+            return;
+        }
+
         Entry customName = AddComposition(snapshot, entry, CurrentPage);
         AddQuote(snapshot);
         AddActions(snapshot, customName, entry, CurrentPage);
@@ -66,22 +69,13 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
     private void AddBinding(CharacterVehicleWorkshopPreparation preparation)
     {
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Metric(Text("Saved revision"),
-            preparation.ContentRevision.ToString(CultureInfo.InvariantCulture)));
         card.Add(NativeTheme.Metric(Text("Available nuyen"), Nuyen(preparation.AvailableNuyen)));
-        card.Add(NativeTheme.Metric(Text("Settings profile"), preparation.Binding.ProfileId));
-        card.Add(NativeTheme.Metric(Text("Catalog"), ShortDigest(preparation.CatalogDigest)));
-        card.Add(NativeTheme.Metric(Text("Restricted price multiplier"),
-            preparation.Binding.MultiplyRestrictedCost
-                ? preparation.Binding.RestrictedCostMultiplier.ToString("0.##×", CultureInfo.CurrentCulture)
-                : Text("Not enabled")));
-        card.Add(NativeTheme.Metric(Text("Forbidden price multiplier"),
-            preparation.Binding.MultiplyForbiddenCost
-                ? preparation.Binding.ForbiddenCostMultiplier.ToString("0.##×", CultureInfo.CurrentCulture)
-                : Text("Not enabled")));
-        card.Add(NativeTheme.Body(
-            Text("Core applies only the saved rules-profile price multipliers. Manual markup or discount is not available in this wizard."),
-            NativeTheme.Muted));
+        if (preparation.Binding.MultiplyRestrictedCost)
+            card.Add(NativeTheme.Metric(Text("Restricted price multiplier"),
+                preparation.Binding.RestrictedCostMultiplier.ToString("0.##×", CultureInfo.CurrentCulture)));
+        if (preparation.Binding.MultiplyForbiddenCost)
+            card.Add(NativeTheme.Metric(Text("Forbidden price multiplier"),
+                preparation.Binding.ForbiddenCostMultiplier.ToString("0.##×", CultureInfo.CurrentCulture)));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-vehicle-workshop-binding";
         _body.Add(border);
@@ -96,20 +90,39 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         string kind = chassis?.Kind == CharacterVehicleChassisKind.Drone
             ? Text("Drone")
             : Text("Vehicle");
-        _body.Add(NativeTheme.NavigationRow(
-            Text("Chassis"),
-            chassis is null ? Text("Choose one exact vehicle or drone")
-                : Format("{0} · {1} · {2}", kind, chassis.Name, Nuyen(chassis.Cost)),
-            () => Navigation.PushAsync(new Sr5CareerVehicleChassisPage(Coordinator)),
-            canEdit,
-            "career-vehicle-workshop-chassis-route"));
-
         Entry customName = NativeTheme.TextField(
             "career-vehicle-workshop-name",
             snapshot.Selection.CustomName,
-            Text("Optional runner name for this vehicle"));
+            Text("Optional name"));
         customName.MaxLength = CharacterVehicleWorkshopRules.MaximumCustomNameLength;
         customName.IsEnabled = canEdit;
+
+        Task OpenOptions(Func<ContentPage> createPage) => RunAsync(async () =>
+        {
+            if (!canEdit || !currentPage() || entry is null || !Coordinator.IsCareerSocialEntryCurrent(entry))
+                return;
+            if (!string.Equals(customName.Text ?? string.Empty, snapshot.Selection.CustomName, StringComparison.Ordinal))
+            {
+                var draft = Coordinator.UpdateCareerVehicleWorkshopName(snapshot, customName.Text, entry, currentPage);
+                if (draft.Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                    || !draft.IsReady || draft.Checkpoint?.Phase != Sr5CareerVehicleWorkshopPhase.Editing)
+                {
+                    _operationNotice = draft.Notice;
+                    return;
+                }
+            }
+            if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(entry))
+                await Navigation.PushAsync(createPage());
+        });
+
+        _body.Add(NativeTheme.NavigationRow(
+            Text("Chassis"),
+            chassis is null ? Text("Choose a vehicle or drone")
+                : Format("{0} · {1} · {2}", kind, chassis.Name, Nuyen(chassis.Cost)),
+            () => OpenOptions(() => new Sr5CareerVehicleChassisPage(Coordinator)),
+            canEdit,
+            "career-vehicle-workshop-chassis-route"));
+
         VerticalStackLayout field = new() { Spacing = 5 };
         field.Add(NativeTheme.FieldLabel(Text("Custom vehicle name")));
         field.Add(customName);
@@ -120,7 +133,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             snapshot.Selection.Modifications.Count == 0
                 ? Text("Add compatible modifications")
                 : Format("{0} modifications selected", snapshot.Selection.Modifications.Count),
-            () => Navigation.PushAsync(new Sr5CareerVehicleModificationPage(Coordinator)),
+            () => OpenOptions(() => new Sr5CareerVehicleModificationPage(Coordinator)),
             canEdit && chassis is not null,
             "career-vehicle-workshop-modifications-route"));
         int completeMounts = snapshot.Selection.WeaponMounts.Count(mount =>
@@ -128,10 +141,10 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             Text("Weapon mounts"),
             snapshot.Selection.WeaponMounts.Count == 0
-                ? Text("Compose exact weapon mounts")
+                ? Text("Add weapon mounts")
                 : Format("{0} weapon mounts · {1} complete",
                     snapshot.Selection.WeaponMounts.Count, completeMounts),
-            () => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountsPage(Coordinator)),
+            () => OpenOptions(() => new Sr5CareerVehicleWeaponMountsPage(Coordinator)),
             canEdit && chassis is not null
                 && snapshot.Preparation!.WeaponMountComponents.Any(candidate =>
                     candidate.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact),
@@ -139,7 +152,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
         if (!canEdit)
             return customName;
-        Button update = NativeTheme.SecondaryButton(Text("Update workshop quote"));
+        Button update = NativeTheme.SecondaryButton(Text("Update quote"));
         update.AutomationId = "career-vehicle-workshop-update";
         update.Clicked += async (_, _) => await RunAsync(() =>
         {
@@ -153,7 +166,6 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
     private void AddQuote(Sr5CareerVehicleWorkshopSnapshot snapshot)
     {
-        _body.Add(NativeTheme.Eyebrow(Text("Exact Core quote")));
         CharacterVehicleWorkshopQuote? quote = snapshot.Quote;
         if (quote is not { Exact: true })
         {
@@ -165,16 +177,18 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             return;
         }
         VerticalStackLayout card = new() { Spacing = 6 };
-        card.Add(NativeTheme.Metric(Text("Vehicle or drone"), quote.DisplayName));
-        card.Add(NativeTheme.Metric(Text("Adjusted total"), Nuyen(quote.TotalCost)));
-        card.Add(NativeTheme.Metric(Text("Charged now"), Nuyen(-quote.NuyenDelta)));
+        if (snapshot.CanConfirm)
+            AddVehicleName(card, snapshot);
+        card.Add(NativeTheme.Metric(Text("Cost"), Nuyen(quote.TotalCost)));
         card.Add(NativeTheme.Metric(Text("Availability"),
             Format("{0} · {1}", quote.Availability.Value, Legality(quote.Availability.Legality))));
         card.Add(NativeTheme.Metric(Text("Modification slots"),
             Format("{0} used · {1} remaining", quote.SlotsUsed, quote.SlotsRemaining)));
         card.Add(NativeTheme.Metric(Text("Modification capacity"),
             Format("{0} used · {1} remaining", quote.CapacityUsed, quote.CapacityRemaining)));
-        card.Add(NativeTheme.Metric(Text("Quote"), ShortDigest(quote.QuoteDigest)));
+        foreach (var modification in quote.Lines.Where(line => line.Kind == "modification"))
+            card.Add(NativeTheme.Metric(modification.Name,
+                Format("Rating {0} · {1}", modification.Rating, Nuyen(modification.Cost))));
         foreach (CharacterVehicleWorkshopQuoteLine line in quote.Lines
                      .Where(candidate => candidate.Kind == "weapon-mount-component"))
         {
@@ -191,41 +205,39 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
     private void AddActions(Sr5CareerVehicleWorkshopSnapshot snapshot, Entry customName,
         CareerSocialEntry? entry, Func<bool> currentPage)
     {
-        if (snapshot.CanReview)
+        if (!snapshot.CanReview) return;
+        Button review = NativeTheme.PrimaryButton(Text("Review purchase"));
+        review.AutomationId = "career-vehicle-workshop-review";
+        review.Clicked += async (_, _) => await RunAsync(() =>
         {
-            Button review = NativeTheme.PrimaryButton(Text("Lock exact workshop review"));
-            review.AutomationId = "career-vehicle-workshop-review";
-            review.Clicked += async (_, _) => await RunAsync(() =>
-            {
-                _operationNotice = Coordinator.ReviewCareerVehicleWorkshop(
-                    snapshot, customName.Text, entry, currentPage).Notice;
-                return Task.CompletedTask;
-            });
-            _body.Add(review);
-        }
-        if (!snapshot.CanConfirm)
-            return;
-        CharacterVehicleWorkshopCommitCommand command = snapshot.Checkpoint!.Command!;
-        VerticalStackLayout diff = new() { Spacing = 6 };
-        diff.Add(NativeTheme.Eyebrow(Text("Review exact diff")));
-        diff.Add(NativeTheme.Metric(Text("New instance"),
-            command.Selection.NewVehicleInstanceId.Value.ToString("D")));
-        diff.Add(NativeTheme.Metric(Text("Expense receipt"), command.NewExpenseId.ToString("D")));
-        diff.Add(NativeTheme.Metric(Text("Nuyen change"), Nuyen(snapshot.Quote!.NuyenDelta)));
-        diff.Add(NativeTheme.Metric(Text("Quote"), ShortDigest(command.ExpectedQuoteDigest)));
-        diff.Add(NativeTheme.Metric(Text("Weapon mounts"),
-            command.Selection.WeaponMounts.Count.ToString(CultureInfo.InvariantCulture)));
-        foreach (CharacterVehicleWeaponMountSelection mount in command.Selection.WeaponMounts)
+            _operationNotice = Coordinator.ReviewCareerVehicleWorkshop(
+                snapshot, customName.Text, entry, currentPage).Notice;
+            return Task.CompletedTask;
+        });
+        _body.Add(review);
+    }
+
+    private static void AddVehicleName(VerticalStackLayout card, Sr5CareerVehicleWorkshopSnapshot snapshot)
+    {
+        var chassis = snapshot.Preparation!.Chassis.SingleOrDefault(
+            row => row.SourceId == snapshot.Selection.ChassisSourceId);
+        if (chassis is not null)
+            card.Add(NativeTheme.Metric(Text("Vehicle or drone"), chassis.Name));
+        if (!string.IsNullOrWhiteSpace(snapshot.Selection.CustomName))
+            card.Add(NativeTheme.Metric(Text("Custom vehicle name"), snapshot.Selection.CustomName));
+    }
+
+    private void AddReviewedActions(Sr5CareerVehicleWorkshopSnapshot snapshot,
+        CareerSocialEntry? entry, Func<bool> currentPage)
+    {
+        Button edit = NativeTheme.SecondaryButton(Text("Edit purchase"));
+        edit.AutomationId = "career-vehicle-workshop-edit";
+        edit.Clicked += async (_, _) => await RunAsync(() =>
         {
-            diff.Add(NativeTheme.Metric(Text("Weapon-mount instance"),
-                mount.InstanceId.Value.ToString("D")));
-            foreach (CharacterVehicleWeaponMountComponentSelection component in mount.Components)
-            {
-                diff.Add(NativeTheme.Metric(Text("Component instance"),
-                    component.InstanceId.Value.ToString("D")));
-            }
-        }
-        _body.Add(NativeTheme.Card(diff));
+            _operationNotice = Coordinator.EditCareerVehicleWorkshopReview(snapshot, entry, currentPage).Notice;
+            return Task.CompletedTask;
+        });
+        _body.Add(edit);
 
         Button confirm = NativeTheme.PrimaryButton(Text("Confirm and save purchase"));
         confirm.AutomationId = "career-vehicle-workshop-confirm";
@@ -236,9 +248,10 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
                 _operationNotice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired;
                 return;
             }
+            var quote = snapshot.Quote!;
             bool accepted = await DisplayAlertAsync(
-                Text("Confirm exact vehicle purchase"),
-                Text("Save this digest-bound vehicle or drone, modifications, weapon mounts, nuyen change, and expense receipt to the current clean Career revision?"),
+                Text("Confirm purchase"),
+                Format("Buy {0} with the selected upgrades for {1}?", quote.DisplayName, Nuyen(quote.TotalCost)),
                 Text("Confirm"), Text("Keep reviewing"));
             if (!accepted)
                 return;
@@ -254,12 +267,8 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         CharacterVehicleWorkshopCommitReceipt receipt = snapshot.Checkpoint!.Receipt!;
         VerticalStackLayout card = new() { Spacing = 6 };
         card.Add(NativeTheme.Eyebrow(Text("Saved purchase receipt")));
-        card.Add(NativeTheme.Metric(Text("Vehicle or drone"),
-            receipt.VehicleInstanceId.Value.ToString("D")));
-        card.Add(NativeTheme.Metric(Text("Saved revision"),
-            receipt.ContentRevision.ToString(CultureInfo.InvariantCulture)));
+        AddVehicleName(card, snapshot);
         card.Add(NativeTheme.Metric(Text("Nuyen change"), Nuyen(receipt.NuyenDelta)));
-        card.Add(NativeTheme.Metric(Text("Receipt"), ShortDigest(receipt.ReceiptDigest)));
         Border border = NativeTheme.Card(card);
         border.AutomationId = "career-vehicle-workshop-receipt";
         _body.Add(border);
@@ -282,30 +291,19 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
     private void AddNotice(string? notice)
     {
-        if (string.IsNullOrWhiteSpace(notice))
-            return;
-        string message = notice switch
+        string? message = notice switch
         {
-            Sr5CareerVehicleWorkshopNotices.DraftRestored =>
-                Text("The phone workshop draft was restored for this exact runner and catalog revision."),
-            Sr5CareerVehicleWorkshopNotices.ConfirmationExpired =>
-                Text("The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation."),
-            Sr5CareerVehicleWorkshopNotices.ReviewStale =>
-                Text("The runner or vehicle catalog changed. Invalid choices were removed and the old review was discarded."),
-            Sr5CareerVehicleWorkshopNotices.ReviewReady =>
-                Text("The exact Core workshop quote and stable identities are durably reviewed. Confirm separately."),
-            Sr5CareerVehicleWorkshopNotices.CommitApplied =>
-                Text("Core saved the vehicle or drone, modifications, weapon mounts, nuyen change, and expense receipt atomically."),
+            Sr5CareerVehicleWorkshopNotices.ConfirmationExpired or Sr5CareerVehicleWorkshopNotices.ReviewStale =>
+                Text("The runner or available options changed. Check your choices again."),
             Sr5CareerVehicleWorkshopNotices.CommitRecovered =>
-                Text("Core recovery proved the interrupted vehicle purchase was already saved."),
+                Text("This purchase was already saved."),
             Sr5CareerVehicleWorkshopNotices.CommitNotApplied =>
-                Text("Core proved the vehicle purchase was not saved. Review the current quote before confirming again."),
+                Text("The purchase was not saved. Review the price before trying again."),
             Sr5CareerVehicleWorkshopNotices.UndoApplied =>
-                Text("The receipt-bound vehicle purchase was undone in one saved revision."),
-            Sr5CareerVehicleWorkshopNotices.Reopened =>
-                Text("A new vehicle workshop draft is bound to the current saved runner revision."),
-            _ => Text("The vehicle purchase outcome is not provable from the current receipt and runner revision.")
+                Text("Purchase undone."),
+            _ => null
         };
+        if (message is null) return;
         Label label = NativeTheme.Body(message, NativeTheme.Muted);
         label.AutomationId = "career-vehicle-workshop-notice";
         _body.Add(label);
@@ -317,11 +315,8 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             _body.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
     }
 
-    private static string ShortDigest(string value)
-        => string.IsNullOrWhiteSpace(value) ? "—" : value[..Math.Min(12, value.Length)];
-
     private static string Nuyen(decimal value)
-        => string.Format(CultureInfo.CurrentCulture, "{0:N0} ¥", value);
+        => string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", value);
 
     private static string Legality(CharacterVehicleWorkshopLegality legality)
         => legality switch
@@ -375,7 +370,7 @@ public sealed class Sr5CareerVehicleChassisPage : NativePageBase
                 chassis.Name,
                 exact
                     ? Format("{0} · {1} · slots {2} · {3} {4}", kind,
-                        string.Format(CultureInfo.CurrentCulture, "{0:N0} ¥", chassis.Cost),
+                        string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", chassis.Cost),
                         chassis.ModificationSlots, chassis.SourceBook, chassis.Page)
                     : chassis.UnsupportedReason,
                 async () =>
@@ -525,7 +520,7 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
         _body.Clear();
         _body.Add(NativeTheme.Title(Text("Compose weapon mounts")));
         _body.Add(NativeTheme.Body(
-            Text("Each mount needs one exact Size, Visibility, Flexibility, and Control component. Core validates every dependency, conflict, slot, capacity, availability, legality, and price."),
+            Text("Choose the size, visibility, flexibility and controls for each mount."),
             NativeTheme.Muted));
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
         if (!snapshot.IsReady || snapshot.Preparation is null)
@@ -542,7 +537,7 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : NativePageBase
             VerticalStackLayout card = new() { Spacing = 8 };
             card.Add(NativeTheme.NavigationRow(
                 Format("Weapon mount {0}", ordinal),
-                names.Length == 0 ? Text("Choose four exact components") : string.Join(" · ", names),
+                names.Length == 0 ? Text("Choose four components") : string.Join(" · ", names),
                 () => Navigation.PushAsync(new Sr5CareerVehicleWeaponMountPage(
                     Coordinator, mount.InstanceId)),
                 true,
@@ -612,7 +607,7 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Title(Text("Configure exact mount components")));
+        _body.Add(NativeTheme.Title(Text("Choose mount components")));
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
         CharacterVehicleWeaponMountSelection? mount = snapshot.Selection.WeaponMounts
             .FirstOrDefault(candidate => candidate.InstanceId == _mountId);
@@ -623,8 +618,6 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
             return;
         }
 
-        _body.Add(NativeTheme.Metric(Text("Weapon-mount instance"),
-            mount.InstanceId.Value.ToString("D")));
         foreach (CharacterVehicleWeaponMountComponentKind kind in Kinds)
         {
             CharacterVehicleWeaponMountComponentSelection? selected = mount.Components
@@ -666,11 +659,11 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
 
         CharacterVehicleWorkshopQuote quote = snapshot.Quote!;
         VerticalStackLayout validation = new() { Spacing = 5 };
-        validation.Add(NativeTheme.Eyebrow(Text("Core composition check")));
+        validation.Add(NativeTheme.Eyebrow(Text("Compatibility")));
         if (quote.Exact)
         {
             validation.Add(NativeTheme.Body(
-                Text("Core accepted this complete mount inside the current vehicle quote."),
+                Text("This mount fits the selected vehicle."),
                 NativeTheme.Muted));
         }
         else
@@ -702,7 +695,7 @@ public sealed class Sr5CareerVehicleWeaponMountPage : NativePageBase
         };
 
     private static string Nuyen(decimal value)
-        => string.Format(CultureInfo.CurrentCulture, "{0:N0} ¥", value);
+        => string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", value);
 
     private static string Legality(CharacterVehicleWorkshopLegality legality)
         => legality switch
@@ -739,7 +732,7 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
     {
         _body.Clear();
         string localizedKind = Sr5CareerVehicleWeaponMountPage.Kind(_kind);
-        _body.Add(NativeTheme.Title(Format("Choose exact {0} component", localizedKind)));
+        _body.Add(NativeTheme.Title(Format("Choose {0} component", localizedKind)));
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
         CharacterVehicleWeaponMountSelection? mount = snapshot.Selection.WeaponMounts
             .FirstOrDefault(candidate => candidate.InstanceId == _mountId);
@@ -771,7 +764,7 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
                 .Where(required => !otherIds.Contains(required))
                 .Select(required => snapshot.Preparation.WeaponMountComponents
                     .SingleOrDefault(candidate => candidate.SourceId == required)?.Name
-                    ?? required.Value.ToString("D"))
+                    ?? Text("Unknown"))
                 .ToArray();
             bool enabled = exact && chassisCompatible && !directConflict;
             VerticalStackLayout card = new() { Spacing = 6 };
@@ -821,7 +814,7 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : NativePageBase
     }
 
     private static string Nuyen(decimal value)
-        => string.Format(CultureInfo.CurrentCulture, "{0:N0} ¥", value);
+        => string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", value);
 
     private static string Legality(CharacterVehicleWorkshopLegality legality)
         => legality switch

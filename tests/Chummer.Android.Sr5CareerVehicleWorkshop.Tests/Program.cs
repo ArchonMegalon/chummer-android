@@ -35,9 +35,11 @@ internal static class Program
             UncertainOutcomeNeverReplays();
             FormNameIsReviewedAndRestored();
             FormNameUpdatePreservesComposition();
+            MountedReviewCanBeEditedAfterRestart();
+            EditsCannotUnlockOtherPurchaseStates();
             StaleFormsCannotReplaceNewerSelectionOrReview();
             ChangedAuthorityAndRunnerRefuseFormEdits();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (10 scenarios).");
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (12 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -121,6 +123,97 @@ internal static class Program
             && reviewed.Quote!.TotalCost == displayed.Quote!.TotalCost
             && authority.CommitCalls == 0 && workspaces.Revision == 10,
             "review captures the latest typed name while preserving all composition identities and Core cost");
+    }
+
+    private static void MountedReviewCanBeEditedAfterRestart()
+    {
+        FakeAuthority authority = new();
+        FakeSourceData source = new(Catalog());
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 10);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        var selected = service.UpdateSelection(WorkspaceId, service.Load(WorkspaceId).Selection with
+        {
+            Modifications = [new(ModId, new CharacterVehicleModificationInstanceId(Guid.NewGuid()), 2)],
+            WeaponMounts = [CompleteMount()]
+        });
+        var review = service.Review(selected, "Road Ghost");
+        var old = review.Checkpoint!.Command!;
+        checkpoints.Reload();
+        var saved = checkpoints.Current!;
+        Assert(saved.BelongsTo(WorkspaceId), "the saved mount components must survive a JSON round trip");
+
+        var mount = saved.Selection.WeaponMounts.Single();
+        var changed = mount.Components.ToArray();
+        changed[0] = changed[0] with { InstanceId = new CharacterVehicleWeaponMountComponentInstanceId(Guid.NewGuid()) };
+        var mismatch = saved with { Selection = saved.Selection with { WeaponMounts = [mount with { Components = changed }] } };
+        Assert(!mismatch.BelongsTo(WorkspaceId), "a different component instance must invalidate a reviewed purchase");
+
+        Sr5CareerVehicleWorkshopService restarted = new(authority, source, workspaces, checkpoints);
+        var restored = restarted.Load(WorkspaceId);
+        Assert(restored.CanConfirm && restored.Quote!.QuoteDigest == old.ExpectedQuoteDigest,
+            "reopening the review must preserve the original price and command");
+        var editing = restarted.EditReview(restored);
+        Assert(editing.CanReview && !editing.CanConfirm
+            && editing.Checkpoint is { Phase: Sr5CareerVehicleWorkshopPhase.Editing, Command: null, Receipt: null }
+            && Sr5CareerVehicleWorkshopSelections.Equal(old.Selection, editing.Selection),
+            "edit keeps the name, vehicle, modifications and all mount components but discards confirmation");
+        checkpoints.Reload();
+        var draft = restarted.Load(WorkspaceId);
+        Assert(draft.CanReview && !draft.CanConfirm && Sr5CareerVehicleWorkshopSelections.Equal(old.Selection, draft.Selection),
+            "closing while editing must not restore the retired review");
+        var replacement = restarted.Review(draft, "Road Ghost");
+        var retained = checkpoints.Current;
+        Assert(replacement.CanConfirm && restarted.EditReview(restored).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && restarted.Confirm(WorkspaceId, old).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(retained, checkpoints.Current) && authority.CommitCalls == 0 && workspaces.Revision == 10,
+            "an older review cannot edit or confirm a newer review even with unchanged choices");
+
+        var renamed = restarted.EditReview(replacement);
+        var final = restarted.Review(renamed, "Night Ferry");
+        checkpoints.Reload();
+        var applied = restarted.Confirm(WorkspaceId, final.Checkpoint!.Command!);
+        Assert(applied.HasAppliedReceipt && applied.Selection.CustomName == "Night Ferry"
+            && authority.CommitCalls == 1 && workspaces.Revision == 11,
+            "only confirming the newly reviewed purchase may charge the runner");
+        var after = checkpoints.Current;
+        Assert(restarted.EditReview(final).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(after, checkpoints.Current) && authority.CommitCalls == 1,
+            "a delayed Edit must preserve the purchase receipt");
+    }
+
+    private static void EditsCannotUnlockOtherPurchaseStates()
+    {
+        FakeAuthority authority = new();
+        FakeSourceData source = new(Catalog());
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        var review = service.Review(WorkspaceId);
+        var saved = checkpoints.Current!;
+        foreach (var phase in new[] { Sr5CareerVehicleWorkshopPhase.Applying, Sr5CareerVehicleWorkshopPhase.RecoveryUnknown })
+        {
+            var pending = saved with { Phase = phase };
+            checkpoints.Write(pending);
+            Assert(service.EditReview(review).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                && ReferenceEquals(checkpoints.Current, pending), "editing must never resolve or discard pending work");
+        }
+        checkpoints.Write(saved);
+        Assert(service.EditReview(review with { WorkspaceId = new("another-runner") }).Notice
+            == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired && ReferenceEquals(checkpoints.Current, saved),
+            "Edit must remain bound to the displayed runner");
+        var originalCatalog = source.Catalog;
+        source.Catalog = Rehashed(originalCatalog with
+        {
+            Chassis = originalCatalog.Chassis.Select(row => row with { Cost = row.Cost + 1m }).ToArray()
+        });
+        Assert(service.EditReview(review).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(checkpoints.Current, saved), "Edit must not act on a different catalog");
+        source.Catalog = originalCatalog;
+        workspaces.ExternalReplace(CharacterXml().Replace("100000", "90000", StringComparison.Ordinal));
+        Assert(service.EditReview(review).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(checkpoints.Current, saved) && workspaces.Revision == 21 && authority.CommitCalls == 0,
+            "Edit must not replace the review after a runner change");
     }
 
     private static void StaleFormsCannotReplaceNewerSelectionOrReview()

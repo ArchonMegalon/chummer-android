@@ -148,6 +148,13 @@ internal static class Sr5CareerVehicleWorkshopSelections
            && left.NewVehicleInstanceId == right.NewVehicleInstanceId
            && string.Equals(left.CustomName, right.CustomName, StringComparison.Ordinal)
            && string.Equals(left.GmAuthorityDigest, right.GmAuthorityDigest, StringComparison.Ordinal)
+           && left.Modifications is not null && right.Modifications is not null
            && left.Modifications.SequenceEqual(right.Modifications)
-           && left.WeaponMounts.SequenceEqual(right.WeaponMounts);
+           // JSON restores the command and draft with distinct component arrays.
+           && left.WeaponMounts is not null && right.WeaponMounts is not null
+           && left.WeaponMounts.Count == right.WeaponMounts.Count
+           && left.WeaponMounts.Zip(right.WeaponMounts).All(pair =>
+               pair.First?.Components is { } first && pair.Second?.Components is { } second
+               && pair.First.InstanceId == pair.Second.InstanceId
+               && first.SequenceEqual(second));
 }
