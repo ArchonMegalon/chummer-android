@@ -543,10 +543,115 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 finally { CultureInfo.CurrentUICulture = previousCulture; }
             }
+            await RunSubmersionChoicePresentationAsync(contentRoot, ui);
             await RunMagicStaleReadAsync(contentRoot, ui);
             await RunMagicCareerEntryAsync(contentRoot, ui);
             await RunMagicDestinationCallbacksAsync(contentRoot, ui);
         });
+    }
+
+    private static async Task RunSubmersionChoicePresentationAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+        try
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync();
+            var tx = new MagicInteractionTransactions(runtime, owners, "submersion-cancel");
+            CharacterCareerInitiationBenefit[] echoes =
+            [
+                new(Guid.NewGuid(), "Blocked Echo A", "SR5", "258", "<metamagic/>", CharacterCareerInitiationBenefitKind.Echo, 0, ["submersion_echo_source_disabled"]),
+                new(Guid.NewGuid(), "Available Echo A", "SR5", "258", "<metamagic/>", CharacterCareerInitiationBenefitKind.Echo, 0, []),
+                new(Guid.NewGuid(), "Blocked Echo B", "SR5", "258", "<metamagic/>", CharacterCareerInitiationBenefitKind.Echo, 0, ["submersion_echo_effects_or_choices_unsupported"]),
+                new(Guid.NewGuid(), "Available Echo B", "SR5", "258", "<metamagic/>", CharacterCareerInitiationBenefitKind.Echo, 0, [])
+            ];
+            bool emptyEchoes = false;
+            tx.InitiationPresentation = quote => quote with
+            {
+                Benefits = emptyEchoes || quote.Selection.Mode == CharacterCareerInitiationMode.GradeOnly ? [] : echoes,
+                Blockers = quote.Selection.Mode switch
+                {
+                    CharacterCareerInitiationMode.GradeOnly => quote.Blockers,
+                    CharacterCareerInitiationMode.DeferredBenefit => ["submersion_target_grade_required", "initiation_benefit_choice_required", "submersion_receipt_history_inconsistent"],
+                    _ => emptyEchoes ? ["initiation_benefit_choice_required", "submersion_resonance_cap"]
+                        : quote.Selection.BenefitSourceId == Guid.Empty ? ["initiation_benefit_choice_required"] : []
+                }
+            };
+            var journal = new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "submersion-choice-presentation"));
+            SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
+            SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+            var navigation = new NavigationPage(new ContentPage());
+            var page = new CareerMagicPage(runtime.Coordinator);
+            await navigation.PushAsync(page, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            bool Has(string id) => MinimalVisible(page).OfType<VisualElement>().Any(x => x.AutomationId == id);
+            Picker Picker(string id) => MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == id);
+            async Task Pick(string id, int index)
+            {
+                Picker(id).SelectedIndex = index;
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)MinimalVisible(page).OfType<Button>()
+                .Single(x => x.AutomationId == "career-magic-initiation")).SendClicked()));
+            var choices = Picker("career-magic-benefit");
+            Require(choices.Items.SequenceEqual(new[] { "Available Echo A · SR5, page 258", "Available Echo B · SR5, page 258",
+                    "Blocked Echo A · SR5, page 258 · Unavailable here", "Blocked Echo B · SR5, page 258 · Unavailable here" })
+                && choices.SelectedIndex == -1 && tx.InitiationSelections.Count == 1
+                && tx.InitiationSelections.Single().BenefitSourceId == Guid.Empty
+                && !Has("career-magic-review-initiation") && !Has("career-magic-confirm"),
+                "Echo choices were not stably ordered with blocked choices marked and no implicit selection.");
+            await Pick("career-magic-benefit", 1);
+            Require(tx.InitiationSelections.Last() == new CharacterCareerInitiationSelection(echoes[3].SourceId)
+                && Picker("career-magic-benefit").SelectedIndex == 1 && Has("career-magic-review-initiation"),
+                "Reordered available Echo selection did not bind the displayed item's source ID.");
+            await Pick("career-magic-benefit", 2);
+            Require(tx.InitiationSelections.Last().BenefitSourceId == echoes[0].SourceId
+                && Picker("career-magic-benefit").SelectedIndex == 2 && !Has("career-magic-review-initiation")
+                && MinimalVisibleText(page).Contains("This Echo is unavailable with the selected sources."),
+                "Blocked Echo lost its source binding, explanation or review protection.");
+            await Pick("career-magic-benefit", 3);
+            Require(tx.InitiationSelections.Last().BenefitSourceId == echoes[2].SourceId
+                && Picker("career-magic-benefit").SelectedIndex == 3 && !Has("career-magic-review-initiation")
+                && MinimalVisibleText(page).Contains("This Echo's choices, prerequisites, limits or effects are not supported here yet."),
+                "The later blocked Echo was inaccessible or lost its own blocker explanation.");
+            await Pick("career-submersion-mode", 2);
+            string deferred = MinimalVisibleText(page);
+            Require(tx.InitiationSelections.Last() == new CharacterCareerInitiationSelection(Guid.Empty)
+                    { Mode = CharacterCareerInitiationMode.DeferredBenefit }
+                && !Has("career-submersion-grade") && !Has("career-magic-benefit")
+                && !Has("career-magic-review-initiation") && !Has("career-magic-confirm")
+                && deferred.Contains("No saved Submersion grades are available.") && !deferred.Contains("Some Echo choices")
+                && !deferred.Contains("Choose a saved grade") && !deferred.Contains("Choose an Echo")
+                && !deferred.Contains("Choose a supported ordinary Echo")
+                && deferred.Contains("The saved Submersion history does not match its receipts."),
+                "Deferred Echo without saved grades showed empty/inapplicable choices, redundant prompts or hid other blockers.");
+            emptyEchoes = true;
+            await Pick("career-submersion-mode", 0);
+            string empty = MinimalVisibleText(page);
+            Require(!Has("career-magic-benefit") && !Has("career-magic-review-initiation") && !Has("career-magic-confirm")
+                && empty.Contains("No Echo choices are available with the current sources.")
+                && !empty.Contains("Review the next Submersion grade") && !empty.Contains("Some Echo choices")
+                && !empty.Contains("Choose an Echo") && !empty.Contains("Choose a supported ordinary Echo")
+                && empty.Contains("The next Submersion grade exceeds effective Resonance."),
+                "Empty Echo catalog showed an empty picker or a choose prompt, or hid another blocker.");
+            await Pick("career-submersion-mode", 1);
+            Require(!Has("career-magic-benefit") && Has("career-magic-review-initiation")
+                && !MinimalVisibleText(page).Contains("No Echo choices are available with the current sources."),
+                "The empty Echo explanation changed the explicit grade-only action.");
+            Require(tx.Commits == 0 && tx.Reviews == 0 && tx.Lookups.Count == 0
+                && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0 && alerts.Titles.Count == 0,
+                "Echo presentation interactions submitted a transaction or retained authority.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            Console.WriteLine("PASS career-magic/submersion-choice-presentation: ordered explicit source choices, blocked explanations and empty states (UI double)");
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
     }
 
     private static void VerifyMagicComposition(NativeRewardRuntime runtime, ControlledLinkedOwner owners)

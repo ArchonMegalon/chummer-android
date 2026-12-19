@@ -5702,4 +5702,5 @@ Coste de {3} de Karma · Saldo previsto de {4} de Karma</value></data>
   <data name="This mount fits the selected vehicle." xml:space="preserve"><value>Este montaje es compatible con el vehículo seleccionado.</value></data>
   <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Elige el tamaño, la visibilidad, la flexibilidad y el control de cada montaje.</value></data>
   <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Elige un vehículo o un dron, añade mejoras y consulta el precio.</value></data>
+  <data name="No Echo choices are available with the current sources." xml:space="preserve"><value>No hay opciones de eco disponibles con las fuentes actuales.</value></data>
 </root>
