@@ -5701,4 +5701,5 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="This mount fits the selected vehicle." xml:space="preserve"><value>This mount fits the selected vehicle.</value></data>
   <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Choose the size, visibility, flexibility and controls for each mount.</value></data>
   <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Choose a vehicle or drone, add upgrades and check the price.</value></data>
+  <data name="No Echo choices are available with the current sources." xml:space="preserve"><value>No Echo choices are available with the current sources.</value></data>
 </root>

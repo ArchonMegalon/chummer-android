@@ -20,7 +20,11 @@ public sealed partial class CareerMagicPage
         else if (quote.Arts is { Count: > 0 }) RenderArtSelection(screen, quote, selectionCurrent);
         var benefits = quote.Benefits.Where(x => resonance
             ? x.Kind == CharacterCareerInitiationBenefitKind.Echo : x.Blockers.Count == 0).ToArray();
-        if (!gradeOnly)
+        if (resonance) benefits = benefits.OrderBy(x => x.Blockers.Count > 0).ToArray();
+        bool echoContextAvailable = !resonance || quote.Selection.Mode != CharacterCareerInitiationMode.DeferredBenefit
+            || quote.SubmersionGrades is { Count: > 0 };
+        bool offerBenefit = !gradeOnly && echoContextAvailable && (!resonance || benefits.Length > 0);
+        if (offerBenefit)
         {
             var picker = new Picker { Title = S(resonance ? "Choose an Echo" : "Choose an initiation benefit"),
                 AutomationId = "career-magic-benefit", MinimumHeightRequest = 48 };
@@ -37,7 +41,9 @@ public sealed partial class CareerMagicPage
             };
             _body.Add(picker);
         }
-        if (resonance)
+        else if (resonance && !gradeOnly && echoContextAvailable)
+            _body.Add(NativeTheme.Body(S("No Echo choices are available with the current sources.")));
+        if (resonance && offerBenefit)
         {
             if (quote.Selection.Mode == CharacterCareerInitiationMode.GradeAndBenefit)
                 _body.Add(NativeTheme.Body(S("Review the next Submersion grade and one supported ordinary Echo together.")));
@@ -90,16 +96,22 @@ public sealed partial class CareerMagicPage
                 await RequoteAsync(screen, _initiationSelection with { AcceptObligations = args.Value });
             };
         }
-        if (!gradeOnly && quote.Selection.BenefitSourceId == Guid.Empty)
+        if (offerBenefit && quote.Selection.BenefitSourceId == Guid.Empty)
             _body.Add(NativeTheme.Body(S(resonance ? "Choose an Echo explicitly before reviewing Submersion."
                 : "Choose a benefit explicitly before reviewing initiation.")));
         if (resonance) ResonanceBlockers(quote.Blockers.Concat(benefits
             .Where(x => x.SourceId == quote.Selection.BenefitSourceId).SelectMany(x => x.Blockers))
             .Concat(quote.SubmersionGrades?.Where(x => x.GradeId == quote.Selection.TargetGradeId)
-                .SelectMany(x => x.Blockers) ?? []).Distinct().ToArray());
+                .SelectMany(x => x.Blockers) ?? []).Where(blocker => blocker switch
+                {
+                    // The empty-state explanation replaces prompts for choices that cannot be made.
+                    "submersion_target_grade_required" => echoContextAvailable,
+                    "initiation_benefit_required" or "initiation_benefit_choice_required" => gradeOnly || offerBenefit,
+                    _ => true
+                }).Distinct().ToArray());
         else if (quote.Selection.BenefitSourceId != Guid.Empty && !quote.CanApply)
             _body.Add(NativeTheme.Body(BlockerText(quote.Blockers), NativeTheme.Danger));
-        bool supported = gradeOnly || benefits.Any(x => x.SourceId == quote.Selection.BenefitSourceId && x.Blockers.Count == 0);
+        bool supported = gradeOnly || echoContextAvailable && benefits.Any(x => x.SourceId == quote.Selection.BenefitSourceId && x.Blockers.Count == 0);
         if (quote.CanApply && supported)
             AddButton(resonance ? "Review Submersion" : "Review initiation", "career-magic-review-initiation", () => ActAsync(async (current, token) =>
             {
@@ -161,7 +173,11 @@ public sealed partial class CareerMagicPage
             return;
         }
         var grades = savedGrades.ToArray();
-        if (grades.Length == 0) _body.Add(NativeTheme.Body(S("No saved Submersion grades are available.")));
+        if (grades.Length == 0)
+        {
+            _body.Add(NativeTheme.Body(S("No saved Submersion grades are available.")));
+            return;
+        }
         var target = new Picker { Title = S("Choose a saved Submersion grade"), AutomationId = "career-submersion-grade", MinimumHeightRequest = 48 };
         SemanticProperties.SetDescription(target, target.Title);
         foreach (var grade in grades)
