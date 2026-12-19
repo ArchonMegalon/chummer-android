@@ -13,7 +13,7 @@ public sealed class Sr5CareerReputationView : ContentView
     private readonly VerticalStackLayout _inputs;
     private readonly Entry _streetCred, _notoriety, _awareness;
     private readonly Editor _reason;
-    private readonly Label _status, _facts, _review, _receipt, _separateBurn;
+    private readonly Label _status, _facts, _review, _receipt, _separateBurn, _historyHeading;
     private readonly ActivityIndicator _working;
     private readonly Button _preview, _burn, _confirm, _recover, _retry, _close, _reload, _done, _resume, _older, _newer;
     private readonly Picker _history;
@@ -59,7 +59,9 @@ public sealed class Sr5CareerReputationView : ContentView
         _reload = AddButton(body, "reload", "Reload", model.InitializeAsync);
         _receipt = NativeTheme.Body(""); _receipt.AutomationId = "sr5-reputation-receipt"; body.Add(_receipt);
         _done = AddButton(body, "done", "Done", async _ => { if (model.CanFinish) await _finish(); });
-        body.Add(NativeTheme.FieldLabel(T("History")));
+        _historyHeading = NativeTheme.FieldLabel(T("History"));
+        _historyHeading.AutomationId = "sr5-reputation-history-heading";
+        body.Add(_historyHeading);
         _history = new() { AutomationId = "sr5-reputation-history", Title = T("ChooseHistory") };
         _history.SelectedIndexChanged += (_, _) => { if (!_rendering) Refresh(); }; body.Add(_history);
         _newer = AddButton(body, "newer", "Newer", _ => { if (_model.CanEdit && _historyPage > 0) { _historyPage--; BindHistory(); } return Task.CompletedTask; });
@@ -92,9 +94,20 @@ public sealed class Sr5CareerReputationView : ContentView
         button.Clicked += async (_, _) =>
         {
             var token = _lifetime;
+            Refresh();
+            if (_actionActive || token.IsCancellationRequested || !button.IsVisible || !button.IsEnabled) return;
+            var operation = _model.OperationId;
+            var draft = _model.Draft;
+            var review = _model.Review;
+            var historyOperation = SelectedHistoryOperation;
             await _run(async () =>
             {
-                if (_actionActive || token.IsCancellationRequested) return;
+                // A retained delivery must still own the same enabled action and intent.
+                Refresh();
+                if (_actionActive || token.IsCancellationRequested || token != _lifetime
+                    || !button.IsVisible || !button.IsEnabled || _model.OperationId != operation
+                    || _model.Draft != draft || _model.Review != review
+                    || button == _resume && SelectedHistoryOperation != historyOperation) return;
                 _actionActive = true; Refresh();
                 try { await action(token); }
                 finally { _actionActive = false; if (!_lifetime.IsCancellationRequested) Refresh(); }
@@ -102,6 +115,8 @@ public sealed class Sr5CareerReputationView : ContentView
         };
         body.Add(button); return button;
     }
+    private Guid? SelectedHistoryOperation => _history.SelectedIndex >= 0 && _history.SelectedIndex < _historyEntries.Length
+        ? _historyEntries[_history.SelectedIndex].Command.Request.OperationId : null;
     private void DraftChanged()
     {
         if (_rendering || _actionActive || _lifetime.IsCancellationRequested) return;
@@ -130,6 +145,7 @@ public sealed class Sr5CareerReputationView : ContentView
             bool current = _model.HasCurrentSelection;
             bool busy = _actionActive || _model.IsBusy;
             bool active = current && !_lifetime.IsCancellationRequested;
+            bool editable = current && _model.CanEdit;
             bool edit = active && !busy && _model.CanEdit;
             // Keep the original operation and draft in the model for recovery.
             // A disabled editor still exposes its text to the next runner.
@@ -144,10 +160,11 @@ public sealed class Sr5CareerReputationView : ContentView
             if (_awareness.Text != draft?.PublicAwareness) _awareness.Text = draft?.PublicAwareness ?? "";
             if (_reason.Text != draft?.Reason) _reason.Text = draft?.Reason ?? "";
             _streetCred.IsEnabled = _notoriety.IsEnabled = _awareness.IsEnabled = _reason.IsEnabled = edit;
-            _preview.IsEnabled = edit;
-            bool burnAvailable = edit && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
+            _preview.IsVisible = editable; _preview.IsEnabled = edit;
+            bool burnAvailable = editable && _model.Snapshot?.Reputation.CanBurnStreetCred == true;
             _separateBurn.IsVisible = burnAvailable && _model.HasManualInput;
-            _burn.IsEnabled = burnAvailable && !_model.HasManualInput;
+            _burn.IsVisible = burnAvailable && !_model.HasManualInput;
+            _burn.IsEnabled = edit && _burn.IsVisible;
             _confirm.IsVisible = current && _model.CanConfirm;
             _review.IsVisible = _confirm.IsVisible || pending.HasValue;
             _confirm.IsEnabled = active && !busy && _model.CanConfirm;
@@ -158,15 +175,22 @@ public sealed class Sr5CareerReputationView : ContentView
                     T(review.Preview.Quote.Operation == CharacterCareerReputationOperation.BurnStreetCred ? "Burn" : "Preview"),
                     Facts(review.Preview.Quote.Before), Facts(review.Preview.Quote.After)) : "";
             _facts.Text = current && _model.Snapshot is { } snapshot ? Facts(snapshot.Reputation) : "";
+            _facts.IsVisible = !string.IsNullOrEmpty(_facts.Text);
             _recover.IsVisible = current && _model.HasRetainedIntent && !_model.CanFinish;
             _retry.IsVisible = _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
             _recover.IsEnabled = active && !busy && _model.CanRecover;
             _retry.IsEnabled = _close.IsEnabled = active && !busy && _model.CanRetry;
-            _reload.IsVisible = current && !_model.HasRetainedIntent; _reload.IsEnabled = active && !busy;
+            _reload.IsVisible = current && !busy && !_model.HasRetainedIntent
+                && (_model.Snapshot is null || !_model.CanEdit
+                    || _model.Status is Sr5CareerReputationPhoneStatus.Unavailable
+                        or Sr5CareerReputationPhoneStatus.ReviewUnavailable or Sr5CareerReputationPhoneStatus.RunnerChanged
+                    || _model.Status == Sr5CareerReputationPhoneStatus.Review && !_model.CanConfirm);
+            _reload.IsEnabled = active && !busy && _reload.IsVisible;
             _done.IsVisible = current && _model.CanFinish; _done.IsEnabled = active && !busy && _model.CanFinish;
             _receipt.Text = current && _model.Checkpoint is { IsTerminal: true } checkpoint
                 ? checkpoint.Receipt is { } receipt ? Format("SavedReceipt", receipt.CommittedWorkspaceRevision, Facts(receipt.Quote.After))
                     : Format("ClosedReceipt", checkpoint.SupersededAtRevision!) : "";
+            _receipt.IsVisible = !string.IsNullOrEmpty(_receipt.Text);
             if (!current)
             {
                 _historySource = _supersededSource = null;
@@ -176,7 +200,7 @@ public sealed class Sr5CareerReputationView : ContentView
             }
             else if (!ReferenceEquals(_historySource, _model.History) || !ReferenceEquals(_supersededSource, _model.SupersededHistory))
             { _historyPage = 0; BindHistory(); }
-            _history.IsVisible = _resume.IsVisible = current && HistoryCount > 0;
+            _historyHeading.IsVisible = _history.IsVisible = _resume.IsVisible = current && HistoryCount > 0;
             _history.IsEnabled = edit;
             _resume.IsEnabled = edit && _history.SelectedIndex >= 0;
             _older.IsVisible = _newer.IsVisible = current && HistoryCount > PageSize;
