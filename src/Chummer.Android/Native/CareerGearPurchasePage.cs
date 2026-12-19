@@ -151,15 +151,27 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _body.Add(search);
         Action("Find gear", "sr5-career-gear-find", currentPage, _ =>
         { _search = search.Text?.Trim() ?? ""; _visibleRows = 40; return Task.CompletedTask; });
-        var rows = catalog.Rows.Where(row => row.Name.Contains(_search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        // A book variant can contain the entire name of the stock item.
+        // Keep both entries and their original Core selections.
+        const StringComparison comparison = StringComparison.CurrentCultureIgnoreCase;
+        var rows = catalog.Rows
+            .Where(row => row.Name.Contains(_search, comparison))
+            .Select(row => (Row: row, Available: CareerGearPurchaseScreen.CanSelect(row)))
+            .OrderByDescending(item => item.Available)
+            .ThenByDescending(item => item.Row.Name.Equals(_search, comparison))
+            .ThenByDescending(item => item.Row.Name.StartsWith(_search, comparison))
+            .ThenBy(item => item.Row.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(item => item.Row.SourceBook, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
         if (rows.Length == 0) Notice(Text("No gear matches this search."), "sr5-career-gear-empty");
-        foreach (var row in rows.Take(_visibleRows))
+        for (int index = 0; index < Math.Min(rows.Length, _visibleRows); index++)
         {
+            var (row, available) = rows[index];
             _body.Add(NativeTheme.FieldLabel(row.Name));
             if (!string.IsNullOrWhiteSpace(row.SourceBook)) _body.Add(NativeTheme.Body(row.SourceBook, NativeTheme.Muted));
-            if (CareerGearPurchaseScreen.CanSelect(row))
+            if (available)
             {
-                Action("Choose item", "sr5-career-gear-select-" + Array.IndexOf(rows, row), currentPage, _ =>
+                Action("Choose item", "sr5-career-gear-select-" + index, currentPage, _ =>
                 {
                     if (Coordinator.SelectCareerGearPurchase(screen, row)) _notice = null;
                     return Task.CompletedTask;

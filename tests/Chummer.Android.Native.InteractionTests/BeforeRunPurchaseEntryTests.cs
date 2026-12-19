@@ -91,6 +91,30 @@ internal static partial class AfterRunAuthorityHarness
                     var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
                     Require(screen.Entry == originalEntry && screen.CatalogResult?.Catalog is not null,
                         "The real catalog must bind the original saved owner, runner and revision.");
+                    if (!linked)
+                    {
+                        var stock = screen.CatalogResult!.Catalog!.Rows.Single(row =>
+                            row.Name == "Flashlight" && row.SourceBook == "SR5");
+                        var variant = screen.CatalogResult.Catalog.Rows.Single(row =>
+                            row.Name == "Flashlight, Infrared" && row.SourceBook == "SR5");
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text =
+                            "  flashlight  ";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        Require(screen.Input is null, "Searching must not select or buy an item.");
+                        var labels = IssuedElements(shop).OfType<Label>().Select(label => label.Text).ToList();
+                        int first = labels.IndexOf(stock.Name);
+                        int second = labels.IndexOf(variant.Name);
+                        Require(first >= 0 && second > first && labels[first + 1] == stock.SourceBook
+                            && labels[second + 1] == variant.SourceBook, "Show exact gear first and keep each book visible.");
+                        await Click(Find(shop, "sr5-career-gear-select-1"));
+                        Require(ReferenceEquals(screen.Input?.Row, variant), "The second button must select the infrared variant.");
+                        await Click(Find(shop, "sr5-career-gear-change-item"));
+                        await Click(Find(shop, "sr5-career-gear-select-0"));
+                        Require(ReferenceEquals(screen.Input?.Row, stock), "The first button must select the standard flashlight.");
+                        await Click(Find(shop, "sr5-career-gear-change-item"));
+                        Require(screen.Input is null && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
+                            "Switching items without confirming must not purchase either item.");
+                    }
                     IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "Flashlight";
                     await Click(Find(shop, "sr5-career-gear-find"));
                     await Click(Find(shop, "sr5-career-gear-select-0"));
