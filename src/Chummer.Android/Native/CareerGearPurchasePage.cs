@@ -340,11 +340,16 @@ public sealed class CareerGearPurchasePage : NativePageBase
         discount.CheckedChanged += (_, _) => Changed();
         Action("Review purchase", "sr5-career-gear-preview", currentPage, async token =>
         {
-            var result = await Coordinator.PreviewCareerGearPurchaseAsync(screen, currentPage, token);
-            if (!currentPage()) return;
+            // The coordinator owns the workspace gate until the read finishes, even if we leave.
+            var result = await Coordinator.PreviewCareerGearPurchaseAsync(screen, currentPage, token).WaitAsync(token);
+            if (token.IsCancellationRequested || !currentPage())
+            {
+                if (result.Review is { } stale) Coordinator.CancelCareerGearPurchase(stale);
+                return;
+            }
             _review = result.Review;
             _notice = result.Review is null ? CareerGearPurchaseCopy.Blocker(result.Blocker) : null;
-        });
+        }, isPricePreview: true);
         var toggle = NativeTheme.SecondaryButton(Text("More options"));
         toggle.AutomationId = "sr5-career-gear-toggle-details";
         toggle.Clicked += (_, _) =>
@@ -445,16 +450,17 @@ public sealed class CareerGearPurchasePage : NativePageBase
         await LoadAsync(currentPage, token);
     }
 
-    private void Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action)
+    private void Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action,
+        bool isPricePreview = false)
     {
         var button = NativeTheme.SecondaryButton(Text(text));
         button.AutomationId = id;
         button.Clicked += async (_, _) =>
         {
-            if (!currentPage() || _busy || _lifetime is null) return;
+            if (!currentPage() || _busy || _lifetime is null || !_body.Children.Contains(button)) return;
             var token = _lifetime.Token;
             _busy = true;
-            _body.IsEnabled = false;
+            _body.IsEnabled = isPricePreview;
             string progressText = Text(id switch
             {
                 "sr5-career-gear-confirm" => "Saving reviewed purchase…",
@@ -468,14 +474,24 @@ public sealed class CareerGearPurchasePage : NativePageBase
             status.AutomationId = "sr5-career-gear-operation-status";
             SemanticProperties.SetDescription(status, progressText);
             var progress = new ActivityIndicator { IsRunning = true, HeightRequest = 24, AutomationId = "sr5-career-gear-progress" };
-            int feedbackIndex = _body.Children.IndexOf(button) + 1;
-            _body.Children.Insert(feedbackIndex, status);
-            _body.Children.Insert(feedbackIndex + 1, progress);
             try
             {
                 await RunAsync(async () =>
                 {
                     if (!currentPage()) return;
+                    if (isPricePreview)
+                    {
+                        _body.Clear();
+                        _body.Add(status);
+                        _body.Add(progress);
+                        AddBack(() => _busy && !token.IsCancellationRequested);
+                    }
+                    else
+                    {
+                        int feedbackIndex = _body.Children.IndexOf(button) + 1;
+                        _body.Children.Insert(feedbackIndex, status);
+                        _body.Children.Insert(feedbackIndex + 1, progress);
+                    }
                     try { await action(token); }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                     catch (Exception error) when (error is not OutOfMemoryException)
