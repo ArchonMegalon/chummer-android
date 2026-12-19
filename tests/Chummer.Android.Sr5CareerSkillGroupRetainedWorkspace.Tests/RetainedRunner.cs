@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
@@ -54,6 +55,59 @@ internal sealed class RetainedRunner
 
     internal WorkspaceStoredDocument Read()
         => Store.WithCurrentRuleEnvironment(Owners, Owners.Capture(), Id, (saved, _) => saved);
+
+    internal CharacterAfterRunRewardReceipt CommitUnrelatedKarmaReward()
+    {
+        var before = Read();
+        var service = new WorkspaceCharacterAfterRunRewardService(Store, Owners);
+        var read = service.Read(Id);
+        Verify.Equal(CharacterAfterRunRewardOutcome.Available, read.Outcome, "Unrelated reward read: " + read.Error);
+        Verify.NotNull(read.Snapshot);
+        Verify.Equal(30, read.Snapshot!.AvailableKarma);
+        Verify.Equal(before.ContentRevision, read.Snapshot.ContentRevision);
+        Verify.Equal(before.ContentRevision, read.Snapshot.SavedRevision);
+        var previewResult = service.Preview(new(Id, Guid.NewGuid(), Guid.NewGuid(), 5, 0,
+            new DateOnly(2081, 6, 4).ToDateTime(TimeOnly.MinValue), "Unrelated run reward"));
+        Verify.Equal(CharacterAfterRunRewardOutcome.Available, previewResult.Outcome,
+            "Unrelated reward preview: " + previewResult.Error);
+        Verify.NotNull(previewResult.Preview);
+        var preview = previewResult.Preview!;
+        Verify.True(CharacterAfterRunRewardProjector.IsCoherentPreview(preview));
+        Verify.True(!preview.Command.ExplicitlyConfirmed && !preview.KarmaAlreadyRecorded && !preview.NuyenAlreadyRecorded);
+        Verify.Equal(30, preview.KarmaBefore);
+        Verify.Equal(35, preview.KarmaAfter);
+        Verify.Equal(preview.NuyenBefore, preview.NuyenAfter);
+        Verify.Equal(before.ContentRevision, preview.Command.ExpectedWorkspaceRevision);
+        Verify.True(!string.IsNullOrEmpty(preview.Command.ExpectedCurrentBindingDigest),
+            "Reward must use the real owner-bound retained environment.");
+        // Persist the exact confirmed production command before its only commit attempt.
+        var journal = new CheckpointFile(Path.Combine(Root, "unrelated-reward-command.json"));
+        var command = preview.Command with { ExplicitlyConfirmed = true };
+        journal.Write(JsonSerializer.Serialize(command));
+        var retainedCommand = JsonSerializer.Deserialize<CharacterAfterRunRewardCommand>(journal.Read())!;
+        Verify.Equal(command, retainedCommand);
+        var result = service.Commit(retainedCommand);
+        Verify.Equal(CharacterAfterRunRewardOutcome.Applied, result.Outcome, "Unrelated reward commit: " + result.Error);
+        Verify.NotNull(result.Receipt);
+        var receipt = result.Receipt!;
+        Verify.Equal(command, receipt.Command);
+        Verify.Equal(command.CommandDigest(), receipt.CommandDigest);
+        Verify.Equal(command.OperationId, receipt.OperationId);
+        Verify.Equal(command.RewardId, receipt.RewardId);
+        Verify.Equal(before.ContentRevision, receipt.ExpectedWorkspaceRevision);
+        Verify.Equal(before.ContentRevision + 1, receipt.CommittedWorkspaceRevision);
+        Verify.Equal<long?>(receipt.CommittedWorkspaceRevision, result.CurrentWorkspaceRevision);
+        Verify.Equal(30, receipt.KarmaBefore);
+        Verify.Equal(35, receipt.KarmaAfter);
+        var after = Read();
+        Verify.Equal(receipt.CommittedWorkspaceRevision, after.ContentRevision);
+        Verify.Equal(after.ContentRevision, after.SavedRevision);
+        Verify.Equal(JsonSerializer.Serialize(before.Document.AuxiliaryState),
+            JsonSerializer.Serialize(after.Document.AuxiliaryState with
+            { CharacterAfterRunRewardReceipts = before.Document.AuxiliaryState.CharacterAfterRunRewardReceipts }),
+            "The reward must preserve unrelated auxiliary state.");
+        return receipt;
+    }
 
     private static void CopyXml(string source, string destination)
     {
