@@ -94,7 +94,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
             && Coordinator.IsCareerGearPurchaseIdentityCurrent(entry)
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         _body.Clear();
-        _body.Add(NativeTheme.Title(Title));
+        if (Parent is not NavigationPage || !NavigationPage.GetHasNavigationBar(this))
+            _body.Add(NativeTheme.Title(Title));
         if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
         {
             if (_review is { } stale) Coordinator.CancelCareerGearPurchase(stale);
@@ -226,10 +227,27 @@ public sealed class CareerGearPurchasePage : NativePageBase
         var rating = new Picker { Title = Text("Rating"), AutomationId = "sr5-career-gear-rating" };
         foreach (int value in ratings) rating.Items.Add(value.ToString(CultureInfo.CurrentCulture));
         rating.SelectedIndex = Array.IndexOf(ratings, input.Rating);
-        _body.Add(rating);
+        if (ratings.Length != 1 || ratings[0] != 0 || rating.SelectedIndex < 0)
+        {
+            _body.Add(NativeTheme.FieldLabel(Text("Rating")));
+            _body.Add(rating);
+        }
+
+        // Keep required choices and the price review in reach on a phone. Opening
+        // the limits must not rebuild the form or change the current selection.
+        var details = new VerticalStackLayout
+        {
+            AutomationId = "sr5-career-gear-details", Spacing = 8, IsVisible = false
+        };
+        void Detail(string text, string id)
+        {
+            var label = NativeTheme.Body(text, NativeTheme.Muted);
+            label.AutomationId = id;
+            details.Add(label);
+        }
         foreach (var blocked in row.Ratings!.Values.Where(value => value.Blockers.Count != 0))
             foreach (string blocker in blocked.Blockers.Distinct())
-                Notice(Sr5CareerFlowStrings.Format("Rating {0}: {1}", blocked.Value, CareerGearPurchaseCopy.Blocker(blocker)), "sr5-career-gear-rating-blocked");
+                Detail(Sr5CareerFlowStrings.Format("Rating {0}: {1}", blocked.Value, CareerGearPurchaseCopy.Blocker(blocker)), "sr5-career-gear-rating-blocked");
         var descriptor = row.Quantity!;
         var quantity = new Entry { Text = input.Quantity, Keyboard = Keyboard.Numeric,
             IsReadOnly = descriptor.Minimum == descriptor.Maximum, AutomationId = "sr5-career-gear-quantity" };
@@ -242,14 +260,15 @@ public sealed class CareerGearPurchasePage : NativePageBase
         };
         _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Format("Quantity ({0})", unit)));
         _body.Add(quantity);
-        Notice(Sr5CareerFlowStrings.Format("Quantity: {0} to {1}; increment {2}; decimal places {3}.",
+        Detail(Sr5CareerFlowStrings.Format("Quantity: {0} to {1}; increment {2}; decimal places {3}.",
             Number(descriptor.Minimum), Number(descriptor.Maximum), Number(descriptor.Increment), descriptor.DecimalPlaces), "sr5-career-gear-quantity-limits");
-        Notice(Sr5CareerFlowStrings.Format("Units per package: {0}", descriptor.PackageDivisor), "sr5-career-gear-package");
+        if (descriptor.PackageDivisor != 1)
+            Notice(Sr5CareerFlowStrings.Format("Units per package: {0}", descriptor.PackageDivisor), "sr5-career-gear-package");
         var markup = new Entry { Text = input.MarkupPercent, Keyboard = Keyboard.Numeric, AutomationId = "sr5-career-gear-markup" };
         _body.Add(NativeTheme.FieldLabel(Text("Markup (%)")));
         _body.Add(markup);
         var limits = row.Options.MarkupPercent;
-        Notice(Sr5CareerFlowStrings.Format("Markup: {0}% to {1}%; increment {2}%.",
+        Detail(Sr5CareerFlowStrings.Format("Markup: {0}% to {1}%; increment {2}%.",
             Number(limits.Minimum), Number(limits.Maximum), Number(limits.Increment)), "sr5-career-gear-markup-limits");
         var discount = new CheckBox { IsChecked = input.BlackMarketDiscount, AutomationId = "sr5-career-gear-discount" };
         if (row.Options.BlackMarketDiscount.Supported)
@@ -257,9 +276,9 @@ public sealed class CareerGearPurchasePage : NativePageBase
             _body.Add(NativeTheme.FieldLabel(Text("Black market discount")));
             _body.Add(discount);
         }
-        else Notice(CareerGearPurchaseCopy.Blocker(row.Options.BlackMarketDiscount.Blocker), "sr5-career-gear-discount-blocked");
+        else Detail(CareerGearPurchaseCopy.Blocker(row.Options.BlackMarketDiscount.Blocker), "sr5-career-gear-discount-blocked");
         foreach (var option in new[] { row.Options.ParentGear, row.Options.StackPurchase }.Where(option => !option.Supported))
-            Notice(CareerGearPurchaseCopy.Blocker(option.Blocker), "sr5-career-gear-option-blocked");
+            Detail(CareerGearPurchaseCopy.Blocker(option.Blocker), "sr5-career-gear-option-blocked");
         void Changed()
         {
             if (!currentPage() || _busy) return;
@@ -285,6 +304,16 @@ public sealed class CareerGearPurchasePage : NativePageBase
             _review = result.Review;
             _notice = result.Review is null ? CareerGearPurchaseCopy.Blocker(result.Blocker) : null;
         });
+        var toggle = NativeTheme.SecondaryButton(Text("More options"));
+        toggle.AutomationId = "sr5-career-gear-toggle-details";
+        toggle.Clicked += (_, _) =>
+        {
+            if (_busy || !currentPage()) return;
+            details.IsVisible = !details.IsVisible;
+            toggle.Text = Text(details.IsVisible ? "Fewer options" : "More options");
+        };
+        _body.Add(toggle);
+        _body.Add(details);
         Action("Choose another item", "sr5-career-gear-change-item", currentPage, _ =>
         { Coordinator.ClearCareerGearPurchaseSelection(screen); _notice = null; return Task.CompletedTask; });
     }
