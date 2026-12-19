@@ -12,6 +12,13 @@ internal static partial class AfterRunAuthorityHarness
 {
     private static async Task NativeReputationContinuationPersistsAndReturnsAsync(string contentRoot)
     {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(() => NativeReputationContinuationPersistsAndReturnsOnUiAsync(contentRoot, ui));
+    }
+
+    private static async Task NativeReputationContinuationPersistsAndReturnsOnUiAsync(
+        string contentRoot, IssuedPageUiContext ui)
+    {
         await using var runtime = new NativeRewardRuntime(contentRoot, reputation: true);
         await runtime.LoadRunnerAsync();
         Require(runtime.Coordinator.SupportsCareerReputationEntry, "Actual Core/DI reputation capability was not composed.");
@@ -24,8 +31,7 @@ internal static partial class AfterRunAuthorityHarness
             "Unconfirmed rewards exposed an authorized consequence entry.");
         await ExpectConsequencesRejectedAsync(() => page.OpenReputationAsync(default));
         await reward.ConfirmAsync();
-        rewardView.Refresh();
-        await ExpandRewardOptionsAsync(rewardView);
+        await ShowSavedRewardOptionsAsync(page, ui);
         Require(reward.CanContinue && reputationButton.IsVisible && reputationButton.IsEnabled,
             "Saved rewards did not expose ordinary local reputation review.");
         var store = new FileWorkspaceStore(runtime.StateDirectory);
@@ -36,7 +42,9 @@ internal static partial class AfterRunAuthorityHarness
             await ExpectConsequencesRejectedAsync(() => page.OpenReputationAsync(canceled.Token), canceled: true);
             Require(navigation.Navigation.NavigationStack.Count == 1, "Canceled entry navigated.");
         }
-        await page.OpenReputationAsync(default);
+        await ui.BeginAsyncVoid(() => ((IButtonController)reputationButton).SendClicked());
+        await ui.DrainDispatchedAsyncVoidAsync();
+        IssuedPageLifecycle(page, "OnDisappearing");
         Require(navigation.CurrentPage is Sr5CareerReputationWizardPage, "Reputation entry used the generic XML editor.");
         var reputationPage = (Sr5CareerReputationWizardPage)navigation.CurrentPage;
         var model = ReputationField<Sr5CareerReputationPhoneModel>(reputationPage, "_model");
@@ -92,10 +100,12 @@ internal static partial class AfterRunAuthorityHarness
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
         Require(!reward.CanContinue, "Child save left the old reward handoff current.");
         await navigation.PopAsync();
-        await InvokeTokenPageActionAsync(page, "PrepareForAppearanceRefreshAsync", default);
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+        await ui.DrainDispatchedAsyncVoidAsync();
         Require(reward.CanContinue && reward.Handoff?.Runner.SavedRevision == saved.SavedRevision,
             "Returning from a saved child left After Run stranded on a stale handoff.");
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+        IssuedPageLifecycle(page, "OnDisappearing");
         Console.WriteLine("PASS saved reward → local reputation controls/preview/confirmed file save/history → fresh After Run return");
     }
 
