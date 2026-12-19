@@ -5704,4 +5704,17 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Wähle für jede Halterung Größe, Sichtbarkeit, Beweglichkeit und Steuerung.</value></data>
   <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Wähle ein Fahrzeug oder eine Drohne, füge Umbauten hinzu und prüfe den Preis.</value></data>
   <data name="No Echo choices are available with the current sources." xml:space="preserve"><value>Mit den aktuellen Quellen sind keine Echo-Optionen verfügbar.</value></data>
+  <data name="Check whether this quality change was saved. Checking will not apply it again." xml:space="preserve"><value>Prüfe, ob die Änderung gespeichert wurde. Sie wird dabei nicht erneut angewendet.</value></data>
+  <data name="Reopen Qualities with the original runner and account to check this change." xml:space="preserve"><value>Öffne die Vor- und Nachteile mit dem ursprünglichen Runner und Konto, um die Änderung zu prüfen.</value></data>
+  <data name="Resume this quality review or discard it. Your runner has not changed." xml:space="preserve"><value>Setze die Prüfung fort oder verwirf sie. Dein Runner ist unverändert.</value></data>
+  <data name="Saved quality changes could not be checked. Reopen Qualities to try again." xml:space="preserve"><value>Die gespeicherten Änderungen konnten nicht geprüft werden. Öffne die Vor- und Nachteile erneut.</value></data>
+  <data name="The review could not be discarded. Reopen Qualities to check it." xml:space="preserve"><value>Die Prüfung konnte nicht verworfen werden. Öffne die Vor- und Nachteile erneut.</value></data>
+  <data name="This discards the review. Your qualities and Karma stay the same." xml:space="preserve"><value>Du verwirfst die Prüfung. Deine Vor- und Nachteile und dein Karma bleiben unverändert.</value></data>
+  <data name="This quality change was not saved. Resume the review to confirm it." xml:space="preserve"><value>Die Änderung wurde nicht gespeichert. Setze die Prüfung fort, um sie zu bestätigen.</value></data>
+  <data name="This quality review is out of date. Reopen Qualities to check it." xml:space="preserve"><value>Diese Prüfung ist veraltet. Öffne die Vor- und Nachteile erneut.</value></data>
+  <data name="Your quality change could not be checked. Reopen Qualities to try again." xml:space="preserve"><value>Die Änderung konnte nicht geprüft werden. Öffne die Vor- und Nachteile erneut.</value></data>
+  <data name="Your quality change could not be checked. Try again or reopen Qualities." xml:space="preserve"><value>Die Änderung konnte nicht geprüft werden. Versuche es erneut oder öffne die Vor- und Nachteile noch einmal.</value></data>
+  <data name="Your quality change is saved. View the result or undo it." xml:space="preserve"><value>Die Änderung ist gespeichert. Du kannst das Ergebnis ansehen oder die Änderung rückgängig machen.</value></data>
+  <data name="Your quality review could not be saved. Reopen Qualities to check it." xml:space="preserve"><value>Die Prüfung konnte nicht gespeichert werden. Öffne die Vor- und Nachteile erneut.</value></data>
+  <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Die Änderung wurde rückgängig gemacht. Öffne die Vor- und Nachteile erneut, um das Ergebnis zu prüfen.</value></data>
 </root>
