@@ -129,6 +129,8 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
                 var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
+                if (level == 0)
+                    await AssertCareerQualitySearchCatalogAsync(ui, runtime, editor, authority, journal, live);
                 if (level == 1)
                 {
                     // A retained intent is not a new offer. A disappeared source quote
@@ -164,6 +166,7 @@ internal static partial class AfterRunAuthorityHarness
                     // this uncommitted synthetic review; no mutation has been sent.
                     Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(held), out blocker), blocker);
                     await AssertCareerQualityReviewFeedbackAsync(ui, runtime, presenter, editor, selected);
+                    await AssertCareerQualitySearchResumeAsync(ui, runtime, editor, selected, authority, journal, live);
                 }
 
                 var before = files.Get(runtime.Id).Value!;
@@ -171,6 +174,17 @@ internal static partial class AfterRunAuthorityHarness
                 var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
                 await navigation.PushAsync(page, false);
                 var window = new Window(navigation);
+                // Keep a second, unreviewed filtered page across the real save to
+                // exercise revision rejection independently of a page checkpoint.
+                var revisionPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+                var revisionNavigation = new NavigationPage(new ContentPage());
+                await revisionNavigation.PushAsync(revisionPage, false);
+                var revisionWindow = new Window(revisionNavigation);
+                using var revisionAlerts = new IssuedPageAlerts(revisionPage, revisionWindow);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(revisionPage, "OnAppearing")));
+                SelectCareerQualityQuote(revisionPage, editor, selected);
+                var revisionSearch = MinimalVisible(revisionPage).OfType<SearchBar>().Single();
+                revisionSearch.Text = selected.Definition.Name;
                 using (var alerts = new IssuedPageAlerts(page, window))
                 {
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
@@ -189,6 +203,7 @@ internal static partial class AfterRunAuthorityHarness
                         Require(ReferenceEquals(SelectedCareerQualityQuote(page), removal), "Level chooser lost exact removal identity.");
                         SelectCareerQualityQuote(page, editor, selected);
                     }
+                    AssertCareerQualitySearch(page, editor, selected);
                     AssertQualityCopy(page);
                     var review = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review");
                     Require(review.IsEnabled, "Exact selected quality level cannot be reviewed.");
@@ -196,6 +211,9 @@ internal static partial class AfterRunAuthorityHarness
                     Require(alerts.Titles.Count == 0, "Selection failed: " + string.Join("; ", alerts.Messages));
                 }
                 Require(navigation.CurrentPage is Sr5CareerQualityReviewPage, "Selected level did not reach review.");
+                Require(journal.TryRead(out var searchedReview, out var searchedBlocker), searchedBlocker);
+                Require(Sr5CareerQualityCheckpoint.QuotesMatch(searchedReview.Draft.Review.Quote, selected),
+                    "Filtered selection reviewed a different Core quote.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 var reviewPage = (Sr5CareerQualityReviewPage)navigation.CurrentPage;
                 using (var alerts = new IssuedPageAlerts(reviewPage, window))
@@ -208,7 +226,15 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 Require(navigation.CurrentPage is Sr5CareerQualityReceiptPage, "Level save did not reach its receipt.");
                 Require(journal.TryRead(out var applied, out var savedBlocker), savedBlocker);
+                Require(Sr5CareerQualityCheckpoint.QuotesMatch(applied.Draft.Review.Quote, selected),
+                    "Confirmation changed the exact filtered operation.");
                 var saved = files.Get(runtime.Id).Value!;
+                revisionSearch.Text = "no-such-quality-after-save";
+                Require(ReferenceEquals(SelectedCareerQualityQuote(revisionPage), selected)
+                    && revisionSearch.Text == selected.Definition.Name && !revisionSearch.IsEnabled
+                    && !MinimalVisible(revisionPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsEnabled,
+                    "A new saved revision admitted a late search or lost the old exact selection.");
+                IssuedPageLifecycle(revisionPage, "OnDisappearing");
                 var xml = XElement.Parse(saved.Document.Content);
                 Require(saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
                     && xml.Element("karma")!.Value == (selected.AvailableKarma + selected.CharacterKarmaDelta).ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -244,15 +270,23 @@ internal static partial class AfterRunAuthorityHarness
                     using var staleAlerts = new IssuedPageAlerts(stale, staleWindow);
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(stale, "OnAppearing")));
                     SelectCareerQualityQuote(stale, reopenedEditor, currentFamily.Options[0]);
+                    foreach (var option in currentFamily.Options)
+                        AssertCareerQualitySearch(stale, reopenedEditor, option);
                     var heldSelection = SelectedCareerQualityQuote(stale);
                     var qualityPicker = MinimalVisible(stale).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker");
                     var levelPicker = MinimalVisible(stale).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-level-picker");
+                    var search = MinimalVisible(stale).OfType<SearchBar>().Single(x => x.AutomationId == "sr5-career-quality-search");
+                    string heldSearch = search.Text;
+                    int heldQualityIndex = qualityPicker.SelectedIndex, heldLevelIndex = levelPicker.SelectedIndex;
                     owners.Set(new OwnerScope("quality-choice-other"));
                     owners.Set(OwnerScope.LocalSingleUser);
                     // Do not refresh first: callbacks must reject the lost owner themselves.
                     levelPicker.SelectedIndex = (levelPicker.SelectedIndex + 1) % currentFamily.Options.Count;
                     qualityPicker.SelectedIndex = (qualityPicker.SelectedIndex + 1) % currentGroups.Count;
+                    search.Text = "no quality should match this stale search";
                     Require(ReferenceEquals(SelectedCareerQualityQuote(stale), heldSelection)
+                        && search.Text == heldSearch && !search.IsEnabled
+                        && qualityPicker.SelectedIndex == heldQualityIndex && levelPicker.SelectedIndex == heldLevelIndex
                         && !qualityPicker.IsEnabled && !levelPicker.IsEnabled
                         && !MinimalVisible(stale).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-review").IsEnabled
                         && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value))
@@ -264,6 +298,179 @@ internal static partial class AfterRunAuthorityHarness
             ui.AssertHealthy();
             Console.WriteLine("PASS Career quality choices: exact admitted families/levels, hidden blocked authority, retained unavailable review, actual level 0→1→2 handlers, reconstructed receipt/no replay, per-instance removals and owner ABA callbacks");
         });
+    }
+
+    private static void AssertCareerQualitySearch(Sr5CareerQualityWizardPage page,
+        CareerQualityEditorState editor, CharacterCareerQualityQuote selected)
+    {
+        T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == id);
+        var search = Element<SearchBar>("sr5-career-quality-search");
+        var qualities = Element<Picker>("sr5-career-quality-picker");
+        var levels = Element<Picker>("sr5-career-quality-level-picker");
+        var summary = Element<Label>("sr5-career-quality-summary");
+        var review = Element<Button>("sr5-career-quality-review");
+        Require(search.IsVisible && search.IsEnabled, "Long admitted catalog has no editable search.");
+        search.Text = string.Empty;
+        int fullCount = qualities.Items.Count;
+        SelectCareerQualityQuote(page, editor, selected);
+        string qualityLabel = qualities.Items[qualities.SelectedIndex];
+        string levelLabel = levels.Items[levels.SelectedIndex];
+        string selectedSummary = summary.Text;
+        string localized = QualityCatalogStrings.Name(selected.Definition.SourceId, selected.Definition.Name);
+        foreach (string query in new[] { "  " + selected.Definition.Name.ToUpperInvariant() + "  ", localized })
+        {
+            search.Text = query;
+            Require(qualities.Items.Count > 0 && qualities.Items.Count < fullCount
+                && ReferenceEquals(SelectedCareerQualityQuote(page), selected)
+                && qualities.Items[qualities.SelectedIndex] == qualityLabel
+                && levels.Items[levels.SelectedIndex] == levelLabel && summary.Text == selectedSummary && review.IsEnabled,
+                "Original/localized filtering changed the label, exact selected level/operation or summary.");
+            search.Text = string.Empty;
+            Require(qualities.Items.Count == fullCount && ReferenceEquals(SelectedCareerQualityQuote(page), selected)
+                && qualities.Items[qualities.SelectedIndex] == qualityLabel && levels.Items[levels.SelectedIndex] == levelLabel,
+                "Clearing search changed an exact retained choice or its stable labels.");
+        }
+        search.Text = "no-such-quality-2969";
+        Require(qualities.Items.Count == 0 && qualities.SelectedIndex == -1 && levels.SelectedIndex == -1
+            && SelectedCareerQualityQuote(page) is null && !review.IsEnabled && search.IsEnabled
+            && summary.Text == CreationFlowStrings.Get("Qualities.NoMatches", "No matching qualities"),
+            "Empty matches retained a hidden reviewable choice or did not explain how the list is empty.");
+        search.Text = string.Empty;
+        Require(qualities.Items.Count == fullCount && qualities.SelectedIndex == -1
+            && SelectedCareerQualityQuote(page) is null && !review.IsEnabled,
+            "Clearing search silently chose a quality after the prior choice was filtered out.");
+        search.Text = localized;
+        Require(qualities.Items.Count > 0 && qualities.SelectedIndex == -1 && !review.IsEnabled,
+            "A matching result was selected without an intentional choice.");
+        SelectCareerQualityQuote(page, editor, selected);
+        Require(summary.Text == selectedSummary && levels.Items[levels.SelectedIndex] == levelLabel,
+            "Explicitly restoring a filtered choice lost the selected operation.");
+
+        var other = Sr5CareerQualityWizardPage.SelectableChoices(editor).Select(group => group.Options[0])
+            .First(quote => !QualityCatalogStrings.MatchesSearch(selected.Definition.SourceId,
+                selected.Definition.Name, null, quote.Definition.Name));
+        search.Text = other.Definition.Name;
+        Require(qualities.Items.Count > 0 && qualities.SelectedIndex == -1
+            && SelectedCareerQualityQuote(page) is null && !review.IsEnabled,
+            "A nonempty filter silently switched to its first quality.");
+        SelectCareerQualityQuote(page, editor, other);
+        Require(summary.Text == $"{Sr5CareerQualityWizardPage.KarmaChangeLabel(other.CharacterKarmaDelta)} · Karma {other.AvailableKarma} → {other.AvailableKarma + other.CharacterKarmaDelta}",
+            "A changed filtered choice displayed another operation's summary.");
+        search.Text = string.Empty;
+        Require(ReferenceEquals(SelectedCareerQualityQuote(page), other), "Clearing search lost the changed choice.");
+        SelectCareerQualityQuote(page, editor, selected);
+        search.Text = localized; // Exercise the real review/confirmation with a filtered picker.
+    }
+
+    private static async Task AssertCareerQualitySearchCatalogAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, CareerQualityEditorState editor, Sr5CareerQualityCoordinator authority,
+        Sr5CareerQualityCheckpointStore journal, ISr5CareerQualityCheckpointAuthority live)
+    {
+        var groups = Sr5CareerQualityWizardPage.SelectableChoices(editor);
+        Require(groups.Count > 10, "SETUP: quality search requires a long actual Core catalog.");
+        foreach (string language in new[] { "en-GB", "de-AT", "es-ES" })
+        {
+            using var culture = new QualityTestCulture(language);
+            var selected = groups.Select(group => group.Options[0]).FirstOrDefault(quote =>
+                QualityCatalogStrings.Name(quote.Definition.SourceId, quote.Definition.Name) != quote.Definition.Name)
+                ?? groups[0].Options[0];
+            Require(language != "de-AT"
+                || QualityCatalogStrings.Name(selected.Definition.SourceId, selected.Definition.Name) != selected.Definition.Name,
+                "SETUP: German search must exercise an actually translated quality name.");
+            var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(MinimalVisible(page).OfType<SearchBar>().Single().Placeholder
+                == CreationFlowStrings.Get("Qualities.Search", "Search qualities"), "Search placeholder bypassed localization.");
+            AssertCareerQualitySearch(page, editor, selected);
+            Require(MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker")
+                .Items.Any(label => label.Contains(QualityCatalogStrings.Name(selected.Definition.SourceId, selected.Definition.Name), StringComparison.Ordinal)),
+                "Filtered quality labels did not use the localized catalog name.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+        }
+        var shortEditor = editor with { Quotes = groups.Take(10).SelectMany(group => group.Options).ToArray() };
+        var shortPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, shortEditor, authority, journal, live);
+        Require(!IssuedElements(shortPage).OfType<SearchBar>().Single().IsVisible
+            && IssuedElements(shortPage).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker").Items.Count == 10,
+            "A short picker should remain simple.");
+        var incomplete = new Sr5CareerQualityWizardPage(runtime.Coordinator,
+            editor with { OmittedCandidateCount = 1 }, authority, journal, live);
+        Require(!IssuedElements(incomplete).OfType<SearchBar>().Single().IsEnabled
+            && IssuedElements(incomplete).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker").Items.Count == 0,
+            "Search weakened the full-catalog omission fence.");
+
+        // Synthetic names exercise display collisions only; these altered quotes
+        // are never reviewed or sent to Core as mutation authority.
+        var twins = groups.Select(group => group.Options[0]).GroupBy(quote => (quote.Extra, quote.SourceName))
+            .OrderByDescending(group => group.Count()).First().Take(11).Select((quote, index) => quote with
+            {
+                Definition = quote.Definition with { Name = index < 2 ? "Search twin" : index == 2 ? "Search twin nearby" : $"Other quality {index}" }
+            }).ToArray();
+        Require(twins.Length == 11, "SETUP: need eleven distinct quality sources for display collisions.");
+        var twinEditor = editor with { Quotes = twins };
+        var twinPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, twinEditor, authority, journal, live);
+        var twinNavigation = new NavigationPage(new ContentPage());
+        await twinNavigation.PushAsync(twinPage, false);
+        var twinWindow = new Window(twinNavigation);
+        using var twinAlerts = new IssuedPageAlerts(twinPage, twinWindow);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(twinPage, "OnAppearing")));
+        var picker = MinimalVisible(twinPage).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker");
+        var search = MinimalVisible(twinPage).OfType<SearchBar>().Single();
+        string[] labels = picker.Items.Take(3).ToArray();
+        Require(picker.Items.Count == 11 && labels.Distinct().Count() == 3,
+            "Equal or similar names conflated distinct source quotes.");
+        foreach (var twin in twins.Take(3))
+        {
+            search.Text = string.Empty;
+            SelectCareerQualityQuote(twinPage, twinEditor, twin);
+            search.Text = "twin";
+            Require(picker.Items.SequenceEqual(labels) && ReferenceEquals(SelectedCareerQualityQuote(twinPage), twin),
+                "Filtering renumbered duplicate labels or switched their exact quote.");
+        }
+        IssuedPageLifecycle(twinPage, "OnDisappearing");
+    }
+
+    private static async Task AssertCareerQualitySearchResumeAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, CareerQualityEditorState editor, CharacterCareerQualityQuote selected,
+        Sr5CareerQualityCoordinator authority, Sr5CareerQualityCheckpointStore journal,
+        ISr5CareerQualityCheckpointAuthority live)
+    {
+        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var search = MinimalVisible(page).OfType<SearchBar>().Single();
+        search.Text = "no-such-quality-before-resume";
+        Require(SelectedCareerQualityQuote(page) is null, "SETUP: resume fixture needs an excluded choice.");
+        var draft = await authority.ReviewAsync(editor, selected, Guid.NewGuid(), DateTime.Now);
+        Require(journal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(draft), out var checkpoint, out var blocker), blocker);
+        IssuedPageLifecycle(page, "OnDisappearing");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var restored = SelectedCareerQualityQuote(page);
+        Require(restored is not null && Sr5CareerQualityCheckpoint.QuotesMatch(restored, selected)
+            && !search.IsVisible && !search.IsEnabled && string.IsNullOrEmpty(search.Text)
+            && VisibleCareerQualityChoices(page).Count
+                == Sr5CareerQualityWizardPage.SelectableChoices(editor).Count,
+            "An earlier filter erased the exact durable choice or limited resume authority.");
+        search.Text = "no-such-quality-while-checkpointed";
+        Require(string.IsNullOrEmpty(search.Text) && ReferenceEquals(SelectedCareerQualityQuote(page), restored),
+            "A checkpointed review admitted a late search callback.");
+        var resume = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-resume");
+        Require(resume.IsEnabled, "Full-catalog exact review cannot resume after an empty search.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+        Require(navigation.CurrentPage is Sr5CareerQualityReviewPage resumed
+            && Sr5CareerQualityCheckpoint.QuotesMatch(((Sr5CareerQualityDraft)typeof(Sr5CareerQualityReviewPage)
+                .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(resumed)!).Review.Quote, selected),
+            "Resume navigated with a different level or operation.");
+        Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(checkpoint), out blocker), blocker);
+        foreach (var openPage in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
+            IssuedPageLifecycle(openPage, "OnDisappearing");
     }
 
     private static async Task AssertCareerQualityReviewFeedbackAsync(IssuedPageUiContext ui,
@@ -291,8 +498,11 @@ internal static partial class AfterRunAuthorityHarness
             {
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                 SelectCareerQualityQuote(page, editor, selected);
+                AssertCareerQualitySearch(page, editor, selected);
                 var qualities = Element<Picker>("sr5-career-quality-picker");
                 var levels = Element<Picker>("sr5-career-quality-level-picker");
+                var search = Element<SearchBar>("sr5-career-quality-search");
+                string heldSearch = search.Text;
                 var review = Element<Button>("sr5-career-quality-review");
                 var progress = Element<ActivityIndicator>("sr5-career-quality-review-progress");
                 Require(qualities.IsEnabled && levels.IsVisible && levels.IsEnabled && review.IsEnabled,
@@ -308,8 +518,10 @@ internal static partial class AfterRunAuthorityHarness
                     "Review did not capture exactly the selected Core operation before awaiting.");
                 ((IButtonController)review).SendClicked(); // May be suppressed by MAUI while disabled.
                 levels.SelectedIndex = (levelIndex + 1) % levels.Items.Count;
-                qualities.SelectedIndex = (qualityIndex + 1) % qualities.Items.Count;
+                qualities.SelectedIndex = -1;
+                search.Text = "no-such-quality-during-review";
                 Require(delayed.ReviewCalls == 1 && ReferenceEquals(SelectedCareerQualityQuote(page), selected)
+                    && search.Text == heldSearch
                     && qualities.SelectedIndex == qualityIndex && levels.SelectedIndex == levelIndex,
                     "A duplicate tap or queued selector callback changed the pending operation or issued another request.");
                 AssertBusy();
@@ -391,13 +603,13 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     Require(progress.IsVisible && progress.IsRunning
                         && review.Text == Sr5CareerFlowStrings.Text("Checking…")
-                        && !qualities.IsEnabled && !levels.IsEnabled
+                        && !qualities.IsEnabled && !levels.IsEnabled && !search.IsEnabled
                         && IssuedElements(page).OfType<Button>().All(button => !button.IsEnabled),
                         "Review must show immediate checking/progress and disable selectors and every action before awaiting Core.");
                 }
                 void AssertRestored()
                 {
-                    Require(!progress.IsVisible && !progress.IsRunning && qualities.IsEnabled && levels.IsEnabled
+                    Require(!progress.IsVisible && !progress.IsRunning && qualities.IsEnabled && levels.IsEnabled && search.IsEnabled
                         && review.IsEnabled && review.Text == Sr5CareerFlowStrings.Text("Review quality")
                         && ReferenceEquals(SelectedCareerQualityQuote(page), selected),
                         "Failed or old-appearance review did not restore the current exact editable selection for retry.");
@@ -469,10 +681,15 @@ internal static partial class AfterRunAuthorityHarness
         => (CharacterCareerQualityQuote?)typeof(Sr5CareerQualityWizardPage)
             .GetField("_selected", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
 
+    private static IReadOnlyList<Sr5CareerQualityChoiceGroup> VisibleCareerQualityChoices(Sr5CareerQualityWizardPage page)
+        => (IReadOnlyList<Sr5CareerQualityChoiceGroup>)typeof(Sr5CareerQualityWizardPage)
+            .GetField("_visibleChoices", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
     private static void SelectCareerQualityQuote(Sr5CareerQualityWizardPage page,
         CareerQualityEditorState editor, CharacterCareerQualityQuote quote)
     {
-        var groups = Sr5CareerQualityWizardPage.SelectableChoices(editor);
+        Require(editor.Quotes.Any(option => ReferenceEquals(option, quote)), "Test selected a foreign Core quote.");
+        var groups = VisibleCareerQualityChoices(page);
         int groupIndex = groups.ToList().FindIndex(group => group.Options.Any(option => ReferenceEquals(option, quote)));
         Require(groupIndex >= 0, "Test selected an unavailable Core quote.");
         var picker = MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == "sr5-career-quality-picker");

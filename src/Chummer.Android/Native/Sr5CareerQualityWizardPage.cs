@@ -22,6 +22,10 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     private readonly Sr5CareerQualityCheckpointStore _store;
     private readonly ISr5CareerQualityCheckpointAuthority _checkpointAuthority;
     private readonly IReadOnlyList<Sr5CareerQualityChoiceGroup> _choices;
+    private readonly IReadOnlyDictionary<Sr5CareerQualityChoiceGroup, string> _choiceLabels;
+    private IReadOnlyList<Sr5CareerQualityChoiceGroup> _visibleChoices;
+    private readonly SearchBar _search;
+    private string _searchText = string.Empty;
     private readonly Picker _qualities;
     private readonly Picker _levels;
     private readonly Label _levelLabel;
@@ -102,6 +106,14 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         }
 
         _choices = SelectableChoices(editor);
+        _visibleChoices = _choices;
+        string[] names = _choices.Select(QualityName).ToArray();
+        var nameCounts = names.GroupBy(name => name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        _choiceLabels = _choices.Select((group, index) => (group, label:
+            nameCounts[names[index]] > 1
+                ? names[index] + " · " + Format("Option {0}", index + 1)
+                : names[index])).ToDictionary(item => item.group, item => item.label);
         _selected = _choices.FirstOrDefault()?.Options[0];
         Title = Text("Change quality");
         AutomationId = Sr5CareerWizardRoutes.QualityChoose;
@@ -116,11 +128,23 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             Text("Choose a quality, then check its Karma cost before applying the change."),
             NativeTheme.Muted));
         body.Add(NativeTheme.FieldLabel(Text("Quality")));
+        _search = NativeTheme.WithColors(new SearchBar
+        {
+            AutomationId = "sr5-career-quality-search",
+            Placeholder = CreationFlowStrings.Get("Qualities.Search", "Search qualities"),
+            TextColor = NativeTheme.Text,
+            PlaceholderColor = NativeTheme.Muted,
+            BackgroundColor = NativeTheme.Paper
+        }, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty,
+            global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty,
+            global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+        _search.TextChanged += (_, _) => SearchQualities();
+        body.Add(_search);
         _qualities = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-quality-picker",
             Title = Text("Quality"),
-            ItemsSource = _choices.Select(QualityName).ToArray(),
+            ItemsSource = _choices.Select(group => _choiceLabels[group]).ToArray(),
             SelectedIndex = _choices.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
@@ -298,37 +322,84 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     {
         if (_selecting) return;
         if (_reviewPending) { RestoreReviewSelection(); return; }
-        if (!IsOfferDisplayCurrent() || !_qualities.IsEnabled || _checkpoint is not null)
-        { RefreshEnabledState(); return; }
+        if (!CanChoose() || !_qualities.IsEnabled)
+        { RestoreSelection(); RefreshEnabledState(); return; }
         SetSelectedQuality(_qualities.SelectedIndex);
         RefreshEnabledState();
     }
 
     private void SetSelectedQuality(int index, CharacterCareerQualityQuote? retained = null)
     {
+        bool wasSelecting = _selecting;
         _selecting = true;
         try
         {
-            var group = index >= 0 && index < _choices.Count ? _choices[index] : null;
+            var group = index >= 0 && index < _visibleChoices.Count ? _visibleChoices[index] : null;
             _qualities.SelectedIndex = group is null ? -1 : index;
             _levels.ItemsSource = group is null ? Array.Empty<string>() : LevelLabels(group);
             int option = retained is null || group is null ? 0 : group.Options.ToList().FindIndex(quote =>
-                quote.Operation == retained.Operation && quote.Identity == retained.Identity
-                && quote.LogicalRevision == retained.LogicalRevision);
+                SameQuote(quote, retained));
             _levels.SelectedIndex = group is null || option < 0 ? -1 : option;
             _selected = retained ?? (group is null ? null : group.Options[0]);
         }
+        finally { _selecting = wasSelecting; }
+    }
+
+    private static bool SameQuote(CharacterCareerQualityQuote candidate, CharacterCareerQualityQuote retained)
+        => ReferenceEquals(candidate, retained)
+            || (candidate.Operation == retained.Operation && candidate.Identity == retained.Identity
+                && candidate.LogicalRevision == retained.LogicalRevision
+                && candidate.SourceRevision == retained.SourceRevision && candidate.RuleDigest == retained.RuleDigest
+                && Sr5CareerQualityCheckpoint.QuotesMatch(candidate, retained));
+
+    private int VisibleChoiceIndex(CharacterCareerQualityQuote? quote)
+        => quote is null ? -1 : _visibleChoices.ToList().FindIndex(group =>
+            group.Options.Any(candidate => SameQuote(candidate, quote)));
+
+    private void RestoreSelection() => SetSelectedQuality(VisibleChoiceIndex(_selected), _selected);
+
+    private bool CanChoose()
+        => !_reviewPending && _checkpointLoaded && !_checkpointBlocked && IsOfferDisplayCurrent()
+            && _editor.OmittedCandidateCount == 0 && _editor.OmittedReceiptCount == 0 && _checkpoint is null;
+
+    private void SearchQualities()
+    {
+        if (_selecting) return;
+        if (!CanChoose() || !_search.IsEnabled)
+        {
+            _selecting = true;
+            try { _search.Text = _searchText; }
+            finally { _selecting = false; }
+            RefreshEnabledState();
+            return;
+        }
+        _searchText = _search.Text ?? string.Empty;
+        string filter = _searchText.Trim();
+        _selecting = true;
+        try
+        {
+            // Filter display groups only. Core's complete editor and every exact
+            // level/instance/operation remain the authority for review and resume.
+            _visibleChoices = _choices.Where(group => group.Options.Any(quote =>
+                QualityCatalogStrings.MatchesSearch(quote.Definition.SourceId, quote.Definition.Name, null, filter)))
+                .ToArray();
+            int index = VisibleChoiceIndex(_selected);
+            _qualities.ItemsSource = _visibleChoices.Select(group => _choiceLabels[group]).ToArray();
+            // Clearing a filter must not silently restore a choice it removed.
+            SetSelectedQuality(index, index >= 0 ? _selected : null);
+        }
         finally { _selecting = false; }
+        RefreshEnabledState();
     }
 
     private void SelectLevel()
     {
         if (_selecting) return;
         if (_reviewPending) { RestoreReviewSelection(); return; }
-        if (!IsOfferDisplayCurrent() || !_levels.IsEnabled || _checkpoint is not null)
-        { RefreshEnabledState(); return; }
-        var group = _qualities.SelectedIndex >= 0 && _qualities.SelectedIndex < _choices.Count
-            ? _choices[_qualities.SelectedIndex] : null;
+        if (!CanChoose() || !_levels.IsEnabled)
+        { RestoreSelection(); RefreshEnabledState(); return; }
+        var group = _qualities.SelectedIndex >= 0 && _qualities.SelectedIndex < _visibleChoices.Count
+            ? _visibleChoices[_qualities.SelectedIndex] : null;
         _selected = group is not null && _levels.SelectedIndex >= 0 && _levels.SelectedIndex < group.Options.Count
             ? group.Options[_levels.SelectedIndex] : null;
         RefreshEnabledState();
@@ -365,10 +436,12 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             && _recoveryDraft is not null
             && _checkpoint.MatchesActionDraft(_recoveryDraft)
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
-        _qualities.IsEnabled = !_reviewPending && revisionMatches && completeAuthority && _checkpoint is null;
+        _search.IsVisible = _choices.Count > 10 && _checkpoint is null;
+        _search.IsEnabled = CanChoose() && _search.IsVisible;
+        _qualities.IsEnabled = CanChoose() && _visibleChoices.Count > 0;
         _qualities.IsVisible = _checkpoint is null;
-        var group = _qualities.SelectedIndex >= 0 && _qualities.SelectedIndex < _choices.Count
-            ? _choices[_qualities.SelectedIndex] : null;
+        var group = _qualities.SelectedIndex >= 0 && _qualities.SelectedIndex < _visibleChoices.Count
+            ? _visibleChoices[_qualities.SelectedIndex] : null;
         _levels.IsVisible = _checkpoint is null && group?.Options.Count > 1;
         _levelLabel.IsVisible = _checkpoint is null && group is not null;
         _levelLabel.Text = group?.Options.Count == 1
@@ -380,7 +453,9 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _summary.Text = _checkpoint is not null && !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)
             ? Text("These choices are out of date. Reopen the quality list for the runner you want to change.")
             : _selected is null
-            ? Text("No exact quality operation is available.")
+            ? _choices.Count == 0 ? Text("No exact quality operation is available.")
+                : _visibleChoices.Count == 0 ? CreationFlowStrings.Get("Qualities.NoMatches", "No matching qualities")
+                : Text("Choose a quality, then check its Karma cost before applying the change.")
             : _checkpoint is not null
                 ? QualityLabel(_selected)
             : Format(
@@ -395,7 +470,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             : !completeAuthority
                 ? Text("Some quality choices or past changes could not be verified. Reopen the quality list before making a change.")
                 : _selected is null
-                    ? Text("No exact quality projection is available.")
+                    ? _choices.Count == 0 ? Text("No exact quality projection is available.") : string.Empty
                     : Sr5CareerQualityDraft.BlockerText(_selected.Blocker);
         _review.Text = Text(_reviewPending ? "Checking…" : "Review quality");
         _reviewProgress.IsVisible = _reviewPending;
@@ -680,11 +755,18 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             _recoveryDraft = draft;
             _recovery.Text = Text("A durable reviewed quality operation can be resumed.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
-            int index = _choices.ToList().FindIndex(group => group.Options.Any(candidate =>
-                candidate.Operation == draft.Review.Quote.Operation
-                && candidate.Identity == draft.Review.Quote.Identity
-                && candidate.LogicalRevision == draft.Review.Quote.LogicalRevision));
-            SetSelectedQuality(index, draft.Review.Quote);
+            _selecting = true;
+            try
+            {
+                // Recovery is resolved against the full catalogue, even when an
+                // earlier search on this page hid the durable reviewed choice.
+                _searchText = string.Empty;
+                _search.Text = _searchText;
+                _visibleChoices = _choices;
+                _qualities.ItemsSource = _choices.Select(group => _choiceLabels[group]).ToArray();
+                SetSelectedQuality(VisibleChoiceIndex(draft.Review.Quote), draft.Review.Quote);
+            }
+            finally { _selecting = false; }
             return;
         }
         if (!_checkpointAuthority.OwnsCurrentRunner(checkpoint))
