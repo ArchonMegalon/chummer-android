@@ -60,7 +60,11 @@ public sealed partial class CareerContactsPage : NativePageBase
             || _contactsLifetime is not { IsCancellationRequested: false } lifetime)
             return Task.CompletedTask;
         // Appearance and navigation completion share one read, even when it is pending.
-        return _appearanceRead ??= ReadAppearanceAsync(appearance, lifetime.Token);
+        if (_appearanceRead is not null) return _appearanceRead;
+        var read = ReadAppearanceAsync(appearance, lifetime.Token);
+        _appearanceRead = read;
+        if (!read.IsCompleted) Refresh();
+        return read;
     }
 
     private async Task ReadAppearanceAsync(long appearance, CancellationToken cancellationToken)

@@ -64,6 +64,15 @@ internal static partial class Program
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+        foreach (bool actionsRead in new[] { false, true })
+        {
+            string read = actionsRead ? "actions" : "list";
+            await Case($"held initial contacts {read} read shares navigation and renders loading",
+                () => HeldContactsAppearanceAsync(actionsRead));
+            foreach (bool failure in new[] { false, true })
+                await Case($"contacts Close and return during held {read} read (stale failure={failure})",
+                    () => HeldContactsReturnAsync(actionsRead, failure));
+        }
         foreach (string change in new[] { "owner", "workspace", "revision", "departure" })
             await Case($"retained contact draft / {change} during reload", () => RetainedDraftChangeAsync(change));
         foreach (string change in new[] { "owner", "workspace" })
@@ -117,6 +126,143 @@ internal static partial class Program
         await page.CompleteInitialNavigationAsync();
         Equal(1, coordinator.ListReadCount, "initial appearance/navigation must share one list read");
         return page;
+    }
+
+    private static TaskCompletionSource HoldContactsRead(RunnerSessionCoordinator coordinator,
+        bool actionsRead, string name)
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var screen = new CareerContactsScreen(coordinator.Current,
+            new(1, [RunnerSessionCoordinator.Contact(name)]));
+        if (actionsRead)
+        {
+            coordinator.ListReads.Enqueue(() => screen);
+            coordinator.AsyncActionsReads.Enqueue(async () => { await held.Task; return new(screen, null); });
+        }
+        else coordinator.AsyncListReads.Enqueue(async () => { await held.Task; return screen; });
+        return held;
+    }
+
+    private static Microsoft.Maui.Controls.Button AssertContactsLoading(CareerContactsPage page)
+    {
+        var loading = Find<Microsoft.Maui.Controls.ActivityIndicator>(page, "sr5-career-contacts-loading");
+        Check(loading.IsVisible && loading.IsRunning, "pending appearance shows running progress");
+        var close = Button(page, "sr5-career-contacts-close");
+        Check(close.IsVisible && close.IsEnabled, "Close remains visible and enabled during the read");
+        Equal(PhoneStrings.Get("CommonClose", "Close"), close.Text!, "Close has its accessible localized label");
+        Check(!Views(page).Any(x => x.AutomationId is "sr5-career-contacts-add"
+            or "sr5-career-contacts-reload" or "sr5-career-contacts-unavailable"
+            or "sr5-career-contacts-mutations-unavailable"), "pending read is not rendered as unavailable");
+        return close;
+    }
+
+    private static async Task CloseContactsAsync(CareerContactsPage page,
+        Microsoft.Maui.Controls.NavigationPage navigation, Microsoft.Maui.Controls.Button close)
+    {
+        // Close bypasses the action gate, so LastAction does not observe its async handler.
+        var popped = new TaskCompletionSource<Microsoft.Maui.Controls.Page>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPopped(object? sender, Microsoft.Maui.Controls.NavigationEventArgs args)
+            => popped.TrySetResult(args.Page);
+        navigation.Popped += OnPopped;
+        try
+        {
+            ((Microsoft.Maui.Controls.IButtonController)close).SendClicked();
+            Check(ReferenceEquals(page, await popped.Task.WaitAsync(TimeSpan.FromSeconds(5))),
+                "loading Close pops the current contacts page");
+        }
+        finally { navigation.Popped -= OnPopped; }
+        // This headless harness drives lifecycle explicitly, as OpenAsync does.
+        Lifecycle(page, "OnDisappearing");
+        Check(!navigation.Navigation.NavigationStack.Contains(page), "Close returns to the preceding page");
+        Check(!Views(page).OfType<Microsoft.Maui.Controls.Label>().Any(), "departure clears contacts controls");
+    }
+
+    private static async Task HeldContactsAppearanceAsync(bool actionsRead)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var held = HoldContactsRead(coordinator, actionsRead, "Current contact");
+        var page = new CareerContactsPage(coordinator, coordinator.Current);
+        var navigation = new Microsoft.Maui.Controls.NavigationPage(new Microsoft.Maui.Controls.ContentPage());
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        var appearance = page.AppearanceRead;
+        var close = AssertContactsLoading(page);
+        var initialNavigation = page.CompleteInitialNavigationAsync();
+        var duplicateNavigation = page.CompleteInitialNavigationAsync();
+        Check(!appearance.IsCompleted && !initialNavigation.IsCompleted && !duplicateNavigation.IsCompleted,
+            "appearance and both navigation callbacks wait for the held read");
+        Equal(1, coordinator.ListReadCount, "initial appearance and navigation share one list read");
+        Equal(actionsRead ? 1 : 0, coordinator.ActionsReadCount, "only the held read can advance to actions");
+        Check(ReferenceEquals(close, AssertContactsLoading(page)), "shared read does not rerender loading controls");
+
+        held.SetResult();
+        await Task.WhenAll(appearance, initialNavigation, duplicateNavigation).WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(1, coordinator.ListReadCount, "completion cannot reread the list");
+        Equal(1, coordinator.ActionsReadCount, "completion reads actions exactly once");
+        Check(VisibleText(page).Contains("Current contact"), "current held result becomes visible");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-loading"), "completion removes progress");
+        Check(Button(page, "sr5-career-contacts-add").IsEnabled, "completed actions enable editing");
+        ((Microsoft.Maui.Controls.IButtonController)close).SendClicked();
+        Check(ReferenceEquals(navigation.CurrentPage, page), "detached loading Close cannot pop completed controls");
+        await CloseContactsAsync(page, navigation, Button(page, "sr5-career-contacts-close"));
+        Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Recoveries + coordinator.Cancels
+            + coordinator.Writes.Count, "appearance and Close never mutate contacts");
+    }
+
+    private static async Task HeldContactsReturnAsync(bool actionsRead, bool failure)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var oldRead = HoldContactsRead(coordinator, actionsRead, "Stale contact");
+        var page = new CareerContactsPage(coordinator, coordinator.Current);
+        var navigation = new Microsoft.Maui.Controls.NavigationPage(new Microsoft.Maui.Controls.ContentPage());
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        var oldAppearance = page.AppearanceRead;
+        var initialNavigation = page.CompleteInitialNavigationAsync();
+        var oldClose = AssertContactsLoading(page);
+        await CloseContactsAsync(page, navigation, oldClose);
+        Check(!oldAppearance.IsCompleted, "coordinator fixture deliberately retains the canceled read");
+
+        var currentRead = HoldContactsRead(coordinator, actionsRead, "Returning contact");
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        var currentAppearance = page.AppearanceRead;
+        await page.CompleteInitialNavigationAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var currentClose = AssertContactsLoading(page);
+        Equal(2, coordinator.ListReadCount, "return starts exactly one fresh list read");
+        Equal(actionsRead ? 2 : 0, coordinator.ActionsReadCount, "initial navigation cannot start another return read");
+        ((Microsoft.Maui.Controls.IButtonController)oldClose).SendClicked();
+        Check(ReferenceEquals(navigation.CurrentPage, page), "previous appearance's Close cannot pop the returned page");
+
+        if (failure) oldRead.SetException(new IOException("private stale appearance error"));
+        else oldRead.SetResult();
+        await Task.WhenAll(oldAppearance, initialNavigation).WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!currentAppearance.IsCompleted, "stale completion cannot complete the return read");
+        Check(ReferenceEquals(currentClose, AssertContactsLoading(page)), "stale completion cannot replace current controls");
+        Check(!VisibleText(page).Contains("Stale contact") && !VisibleText(page).Contains("private"),
+            "stale completion cannot restore old contacts or diagnostics");
+        Equal(2, coordinator.ListReadCount, "stale completion cannot restart reads");
+        Equal(actionsRead ? 2 : 0, coordinator.ActionsReadCount, "stale list completion cannot request actions");
+
+        await CloseContactsAsync(page, navigation, currentClose);
+        currentRead.SetResult();
+        await currentAppearance.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!Views(page).OfType<Microsoft.Maui.Controls.Label>().Any(), "late return completion keeps departed page cleared");
+
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+        Equal(3, coordinator.ListReadCount, "next synchronous appearance still reads once");
+        Equal(actionsRead ? 3 : 1, coordinator.ActionsReadCount, "only admitted list results request actions");
+        Check(VisibleText(page).Contains("Before save"), "synchronous return displays current contacts");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-loading"), "synchronous return leaves no progress");
+        Check(Button(page, "sr5-career-contacts-add").IsEnabled, "synchronous return retains available actions");
+        ((Microsoft.Maui.Controls.IButtonController)currentClose).SendClicked();
+        Check(ReferenceEquals(navigation.CurrentPage, page), "detached return Close cannot pop a later appearance");
+        await CloseContactsAsync(page, navigation, Button(page, "sr5-career-contacts-close"));
+        Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Recoveries + coordinator.Cancels
+            + coordinator.Writes.Count, "return and stale completion never mutate contacts");
     }
 
     private static async Task PreviewFailureRetainsDraftAsync(bool edit, string recovery)

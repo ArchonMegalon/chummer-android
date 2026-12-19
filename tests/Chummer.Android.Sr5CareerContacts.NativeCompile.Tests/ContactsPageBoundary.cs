@@ -145,12 +145,13 @@ public abstract class NativePageBase(RunnerSessionCoordinator coordinator) : Con
         ++_appearance;
         _visible = true;
         _lifetime = new();
-        AppearanceRead = AppearAsync();
+        AppearanceRead = AppearAsync(_appearance, _lifetime.Token);
     }
-    private async Task AppearAsync()
+    private async Task AppearAsync(long appearance, CancellationToken token)
     {
-        await PrepareForAppearanceRefreshAsync(_lifetime!.Token);
-        if (_visible) Refresh();
+        await PrepareForAppearanceRefreshAsync(token);
+        // Match production's generation guard when an old read finishes after a return.
+        if (IsCurrentAppearanceGeneration(appearance)) Refresh();
     }
     protected override void OnDisappearing()
     {
