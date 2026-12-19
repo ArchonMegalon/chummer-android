@@ -104,13 +104,16 @@ public sealed partial class CareerContactsPage
         Flag("Group", "group", draft.IsGroup, draft.Original?.GroupEditable ?? true, value => draft.IsGroup = value);
         Flag("Family", "family", draft.Family, draft.Original?.FamilyEditable ?? true, value => draft.Family = value);
         Flag("Blackmail", "blackmail", draft.Blackmail, draft.Original?.BlackmailEditable ?? true, value => draft.Blackmail = value);
-        _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", CanDraft, render, appearance, async () =>
+        if (CanDraft)
         {
-            if (!int.TryParse(draft.Connection, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
-                || !int.TryParse(draft.Loyalty, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-            { _message = Sr5CareerFlowStrings.Text("Enter whole numbers for Connection and Loyalty."); return; }
-            await PreviewContactChangeAsync(draft.ToChange(), appearance);
-        }));
+            _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", true, render, appearance, async () =>
+            {
+                if (!int.TryParse(draft.Connection, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    || !int.TryParse(draft.Loyalty, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                { _message = Sr5CareerFlowStrings.Text("Enter whole numbers for Connection and Loyalty."); return; }
+                await PreviewContactChangeAsync(draft.ToChange(), appearance);
+            }));
+        }
         _body.Add(ContactAction("Cancel", "sr5-career-contact-cancel-draft", true, render, appearance,
             () => { _draft = null; _message = null; return Task.CompletedTask; }));
 

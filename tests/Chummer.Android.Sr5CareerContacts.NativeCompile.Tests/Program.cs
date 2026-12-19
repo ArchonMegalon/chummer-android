@@ -32,6 +32,14 @@ internal static partial class Program
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            await Case($"{culture}: contacts show only eligible actions and retain read-only details",
+                () => OnContactsUiThreadAsync(ContactActionAvailabilityAsync));
+            foreach (bool identityEditable in new[] { false, true })
+                await Case($"{culture}: contact draft preserves field eligibility (identity={identityEditable})",
+                    () => OnContactsUiThreadAsync(() => ContactDraftEligibilityAsync(identityEditable)));
+            foreach (bool confirmed in new[] { false, true })
+                await Case($"{culture}: pending contacts retain only recovery (confirmed={confirmed})",
+                    () => OnContactsUiThreadAsync(() => ContactPendingActionsAsync(confirmed)));
             foreach (bool beforeTop in new[] { false, true })
                 await Case($"{culture}: initial spell cancellation (before top={beforeTop})",
                     () => OnContactsUiThreadAsync(() => SpellInitialCancellationAsync(beforeTop)));
@@ -67,6 +75,9 @@ internal static partial class Program
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+        foreach (string change in new[] { "render", "owner", "workspace", "revision", "covered", "modal", "departure", "return" })
+            await Case($"retained contact Add/Edit/Remove / {change}",
+                () => OnContactsUiThreadAsync(() => RetainedContactActionsAsync(change)));
         foreach (bool actionsRead in new[] { false, true })
         {
             string read = actionsRead ? "actions" : "list";
@@ -324,6 +335,197 @@ internal static partial class Program
             + coordinator.Writes.Count, "return and stale completion never mutate contacts");
     }
 
+    private static async Task ContactActionAvailabilityAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        CharacterContactSummary[] contacts =
+        [
+            RunnerSessionCoordinator.Contact("Editable contact"),
+            RunnerSessionCoordinator.Contact("Nondeletable contact") with { CanDelete = false },
+            RunnerSessionCoordinator.Contact("Protected identity") with { IdentityEditable = false },
+            RunnerSessionCoordinator.Contact("Unverified ratings") with
+                { EditSemanticsExact = false, CustomName = "Custom unverified", GroupName = "Read-only group" },
+            RunnerSessionCoordinator.Contact("Invalid identity") with { Guid = "not-a-guid" },
+            RunnerSessionCoordinator.Contact("Empty identity") with { Guid = Guid.Empty.ToString() },
+            RunnerSessionCoordinator.Contact("Missing identity") with { Guid = "" }
+        ];
+        coordinator.ListReads.Enqueue(() => new(coordinator.Current, new(contacts.Length, contacts)));
+        var page = await OpenAsync(coordinator);
+        Check(Button(page, "sr5-career-contacts-add").IsEnabled, "available contact actions retain Add");
+        for (int index = 0; index < contacts.Length; index++)
+        {
+            string suffix = index.ToString(CultureInfo.InvariantCulture);
+            var contact = contacts[index];
+            var details = Views(Find<Microsoft.Maui.Controls.VerticalStackLayout>(page, "sr5-career-contact-" + suffix))
+                .OfType<Microsoft.Maui.Controls.Label>().Select(label => label.Text).ToArray();
+            Check(new[] { contact.Name, contact.CustomName, contact.Role, contact.Location, contact.GroupName, contact.Notes }
+                    .Where(value => !string.IsNullOrWhiteSpace(value)).All(details.Contains),
+                "read-only contact details survive unavailable editing");
+            AssertContactAction(page, "sr5-career-contact-edit-" + suffix, index < 3);
+            AssertContactAction(page, "sr5-career-contact-remove-" + suffix, index is 0 or 2);
+            if (index == 3)
+            {
+                Equal(Sr5CareerFlowStrings.Text("This contact's ratings could not be verified."),
+                    Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contact-ratings-unavailable-" + suffix).Text!,
+                    "unverified ratings keep their explanation");
+                Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-connection-" + suffix
+                    || x.AutomationId == "sr5-career-contact-loyalty-" + suffix), "unverified ratings are not presented as facts");
+            }
+            else
+            {
+                Check(Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contact-connection-" + suffix).IsVisible
+                    && Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contact-loyalty-" + suffix).IsVisible,
+                    "verified ratings remain readable even without a usable identity");
+            }
+        }
+        await ClickAsync(page, Button(page, "sr5-career-contact-remove-0"));
+        Equal(new CharacterCareerContactChange(Guid.Parse(contacts[0].Guid), CharacterCareerContactChangeKind.Remove),
+            coordinator.PreviewChanges.Single(), "eligible Remove previews the exact original identity");
+        await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
+        await ClickAsync(page, Button(page, "sr5-career-contacts-add"));
+        Check(Button(page, "sr5-career-contact-preview").IsEnabled, "eligible Add opens an editable draft");
+        await ClickAsync(page, Button(page, "sr5-career-contact-cancel-draft"));
+        Equal(0, coordinator.Confirms + coordinator.Writes.Count, "viewing and canceling never saves a change");
+
+        var empty = new RunnerSessionCoordinator();
+        empty.ListReads.Enqueue(() => new(empty.Current, new(0, [])));
+        var emptyPage = await OpenAsync(empty);
+        Check(Find<Microsoft.Maui.Controls.Label>(emptyPage, "sr5-career-contacts-empty").IsVisible,
+            "an available empty list retains its explanation");
+        AssertContactAction(emptyPage, "sr5-career-contacts-add", true);
+    }
+
+    private static async Task ContactDraftEligibilityAsync(bool identityEditable)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var contact = RunnerSessionCoordinator.Contact("Protected contact") with
+        {
+            IdentityEditable = identityEditable, CanDelete = false,
+            ConnectionEditable = !identityEditable, LoyaltyEditable = identityEditable,
+            GroupEditable = !identityEditable, FamilyEditable = identityEditable, BlackmailEditable = !identityEditable
+        };
+        coordinator.ListReads.Enqueue(() => new(coordinator.Current, new(1, [contact])));
+        var page = await OpenAsync(coordinator);
+        await ClickAsync(page, Button(page, "sr5-career-contact-edit-0"));
+        var identity = new CharacterCareerContactIdentity("Edited name", "Edited role", "Edited location", "Edited notes",
+            "Edited custom name", "Edited metatype", "Edited gender", "Edited age", "Edited type", "Edited payment",
+            "Edited hobbies", "Edited personal life", "Edited group name");
+        foreach (var field in new[]
+        {
+            ("name", identity.Name), ("role", identity.Role), ("location", identity.Location), ("notes", identity.Notes),
+            ("custom-name", identity.CustomName), ("metatype", identity.Metatype), ("gender", identity.Gender),
+            ("age", identity.Age), ("contact-type", identity.ContactType), ("payment", identity.PreferredPayment),
+            ("hobbies", identity.HobbiesVice), ("personal-life", identity.PersonalLife), ("group-name", identity.GroupName)
+        })
+        {
+            var entry = Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-" + field.Item1);
+            Equal(identityEditable, entry.IsEnabled, "identity field retains its exact eligibility");
+            entry.Text = field.Item2; // Programmatic/retained input must also respect the disabled gate.
+        }
+        foreach (var field in new[] { ("connection", "4", !identityEditable), ("loyalty", "5", identityEditable) })
+        {
+            var entry = Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-" + field.Item1);
+            Equal(field.Item3, entry.IsEnabled, "rating field retains its exact eligibility");
+            entry.Text = field.Item2;
+        }
+        foreach (var field in new[] { ("group", !identityEditable), ("family", identityEditable), ("blackmail", !identityEditable) })
+        {
+            var check = Find<Microsoft.Maui.Controls.CheckBox>(page, "sr5-career-contact-draft-" + field.Item1);
+            Equal(field.Item2, check.IsEnabled, "flag field retains its exact eligibility");
+            check.IsChecked = true;
+        }
+        await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+        Equal(new CharacterCareerContactChange(Guid.Parse(contact.Guid), CharacterCareerContactChangeKind.Edit,
+            Identity: identityEditable ? identity : null, Connection: identityEditable ? null : 4,
+            Loyalty: identityEditable ? 5 : null, IsGroup: identityEditable ? null : true,
+            Family: identityEditable ? true : null, Blackmail: identityEditable ? null : true),
+            coordinator.PreviewChanges.Single(), "preview preserves supported edits, locked fields and exact identity");
+        await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
+        Equal(0, coordinator.Confirms + coordinator.Writes.Count, "field editing and preview do not save");
+    }
+
+    private static async Task ContactPendingActionsAsync(bool confirmed)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        var retained = new[] { Button(page, "sr5-career-contacts-add"), Button(page, "sr5-career-contact-edit-0"),
+            Button(page, "sr5-career-contact-remove-0") };
+        var request = new CharacterCareerContactsRequest(default, Guid.NewGuid(),
+            new(Guid.NewGuid(), CharacterCareerContactChangeKind.Add));
+        var binding = new CharacterCareerContactsBinding(coordinator.Current.OwnerKey, default,
+            coordinator.Current.Revision, "source", "auxiliary", "rules", "runtime", "target");
+        // Presence-only journal fixture: this verifies page availability, not Core command admission.
+        var pending = new CareerContactsPending(new(request, binding, ExpectedPreviewDigest: "preview",
+            ExplicitlyConfirmed: confirmed), "command", true);
+        Lifecycle(page, "OnDisappearing");
+        coordinator.ActionsReads.Enqueue(() => new(coordinator.Screen(), pending));
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        AssertEditingUnavailable(page);
+        Check(VisibleText(page).Contains("Before save") && VisibleText(page).Contains("Prior runner notes"),
+            "pending changes preserve read-only contact details");
+        Check(VisibleText(page).Contains(Sr5CareerFlowStrings.Text(confirmed
+            ? "A contact change is pending. Check its result before making another change."
+            : "An earlier review was not confirmed. Discard it before starting another change.")),
+            "pending state retains the recovery explanation");
+        var recover = Button(page, "sr5-career-contact-recover");
+        Check(recover.IsVisible && recover.IsEnabled, "pending recovery remains actionable");
+        Equal(Sr5CareerFlowStrings.Text(confirmed ? "Check contact change" : "Discard unconfirmed review"),
+            recover.Text!, "recovery retains its confirmed/unconfirmed meaning");
+        int calls = coordinator.Calls.Count;
+        foreach (var button in retained) await ClickAsync(page, button);
+        Equal(calls, coordinator.Calls.Count, "retired editing controls cannot dispatch during recovery");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-draft-name"), "retired Add/Edit cannot open a draft");
+        coordinator.ActionsReads.Enqueue(() => new(coordinator.Screen(), pending));
+        await ClickAsync(page, recover);
+        AssertEditingUnavailable(page);
+        Check(Button(page, "sr5-career-contact-recover").IsEnabled, "unresolved recovery stays available");
+        await ClickAsync(page, recover);
+        Equal(1, coordinator.Recoveries, "only the current recovery control dispatches once");
+        Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Cancels + coordinator.Writes.Count,
+            "pending rendering and retained edits never start or save another change");
+    }
+
+    private static async Task RetainedContactActionsAsync(string change)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        var retained = new[] { Button(page, "sr5-career-contacts-add"), Button(page, "sr5-career-contact-edit-0"),
+            Button(page, "sr5-career-contact-remove-0") };
+        switch (change)
+        {
+            case "render": page.NotifyCoordinatorChanged(); break;
+            case "owner": coordinator.Current = coordinator.Current with { OwnerKey = "owner-b" }; break;
+            case "workspace": coordinator.Current = coordinator.Current with { Workspace = "workspace-b" }; break;
+            case "revision": coordinator.Current = coordinator.Current with { Revision = coordinator.Current.Revision + 1 }; break;
+            case "covered": await page.Navigation.PushAsync(new Microsoft.Maui.Controls.ContentPage(), animated: false); break;
+            case "modal": await page.Navigation.PushModalAsync(new Microsoft.Maui.Controls.ContentPage(), animated: false); break;
+            case "departure": Lifecycle(page, "OnDisappearing"); break;
+            case "return":
+                Lifecycle(page, "OnDisappearing");
+                Lifecycle(page, "OnAppearing");
+                await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+                break;
+        }
+        var lastAction = page.LastAction;
+        int calls = coordinator.Calls.Count;
+        foreach (var button in retained)
+        {
+            await ClickAsync(page, button);
+            Check(ReferenceEquals(lastAction, page.LastAction), "retained action must be rejected before entering the action runner");
+        }
+        Equal(calls, coordinator.Calls.Count, "retained Add/Edit/Remove cannot dispatch reads or commands");
+        Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-draft-name"), "retained Add/Edit cannot open a draft");
+        Equal(0, coordinator.Writes.Count, "retained actions cannot save");
+    }
+
+    private static void AssertContactAction(CareerContactsPage page, string id, bool available)
+    {
+        var controls = Views(page).OfType<Microsoft.Maui.Controls.Button>().Where(x => x.AutomationId == id).ToArray();
+        Equal(available ? 1 : 0, controls.Length, "only available actions are built: " + id);
+        if (available) Check(controls[0].IsVisible && controls[0].IsEnabled, "available action is visible and enabled: " + id);
+    }
+
     private static async Task PreviewFailureRetainsDraftAsync(bool edit, string recovery)
     {
         var coordinator = new RunnerSessionCoordinator();
@@ -341,15 +543,15 @@ internal static partial class Program
         AssertDraft();
         Check(!VisibleText(page).Contains("private"), "preview exception details stay private");
         Equal(0, coordinator.Writes.Count, "failed preview cannot write");
-        Equal(recovery == "clear", Button(page, "sr5-career-contact-preview").IsEnabled,
-            "unknown journal must disable preview while retaining input");
+        AssertContactAction(page, "sr5-career-contact-preview", recovery == "clear");
         await ClickAsync(page, detachedPreview);
         Equal(1, coordinator.Previews, "detached preview cannot retry");
 
         if (recovery != "clear")
         {
-            await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
-            Equal(1, coordinator.Previews, "disabled preview cannot dispatch");
+            await ClickAsync(page, detachedPreview);
+            Equal(1, coordinator.Previews, "retired unavailable preview cannot dispatch");
+            Check(Button(page, "sr5-career-contact-cancel-draft").IsEnabled, "unavailable preview retains draft cancellation");
             if (recovery == "pending")
             {
                 // Presence-only fixture: page behavior, not Core command admission.
@@ -367,7 +569,7 @@ internal static partial class Program
             Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-preview"),
                 "durable review must replace retained draft");
             Check(Button(page, "sr5-career-contact-recover").IsEnabled, "pending review remains accessible");
-            Check(!Button(page, "sr5-career-contacts-add").IsEnabled, "pending review blocks new commands");
+            AssertEditingUnavailable(page);
             Equal(1, coordinator.Previews, "journal reload never retries preview");
         }
         else
@@ -497,8 +699,17 @@ internal static partial class Program
         SetFailure(coordinator, actionsFailure ? "actions" : "list");
         var page = await OpenAsync(coordinator);
         AssertEditingUnavailable(page);
+        Check(Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contacts-mutations-unavailable").IsVisible,
+            "failed reads retain the unavailable explanation");
+        AssertContactAction(page, "sr5-career-contacts-reload", true);
+        AssertContactAction(page, "sr5-career-contacts-close", true);
         if (actionsFailure) Check(VisibleText(page).Contains("Before save"), "initial successful list survives actions failure");
-        else Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-empty"), "read failure is not an empty list");
+        else
+        {
+            Check(Find<Microsoft.Maui.Controls.Label>(page, "sr5-career-contacts-unavailable").IsVisible,
+                "failed list reads retain the saved-list explanation");
+            Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contacts-empty"), "read failure is not an empty list");
+        }
         SetFailure(coordinator, "list");
         await ClickAsync(page, Button(page, "sr5-career-contacts-reload"));
         AssertEditingUnavailable(page);
@@ -582,11 +793,11 @@ internal static partial class Program
 
     private static void AssertEditingUnavailable(CareerContactsPage page)
     {
-        Check(!Button(page, "sr5-career-contacts-add").IsEnabled, "add requires current actions");
-        foreach (var button in Views(page).OfType<Microsoft.Maui.Controls.Button>().Where(x =>
+        Check(!Views(page).OfType<Microsoft.Maui.Controls.Button>().Any(x =>
+            x.AutomationId == "sr5-career-contacts-add" ||
             x.AutomationId?.StartsWith("sr5-career-contact-edit-") == true ||
-            x.AutomationId?.StartsWith("sr5-career-contact-remove-") == true))
-            Check(!button.IsEnabled, "edit/remove require current actions");
+            x.AutomationId?.StartsWith("sr5-career-contact-remove-") == true),
+            "unavailable Add/Edit/Remove actions must be omitted");
     }
 
     private static void AssertSingleWrite(RunnerSessionCoordinator coordinator)

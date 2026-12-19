@@ -144,8 +144,9 @@ public sealed partial class CareerContactsPage : NativePageBase
         if (_review is not null) { RenderContactReview(render, appearance); AddClose(render, appearance); return; }
         if (_draft is not null) { RenderContactDraft(render, appearance); AddClose(render, appearance); return; }
         if (_actions?.Pending is not null) RenderContactRecovery(render, appearance);
-        _body.Add(ContactAction("Add contact", "sr5-career-contacts-add", CanDraft,
-            render, appearance, () => { _draft = new(null); _message = null; return Task.CompletedTask; }));
+        if (CanDraft)
+            _body.Add(ContactAction("Add contact", "sr5-career-contacts-add", true,
+                render, appearance, () => { _draft = new(null); _message = null; return Task.CompletedTask; }));
 
         if (_screen is not { } screen)
         {
@@ -215,10 +216,14 @@ public sealed partial class CareerContactsPage : NativePageBase
         long render = _renderGeneration;
         long appearance = CaptureAppearanceGeneration();
         // Projection flags only shape the draft. A successful Core preview is still required.
-        card.Add(ContactAction("Edit contact", "sr5-career-contact-edit-" + suffix, CanDraft && target,
-            render, appearance, () => { _draft = new(contact); _message = null; return Task.CompletedTask; }));
-        card.Add(ContactAction("Remove contact", "sr5-career-contact-remove-" + suffix, CanDraft && target && contact.CanDelete,
-            render, appearance, () => PreviewContactChangeAsync(new(Guid.Parse(contact.Guid), CharacterCareerContactChangeKind.Remove), appearance)));
+        if (CanDraft && target)
+        {
+            card.Add(ContactAction("Edit contact", "sr5-career-contact-edit-" + suffix, true,
+                render, appearance, () => { _draft = new(contact); _message = null; return Task.CompletedTask; }));
+            if (contact.CanDelete)
+                card.Add(ContactAction("Remove contact", "sr5-career-contact-remove-" + suffix, true,
+                    render, appearance, () => PreviewContactChangeAsync(new(Guid.Parse(contact.Guid), CharacterCareerContactChangeKind.Remove), appearance)));
+        }
         _body.Add(NativeTheme.Card(card));
 
         void AddDetail(string value)
