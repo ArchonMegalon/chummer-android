@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
@@ -55,6 +56,7 @@ internal static partial class AfterRunAuthorityHarness
                     <vendor-extension version="1">opaque imported fixture data</vendor-extension></character>
                     """;
                 await QualifyInterruptedAugmentationPurchasesAsync(ui, sources, empty);
+                await QualifyPurchasedBiowareReopenAsync(sources);
                 await using (var runtime = new NativeRewardRuntime(sources, linkedOwners: owners,
                     retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true))
                 {
@@ -140,6 +142,9 @@ internal static partial class AfterRunAuthorityHarness
                         == XElement.Parse(before.Document.Content).Element("expenses")!.Elements().Count() + 1,
                         "Purchase did not charge exactly 4800 with one expense.");
                     var reopened = authority.PrepareAugmentation(saved.Document.Content, saved.ContentRevision, CharacterAugmentationKind.Cyberware);
+                    Require(AdapsinMetric(page, "Available nuyen") == 60400m
+                        && !IssuedElements(page).OfType<Label>().Any(l => l.Text == "Essence after" || Guid.TryParse(l.Text, out _)),
+                        "The saved balance must be visible without showing internal IDs or quoted Essence.");
                     Require(reopened.Exact && reopened.CurrentEssence == 5.55m, "Core cold preparation lost the quoted Essence.");
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
                     await WaitAdapsinPageAsync(ui, page);
@@ -198,6 +203,9 @@ internal static partial class AfterRunAuthorityHarness
                     await cold.Coordinator.SwitchWorkspaceAsync(cold.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
                     var (page, window) = await OpenAdapsinShopAsync(ui, cold);
                     Require(AdapsinControl<Button>(page, "acknowledge").IsEnabled, "Fresh coordinator did not recover the durable receipt.");
+                    Require(AdapsinMetric(page, "Available nuyen") == 60400m
+                        && !IssuedElements(page).OfType<Label>().Any(l => l.Text == "Essence after"),
+                        "Cold receipt lost the saved balance or inferred an unavailable Essence total.");
                     var saved = new FileWorkspaceStore(state).Get(workspace).Value!;
                     Require(saved.ContentRevision == appliedRevision && saved.Document.Content == retainedXml, "Cold recovery rewrote or charged the runner.");
                     if (evidence is not null) File.WriteAllText(Path.Combine(evidence, "cold-runner.xml"), saved.Document.Content);
@@ -380,13 +388,27 @@ internal static partial class AfterRunAuthorityHarness
                                     "Review invented a total for ordinary cyberware.");
                             else
                                 Essence(quote.PreviousEssence);
-                            foreach (var status in new[] { Sr5CareerAugmentationPurchaseStatus.Pending, Sr5CareerAugmentationPurchaseStatus.Applied })
+                            foreach (var status in new[] { Sr5CareerAugmentationPurchaseStatus.Pending,
+                                Sr5CareerAugmentationPurchaseStatus.NotApplied, Sr5CareerAugmentationPurchaseStatus.Applied })
                             {
+                                // Keep the old preparation/quote and even a candidate receipt on uncertain
+                                // outcomes: only the verified result may display saved receipt details.
                                 await Show(snapshot with { Status = status, Command = command,
-                                    Pending = new Sr5CareerAugmentationPending(command, true), Receipt = status == Sr5CareerAugmentationPurchaseStatus.Applied ? applied.Receipt : null });
+                                    Pending = new Sr5CareerAugmentationPending(command, true), Receipt = applied.Receipt });
                                 Essence(null);
-                                Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Essence after")),
-                                    "Outstanding receipt displayed quote Essence.");
+                                Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Essence after")
+                                    || l.Text == Sr5CareerFlowStrings.Text("Available nuyen") || Guid.TryParse(l.Text, out _)),
+                                    "An old quote or an internal identifier leaked into the result.");
+                                if (status == Sr5CareerAugmentationPurchaseStatus.Applied)
+                                    Require(AdapsinMetric(page, Sr5CareerFlowStrings.Text("Nuyen change")) == applied.Receipt!.NuyenDelta
+                                        && AdapsinMetric(page, Sr5CareerFlowStrings.Text("Saved revision")) == applied.Receipt!.NewContentRevision
+                                        && AdapsinMetric(page, Sr5CareerFlowStrings.Text("Purchased instances")) == applied.Receipt!.InstanceIds.Count,
+                                        "Receipt lost the saved purchase details.");
+                                else
+                                    Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Nuyen change")),
+                                        "Unverified purchase displayed a receipt.");
+                                Require(Control<Button>(status == Sr5CareerAugmentationPurchaseStatus.Pending ? "recover" : "acknowledge").IsEnabled,
+                                    "Receipt details changed recovery or acknowledgement controls.");
                             }
                             await Show(snapshot);
                             var departedToggle = Control<Button>("exclusions-toggle");
@@ -574,6 +596,136 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task QualifyPurchasedBiowareReopenAsync(string sources)
+    {
+        // This source mirror omits the native Priority profile's pinned lifestyle package.
+        // Keep this independent blank runner on the existing supported synthetic profile.
+        const string xml = """
+            <character><name>Owned purchased Bioware reopen fixture</name><gameedition>SR5</gameedition>
+            <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
+            <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
+            <excon>False</excon><karma>30</karma><nuyen>5020</nuyen><magenabled>False</magenabled>
+            <resenabled>False</resenabled><depenabled>False</depenabled>
+            <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
+            <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
+            """;
+        string state = Directory.CreateTempSubdirectory("chummer-purchased-bioware-reopen-").FullName;
+        try
+        {
+            CharacterWorkspaceId workspace = default;
+            CharacterAugmentationPurchaseCommand command = null!;
+            CharacterAugmentationPurchaseReceipt receipt = null!;
+            WorkspaceStoredDocument saved = null!;
+            Guid alphaware = Guid.Empty;
+            await using (var runtime = new NativeRewardRuntime(sources, retainedStateDirectory: state,
+                retainedRuleSources: true, careerAugmentationPurchases: true, implantCommerce: true))
+            {
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await runtime.LoadRunnerAsync(xml);
+                workspace = runtime.Id;
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                var before = new FileWorkspaceStore(state).Get(workspace).Value!;
+                var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true);
+                Require(draft.Preparation is { Exact: true, AvailableNuyen: 5020m }, "Blank Bioware fixture needs exact Core purchase rules.");
+                var source = draft.Preparation!.Entries.Single(e => e.Name == "Cat's Eyes");
+                var selection = Sr5CareerAugmentationSelection.ForSource(source) with
+                { GradeId = source.Grades.Single(g => g.Name == "Standard").Id };
+                alphaware = source.Grades.Single(g => g.Name == "Alphaware").Id;
+                draft = await runtime.Coordinator.SelectCareerAugmentationPurchaseAsync(draft, selection, () => true, CancellationToken.None);
+                Require(draft.CanReview && draft.Quote is { ChargedCost: 4000m, NuyenDelta: -4000m },
+                    "Standard Cat's Eyes did not quote exactly 4000 Nuyen.");
+                var reviewed = await runtime.Coordinator.ReviewCareerAugmentationPurchaseAsync(draft, () => true, CancellationToken.None);
+                Require(reviewed.CanConfirm && reviewed.Selection is { Kind: CharacterAugmentationKind.Bioware, Quantity: 1 },
+                    "Typed workflow did not review one Bioware purchase.");
+                command = reviewed.Command!;
+                var applied = await runtime.Coordinator.ConfirmCareerAugmentationPurchaseAsync(reviewed, () => true, CancellationToken.None);
+                Require(applied.HasAppliedReceipt && applied.CanAcknowledge, "Confirmed Bioware purchase has no applied receipt.");
+                receipt = applied.Receipt!;
+                Require(Sr5CareerAugmentationPurchasePage.SavedNuyen(applied, runtime.Coordinator.State) == 1020m,
+                    "The saved Cat's Eyes balance must agree with the runner's 5020 less the 4000 purchase.");
+                saved = new FileWorkspaceStore(state).Get(workspace).Value!;
+                Require(saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                    && receipt.PreviousContentRevision == before.ContentRevision && receipt.NewContentRevision == saved.ContentRevision
+                    && receipt.Binding == command.Binding && receipt.InstanceIds.Single() == command.NewInstanceIds.Single()
+                    && receipt.ExpenseId == command.NewExpenseId && receipt.NuyenDelta == -4000m
+                    && Sr5CareerAugmentationIdentity.Same(receipt.Command, command), "Purchase lost exact saved receipt identity or accounting.");
+                var root = XElement.Parse(saved.Document.Content);
+                var ware = root.Element("cyberwares")!.Elements("cyberware").Single();
+                var expense = root.Element("expenses")!.Elements().Single();
+                Require(Guid.Parse(ware.Element("guid")!.Value) == command.NewInstanceIds.Single()
+                    && ware.Element("name")!.Value == "Cat's Eyes" && ware.Element("grade")!.Value == "Standard"
+                    && ware.Element("improvementsource")!.Value == "Bioware"
+                    && Guid.Parse(expense.Element("guid")!.Value) == command.NewExpenseId
+                    && decimal.Parse(expense.Element("amount")!.Value, CultureInfo.InvariantCulture) == -4000m
+                    && expense.Element("type")!.Value == "Nuyen"
+                    && Guid.Parse(expense.Element("undo")!.Element("objectid")!.Value) == command.NewInstanceIds.Single()
+                    && decimal.Parse(root.Element("nuyen")!.Value, CultureInfo.InvariantCulture) == 1020m,
+                    "Purchase did not save its one instance, exact expense and single 4000 Nuyen payment.");
+                Require(Guid.Parse(root.Element("augmentationpurchases")!.Elements("purchase").Single().Attribute("operation")!.Value)
+                    == command.Binding.OperationId, "Purchase saved a different durable operation.");
+                var acknowledged = await runtime.Coordinator.AcknowledgeCareerAugmentationPurchaseAsync(applied, () => true, CancellationToken.None);
+                Require(acknowledged.Status == Sr5CareerAugmentationPurchaseStatus.Editing && acknowledged.Pending is null
+                    && acknowledged.Preparation is { Exact: true, CurrentEssence: 5.9m, AvailableNuyen: 1020m }
+                    && acknowledged.Preparation.ContentRevision == saved.ContentRevision
+                    && runtime.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0,
+                    "The acknowledged purchase did not reopen with the saved Essence and balance.");
+                RequireSameRewardDocument(saved, new FileWorkspaceStore(state).Get(workspace).Value!);
+            }
+
+            await using (var cold = new NativeRewardRuntime(sources, retainedStateDirectory: state,
+                retainedRuleSources: true, careerAugmentationPurchases: true, implantCommerce: true))
+            {
+                cold.Id = workspace;
+                await cold.Coordinator.InitializeAsync();
+                await AccountStartupTask(cold.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await cold.Coordinator.SwitchWorkspaceAsync(cold.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                var store = new FileWorkspaceStore(state);
+                RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+                var reopened = await cold.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true);
+                Require(reopened is { Pending: null, Status: Sr5CareerAugmentationPurchaseStatus.Editing }
+                    && reopened.Preparation is { Exact: true, CurrentEssence: 5.9m, AvailableNuyen: 1020m }
+                    && reopened.Preparation.ContentRevision == saved.ContentRevision,
+                    "Fresh Bioware preparation lost the committed Essence or balance after acknowledgement.");
+                var lookup = cold.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>()
+                    .LookupAugmentation(saved.Document.Content, command);
+                Require(lookup.AlreadyApplied && Sr5CareerAugmentationIdentity.Same(lookup.Receipt, receipt),
+                    "Fresh Core lookup lost the exact acknowledged purchase receipt.");
+                var entry = cold.Coordinator.CaptureCareerSocialEntry()
+                    ?? throw new InvalidOperationException("Reopened purchased runner has no saved Career entry.");
+                var screen = await cold.Coordinator.LoadCareerImplantCommerceAsync(entry, () => true, CancellationToken.None);
+                Require(screen is { Pending: null, Catalog: not null }, screen?.Blocker ?? "Purchased implant catalog unavailable after reopen.");
+                var catalog = screen!.Catalog!;
+                var row = catalog.Rows.Single();
+                Require(row.InstanceId == command.NewInstanceIds.Single() && row.Name == "Cat's Eyes",
+                    "Installed commerce did not list the purchased instance after reopen.");
+                RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+                var sale = row.Actions.Single(a => a.Id == "sell");
+                Require(CareerImplantCommerceModel.CanReview(row, sale), sale.Blocker ?? "Purchased Bioware sale review unavailable.");
+                var preview = await cold.Coordinator.PreviewCareerImplantCommerceAsync(screen!, row, sale, catalog.RefundDefault, () => true, CancellationToken.None);
+                Require(preview is { Outcome: CharacterCareerImplantCommerceOutcome.Available, Review: not null },
+                    preview?.Blocker ?? "Purchased Bioware sale preview unavailable.");
+                var review = preview!.Review!;
+                Require(review.Preview.Command.Request.InstanceId == command.NewInstanceIds.Single()
+                    && review.Preview.Command.Request.ActionId == "sell" && !review.Preview.Command.ExplicitlyConfirmed
+                    && review.Preview.Quote.Item.InstanceId == command.NewInstanceIds.Single()
+                    && review.Preview.Quote.Canonical is { Exact: true, Action: CharacterCyberwareCommerceAction.Sell }
+                    && review.Preview.Quote.NuyenBefore == 1020m, "Sale review lost purchased identity or the saved balance.");
+                cold.Coordinator.CancelCareerImplantCommerce(review);
+                RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+                var upgrade = row.Actions.Single(a => a.Id == "grade:" + alphaware.ToString("D"));
+                Require(CareerImplantCommerceModel.CanReview(row, upgrade), upgrade.Blocker ?? "Fixture needs a structurally supported Alphaware upgrade.");
+                var refused = await cold.Coordinator.PreviewCareerImplantCommerceAsync(screen!, row, upgrade, catalog.RefundDefault, () => true, CancellationToken.None);
+                Require(refused is { Outcome: CharacterCareerImplantCommerceOutcome.Unavailable, Review: null }
+                    && refused.Blocker?.Contains("Nuyen but only", StringComparison.Ordinal) == true,
+                    "Installed commerce offered an unaffordable upgrade from 1020 Nuyen.");
+                RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+            }
+            Console.WriteLine("PASS synthetic profile: one Standard Cat's Eyes purchase, 5020 -> 1020 Nuyen, 5.9 Essence after acknowledgement and restart, exact receipt acknowledged, fresh installed sale review without saving or paying again; unaffordable upgrade refused.");
+        }
+        finally { Directory.Delete(state, true); }
+    }
+
     private enum AugmentationInterruption { AfterIntent, AfterIntentWithoutProof, LegacyIntent, AfterCommit, RejectedBeforeWrite }
 
     private static async Task QualifyInterruptedAugmentationPurchasesAsync(
@@ -741,6 +893,44 @@ internal static partial class AfterRunAuthorityHarness
                             && recovered.Receipt.InstanceIds.SequenceEqual(command.NewInstanceIds)
                             && Sr5CareerAugmentationIdentity.Same(recovered.Receipt.Command, command),
                             "Cold receipt lost command identity or accounting.");
+                        var overview = cold.Coordinator.State;
+                        var receipt = recovered.Receipt!;
+                        var otherWorkspace = overview.ActiveWorkspace! with { Id = new CharacterWorkspaceId("other-receipt-workspace") };
+                        Require(Sr5CareerAugmentationPurchasePage.SavedNuyen(recovered, overview) == 100000m + delta,
+                            "Exact saved receipt did not expose its already loaded balance.");
+                        Require(Sr5CareerAugmentationPurchasePage.SavedNuyen(recovered,
+                            overview with { Progress = overview.Progress! with { Nuyen = 0m } }) == 0m,
+                            "An authoritative zero balance was treated as missing.");
+                        foreach (var unavailable in new[]
+                        {
+                            overview with { Progress = null },
+                            overview with { DisplayOwnerContext = null },
+                            overview with { WorkspaceId = otherWorkspace.Id },
+                            overview with { Session = overview.Session with { ActiveWorkspaceId = otherWorkspace.Id, OpenWorkspaces = [otherWorkspace] } },
+                            overview with { Session = overview.Session with { OwnerContext = null } },
+                            overview with { Rules = overview.Rules! with { GameEdition = "SR6" } },
+                            overview with { Profile = overview.Profile! with { Created = false } },
+                            overview with { IsBusy = true },
+                            overview with { Error = "Owned receipt refresh failure." }
+                        })
+                            Require(Sr5CareerAugmentationPurchasePage.SavedNuyen(recovered, unavailable) is null,
+                                "Missing, unrelated, or failed overview supplied a saved balance.");
+                        foreach (var unavailable in new[]
+                        {
+                            recovered with { Receipt = null },
+                            recovered with { Status = Sr5CareerAugmentationPurchaseStatus.Pending },
+                            recovered with { Status = Sr5CareerAugmentationPurchaseStatus.NotApplied },
+                            recovered with { ContentRevision = recovered.ContentRevision + 1, SavedRevision = recovered.SavedRevision + 1 },
+                            recovered with { Receipt = receipt with { NewContentRevision = receipt.NewContentRevision - 1 },
+                                ContentRevision = recovered.ContentRevision - 1, SavedRevision = recovered.SavedRevision - 1 },
+                            recovered with { Receipt = receipt with { NewContentRevision = receipt.NewContentRevision + 1 },
+                                ContentRevision = recovered.ContentRevision + 1, SavedRevision = recovered.SavedRevision + 1 },
+                            recovered with { Receipt = receipt with { Binding = receipt.Binding with { OwnerId = "other-receipt-owner" } } },
+                            recovered with { Receipt = receipt with { Binding = receipt.Binding with { WorkspaceId = "other-receipt-workspace" } } },
+                            recovered with { Pending = recovered.Pending! with { WasTrustedLocalSingleUser = !recovered.Pending!.WasTrustedLocalSingleUser } }
+                        })
+                            Require(Sr5CareerAugmentationPurchasePage.SavedNuyen(unavailable, overview) is null,
+                                "Uncertain, stale, later, or foreign receipt borrowed the overview balance.");
                     }
                     var resolved = new FileWorkspaceStore(state).Get(workspace).Value!;
                     RequireAugmentationEconomy(resolved.Document.Content, command, delta, charged);
@@ -752,6 +942,15 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         Require(AdapsinControl<Button>(page, "acknowledge").IsEnabled,
                             "An established terminal outcome lost its native acknowledgement.");
+                        if (charged)
+                        {
+                            Require(AdapsinMetric(page, "Available nuyen") == 100000m + delta
+                                && !IssuedElements(page).OfType<Label>().Any(l => l.Text == "Essence after"),
+                                "Cold receipt hid the saved balance or invented an Essence total.");
+                        }
+                        else
+                            Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text is "Available nuyen" or "Essence after"),
+                                "Unapplied recovery showed saved purchase totals.");
                         await AdapsinClickAsync(ui, page, "acknowledge");
                         Require(cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0,
                             "Native acknowledgement did not clear the resolved original intent.");

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Overview;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
@@ -121,9 +122,12 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         {
             _body.Add(NativeTheme.Body(Text(snapshot.Pending.Command.Selection.Kind == CharacterAugmentationKind.Cyberware
                 ? "Cyberware" : "Bioware"), NativeTheme.Muted));
-            if (snapshot.Receipt is { } receipt)
+            if (snapshot.HasAppliedReceipt && snapshot.Receipt is { } receipt)
             {
                 _body.Add(NativeTheme.Metric(Text("Nuyen change"), Number(receipt.NuyenDelta)));
+                // A receipt can outlive the displayed revision. Never substitute the earlier quote.
+                if (SavedNuyen(snapshot, Coordinator.State) is { } nuyen)
+                    _body.Add(NativeTheme.Metric(Text("Available nuyen"), Number(nuyen)));
                 _body.Add(NativeTheme.Metric(Text("Saved revision"), receipt.NewContentRevision.ToString(CultureInfo.InvariantCulture)));
                 _body.Add(NativeTheme.Metric(Text("Purchased instances"), receipt.InstanceIds.Count.ToString(CultureInfo.InvariantCulture)));
             }
@@ -224,6 +228,24 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
             await ExecuteAsync((token, current) => Coordinator.SelectCareerAugmentationPurchaseAsync(snapshot, selection, current, token));
         }, Current);
         AddExclusions(preparation, Current);
+    }
+
+    internal static decimal? SavedNuyen(Sr5CareerAugmentationPurchaseSnapshot snapshot, CharacterOverviewState overview)
+    {
+        // The existing post-confirm refresh can fail, and a cold receipt can predate the
+        // current runner. Use only an already loaded projection of this receipt's saved revision.
+        if (!snapshot.HasAppliedReceipt || snapshot.Receipt is not { } receipt || snapshot.Pending is not { } pending
+            || overview.DisplayOwnerContext is not { IsValid: true } owner || overview.Session.OwnerContext != owner
+            || owner.Owner.NormalizedValue != receipt.Binding.OwnerId
+            || owner.Owner.IsLocalSingleUser != pending.WasTrustedLocalSingleUser
+            || overview.WorkspaceId != snapshot.WorkspaceId || overview.ActiveWorkspace?.Id != snapshot.WorkspaceId
+            || receipt.Binding.WorkspaceId != snapshot.WorkspaceId.Value || !overview.HasSavedWorkspace
+            || snapshot.ContentRevision != receipt.NewContentRevision || snapshot.SavedRevision != receipt.NewContentRevision
+            || overview.ContentRevision != receipt.NewContentRevision || overview.SavedRevision != receipt.NewContentRevision
+            || overview.Profile?.Created != true || !string.Equals(overview.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
+            || overview.IsDirty || overview.IsBusy || overview.Error is not null || overview.ConflictState is not null)
+            return null;
+        return overview.Progress?.Nuyen;
     }
 
     private void AddQuote(Sr5CareerAugmentationPurchaseSnapshot snapshot, VerticalStackLayout? target = null)
