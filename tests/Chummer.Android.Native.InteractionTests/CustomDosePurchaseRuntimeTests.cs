@@ -24,7 +24,7 @@ internal static partial class AfterRunAuthorityHarness
                 await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true, dosePurchases: service);
                 await runtime.Coordinator.InitializeAsync();
                 await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-                await runtime.LoadRunnerAsync("""
+                const string runnerXml = """
                     <character><name>Dose purchase fixture</name><gameedition>SR5</gameedition>
                     <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings>
                     <metatype>Human</metatype><buildmethod>Priority</buildmethod>
@@ -33,7 +33,8 @@ internal static partial class AfterRunAuthorityHarness
                     <attributes><attribute><name>EDG</name><base>4</base><karma>0</karma><totalvalue>4</totalvalue></attribute></attributes>
                     <newskills><skills/></newskills><contacts/><expenses/><improvements/>
                     <notes>Retain unrelated data</notes></character>
-                    """);
+                    """;
+                await runtime.LoadRunnerAsync(runnerXml);
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
                 var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                     ?? throw new InvalidOperationException("SETUP: saved Career runner was not admitted.");
@@ -44,15 +45,27 @@ internal static partial class AfterRunAuthorityHarness
                 var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
                 T Find<T>(string id) where T : View =>
                     body.Children.OfType<T>().Single(x => x.AutomationId == prefix + id);
+                bool Has(string id) => body.Children.OfType<View>().Any(x => x.AutomationId == prefix + id);
                 Task Tap(Button button) => ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                async Task Click(string id)
+                {
+                    await JoinIssuedPageAsync(Tap(Find<Button>(id)));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
                 Task? waiting = null;
                 try
                 {
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                     await page.CompleteInitialNavigationAsync();
                     await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(Has("reload") && service.Catalogs == 1, "A catalog load failure must offer a retry.");
+                    var retiredReload = Find<Button>("reload");
+                    service.CatalogUnavailable = false;
+                    await Click("reload");
+                    Require(!Has("reload") && service.Catalogs == 2, "A loaded catalog must not offer a destructive refresh.");
                     await JoinIssuedPageAsync(Tap(Find<Button>("select-" + service.Target.ToString("N"))));
                     await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(!Has("reload") && Has("change-item"), "Quantity entry needs a recipe chooser, not catalog reload.");
                     var amount = Find<Entry>("quantity");
                     var review = Find<Button>("preview");
                     var hint = Find<Label>("quantity-error");
@@ -81,6 +94,93 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!progress.IsRunning && body.IsEnabled && Find<Button>("preview").IsEnabled
                         && Find<Entry>("quantity").Text == "2,50" && Find<Label>("notice").IsVisible,
                         "A refused quote must retain the user's entry and allow correction.");
+                    Require(!Has("reload"), "A quantity or funds refusal must not offer a draft-discarding reload.");
+
+                    const string exactQuantity = " 02,500 ";
+                    Find<Entry>("quantity").Text = exactQuantity;
+                    service.PreviewError = null;
+                    await Click("preview");
+                    var firstRequest = service.LastRequest!;
+                    var firstSelection = service.LastSelection!;
+                    Require(Has("confirm") && Has("cancel") && !Has("reload") && !Has("quantity")
+                        && service.OtherCalls == 0, "An offered quote requires explicit review without reload or dispatch.");
+                    Require(firstRequest.TargetDrugId == service.Target && firstRequest.AdditionalQuantity == 2.50m
+                        && firstSelection.Binding.OwnerId == entry.Owner.Owner.NormalizedValue
+                        && firstSelection.Binding.WorkspaceId == entry.Runner.WorkspaceId
+                        && firstSelection.Binding.WorkspaceRevision == entry.Runner.SavedRevision,
+                        "The review must retain the selected owner, saved revision and recipe.");
+                    var retiredConfirm = Find<Button>("confirm");
+                    await Click("cancel");
+                    Require(Find<Entry>("quantity").Text == exactQuantity && Has("change-item") && !Has("reload")
+                        && service.Catalogs == 2 && service.OtherCalls == 0,
+                        "Review cancellation must retain the exact quantity text without loading or sending a purchase.");
+                    await JoinIssuedPageAsync(Tap(retiredConfirm));
+                    await JoinIssuedPageAsync(Tap(retiredReload));
+                    Require(Find<Entry>("quantity").Text == exactQuantity && service.Catalogs == 2 && service.OtherCalls == 0,
+                        "Detached confirm/reload controls must not consume or replace the retained draft.");
+                    await Click("preview");
+                    Require(ReferenceEquals(service.LastSelection, firstSelection)
+                        && service.LastRequest!.AdditionalQuantity == firstRequest.AdditionalQuantity
+                        && service.LastRequest.TargetDrugId == firstRequest.TargetDrugId
+                        && service.LastRequest.OperationId != firstRequest.OperationId,
+                        "Re-review after Cancel must use the same catalog selection and quantity with a fresh operation.");
+                    await Click("cancel");
+                    await Click("change-item");
+                    Require(Has("select-" + service.OtherTarget.ToString("N")) && !Has("quantity") && !Has("reload")
+                        && !Has("notice") && service.Catalogs == 2,
+                        "Choosing another recipe must return to the existing catalog without a cancellation notice or reload.");
+                    await Click("select-" + service.OtherTarget.ToString("N"));
+                    Require(Find<Entry>("quantity").Text == "1", "A different recipe must start with its own default quantity.");
+                    Find<Entry>("quantity").Text = "3,00";
+                    service.PreviewError = "custom_drug_catalog_selection_stale";
+                    await Click("preview");
+                    Require(Find<Entry>("quantity").Text == "3,00" && !Has("reload") && service.OtherCalls == 0,
+                        "A stale quote must keep the draft editable until the player leaves quantity entry.");
+                    await Click("change-item");
+                    Require(Has("reload") && !Has("select-" + service.Target.ToString("N")) && !Has("quantity"),
+                        "A known stale catalog must offer reload after leaving the draft, without reusing stale rows.");
+                    await Click("reload");
+                    Require(service.Catalogs == 3 && !Has("reload"), "A successful stale-catalog reload must retire the retry.");
+                    await Click("select-" + service.Target.ToString("N"));
+                    Find<Entry>("quantity").Text = exactQuantity;
+                    var retiredPreview = Find<Button>("preview");
+                    var retiredChange = Find<Button>("change-item");
+                    int previewsBeforeSwitch = service.Previews;
+                    await runtime.LoadRunnerAsync(runnerXml.Replace("Dose purchase fixture", "Other dose purchase fixture"));
+                    await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(!runtime.Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(entry)
+                        && !Has("quantity") && !Has("confirm") && !Has("reload") && Has("back"),
+                        "A runner switch must retire the old draft without offering a reload into the new runner.");
+                    await JoinIssuedPageAsync(Tap(retiredPreview));
+                    await JoinIssuedPageAsync(Tap(retiredChange));
+                    Require(service.Previews == previewsBeforeSwitch && service.Catalogs == 3 && service.OtherCalls == 0,
+                        "Detached draft controls must not act for another runner.");
+
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    var otherEntry = runtime.Coordinator.CaptureCareerSocialEntry()
+                        ?? throw new InvalidOperationException("SETUP: second saved Career runner was not admitted.");
+                    page = new Sr5CareerCustomDrugPurchasePage(runtime.Coordinator, otherEntry);
+                    await navigation.PushAsync(page, false);
+                    body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    await page.CompleteInitialNavigationAsync();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(!Has("quantity") && !Has("reload"), "A new runner must begin at recipe selection without the old draft.");
+                    await Click("select-" + service.Target.ToString("N"));
+                    Require(Find<Entry>("quantity").Text == "1", "Even a matching recipe identity on another runner cannot inherit quantity.");
+                    service.PreviewError = null;
+                    await Click("preview");
+                    Require(service.OtherCalls == 0, "The new runner's review must not send a purchase before confirmation.");
+                    await Click("confirm");
+                    int catalogsBeforeRecovery = service.Catalogs;
+                    Require(Has("recover") && Has("back") && !Has("reload") && !Has("confirm") && !Has("quantity")
+                        && service.Commits == 1 && service.Lookups == 1,
+                        "An uncertain purchase must expose only original-result recovery and navigation.");
+                    await Click("recover");
+                    Require(Has("recover") && !Has("reload") && service.Commits == 1 && service.Lookups == 2
+                        && service.Catalogs == catalogsBeforeRecovery,
+                        "Checking a pending purchase must look up the original command without reloading sources or resending it.");
                 }
                 finally
                 {
@@ -90,7 +190,7 @@ internal static partial class AfterRunAuthorityHarness
                     window.Page = null;
                 }
             });
-            Console.WriteLine("PASS custom dose purchase localized quantity, inline correction, wait feedback and single preview.");
+            Console.WriteLine("PASS custom dose purchase quantity, review cancellation, contextual reload, runner retirement and pending recovery.");
         }
         finally
         {
@@ -103,37 +203,77 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal readonly TaskCompletionSource<CharacterCareerCustomDrugPurchaseRequest> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Guid Target = Guid.NewGuid();
+        internal readonly Guid OtherTarget = Guid.NewGuid();
+        internal bool CatalogUnavailable = true;
+        internal string? PreviewError = CharacterCustomDrugBlockers.InsufficientFunds;
+        internal int Catalogs;
         internal int Previews;
         internal int OtherCalls;
+        internal int Commits;
+        internal int Lookups;
+        internal CharacterCareerCustomDrugPurchaseRequest? LastRequest;
+        internal CharacterCareerCustomDrugPurchaseCatalogSelection? LastSelection;
+        private CharacterCareerCustomDrugPurchaseCommand? _confirmed;
 
         public CharacterCareerCustomDrugPurchaseCatalogResult QueryCatalog(OwnerScope owner, CharacterCareerCustomDrugPurchaseCatalogQuery query)
         {
+            Interlocked.Increment(ref Catalogs);
+            if (CatalogUnavailable)
+                return new(CharacterCareerCustomDrugPurchaseOutcome.Unavailable, null, query.ExpectedWorkspaceRevision,
+                    ["custom_drug_catalog_unresolved"]);
             string digest = new('a', 64);
             var binding = new CharacterCareerCustomDrugPurchaseBinding(owner.NormalizedValue, query.WorkspaceId,
                 query.ExpectedWorkspaceRevision, digest, digest, digest, digest, digest, "profile", digest, digest);
             var row = new CharacterCareerCustomDrugPurchaseCatalogRow(Target, "Saved recipe", "Standard", 2m, true,
                 new(CharacterCareerCustomDrugPurchaseQuantityUnit.Dose, 2, 0.01m, 8m, 0.01m, 1m, 10m), [], new(Target, binding));
-            return new(CharacterCareerCustomDrugPurchaseOutcome.Available, new(binding, [row]), query.ExpectedWorkspaceRevision, []);
+            var other = row with { TargetDrugId = OtherTarget, Name = "Other saved recipe", Selection = new(OtherTarget, binding) };
+            return new(CharacterCareerCustomDrugPurchaseOutcome.Available, new(binding, [row, other]), query.ExpectedWorkspaceRevision, []);
         }
 
         public CharacterCareerCustomDrugPurchasePreviewResult Preview(OwnerScope owner, CharacterCareerCustomDrugPurchaseRequest request,
             CharacterCareerCustomDrugPurchaseCatalogSelection selection)
         {
             Interlocked.Increment(ref Previews);
+            LastRequest = request;
+            LastSelection = selection;
             Entered.TrySetResult(request);
             if (!release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Dose preview was not released.");
-            return new(CharacterCareerCustomDrugPurchaseOutcome.Unavailable, Error: CharacterCustomDrugBlockers.InsufficientFunds);
-        }
-
-        private CharacterCareerCustomDrugPurchaseResult Unexpected()
-        {
-            Interlocked.Increment(ref OtherCalls);
-            throw new InvalidOperationException("Preview must not dispatch or recover a change.");
+            if (PreviewError is { } error) return new(CharacterCareerCustomDrugPurchaseOutcome.Unavailable, Error: error);
+            // Synthetic service response for native interaction only; not a pricing or receipt-validity test.
+            string digest = new('b', 64);
+            var grade = new CharacterCustomDrugGradeId(Guid.Parse("11111111-1111-4111-8111-111111111111"));
+            string name = request.TargetDrugId == Target ? "Saved recipe" : "Other saved recipe";
+            decimal cost = request.AdditionalQuantity * 10m;
+            var price = new CharacterCustomDrugQuote(true, "", name, grade, "Standard", request.AdditionalQuantity,
+                10m, 10m, cost, -cost, 0, default, 0, 0, new([], [], [], [], 0, 0, 0, 0, 0), [], digest);
+            var quote = new CharacterCareerCustomDrugPurchaseQuote(null!, "", "",
+                new(name, grade, request.AdditionalQuantity, false, false, 0m, []), "", price,
+                2m, 2m + request.AdditionalQuantity, 1000m, 1000m - cost, Guid.NewGuid());
+            return new(CharacterCareerCustomDrugPurchaseOutcome.Available,
+                new(new(request, selection.Binding, ExpectedPreviewDigest: digest), quote, digest));
         }
 
         public CharacterCareerCustomDrugPurchaseResult Commit(OwnerScope owner, CharacterCareerCustomDrugPurchaseCommand command,
-            CancellationToken cancellationToken = default) => Unexpected();
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref OtherCalls);
+            Interlocked.Increment(ref Commits);
+            Require(command.ExplicitlyConfirmed && command.Binding.OwnerId == owner.NormalizedValue,
+                "Only an explicitly confirmed owner-bound command may be sent.");
+            _confirmed = command;
+            return new(CharacterCareerCustomDrugPurchaseOutcome.UnknownOutcome);
+        }
+
         public CharacterCareerCustomDrugPurchaseResult Lookup(OwnerScope owner, CharacterWorkspaceId workspaceId,
-            Guid operationId, string commandDigest) => Unexpected();
+            Guid operationId, string commandDigest)
+        {
+            Interlocked.Increment(ref OtherCalls);
+            Interlocked.Increment(ref Lookups);
+            Require(_confirmed is { } command && command.Binding.OwnerId == owner.NormalizedValue
+                && command.Request.WorkspaceId == workspaceId && command.Request.OperationId == operationId
+                && CharacterCareerCustomDrugPurchaseTransaction.CommandDigest(command) == commandDigest,
+                "Recovery must check the original confirmed command and owner.");
+            return new(CharacterCareerCustomDrugPurchaseOutcome.UnknownOutcome);
+        }
     }
 }

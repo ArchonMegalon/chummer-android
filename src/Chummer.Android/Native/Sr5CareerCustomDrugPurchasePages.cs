@@ -12,6 +12,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
     private CancellationTokenSource? _lifetime;
     private long _renderGeneration;
     private bool _busy;
+    private bool _catalogStale;
     private string? _notice;
     private string _search = "";
     private int _visibleRows = 40;
@@ -80,6 +81,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         _review = null;
         _screen?.Invalidate();
         _screen = null;
+        _catalogStale = false;
         try
         {
             var screen = await Coordinator.LoadCareerCustomDrugPurchaseAsync(_entry, currentPage, token);
@@ -147,14 +149,41 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             else Notice(Text("The saved recipes could not be loaded for this runner."), "sr5-career-custom-drug-purchase-catalog-blocked");
         }
         else if (screen.Input is { } input) RenderOptions(screen, input, Current);
+        else if (_catalogStale)
+            Notice(Text("The selection changed. Review a fresh quote before confirming."), "sr5-career-custom-drug-purchase-catalog-blocked");
         else RenderCatalog(screen, catalog, Current);
 
-        Action("Reload catalog", "sr5-career-custom-drug-purchase-reload", Current, token => LoadAsync(Current, token), "Working…");
+        if (CanReloadCatalog())
+            Action("Reload catalog", "sr5-career-custom-drug-purchase-reload", Current, async token =>
+            {
+                if (!CanReloadCatalog() || Coordinator.CaptureCareerSocialEntry() is not { } fresh
+                    || fresh.Owner != _entry.Owner || !fresh.Runner.SameSelection(_entry.Runner)) return;
+                // Refresh a saved revision only for this same owner and runner activation.
+                // A reload never carries a quantity draft into a new catalog.
+                _entry = fresh;
+                _notice = null;
+                await LoadAsync(Current, token);
+            }, "Working…");
         var back = NativeTheme.SecondaryButton(Text("Back"));
         back.AutomationId = "sr5-career-custom-drug-purchase-back";
         back.Clicked += async (_, _) => { if (Current() && !_busy) await Navigation.PopAsync(); };
         _body.Add(back);
     }
+
+    private bool CanReloadCatalog()
+        => _review is null && _screen?.Pending is null && _screen?.Input is null
+            && (_catalogStale || _screen?.CatalogResult is not
+                { Outcome: CharacterCareerCustomDrugPurchaseOutcome.Available, Blockers.Count: 0, Catalog: not null })
+            && Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(_entry)
+            && Coordinator.CanEnterCareerCustomDrugPurchase;
+
+    private static bool IsStaleCatalog(string? blocker) => blocker is
+        CharacterCustomDrugBlockers.StaleRevision or CharacterCustomDrugBlockers.StaleCharacter
+        or CharacterCustomDrugBlockers.StaleCatalog or CharacterCustomDrugBlockers.StaleRules
+        or CharacterCustomDrugBlockers.StaleQuote or "custom_drug_target_not_found"
+        or "custom_drug_catalog_revision_conflict" or "custom_drug_catalog_selection_stale"
+        or "custom_drug_catalog_selection_invalid" or "custom_drug_catalog_snapshot_changed"
+        or "custom_drug_source_changed";
 
     private void RenderCatalog(CareerCustomDrugPurchaseScreen screen, CharacterCareerCustomDrugPurchaseCatalog catalog, Func<bool> currentPage)
     {
@@ -203,6 +232,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             var result = await Coordinator.PreviewCareerCustomDrugPurchaseAsync(screen, currentPage, token);
             if (!currentPage()) return;
             _review = result.Review;
+            _catalogStale |= result.Review is null && IsStaleCatalog(result.Blocker);
             _notice = result.Review is null ? CareerCustomDrugPurchaseCopy.Blocker(result.Blocker) : null;
         }, "Reviewing purchase cost…");
 
