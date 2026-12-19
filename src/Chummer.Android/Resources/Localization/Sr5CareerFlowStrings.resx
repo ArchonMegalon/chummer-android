@@ -5718,7 +5718,6 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Your undo is saved. Reopen Qualities to check the result.</value></data>
   <data name="Enter a valid refund percentage." xml:space="preserve"><value>Enter a valid refund percentage.</value></data>
   <data name="Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators." xml:space="preserve"><value>Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators.</value></data>
-  <data name="{0} · copy {1} of {2}" xml:space="preserve"><value>{0} · copy {1} of {2}</value></data>
   <data name="Selected implant: {0} · reference: {1}" xml:space="preserve"><value>Selected implant: {0} · reference: {1}</value></data>
   <data name="Pending action: {0} · implant reference: {1} · action reference: {2}" xml:space="preserve"><value>Pending action: {0} · implant reference: {1} · action reference: {2}</value></data>
   <data name="Implant action" xml:space="preserve"><value>Implant action</value></data>

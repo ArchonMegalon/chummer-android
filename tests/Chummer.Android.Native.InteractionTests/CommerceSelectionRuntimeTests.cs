@@ -286,6 +286,13 @@ internal static class CommerceSelectionRuntimeTests
                 CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
                 string firstLabel = CareerImplantCommercePage.InstalledLabel(catalog, first);
                 string secondLabel = CareerImplantCommercePage.InstalledLabel(catalog, second);
+                string expectedFirst = locale switch
+                {
+                    "de-DE" => "Cat's Eyes · Exemplar 1 von 2",
+                    "es-ES" => "Cat's Eyes · Copia 1 de 2",
+                    _ => "Cat's Eyes · Copy 1 of 2"
+                };
+                Require(firstLabel == expectedFirst, locale + ": incorrect localized copy number: " + firstLabel);
                 Require(firstLabel.Contains(first.Name, StringComparison.Ordinal) && firstLabel != secondLabel
                     && CareerImplantCommercePage.InstalledLabel(catalog, unique) == unique.Name
                     && !firstLabel.Contains(first.InstanceId!.Value.ToString("D"), StringComparison.Ordinal)
@@ -315,7 +322,7 @@ internal static class CommerceSelectionRuntimeTests
                     && CareerImplantCommercePage.PlayerBlocker(known + " InternalException") == Sr5CareerFlowStrings.Text(fallback)
                     && CareerImplantCommercePage.PlayerBlocker(null) == Sr5CareerFlowStrings.Text(fallback),
                     locale + ": blocker copy exposed unknown diagnostics or lost the known explanation.");
-                foreach (string source in new[] { "{0} · copy {1} of {2}", "Selected implant: {0} · reference: {1}",
+                foreach (string source in new[] { "{0} · Copy {1} of {2}", "Selected implant: {0} · reference: {1}",
                     "Pending action: {0} · implant reference: {1} · action reference: {2}", "Implant action", "Upgrade implant rating",
                     explanation, "Enter a valid refund percentage.",
                     "Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators." })

@@ -5720,7 +5720,6 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Die Änderung wurde rückgängig gemacht. Öffne die Vor- und Nachteile erneut, um das Ergebnis zu prüfen.</value></data>
   <data name="Enter a valid refund percentage." xml:space="preserve"><value>Gib einen gültigen Erstattungsprozentsatz ein.</value></data>
   <data name="Use {0}% to {1}%, with at most {2} decimal places. Do not use thousands separators." xml:space="preserve"><value>Gib {0}% bis {1}% mit höchstens {2} Nachkommastellen ein. Verwende keine Tausendertrennzeichen.</value></data>
-  <data name="{0} · copy {1} of {2}" xml:space="preserve"><value>{0} · Exemplar {1} von {2}</value></data>
   <data name="Selected implant: {0} · reference: {1}" xml:space="preserve"><value>Ausgewähltes Implantat: {0} · Referenz: {1}</value></data>
   <data name="Pending action: {0} · implant reference: {1} · action reference: {2}" xml:space="preserve"><value>Ausstehende Aktion: {0} · Implantatreferenz: {1} · Aktionsreferenz: {2}</value></data>
   <data name="Implant action" xml:space="preserve"><value>Implantataktion</value></data>
