@@ -22,7 +22,7 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
-                "initiation-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
+                "initiation-cancel", "submersion-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
                 "owner", "owner-aba", "revision", "unknown", "unknown-initiation", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
                 "refresh-fault", "unknown-refresh-fault", "error-without-pending",
                 "missing-binding", "stale-binding", "denied", "receipt-mismatch", "lookup-conflict", "lookup-corrupt", "lookup-missing", "pending-corrupt" })
@@ -132,10 +132,26 @@ internal static partial class AfterRunAuthorityHarness
                         Require(MinimalVisibleText(page).Contains("Existing power"), "Restricted existing power disappeared.");
                         IssuedPageLifecycle(page, "OnDisappearing"); continue;
                     }
-                    bool initiationConfirmation = scenario is "initiation-cancel" or "initiation-owner" or "initiation-owner-aba"
+                    bool submersion = scenario == "submersion-cancel";
+                    bool initiationConfirmation = submersion || scenario is "initiation-cancel" or "initiation-owner" or "initiation-owner-aba"
                         or "initiation-revision" or "initiation-double-tap";
                     bool initiation = initiationConfirmation || scenario is "initiation" or "initiation-reentry" or "insufficient-karma" or "unknown-initiation";
-                    if (initiation)
+                    if (submersion)
+                    {
+                        Require(page.Title == "Resonance" && Button("career-magic-initiation").Text == "Submersion"
+                            && !Has("career-magic-power"), "SETUP: Technomancer did not open the Resonance family.");
+                        await Click("career-magic-initiation");
+                        Require(Has("career-submersion-mode") && !Has("career-magic-review-initiation")
+                            && !Has("career-magic-confirm"), "Submersion defaulted an admitted choice.");
+                        await Pick("career-submersion-mode", 1);
+                        Require(tx.InitiationSelections.Last() == new CharacterCareerInitiationSelection(Guid.Empty)
+                            { Mode = CharacterCareerInitiationMode.GradeOnly }
+                            && !Has("career-magic-benefit") && !Has("career-magic-obligations")
+                            && Button("career-magic-review-initiation").Text == "Review Submersion",
+                            "Explicit grade-only Submersion did not produce the supported review choice.");
+                        await Click("career-magic-review-initiation");
+                    }
+                    else if (initiation)
                     {
                         await Click("career-magic-initiation");
                         Require(!Has("career-magic-review-initiation"), "Initiation defaulted a hidden benefit.");
@@ -228,20 +244,24 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         var review = Review();
                         Require(review.Power is null && review.Initiation is { } plan && plan.Quote.CanApply
-                            && plan.Quote.Selection.BenefitSourceId != Guid.Empty && plan.Quote.Selection.AcceptObligations,
+                            && (submersion
+                                ? plan.Quote.Family == CharacterCareerInitiationFamily.Resonance
+                                    && plan.Quote.Selection == new CharacterCareerInitiationSelection(Guid.Empty)
+                                    { Mode = CharacterCareerInitiationMode.GradeOnly }
+                                : plan.Quote.Selection.BenefitSourceId != Guid.Empty && plan.Quote.Selection.AcceptObligations),
                             scenario + ": SETUP: confirmation lacks an explicit, admitted initiation selection.");
                         expectedInitiation = new(reviewOwner, null, review.Initiation);
                         Require(expectedInitiation.IsValid && tx.Commits == 0 && tx.Reviews == 0
                             && tx.Operation == Guid.Empty && tx.Lookups.Count == 0 && journal.Read(reviewOwner, runtime.Id) is null,
                             scenario + ": review submitted, queried or retained a transaction before confirmation.");
                     }
-                    if (scenario == "initiation-cancel")
+                    if (scenario is "initiation-cancel" or "submersion-cancel")
                     {
                         var canceledConfirm = Button("career-magic-confirm");
                         var canceledCancel = Button("career-magic-cancel-review");
                         await Click("career-magic-cancel-review");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledConfirm).SendClicked()));
-                        Require(!Has("career-magic-confirm") && Has("career-magic-review-initiation") && tx.Commits == 0
+                        Require(Review() is null && !Has("career-magic-confirm") && Has("career-magic-review-initiation") && tx.Commits == 0
                             && tx.Operation == Guid.Empty && tx.Lookups.Count == 0 && journal.Read(reviewOwner, runtime.Id) is null
                             && MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
                             "Canceled initiation retained confirmation dispatched or persisted intent.");
@@ -258,6 +278,15 @@ internal static partial class AfterRunAuthorityHarness
                             && journal.Read(reviewOwner, runtime.Id) is null && ReferenceEquals(fresh, Review())
                             && Has("career-magic-confirm") && !MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
                             "Canceled review callbacks changed the fresh initiation review.");
+                        if (submersion)
+                        {
+                            Require(tx.Reviews == 0 && owners.ActiveLeases == 0
+                                && runtime.Coordinator.State.ContentRevision == fresh.Initiation!.ExpectedWorkspaceRevision
+                                && runtime.Coordinator.State.SavedRevision == fresh.Initiation!.ExpectedSavedRevision,
+                                "Canceled Submersion dispatched a power review, retained a lease or changed the runner.");
+                            Console.WriteLine("PASS career-magic/submersion-cancel: explicit grade-only review canceled; stale callbacks rejected and fresh review preserved without dispatch or pending intent (UI double)");
+                            IssuedPageLifecycle(page, "OnDisappearing"); continue;
+                        }
                     }
                     if (scenario == "cancel")
                     {
@@ -907,6 +936,13 @@ internal static partial class AfterRunAuthorityHarness
             Reads++;
             if (FailRead) throw new IOException("Controlled source read failure.");
             var b = Binding(owner);
+            if (scenario == "submersion-cancel")
+            {
+                LastRead = new(b, true, true, false, null, [], [], [])
+                { Family = CharacterCareerInitiationFamily.Resonance };
+                AfterRead?.Invoke();
+                return LastRead;
+            }
             var targets = new List<CharacterCareerMagicPowerTarget>();
             foreach (int level in new[] { 2, 4 })
             {
@@ -937,19 +973,26 @@ internal static partial class AfterRunAuthorityHarness
         {
             InitiationSelections.Add(selection);
             var b = Binding(owner);
+            bool resonance = scenario == "submersion-cancel";
             List<string> blockers = [];
-            if (selection.BenefitSourceId != _benefit) blockers.Add("benefit_required");
-            if (!selection.AcceptObligations) blockers.Add("obligations_required");
+            if (resonance ? selection.Mode != CharacterCareerInitiationMode.GradeOnly || selection.BenefitSourceId != Guid.Empty
+                : selection.BenefitSourceId != _benefit) blockers.Add(resonance ? "submersion_echo_required" : "benefit_required");
+            if (!resonance && !selection.AcceptObligations) blockers.Add("obligations_required");
             if (scenario == "insufficient-karma") blockers.Add("initiation_karma_insufficient");
             CharacterCareerInitiationAdjustment Adjustment(string id, bool selected) => scenario == "initiation-reentry"
                 ? new(id, selected, 0, 0, "", [])
                 : new(id, false, 0, 0, "", ["unavailable"]);
             var quote = new CharacterCareerInitiationQuote(new(b.OwnerId, b.WorkspaceId, b.OwnerAuthorityInstanceId, b.OwnerTransitionRevision,
                 b.WorkspaceRevision, b.SavedRevision, b.CharacterDigest, b.AuxiliaryDigest, _digest), selection,
-                0, 1, 6, null, false, scenario == "insufficient-karma" ? 5 : 30, 1000, 13, 0, _digest,
+                0, 1, resonance ? 0 : 6, null, false, scenario == "insufficient-karma" ? 5 : 30, 1000, 13, 0, _digest,
                 [Adjustment("group", selection.Group), Adjustment("ordeal", selection.Ordeal), Adjustment("schooling", selection.Schooling)],
-                [new(_benefit, "Power Point", "SR5", "325", "<metamagic/>", CharacterCareerInitiationBenefitKind.PowerPoint, 1, [])],
-                ["Attend agreed training."], blockers);
+                resonance ? [] : [new(_benefit, "Power Point", "SR5", "325", "<metamagic/>", CharacterCareerInitiationBenefitKind.PowerPoint, 1, [])],
+                resonance ? [] : ["Attend agreed training."], blockers)
+            {
+                Family = resonance ? CharacterCareerInitiationFamily.Resonance : CharacterCareerInitiationFamily.Magic,
+                EffectiveResonance = resonance ? 6 : null,
+                SubmersionGrades = resonance ? [] : null
+            };
             return InitiationPresentation?.Invoke(quote) ?? quote;
         }
         public void AdvanceFixtureRevision()
