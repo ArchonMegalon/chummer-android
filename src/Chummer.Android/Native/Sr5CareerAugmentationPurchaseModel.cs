@@ -85,6 +85,14 @@ public sealed record Sr5CareerAugmentationPurchaseSnapshot(
 
 public static class Sr5CareerAugmentationSelection
 {
+    // Initial selection and the picker must use the same eligible, displayed order.
+    public static CharacterAugmentationPurchaseCatalogEntry[] OrderedChoices(
+        CharacterAugmentationPurchasePreparation preparation, CharacterAugmentationKind kind)
+        => preparation.Entries.Where(row => row.Kind == kind
+                && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating)
+            .OrderBy(row => row.Name, StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: true))
+            .ThenBy(row => row.SourceId).ToArray();
+
     public static CharacterAugmentationPurchaseSelection ForSource(CharacterAugmentationPurchaseCatalogEntry source)
         => new(source.Kind, source.SourceId, InitialGrade(source), source.MinimumRating,
             1, 0, false, 0m, false);
