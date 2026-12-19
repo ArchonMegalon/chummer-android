@@ -180,6 +180,24 @@ if (args.Contains("--gear-status", StringComparer.Ordinal))
 Assert(neutral.All(static pair => pair.Key == pair.Value), "neutral values must equal keys");
 foreach (var (source, de, es) in new[]
 {
+    ("Choose an attribute to review its next value and Karma cost.",
+        "Wähle ein Attribut, um seinen nächsten Wert und die Karmakosten zu prüfen.",
+        "Elige un atributo para revisar su siguiente valor y coste de karma."),
+    ("Choose a skill to review its next rating and Karma cost.",
+        "Wähle eine Fertigkeit, um ihre nächste Stufe und die Karmakosten zu prüfen.",
+        "Elige una habilidad para revisar su siguiente nivel y coste de karma."),
+    ("Name the recipe, choose a grade and one Foundation, then add Blocks or Enhancers. Review the effects before saving one free, unstolen initial dose.",
+        "Benenne das Rezept, wähle eine Qualität und eine Grundlage und füge Blöcke oder Verstärker hinzu. Prüfe die Effekte, bevor du eine kostenlose, nicht gestohlene Erstdosis speicherst.",
+        "Dale un nombre a la receta, elige un grado y una base y añade bloques o potenciadores. Revisa los efectos antes de guardar una dosis inicial gratuita y no robada."),
+    ("Choose a chassis, add modifications and weapon mounts, then review cost and legality before buying.",
+        "Wähle ein Fahrgestell und füge Modifikationen und Waffenhalterungen hinzu. Prüfe vor dem Kauf Kosten und Legalität.",
+        "Elige un chasis, añade modificaciones y monturas de armas y revisa el coste y la legalidad antes de comprar."),
+    ("View past attribute training purchases without changing your runner.",
+        "Sieh dir bisherige Attributtrainingskäufe an, ohne deinen Runner zu ändern.",
+        "Consulta las compras anteriores de entrenamiento de atributos sin modificar a tu runner."),
+    ("Review costs or sale proceeds before confirming. Removing gear leaves Nuyen and expense history unchanged.",
+        "Prüfe Kosten oder Verkaufserlös vor der Bestätigung. Das Entfernen von Ausrüstung ändert weder Nuyen noch die Ausgabenhistorie.",
+        "Revisa los costes o ingresos de la venta antes de confirmar. Retirar equipo no cambia los nuyen ni el historial de gastos."),
     ("The purchase result is unknown. Check the saved result again. The purchase will not be repeated.",
         "Das Kaufergebnis ist unklar. Prüfe den gespeicherten Stand erneut. Der Kauf wird nicht wiederholt.",
         "Se desconoce el resultado de la compra. Vuelve a comprobar el estado guardado. La compra no se repetirá."),
@@ -193,9 +211,11 @@ foreach (var (source, de, es) in new[]
         "Se necesita un dron propio para configurar la RCC o atacar. Los programas propios se muestran como referencia.")
 })
 {
+    Assert(neutral.GetValueOrDefault(source) == source,
+        $"Missing friendly English source key: {source}");
     foreach (var (culture, expected) in new[] { ("en-GB", source), ("de-AT", de), ("es-MX", es) })
         Assert(Sr5CareerFlowStrings.Text(source, CultureInfo.GetCultureInfo(culture)) == expected,
-            $"{culture}: recovery/inventory translation changed for {source}");
+            $"{culture}: player-facing translation changed for {source}");
     Assert(Sr5CareerFlowStrings.Text(source, CultureInfo.GetCultureInfo("fr-FR")) == source,
         $"Unsupported cultures must fall back to the friendly English source: {source}");
 }

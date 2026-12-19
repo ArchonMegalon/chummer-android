@@ -51,7 +51,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         AutomationId = "sr5-training-completion-page";
         var body = _form = new VerticalStackLayout { Padding = new Thickness(20), Spacing = 12 };
         body.Add(NativeTheme.Title(Title));
-        body.Add(NativeTheme.Body(Text(_receiptOnly ? "Read original attribute training purchases. Checking changes nothing." : "Select the saved target that this plan meant. Names in older plans are never matched automatically. Confirm the in-world completion date and GM decision yourself; this does not advance game time. The ordinary Career advancement is saved with the character. The training plan and its receipt link stay on this device and are not exported or synced."), NativeTheme.Muted));
+        body.Add(NativeTheme.Body(Text(_receiptOnly ? "View past attribute training purchases without changing your runner." : "Select the saved target that this plan meant. Names in older plans are never matched automatically. Confirm the in-world completion date and GM decision yourself; this does not advance game time. The ordinary Career advancement is saved with the character. The training plan and its receipt link stay on this device and are not exported or synced."), NativeTheme.Muted));
         _summary = NativeTheme.Body(string.Empty);
         _summary.AutomationId = "sr5-training-completion-summary";
         body.Add(_summary);

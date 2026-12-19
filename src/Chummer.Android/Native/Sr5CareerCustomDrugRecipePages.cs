@@ -30,7 +30,7 @@ public sealed class Sr5CareerCustomDrugRecipePage : CareerCommerceCatalogPage<Sr
         _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Free initial dose")));
         _body.Add(NativeTheme.Title(Text("Define custom drug")));
         _body.Add(NativeTheme.Body(
-            Text("Name the recipe, choose one exact grade and exactly one Foundation, then add bounded Blocks or Enhancers. Core calculates every effect and saves one unstolen free initial dose."),
+            Text("Name the recipe, choose a grade and one Foundation, then add Blocks or Enhancers. Review the effects before saving one free, unstolen initial dose."),
             NativeTheme.Muted));
 
         if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
