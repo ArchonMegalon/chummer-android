@@ -75,7 +75,7 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         await Appear(page);
                         await page.CompleteInitialNavigationAsync();
-                        Require(probe.Reads == 0 && !Labels(page).Contains("Saved dose uses"),
+                        Require(probe.Reads == 0 && !Labels(page).Contains("SAVED DOSE USES"),
                             "An earlier review-only Core must not expose saved status support.");
                         IssuedPageLifecycle(page, "OnDisappearing");
                         await navigation.PopAsync();
@@ -113,7 +113,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Zero stock must not hide Core-projected saved phases, names or active contributions.");
                     Require(!labels.Any(x => x.Contains("inactive-must-not-show") || x.Contains(SavedDoseProjectionProbe.OperationId)),
                         "Inactive contributions and operation IDs must not become displayed effects or dose names.");
-                    Require(labels.Contains("Source stock recipes"), "Stock inspection must remain separate.");
+                    Require(labels.Contains("SOURCE STOCK RECIPES"), "Stock inspection must remain separate.");
                     foreach (string phase in new[] { "Scheduled", "Active", "Expired" })
                         Require(labels.Contains(Sr5DrugDosePlayDisplay.PhaseExplanation(phase)),
                             "Each saved phase must explain its current scope without claiming applied Play totals.");
@@ -218,8 +218,8 @@ internal static partial class AfterRunAuthorityHarness
                                 "An initial-navigation rendezvous must never replay its read.");
                             if (interruption == "current")
                             {
-                                Require(Labels(early).Contains("Source stock recipes")
-                                    && Labels(early).Contains("Saved dose uses") == savedStatus
+                                Require(Labels(early).Contains("SOURCE STOCK RECIPES")
+                                    && Labels(early).Contains("SAVED DOSE USES") == savedStatus
                                     && (!savedStatus || Labels(early).Contains("Night shift · Active"))
                                     && !IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading")
                                     && runtime.Coordinator.State.ContentRevision == selected.Runner.ContentRevision
