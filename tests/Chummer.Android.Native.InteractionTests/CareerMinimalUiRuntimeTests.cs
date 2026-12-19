@@ -323,6 +323,128 @@ internal static partial class AfterRunAuthorityHarness
         finally { IssuedPageLifecycle(editor, "OnDisappearing"); }
     }
 
+    private static void RequireCareerSkillGroupChoiceDisplay(NativeRewardRuntime runtime)
+    {
+        // Generate coherent blocked states through Core, including its -1 sentinel;
+        // never manufacture a negative price or an impossible negative rating.
+        var input = new CharacterCareerSkillGroupAdvanceInput(
+            new(Guid.NewGuid()), Created: true,
+            RulesetId: CharacterCareerSkillGroupAdvanceRules.RulesetId,
+            TargetOwnedByCharacter: true, MemberProjectionIsExact: true,
+            Name: "Close Combat", BasePoints: 2, KarmaPoints: 1,
+            RatingMaximum: 6, AvailableKarma: 40, Disabled: false, Broken: false,
+            Settings: new(5, 5),
+            Members:
+            [
+                new(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), 3, true, "Physical Active"),
+                new(Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), 3, true, "Physical Active")
+            ],
+            Modifiers: [], RawSourceState: "<skills />", RawRuleState: "<settings />");
+        var quotes = new List<CharacterCareerSkillGroupAdvanceQuote>();
+        Add(input, CharacterCareerSkillGroupAdvanceBlocker.None, 20);
+        Add(input with { AvailableKarma = 0 }, CharacterCareerSkillGroupAdvanceBlocker.InsufficientKarma, 20);
+        Add(input with { RatingMaximum = 3 }, CharacterCareerSkillGroupAdvanceBlocker.AtMaximum, -1);
+        Add(input with { BasePoints = 1, KarmaPoints = 0, RatingMaximum = 3 },
+            CharacterCareerSkillGroupAdvanceBlocker.AtMaximum, -1);
+        Add(input with { Disabled = true }, CharacterCareerSkillGroupAdvanceBlocker.Disabled, -1);
+        Add(input with { Broken = true }, CharacterCareerSkillGroupAdvanceBlocker.Broken, 20);
+        Add(input with { MemberProjectionIsExact = false },
+            CharacterCareerSkillGroupAdvanceBlocker.InvalidMemberProjection, 20);
+        Add(input with { Created = false }, CharacterCareerSkillGroupAdvanceBlocker.NotCareerCharacter, 20);
+        Add(input with { RulesetId = "sr6" }, CharacterCareerSkillGroupAdvanceBlocker.UnsupportedRuleset, 20);
+        Add(input with { TargetOwnedByCharacter = false }, CharacterCareerSkillGroupAdvanceBlocker.ForeignTarget, 20);
+        Add(input, CharacterCareerSkillGroupAdvanceBlocker.None, 20);
+        Add(input with { Settings = new(0, 0), AvailableKarma = 0 },
+            CharacterCareerSkillGroupAdvanceBlocker.None, 0);
+        var choices = new CareerSkillGroupAdvanceEditorState(runtime.Id,
+            runtime.Coordinator.State.ContentRevision, quotes, 0);
+
+        var englishBlockers = new HashSet<string>(StringComparer.Ordinal);
+        var culture = System.Globalization.CultureInfo.CurrentUICulture;
+        string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            foreach (string locale in new[] { "en", "de", "es" })
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = new(locale);
+                var choose = new Sr5CareerSkillGroupWizardPage(runtime.Coordinator, choices);
+                // Isolate rendering and selection recovery from checkpoint IO.
+                // No review/apply handler or durable recovery is simulated here.
+                typeof(Sr5CareerSkillGroupWizardPage).GetField("_checkpointLoaded",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(choose, true);
+                var picker = (Picker)typeof(Sr5CareerSkillGroupWizardPage).GetField("_groups",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(choose)!;
+                picker.SelectedIndex = -1;
+                for (int step = 0; step <= quotes.Count; step++)
+                {
+                    int index = step % quotes.Count;
+                    picker.SelectedIndex = index;
+                    var quote = quotes[index];
+                    var labels = MinimalVisible(choose).OfType<Label>().ToArray();
+                    var cost = labels.Single(x => x.AutomationId == "sr5-career-skill-group-cost").Text;
+                    var rating = labels.Single(x => x.AutomationId == "sr5-career-skill-group-rating").Text;
+                    var blocker = labels.Single(x => x.AutomationId == "sr5-career-skill-group-blocker").Text;
+                    var review = MinimalVisible(choose).OfType<Button>()
+                        .Single(x => x.AutomationId == "sr5-career-skill-group-review");
+                    string choice = (string)picker.ItemsSource[index]!;
+                    Require(review.IsEnabled == quote.CanAdvance,
+                        "Skill-group selection did not restore or block review according to Core.");
+                    Require(Sr5CareerSkillGroupDraft.TryCreate(choices, quote, Guid.NewGuid(), Guid.NewGuid(),
+                        new DateTime(2026, 12, 19, 12, 0, 0), out var draft, out _) == quote.CanAdvance,
+                        "Skill-group review admission disagreed with the rendered Core choice.");
+                    if (quote.CanAdvance)
+                    {
+                        Require(draft.IsExact() && draft.Quote.KarmaCost == quote.KarmaCost,
+                            "A valid free/paid review changed the authoritative cost or exact bindings.");
+                        Require(cost == Sr5CareerFlowStrings.Format("Cost {0} Karma · available {1} · after {2}",
+                            Number(quote.KarmaCost), Number(quote.AvailableKarma),
+                            Number(quote.AvailableKarma - quote.KarmaCost))
+                            && string.IsNullOrEmpty(blocker),
+                            "A valid free/paid choice lost its exact cost, balance or review eligibility.");
+                        Require(choice == Sr5CareerFlowStrings.Format("{0} · {1} → {2} · {3} Karma",
+                            quote.Name, Number(quote.GroupRating), Number(quote.TargetGroupRating), Number(quote.KarmaCost))
+                            && rating.Contains("→", StringComparison.Ordinal),
+                            "A valid choice lost its target rating or purchase label after a blocked selection.");
+                    }
+                    else
+                    {
+                        string expectedCost = quote.KarmaCost < 0
+                            ? Sr5CareerFlowStrings.Text("Karma cost unavailable")
+                            : Sr5CareerFlowStrings.Format("Cost {0} Karma · available {1}",
+                                Number(quote.KarmaCost), Number(quote.AvailableKarma));
+                        if (locale == "en") englishBlockers.Add(blocker);
+                        Require(cost == expectedCost
+                            && !string.IsNullOrWhiteSpace(blocker)
+                            && (locale == "en" || !englishBlockers.Contains(blocker)),
+                            "A blocked choice exposed a sentinel price/projected balance or hid its localized reason.");
+                        Require(choice == Sr5CareerFlowStrings.Format("blocked · {0}", quote.Name)
+                            && !rating.Contains("→", StringComparison.Ordinal)
+                            && rating == Sr5CareerFlowStrings.Format("Group {0} · cost rating {1} · maximum {2}",
+                                Number(quote.GroupRating), Number(quote.CostRating), Number(quote.RatingMaximum)),
+                            "A blocked choice advertised an unavailable target as purchasable.");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = culture;
+        }
+
+        void Add(CharacterCareerSkillGroupAdvanceInput value,
+            CharacterCareerSkillGroupAdvanceBlocker expectedBlocker, int expectedCost)
+        {
+            value = value with { Identity = new(Guid.NewGuid()) };
+            Require(CharacterCareerSkillGroupAdvanceRules.TryCreateQuote(value, out var quote)
+                && CharacterCareerSkillGroupAdvanceRules.IsCoherent(quote)
+                && quote.Blocker == expectedBlocker && quote.KarmaCost == expectedCost
+                && quote.TargetGroupRating >= 0 && quote.TargetCostRating >= 0,
+                "SETUP: skill-group display cases must be reachable coherent Core quotes.");
+            quotes.Add(quote);
+        }
+    }
+
+
     internal static async Task RunCareerMinimalUiAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -332,6 +454,7 @@ internal static partial class AfterRunAuthorityHarness
             await runtime.LoadRunnerAsync();
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             var before = store.Get(runtime.Id).Value!;
+            RequireCareerSkillGroupChoiceDisplay(runtime);
             var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                 ?? throw new InvalidOperationException("Missing saved Career entry.");
             var lifestyles = await runtime.Coordinator.LoadCareerLifestylesAsync(entry, CancellationToken.None)

@@ -5740,4 +5740,14 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Open an SR5 runner in Career to use the table." xml:space="preserve"><value>Abre un runner de SR5 en Carrera para usar la mesa.</value></data>
   <data name="Save your runner to continue." xml:space="preserve"><value>Guarda el runner para continuar.</value></data>
   <data name="Reopen your saved runner to continue." xml:space="preserve"><value>Vuelve a abrir el runner guardado para continuar.</value></data>
+  <data name="Finish creating this runner before advancing a skill group." xml:space="preserve"><value>Termina de crear el runner antes de mejorar un grupo de habilidades.</value></data>
+  <data name="This advancement requires an SR5 runner." xml:space="preserve"><value>Esta mejora requiere un runner de SR5.</value></data>
+  <data name="This group is not on the saved runner. Reopen skill groups." xml:space="preserve"><value>El runner guardado no tiene este grupo. Vuelve a abrir los grupos de habilidades.</value></data>
+  <data name="The skills in this group could not be verified." xml:space="preserve"><value>No se pudieron comprobar las habilidades de este grupo.</value></data>
+  <data name="This group is broken. Advance its skills individually." xml:space="preserve"><value>Este grupo está roto. Mejora las habilidades por separado.</value></data>
+  <data name="This group is disabled for this runner." xml:space="preserve"><value>Este grupo está desactivado para este runner.</value></data>
+  <data name="This group has reached its maximum rating." xml:space="preserve"><value>Este grupo ha alcanzado su nivel máximo.</value></data>
+  <data name="This skill group cannot advance." xml:space="preserve"><value>No se puede mejorar este grupo de habilidades.</value></data>
+  <data name="Group {0} · cost rating {1} · maximum {2}" xml:space="preserve"><value>Grupo {0} · nivel de coste {1} · máximo {2}</value></data>
+  <data name="Karma cost unavailable" xml:space="preserve"><value>Coste de karma no disponible</value></data>
 </root>
