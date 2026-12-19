@@ -253,6 +253,20 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     var preparation = authority.PrepareAugmentation(xml, 1, kind);
                     Require(preparation.Exact, string.Join("; ", preparation.Blockers));
+                    var unrestricted = preparation.Entries.First(row => string.IsNullOrWhiteSpace(row.ForcedGrade)
+                        && row.Grades.Count(g => g.Name == "Standard") == 1 && row.Grades.Any(g => g.Name == "Alphaware"));
+                    var standard = unrestricted.Grades.Single(g => g.Name == "Standard");
+                    var alpha = unrestricted.Grades.First(g => g.Name == "Alphaware");
+                    var ordered = unrestricted with { Grades = [alpha, standard] };
+                    var initial = Sr5CareerAugmentationSelection.ForSource(ordered);
+                    Require(initial.GradeId == standard.Id && ordered.Grades.First() == alpha
+                        && Sr5CareerAugmentationSelection.IsAdmitted(preparation, initial with { GradeId = alpha.Id }),
+                        $"New {kind} should prefer Standard without reordering or preventing another grade.");
+                    Require(Sr5CareerAugmentationSelection.ForSource(ordered with { ForcedGrade = alpha.Name }).GradeId == alpha.Id
+                        && Sr5CareerAugmentationSelection.ForSource(ordered with { BannedGrades = ["Standard"] }).GradeId == alpha.Id
+                        && Sr5CareerAugmentationSelection.ForSource(ordered with { Grades = [alpha] }).GradeId == alpha.Id
+                        && Sr5CareerAugmentationSelection.ForSource(ordered with { Grades = [alpha, standard, standard] }).GradeId == alpha.Id,
+                        $"New {kind} should retain the first Core choice when Standard is restricted, absent or ambiguous.");
                     var quote = preparation.Entries.Where(row => row.Kind == kind && row.Grades.Count > 0
                             && row.MinimumRating <= row.MaximumRating)
                         .Select(row => authority.QuoteAugmentation(preparation, Sr5CareerAugmentationSelection.ForSource(row)))
@@ -657,6 +671,9 @@ internal static partial class AfterRunAuthorityHarness
             CharacterAugmentationPurchaseCommand command = null!;
             CharacterAugmentationPurchaseReceipt receipt = null!;
             WorkspaceStoredDocument saved = null!;
+            WorkspaceStoredDocument sold = null!;
+            CharacterCareerImplantCommerceReceipt saleReceipt = null!;
+            decimal expectedSaleNuyen = 0m;
             Guid alphaware = Guid.Empty;
             await using (var runtime = new NativeRewardRuntime(sources, retainedStateDirectory: state,
                 retainedRuleSources: true, careerAugmentationPurchases: true, implantCommerce: true))
@@ -670,8 +687,9 @@ internal static partial class AfterRunAuthorityHarness
                 var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true);
                 Require(draft.Preparation is { Exact: true, AvailableNuyen: 5020m }, "Blank Bioware fixture needs exact Core purchase rules.");
                 var source = draft.Preparation!.Entries.Single(e => e.Name == "Cat's Eyes");
-                var selection = Sr5CareerAugmentationSelection.ForSource(source) with
-                { GradeId = source.Grades.Single(g => g.Name == "Standard").Id };
+                var selection = Sr5CareerAugmentationSelection.ForSource(source);
+                Require(selection.GradeId == source.Grades.Single(g => g.Name == "Standard").Id,
+                    "Cat's Eyes should start at Standard before the first quote.");
                 alphaware = source.Grades.Single(g => g.Name == "Alphaware").Id;
                 draft = await runtime.Coordinator.SelectCareerAugmentationPurchaseAsync(draft, selection, () => true, CancellationToken.None);
                 Require(draft.CanReview && draft.Quote is { ChargedCost: 4000m, NuyenDelta: -4000m },
@@ -705,6 +723,31 @@ internal static partial class AfterRunAuthorityHarness
                     "Purchase did not save its one instance, exact expense and single 4000 Nuyen payment.");
                 Require(Guid.Parse(root.Element("augmentationpurchases")!.Elements("purchase").Single().Attribute("operation")!.Value)
                     == command.Binding.OperationId, "Purchase saved a different durable operation.");
+                var purchaseJournal = runtime.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>();
+                Require(applied.Pending is not null
+                    && Sr5CareerAugmentationIdentity.Same(purchaseJournal.ReadWorkspace(workspace).Single(), applied.Pending),
+                    "The unacknowledged purchase must retain its exact original intent.");
+                var pendingEntry = runtime.Coordinator.CaptureCareerSocialEntry()
+                    ?? throw new InvalidOperationException("Unacknowledged purchase has no saved Career entry.");
+                // Use the same entry and coordinator route as the installed-implant page; opening it is not acknowledgement.
+                for (int visit = 0; visit < 2; visit++)
+                {
+                    var pendingScreen = await runtime.Coordinator.LoadCareerImplantCommerceAsync(pendingEntry, () => true, CancellationToken.None);
+                    Require(pendingScreen is { Pending: null, Catalog: not null },
+                        pendingScreen?.Blocker ?? "Installed commerce unavailable before purchase acknowledgement.");
+                    var pendingCatalog = pendingScreen!.Catalog!;
+                    var pendingRow = pendingCatalog.Rows.Single();
+                    Require(pendingScreen.AdmittedOwner == pendingEntry.Owner
+                        && CareerImplantCommerceModel.Matches(pendingCatalog, pendingEntry, pendingEntry.Owner)
+                        && pendingCatalog.Binding.ContentRevision == saved.ContentRevision
+                        && pendingRow.InstanceId == command.NewInstanceIds.Single() && pendingRow.Name == "Cat's Eyes",
+                        "Unacknowledged purchase did not reopen the exact installed instance under its saved owner and revision.");
+                    Require(Sr5CareerAugmentationIdentity.Same(purchaseJournal.ReadWorkspace(workspace).Single(), applied.Pending)
+                        && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(pendingEntry.Owner, workspace) is null
+                        && Sr5CareerAugmentationPurchasePage.SavedNuyen(applied, runtime.Coordinator.State) == 1020m,
+                        "Opening installed commerce acknowledged the purchase, created an intent or changed its saved balance.");
+                    RequireSameRewardDocument(saved, new FileWorkspaceStore(state).Get(workspace).Value!);
+                }
                 var acknowledged = await runtime.Coordinator.AcknowledgeCareerAugmentationPurchaseAsync(applied, () => true, CancellationToken.None);
                 Require(acknowledged.Status == Sr5CareerAugmentationPurchaseStatus.Editing && acknowledged.Pending is null
                     && acknowledged.Preparation is { Exact: true, CurrentEssence: 5.9m, AvailableNuyen: 1020m }
@@ -761,8 +804,95 @@ internal static partial class AfterRunAuthorityHarness
                     && refused.Blocker?.Contains("Nuyen but only", StringComparison.Ordinal) == true,
                     "Installed commerce offered an unaffordable upgrade from 1020 Nuyen.");
                 RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+
+                // The canceled review was consumed. Obtain a new production review and submit it exactly once.
+                var salePreview = await cold.Coordinator.PreviewCareerImplantCommerceAsync(screen!, row, sale, catalog.RefundDefault, () => true, CancellationToken.None);
+                Require(salePreview is { Outcome: CharacterCareerImplantCommerceOutcome.Available, Review: not null },
+                    salePreview?.Blocker ?? "Purchased Bioware sale confirmation review unavailable.");
+                var saleReview = salePreview!.Review!;
+                var saleQuote = saleReview.Preview.Quote;
+                var refund = saleQuote.Canonical.SaleCredit;
+                expectedSaleNuyen = 1020m + refund;
+                Require(saleReview.Preview.Command.Request.InstanceId == command.NewInstanceIds.Single()
+                    && saleReview.Preview.Command.Request.ActionId == "sell" && !saleReview.Preview.Command.ExplicitlyConfirmed
+                    && saleReview.Preview.Command.Request.OperationId != review.Preview.Command.Request.OperationId
+                    && saleReview.Preview.Command.Binding == catalog.Binding
+                    && saleQuote.Item.InstanceId == command.NewInstanceIds.Single()
+                    && saleQuote.Canonical is { Exact: true, Action: CharacterCyberwareCommerceAction.Sell, CurrentTotalCost: 4000m }
+                    && saleQuote.Canonical.RefundPercentage == catalog.RefundDefault
+                    && refund > 0m && saleQuote.Canonical.NuyenDelta == refund
+                    && saleQuote.NuyenBefore == 1020m && saleQuote.NuyenAfter == expectedSaleNuyen
+                    && saleQuote.NuyenAfter == review.Preview.Quote.NuyenAfter,
+                    "Fresh sale review changed the selected instance, refund or saved balance.");
+                RequireSameRewardDocument(saved, store.Get(workspace).Value!);
+                var saleResult = await cold.Coordinator.ConfirmCareerImplantCommerceAsync(saleReview, () => true, CancellationToken.None);
+                Require(saleResult is { Status: CareerImplantCommerceStatus.Saved, Pending: null,
+                        Receipt: { NeverApplied: false, Quote: not null } },
+                    $"Purchased Bioware sale did not resolve as saved: {saleResult?.Status.ToString() ?? "unavailable"}.");
+                saleReceipt = saleResult!.Receipt!;
+                sold = new FileWorkspaceStore(state).Get(workspace).Value!;
+                Require(saleReceipt.Command == (saleReview.Preview.Command with { ExplicitlyConfirmed = true })
+                    && saleReceipt.CommandDigest == CharacterCareerImplantCommerceTransaction.CommandDigest(saleReceipt.Command)
+                    && System.Text.Json.JsonSerializer.Serialize(saleReceipt.Quote) == System.Text.Json.JsonSerializer.Serialize(saleQuote)
+                    && saleReceipt.CommittedRevision == sold.ContentRevision
+                    && sold.ContentRevision == saved.ContentRevision + 1 && sold.SavedRevision == sold.ContentRevision
+                    && sold.Document.AuxiliaryStateDigest != saved.Document.AuxiliaryStateDigest,
+                    "Sale did not retain the exact confirmed quote and advance one saved revision with its receipt ledger.");
+                var soldRoot = XElement.Parse(sold.Document.Content);
+                var expenses = soldRoot.Element("expenses")!.Elements().ToArray();
+                var purchaseExpense = XElement.Parse(saved.Document.Content).Element("expenses")!.Elements().Single();
+                Require(expenses.Length == 2
+                    && XNode.DeepEquals(purchaseExpense, expenses.Single(e => Guid.Parse(e.Element("guid")!.Value) == command.NewExpenseId)),
+                    "Sale rewrote the purchase expense or added more than one refund.");
+                var refundExpense = expenses.Single(e => Guid.Parse(e.Element("guid")!.Value) != command.NewExpenseId);
+                Require(Guid.Parse(refundExpense.Element("guid")!.Value) != Guid.Empty
+                    && refundExpense.Element("type")!.Value == "Nuyen"
+                    && decimal.Parse(refundExpense.Element("amount")!.Value, CultureInfo.InvariantCulture) == refund
+                    && decimal.Parse(soldRoot.Element("nuyen")!.Value, CultureInfo.InvariantCulture) == expectedSaleNuyen
+                    && !soldRoot.Descendants("cyberware").Any(w => Guid.Parse(w.Element("guid")!.Value) == command.NewInstanceIds.Single())
+                    && cold.Coordinator.State.Progress?.Nuyen == expectedSaleNuyen
+                    && cold.Coordinator.State.ContentRevision == sold.ContentRevision
+                    && cold.Coordinator.State.SavedRevision == sold.SavedRevision
+                    && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(saleResult.Entry.Owner, workspace) is null
+                    && cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0,
+                    "Sale did not remove the purchased instance, save exactly the quoted refund or refresh the current saved funds.");
             }
-            Console.WriteLine("PASS synthetic profile: one Standard Cat's Eyes purchase, 5020 -> 1020 Nuyen, 5.9 Essence after acknowledgement and restart, exact receipt acknowledged, fresh installed sale review without saving or paying again; unaffordable upgrade refused.");
+
+            await using (var afterSale = new NativeRewardRuntime(sources, retainedStateDirectory: state,
+                retainedRuleSources: true, careerAugmentationPurchases: true, implantCommerce: true))
+            {
+                afterSale.Id = workspace;
+                await afterSale.Coordinator.InitializeAsync();
+                await AccountStartupTask(afterSale.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await afterSale.Coordinator.SwitchWorkspaceAsync(afterSale.Coordinator.State.OpenWorkspaces.Single(x => x.Id == workspace));
+                RequireSameRewardDocument(sold, new FileWorkspaceStore(state).Get(workspace).Value!);
+                var entry = afterSale.Coordinator.CaptureCareerSocialEntry()
+                    ?? throw new InvalidOperationException("Sold implant runner has no saved Career entry after restart.");
+                var saleLookup = afterSale.Services.GetRequiredService<ICharacterCareerImplantCommerceService>()
+                    .Lookup(entry.Owner, workspace, saleReceipt.Command.Request.OperationId, saleReceipt.CommandDigest);
+                Require(saleLookup is { Outcome: CharacterCareerImplantCommerceOutcome.Applied or CharacterCareerImplantCommerceOutcome.Replayed,
+                        Receipt: { NeverApplied: false } }
+                    && System.Text.Json.JsonSerializer.Serialize(saleLookup.Receipt) == System.Text.Json.JsonSerializer.Serialize(saleReceipt),
+                    "Fresh provider lost the exact saved sale receipt.");
+                for (int visit = 0; visit < 2; visit++)
+                {
+                    var screen = await afterSale.Coordinator.LoadCareerImplantCommerceAsync(entry, () => true, CancellationToken.None);
+                    Require(screen is { Pending: null, Catalog: not null },
+                        screen?.Blocker ?? "Installed commerce unavailable after the saved sale.");
+                    Require(screen!.AdmittedOwner == entry.Owner
+                        && CareerImplantCommerceModel.Matches(screen.Catalog!, entry, entry.Owner)
+                        && screen.Catalog!.Binding.ContentRevision == sold.ContentRevision
+                        && !screen.Catalog.Rows.Any(r => r.InstanceId == command.NewInstanceIds.Single())
+                        && afterSale.Coordinator.State.Progress?.Nuyen == expectedSaleNuyen
+                        && afterSale.Coordinator.State.ContentRevision == sold.ContentRevision
+                        && afterSale.Coordinator.State.SavedRevision == sold.SavedRevision
+                        && afterSale.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0
+                        && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(entry.Owner, workspace) is null,
+                        "Revisiting installed commerce restored the sold instance, stale funds or a resolved intent.");
+                    RequireSameRewardDocument(sold, new FileWorkspaceStore(state).Get(workspace).Value!);
+                }
+            }
+            Console.WriteLine($"PASS synthetic profile: one Standard Cat's Eyes purchase, 5020 -> 1020 Nuyen, retained receipt before acknowledgement, 5.9 Essence after acknowledgement and restart, sale preview/cancel unchanged, unaffordable upgrade refused; one confirmed sale -> {expectedSaleNuyen} Nuyen, exact refund/receipt and removed instance after restart and revisit without replay.");
         }
         finally { Directory.Delete(state, true); }
     }
