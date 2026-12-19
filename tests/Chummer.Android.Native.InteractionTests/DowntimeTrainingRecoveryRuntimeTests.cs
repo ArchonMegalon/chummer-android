@@ -9,7 +9,7 @@ using Chummer.Presentation.Shell;
 using Microsoft.Maui.Controls;
 
 public interface IDowntimeTrainingReadClient : IChummerClient, IOwnerBoundWorkspaceProjectionClient,
-    IOwnerBoundWorkspaceMutationClient,
+    IOwnerBoundWorkspaceMutationClient, IOwnerBoundWorkspacePersistenceClient,
     IOwnerBoundWorkspaceDisplayObservationClient, IOwnerBoundWorkspaceRefreshObservationClient,
     IOwnerBoundShellStateClient, IWorkspaceWizardMutationClient { }
 
