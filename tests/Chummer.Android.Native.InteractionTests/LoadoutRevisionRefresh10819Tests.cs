@@ -802,7 +802,72 @@ internal static partial class AfterRunAuthorityHarness
                 LoadoutRefresh10819(page);
             }
 
+            string[] presetActions = ["apply", "rename", "delete"];
+            void RequireFirstUseSelection()
+            {
+                var labels = IssuedElements(page).OfType<Label>().Select(l => l.Text).ToArray();
+                Require(!LoadoutVisible10819(page, "presets")
+                    && presetActions.All(action => !LoadoutVisible10819(page, action))
+                    && !labels.Contains("Choose a preset") && !labels.Contains("Saved loadout preset")
+                    && !labels.Contains("Selected preset") && !labels.Contains("No preset selected")
+                    && !labels.Contains("Cost of preset changes") && !labels.Contains("Selected preset actions")
+                    && !labels.Contains("Select a saved preset to apply, rename or delete it."),
+                    "First use must omit empty choices, selected summary and dependent actions.");
+                Require(Name().IsEnabled && LoadoutButton10819(page, "save").IsEnabled
+                    && !LoadoutVisible10819(page, "confirm") && !LoadoutVisible10819(page, "cancel")
+                    && labels.Contains("Current inventory (2)")
+                    && labels.Any(text => text is not null && text.StartsWith("Medkit Supplies", StringComparison.Ordinal)
+                        && text.EndsWith(": equipped", StringComparison.Ordinal))
+                    && labels.Contains("Flashlight: equipped"),
+                    "First use must keep the name, explicit save review and actual equipped inventory.");
+            }
+
+            LoadoutRefresh10819(page);
+            RequireFirstUseSelection();
+            var original = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+            var firstUseName = Name();
+            firstUseName.Text = "Run";
+            var firstUseSave = LoadoutButton10819(page, "save");
+            await ClickLoadout10819(ui, firstUseSave);
+            var firstReview = LoadoutField10819<object>(page, "_review");
+            var firstPlan = ((CharacterCareerLoadoutReview)firstReview.GetType().GetProperty("Review")!
+                .GetValue(firstReview)!).Plan!;
+            Require(firstPlan.Selection.Action == CharacterCareerLoadoutAction.Save
+                && firstPlan.BeforePresets.Count == 0 && firstPlan.AfterPresets.Single().Name == "Run"
+                && gear.Commits == 0 && LoadoutVisible10819(page, "confirm") && LoadoutVisible10819(page, "cancel"),
+                "Saving the first preset must require explicit review and confirmation without submitting it.");
+            var canceledFirstConfirm = LoadoutButton10819(page, "confirm");
+            await ClickLoadout10819(ui, LoadoutButton10819(page, "cancel"));
+            RequireFirstUseSelection();
+            Require(Name().Text == "Run" && gear.Commits == 0,
+                "Canceling the first preset review must keep the name without saving a preset.");
+            RequireSameRewardDocument(original, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+
             Guid first = await Save("Run");
+            Require(gear.Commits == 1 && Options().Length == 1 && Preset(Options()[0]).Id == first && Picker().SelectedIndex == -1
+                && LoadoutField10819<Guid?>(page, "_selected") is null
+                && presetActions.All(action => LoadoutVisible10819(page, action) && !LoadoutButton10819(page, action).IsEnabled)
+                && IssuedElements(page).OfType<Label>().Any(l => l.Text == "Selected preset")
+                && IssuedElements(page).OfType<Label>().Any(l => l.Text == "No preset selected"),
+                "The first confirmed save must restore the picker, summary and actions awaiting selection.");
+            Select(first);
+            Require(Name().Text == "Run" && LoadoutField10819<Guid?>(page, "_selected") == first
+                && presetActions.All(action => LoadoutButton10819(page, action).IsEnabled)
+                && SemanticProperties.GetDescription(Picker())?.Contains("Run", StringComparison.Ordinal) == true
+                && IssuedElements(page).OfType<Label>().Any(l => l.Text == "Run")
+                && IssuedElements(page).OfType<Label>().Any(l => l.Text == "Current inventory (2)"),
+                "Selecting the first saved preset must restore its editable name, summary and real actions alongside inventory.");
+            int firstReads = gear.Reads, firstPreviews = gear.Previews, firstCommits = gear.Commits;
+            firstUseName.Text = "Detached first-use draft";
+            await ClickLoadout10819(ui, firstUseSave);
+            await ClickLoadout10819(ui, canceledFirstConfirm);
+            Require(gear.Reads == firstReads && gear.Previews == firstPreviews && gear.Commits == firstCommits
+                && Name().Text == "Run" && LoadoutField10819<string>(page, "_name") == "Run"
+                && LoadoutField10819<Guid?>(page, "_selected") == first
+                && LoadoutField10819<object?>(page, "_review") is null && !LoadoutVisible10819(page, "confirm"),
+                "Detached first-use fields, save and canceled confirm must not affect the saved-preset selection or perform work.");
+            Console.WriteLine("PASS first loadout preset: focused inventory/name/save, explicit review/cancel/confirm, restored selection/actions and inert detached callbacks.");
+
             Guid selected = await Save("Run");
             Guid unique = await Save("Travel");
             Require(Preset(Options().Single(o => Preset(o).Id == first)).Items

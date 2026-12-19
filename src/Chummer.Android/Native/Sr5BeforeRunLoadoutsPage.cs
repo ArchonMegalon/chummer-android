@@ -200,31 +200,34 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         }
         int selectedIndex = Array.FindIndex(options, p => p.Preset.Id == _selected);
         if (selectedIndex < 0) _selected = null;
-        var selection = new VerticalStackLayout { Spacing = 8 };
-        selection.Add(SectionHeading("Choose a preset"));
-        selection.Add(NativeTheme.FieldLabel("Saved loadout preset"));
-        var picker = new Picker { Title = "Saved loadout presets", AutomationId = "loadouts2510-presets",
-            ItemsSource = options, ItemDisplayBinding = new Binding(nameof(PresetOption.Label)),
-            SelectedIndex = selectedIndex, IsEnabled = !_working,
-            FontSize = 16, FontAutoScalingEnabled = true, MinimumHeightRequest = 52 };
-        picker.SetAppThemeColor(Picker.BackgroundColorProperty, NativeTheme.Surface, NativeTheme.DarkSurface);
-        picker.SetAppThemeColor(Picker.TextColorProperty, NativeTheme.Text, NativeTheme.DarkText);
-        picker.SetAppThemeColor(Picker.TitleColorProperty, NativeTheme.Muted, NativeTheme.DarkMuted);
-        SemanticProperties.SetDescription(picker, selectedIndex >= 0
-            ? Sr5CareerFlowStrings.Format("Saved loadout preset: {0}", options[selectedIndex].Label)
-            : Sr5CareerFlowStrings.Text("Saved loadout preset"));
-        SemanticProperties.SetHint(picker, "Selecting a preset fills its name. Review an action before confirming any change.");
         long controlVersion = _version;
-        picker.SelectedIndexChanged += (_, _) =>
+        if (options.Length > 0)
         {
-            if (_working || controlVersion != _version || !Current() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
-            _selected = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Id : null;
-            _name = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Name : "";
-            _offset = 0; Interlocked.Increment(ref _version); Refresh();
-        };
-        selection.Add(picker);
-        _body.Add(selection);
-        _body.Add(PresetSummary("Selected preset", selectedIndex >= 0 ? options[selectedIndex].Label : "No preset selected"));
+            var selection = new VerticalStackLayout { Spacing = 8 };
+            selection.Add(SectionHeading("Choose a preset"));
+            selection.Add(NativeTheme.FieldLabel("Saved loadout preset"));
+            var picker = new Picker { Title = "Saved loadout presets", AutomationId = "loadouts2510-presets",
+                ItemsSource = options, ItemDisplayBinding = new Binding(nameof(PresetOption.Label)),
+                SelectedIndex = selectedIndex, IsEnabled = !_working,
+                FontSize = 16, FontAutoScalingEnabled = true, MinimumHeightRequest = 52 };
+            picker.SetAppThemeColor(Picker.BackgroundColorProperty, NativeTheme.Surface, NativeTheme.DarkSurface);
+            picker.SetAppThemeColor(Picker.TextColorProperty, NativeTheme.Text, NativeTheme.DarkText);
+            picker.SetAppThemeColor(Picker.TitleColorProperty, NativeTheme.Muted, NativeTheme.DarkMuted);
+            SemanticProperties.SetDescription(picker, selectedIndex >= 0
+                ? Sr5CareerFlowStrings.Format("Saved loadout preset: {0}", options[selectedIndex].Label)
+                : Sr5CareerFlowStrings.Text("Saved loadout preset"));
+            SemanticProperties.SetHint(picker, "Selecting a preset fills its name. Review an action before confirming any change.");
+            picker.SelectedIndexChanged += (_, _) =>
+            {
+                if (_working || controlVersion != _version || !Current() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
+                _selected = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Id : null;
+                _name = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Name : "";
+                _offset = 0; Interlocked.Increment(ref _version); Refresh();
+            };
+            selection.Add(picker);
+            _body.Add(selection);
+            _body.Add(PresetSummary("Selected preset", selectedIndex >= 0 ? options[selectedIndex].Label : "No preset selected"));
+        }
         var nameField = new VerticalStackLayout { Spacing = 4 };
         nameField.Add(NativeTheme.FieldLabel("Loadout preset name"));
         var name = NativeTheme.TextField("loadouts2510-name", _name, "Preset name (1–80 characters)");
@@ -245,13 +248,16 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         saveActions.Add(NativeTheme.FieldLabel("Save current equipment as a preset"));
         AddButton("Review saving current equipment", "loadouts2510-save", () => ReviewAsync(new(CharacterCareerLoadoutAction.Save, Guid.NewGuid(), _name.Trim())), container: saveActions);
         _body.Add(saveActions);
-        var presetActions = new VerticalStackLayout { Spacing = 8 };
-        presetActions.Add(NativeTheme.FieldLabel("Selected preset actions"));
-        if (!_selected.HasValue) presetActions.Add(NativeTheme.Body("Select a saved preset to apply, rename or delete it."));
-        AddButton("Review applying selected preset", "loadouts2510-apply", () => ReviewAsync(new(CharacterCareerLoadoutAction.Apply, _selected!.Value)), _selected.HasValue, container: presetActions);
-        AddButton("Review renaming selected preset", "loadouts2510-rename", () => ReviewAsync(new(CharacterCareerLoadoutAction.Rename, _selected!.Value, _name.Trim())), _selected.HasValue, container: presetActions);
-        AddButton("Review deleting selected preset", "loadouts2510-delete", () => ReviewAsync(new(CharacterCareerLoadoutAction.Delete, _selected!.Value)), _selected.HasValue, container: presetActions);
-        _body.Add(presetActions);
+        if (options.Length > 0)
+        {
+            var presetActions = new VerticalStackLayout { Spacing = 8 };
+            presetActions.Add(NativeTheme.FieldLabel("Selected preset actions"));
+            if (!_selected.HasValue) presetActions.Add(NativeTheme.Body("Select a saved preset to apply, rename or delete it."));
+            AddButton("Review applying selected preset", "loadouts2510-apply", () => ReviewAsync(new(CharacterCareerLoadoutAction.Apply, _selected!.Value)), _selected.HasValue, container: presetActions);
+            AddButton("Review renaming selected preset", "loadouts2510-rename", () => ReviewAsync(new(CharacterCareerLoadoutAction.Rename, _selected!.Value, _name.Trim())), _selected.HasValue, container: presetActions);
+            AddButton("Review deleting selected preset", "loadouts2510-delete", () => ReviewAsync(new(CharacterCareerLoadoutAction.Delete, _selected!.Value)), _selected.HasValue, container: presetActions);
+            _body.Add(presetActions);
+        }
         _body.Add(SectionHeading($"Current inventory ({catalog.Inventory.Count})"));
         AddLines(catalog.Inventory.Select(n => $"{inventoryLabels[n.Item.Identity]}: {(n.Item.Equipped is null ? "equipment changes unavailable" : n.Item.Equipped.Value ? "equipped" : "unequipped")}{(n.Limitation is null ? "" : ". " + n.Limitation)}").ToArray());
     }
