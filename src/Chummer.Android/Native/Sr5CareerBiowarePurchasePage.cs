@@ -136,7 +136,10 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         }
         if (snapshot.Preparation is not { } preparation) return;
         _body.Add(NativeTheme.Metric(Text("Available nuyen"), Number(preparation.AvailableNuyen)));
-        if (!preparation.Exact) { AddExclusions(preparation); return; }
+        if (snapshot.Status == Sr5CareerAugmentationPurchaseStatus.Editing
+            && preparation.Exact && preparation.CurrentEssence is { } currentEssence)
+            _body.Add(NativeTheme.Metric(Text("Essence before"), Number(currentEssence)));
+        if (!preparation.Exact) { AddExclusions(preparation, Current); return; }
         if (snapshot.Status == Sr5CareerAugmentationPurchaseStatus.Reviewed)
         {
             AddQuote(snapshot);
@@ -152,7 +155,7 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         if (entries.Length == 0 || snapshot.Selection is not { } selected)
         {
             _body.Add(NativeTheme.Body(PurchaseText("No supported Bioware purchases are available for this runner."), NativeTheme.Muted));
-            AddExclusions(preparation);
+            AddExclusions(preparation, Current);
             return;
         }
         var sourceIndex = Array.FindIndex(entries, row => row.SourceId == selected.SourceId);
@@ -220,7 +223,7 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
                 BlackMarketDiscount = blackMarket.IsToggled, FreeCost = free.IsToggled };
             await ExecuteAsync((token, current) => Coordinator.SelectCareerAugmentationPurchaseAsync(snapshot, selection, current, token));
         }, Current);
-        AddExclusions(preparation);
+        AddExclusions(preparation, Current);
     }
 
     private void AddQuote(Sr5CareerAugmentationPurchaseSnapshot snapshot, VerticalStackLayout? target = null)
@@ -239,7 +242,10 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         body.Add(NativeTheme.Metric(Text("Cost"), Number(quote.ChargedCost)));
         body.Add(NativeTheme.Metric(Text("Nuyen change"), Number(quote.NuyenDelta)));
         body.Add(NativeTheme.Metric(Text("Installed Essence"), Number(quote.InstalledEssence)));
-        body.Add(NativeTheme.Metric(Text("Essence before"), Number(quote.PreviousEssence)));
+        // A regular cyberware quote may have no authoritative total. Keep its explicit
+        // unavailable indicator when there is no separate current Essence metric.
+        if (snapshot.Status == Sr5CareerAugmentationPurchaseStatus.Reviewed || snapshot.Preparation.CurrentEssence is null)
+            body.Add(NativeTheme.Metric(Text("Essence before"), Number(quote.PreviousEssence)));
         body.Add(NativeTheme.Metric(Text("Essence after"), Number(quote.NewEssence)));
         body.Add(NativeTheme.Metric(Text("Essence hole after"), quote.NewEssenceHoleRating?.ToString(CultureInfo.InvariantCulture) ?? Text("None")));
         body.Add(NativeTheme.Metric(Text("Essence anti-hole after"), quote.NewEssenceAntiHoleRating?.ToString(CultureInfo.InvariantCulture) ?? Text("None")));
@@ -265,12 +271,31 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
             "CHA" => Text("Charisma"), "INT" => Text("Intuition"), "LOG" => Text("Logic"), "WIL" => Text("Willpower"),
             _ => string.IsNullOrWhiteSpace(effect.ImprovedName) ? effect.Type : $"{effect.ImprovedName} ({effect.Type})" };
 
-    private void AddExclusions(CharacterAugmentationPurchasePreparation preparation)
+    private void AddExclusions(CharacterAugmentationPurchasePreparation preparation, Func<bool> current)
     {
         if (preparation.Exclusions.Count == 0) return;
-        _body.Add(NativeTheme.Title(Text("Unavailable options"), 18));
-        foreach (var row in preparation.Exclusions)
-            _body.Add(NativeTheme.Body($"{row.Name}: {row.Reason}", NativeTheme.Muted));
+        bool expanded = false;
+        var disclosure = NativeTheme.SecondaryButton(string.Empty);
+        disclosure.AutomationId = Id("bioware-purchase-exclusions-toggle");
+        var details = new VerticalStackLayout
+        {
+            Spacing = 8, IsVisible = false, AutomationId = Id("bioware-purchase-exclusions")
+        };
+        void UpdateDisclosure() => disclosure.Text = $"{(expanded ? "▾" : "▸")} {Text("Unavailable options")} ({preparation.Exclusions.Count.ToString(CultureInfo.InvariantCulture)})";
+        UpdateDisclosure();
+        disclosure.Clicked += (_, _) =>
+        {
+            // A detached disclosure must not mutate even its old controls after a new render.
+            if (_busy || !current() || !_body.Children.Contains(disclosure)) return;
+            expanded = !expanded;
+            if (expanded && details.Children.Count == 0)
+                foreach (var row in preparation.Exclusions)
+                    details.Add(NativeTheme.Body($"{row.Name}: {row.Reason}", NativeTheme.Muted));
+            details.IsVisible = expanded;
+            UpdateDisclosure();
+        };
+        _body.Add(disclosure);
+        _body.Add(details);
     }
 
     private Picker Picker(string label, string id, string[] names, int index)
