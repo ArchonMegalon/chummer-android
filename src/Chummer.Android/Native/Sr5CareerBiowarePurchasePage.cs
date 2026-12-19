@@ -53,41 +53,56 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         _work = lifetime;
         bool Visible() => generation == _generation && IsCurrentAppearanceGeneration(appearance);
         bool Current() => Visible() && !lifetime.IsCancellationRequested;
+        void ShowStopped(bool allowReload = true) =>
+            ShowRecoveryReload("Waiting stopped. Check the saved result before starting another purchase.", allowReload);
         _body.Clear();
         _body.Add(NativeTheme.Title(PurchaseText("Checking bioware purchase")));
-        _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = Id("bioware-purchase-progress") });
+        var progress = new ActivityIndicator { IsRunning = true, AutomationId = Id("bioware-purchase-progress") };
+        _body.Add(progress);
         _body.Add(NativeTheme.Body(Text("Checking the saved runner, purchase options and any pending result."), NativeTheme.Muted));
         var cancel = NativeTheme.SecondaryButton(Text("Stop waiting"));
         cancel.AutomationId = Id("bioware-purchase-cancel-wait");
-        cancel.Clicked += (_, _) =>
+        void StopWaiting(object? sender, EventArgs args)
         {
-            if (Visible() && ReferenceEquals(_work, lifetime)) { lifetime.Cancel(); cancel.IsEnabled = false; }
-        };
+            if (!ReferenceEquals(_work, lifetime) || !Current() || !cancel.IsEnabled) return;
+            cancel.Clicked -= StopWaiting;
+            cancel.IsEnabled = false;
+            progress.IsRunning = false;
+            ShowStopped(allowReload: false);
+            // The original action still owns _work and _busy until it unwinds. Back remains available;
+            // reload must wait because a dispatched save may still finish after cancellation.
+            lifetime.Cancel();
+        }
+        cancel.Clicked += StopWaiting;
         _body.Add(cancel);
         try
         {
             var result = await action(lifetime.Token, Current);
             if (Current()) Render(result, generation, appearance);
-            else if (Visible()) ShowRecoveryReload("Waiting stopped. Check the saved result before starting another purchase.");
+            else if (Visible()) ShowStopped();
         }
         catch (OperationCanceledException)
         {
-            if (Visible()) ShowRecoveryReload("Waiting stopped. Check the saved result before starting another purchase.");
+            if (Visible()) ShowStopped();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            if (Visible()) ShowRecoveryReload("Bioware purchases could not be loaded. Reload to check the current runner and any pending purchase.");
+            if (!Visible()) return;
+            if (lifetime.IsCancellationRequested) ShowStopped();
+            else ShowRecoveryReload("Bioware purchases could not be loaded. Reload to check the current runner and any pending purchase.");
         }
         finally
         {
+            cancel.Clicked -= StopWaiting;
             if (ReferenceEquals(_work, lifetime)) { _work = null; _busy = false; }
         }
     }
 
-    private void ShowRecoveryReload(string message)
+    private void ShowRecoveryReload(string message, bool allowReload = true)
     {
         _body.Clear();
         _body.Add(NativeTheme.Body(PurchaseText(message), NativeTheme.Muted));
+        if (!allowReload) return;
         long generation = _generation;
         long appearance = CaptureAppearanceGeneration();
         AddAction("Reload bioware purchases", "bioware-purchase-reload", () => LoadAsync(),
