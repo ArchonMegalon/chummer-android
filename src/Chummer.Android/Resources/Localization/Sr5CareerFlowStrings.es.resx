@@ -2488,6 +2488,7 @@ Estado: {6}
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>Este runner necesita autorización de la campaña. Aquí no se pueden realizar cambios de Magia.</value></data>
   <data name="Initiation" xml:space="preserve"><value>Iniciación</value></data>
   <data name="Confirm Magic change" xml:space="preserve"><value>Confirmar cambio de Magia</value></data>
+  <data name="Original request" xml:space="preserve"><value>Solicitud original</value></data>
   <data name="Adept power" xml:space="preserve"><value>Poder de adepto</value></data>
   <data name="Canceled. Nothing was submitted." xml:space="preserve"><value>Cancelado. No se envió nada.</value></data>
   <data name="Magic change saved. Open your refreshed character." xml:space="preserve"><value>Cambio de Magia guardado. Abre tu personaje actualizado.</value></data>

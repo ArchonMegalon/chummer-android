@@ -1088,6 +1088,7 @@ Vorschau: {3}…</value></data>
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>Dieser Runner benötigt eine Kampagnenfreigabe. Magieänderungen sind hier nicht verfügbar.</value></data>
   <data name="Initiation" xml:space="preserve"><value>Initiation</value></data>
   <data name="Confirm Magic change" xml:space="preserve"><value>Magieänderung bestätigen</value></data>
+  <data name="Original request" xml:space="preserve"><value>Ursprüngliche Anfrage</value></data>
   <data name="Adept power" xml:space="preserve"><value>Adeptenkraft</value></data>
   <data name="Canceled. Nothing was submitted." xml:space="preserve"><value>Abgebrochen. Es wurde nichts übermittelt.</value></data>
   <data name="Magic change saved. Open your refreshed character." xml:space="preserve"><value>Magieänderung gespeichert. Öffne deinen aktualisierten Charakter.</value></data>

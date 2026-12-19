@@ -173,13 +173,7 @@ public sealed partial class CareerMagicPage : NativePageBase
             if (_target is not null) Effects(_target.Effects);
         }
         else if (review.Initiation is { } initiation)
-        {
-            InitiationQuote(initiation.Quote);
-            if (initiation.Quote.Family != CharacterCareerInitiationFamily.Resonance)
-                foreach (var adjustment in initiation.Quote.Adjustments.Where(x => x.Selected))
-                    _body.Add(NativeTheme.Body(F("{0}: {1:P0} discount · {2} ¥", S(AdjustmentLabel(adjustment)), adjustment.Discount, adjustment.Nuyen)));
-            foreach (var obligation in initiation.Quote.Obligations) _body.Add(NativeTheme.Body(obligation));
-        }
+            ReviewedInitiation(initiation.Quote);
         AddButton("Confirm", "career-magic-confirm", () => ActAsync(async (current, token) =>
         {
             if (!selectionCurrent() || !ReferenceEquals(review, _review)) return;
@@ -214,6 +208,19 @@ public sealed partial class CareerMagicPage : NativePageBase
             _ => "The result is not known yet. Check the original operation before making another change."
         };
         _body.Add(NativeTheme.Body(S(message)));
+        // The durable plan is the original review, not a new offer or proof of application.
+        // Recovery must not depend on a fresh catalog or the page's transient selections.
+        _body.Add(NativeTheme.Title(S("Original request"), 20));
+        if (pending.Power is { } power)
+        {
+            // Power plans retain identity and price, but not the catalog's display name/effects.
+            _body.Add(NativeTheme.Body(S("Adept power")));
+            if (!string.IsNullOrWhiteSpace(power.Command.Identity.Extra))
+                _body.Add(NativeTheme.Body(power.Command.Identity.Extra));
+            PowerQuote(power);
+        }
+        else if (pending.Initiation is { } requested)
+            ReviewedInitiation(requested.Quote, includeOwnedEffects: false);
         if (resolution?.Status == CareerMagicStatus.Saved && pending.Initiation is { } initiation)
             RecompiledMetamagics(initiation.Quote, saved: true);
         if (resolution?.Status is CareerMagicStatus.Saved or CareerMagicStatus.NotApplied)
