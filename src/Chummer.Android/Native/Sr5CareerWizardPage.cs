@@ -102,9 +102,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             && ReferenceEquals(_navigation, entry) && Coordinator.IsSr5CareerWizardNavigationCurrent(entry)
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-        _body.Add(NativeTheme.Body(WizardStrings.Get("Career.LazyNavigation",
-            "Choose an action. Availability, choices and costs are checked when you open it."), NativeTheme.Muted));
-        foreach (var family in Sr5CareerWizardPhoneCatalog.Families)
+        void AddFamily(Sr5CareerWizardPhoneFamilyDefinition family)
         {
             _body.Add(NativeTheme.NavigationRow(
                 WizardStrings.CareerFamilyTitle(family.FamilyId, family.Title),
@@ -113,6 +111,48 @@ public sealed class Sr5CareerWizardPage : NativePageBase
                     Coordinator, entry, family.FamilyId)) : Task.CompletedTask,
                 automationId: family.RouteId));
         }
+
+        // Keep the run sequence together even when the runner has many specialist actions.
+        AddFamily(Sr5CareerWizardPhoneCatalog.RequireFamily(Sr5CareerWizardFamilyIds.Table));
+        RunnerSessionSr5AfterRunSettlementPresenter afterRunPresenter = new(Coordinator);
+        bool canOpenAfterRun = Sr5AfterRunSettlementEntryGuard.TryValidate(
+            afterRunPresenter.Binding,
+            out string afterRunBlocker);
+        var reload = SavedRunnerReloadRow(Coordinator, Current, RunAsync,
+            _loadLifetime?.Token ?? new CancellationToken(canceled: true));
+        if (reload is not null)
+        {
+            canOpenAfterRun = false;
+            _body.Add(reload);
+        }
+        _afterRunEntryBlocker = canOpenAfterRun ? null : afterRunBlocker;
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("After the run"),
+            PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
+            () => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask,
+            enabled: canOpenAfterRun,
+            automationId: "sr5-career-action-after-run"));
+        if (reload is null && !string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
+        {
+            Label blocker = NativeTheme.Body(
+                _afterRunEntryBlocker,
+                NativeTheme.Danger);
+            blocker.AutomationId = "sr5-career-after-run-unavailable";
+            _body.Add(NativeTheme.Card(blocker));
+        }
+
+        foreach (var family in Sr5CareerWizardPhoneCatalog.Families)
+        {
+            if (family.FamilyId != Sr5CareerWizardFamilyIds.Table)
+                AddFamily(family);
+        }
+
+        _body.Add(NativeTheme.NavigationRow(
+            PhoneStrings.Get("AfterRunGovernedEntryTitle", "Recorded run result"),
+            PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
+            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
+            enabled: canOpenAfterRun,
+            automationId: "sr5-career-action-after-run-governed"));
 
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("Training purchases"),
@@ -132,39 +172,6 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         if (recoveryEntry is not null) AddNaturalRecoveryEntry(entry, recoveryEntry);
         CareerSocialEntry? socialEntry = Coordinator.CaptureCareerSocialEntry();
         if (socialEntry is not null) AddSocialEntries(entry, socialEntry);
-
-        _body.Add(NativeTheme.Eyebrow(
-            Sr5CareerFlowStrings.Text("After the run")));
-        RunnerSessionSr5AfterRunSettlementPresenter afterRunPresenter = new(Coordinator);
-        bool canOpenAfterRun = Sr5AfterRunSettlementEntryGuard.TryValidate(
-            afterRunPresenter.Binding,
-            out string afterRunBlocker);
-        var reload = SavedRunnerReloadRow(Coordinator, Current, RunAsync,
-            _loadLifetime?.Token ?? new CancellationToken(canceled: true));
-        if (reload is not null) canOpenAfterRun = false;
-        _afterRunEntryBlocker = canOpenAfterRun ? null : afterRunBlocker;
-        _body.Add(NativeTheme.NavigationRow(
-            Sr5CareerFlowStrings.Text("After the run"),
-            PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
-            () => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask,
-            enabled: canOpenAfterRun,
-            automationId: "sr5-career-action-after-run"));
-        _body.Add(NativeTheme.NavigationRow(
-            PhoneStrings.Get("AfterRunGovernedEntryTitle", "Recorded run result"),
-            PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
-            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
-            enabled: canOpenAfterRun,
-            automationId: "sr5-career-action-after-run-governed"));
-        if (reload is not null)
-            _body.Add(reload);
-        else if (!string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
-        {
-            Label blocker = NativeTheme.Body(
-                _afterRunEntryBlocker,
-                NativeTheme.Danger);
-            blocker.AutomationId = "sr5-career-after-run-unavailable";
-            _body.Add(NativeTheme.Card(blocker));
-        }
 
         _body.Add(NativeTheme.Eyebrow(
             WizardStrings.Get("Career.Commerce", "Commerce")));

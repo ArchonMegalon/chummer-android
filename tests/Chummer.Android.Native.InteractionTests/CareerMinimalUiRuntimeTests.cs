@@ -318,10 +318,17 @@ internal static partial class AfterRunAuthorityHarness
                             "sr5-career-wizard-binding" or "sr5-career-wizard-details-toggle"),
                             "Career exposed runner diagnostics on " + render);
                         MinimalRequireNoMachineValues(page);
+                        var routes = MinimalVisible(page).OfType<Button>().ToList();
+                        var table = routes.Single(button => button.AutomationId == "sr5-career/table");
+                        var rewards = routes.Single(button => button.AutomationId == "sr5-career-action-after-run");
+                        Require(table.IsEnabled && rewards.IsEnabled && routes[0] == table && routes[1] == rewards,
+                            $"Career should open with Table and After Run on {render} in {locale}.");
+                        foreach (var family in Sr5CareerWizardPhoneCatalog.Families)
+                            Require(routes.Count(button => button.AutomationId == family.RouteId) == 1,
+                                $"Missing or duplicate Career family {family.FamilyId} on {render} in {locale}.");
+                        Require(routes.Single(button => button.AutomationId == "sr5-career-action-after-run-governed").IsEnabled,
+                            "Career removed the recorded result action.");
                     }
-                    Require(MinimalVisible(page).OfType<Button>().Any(x =>
-                        x.AutomationId == "sr5-career-action-after-run" && x.IsEnabled),
-                        "Career polish removed the ordinary run-result action.");
                 }
             }
             finally { CultureInfo.CurrentUICulture = prior; }
