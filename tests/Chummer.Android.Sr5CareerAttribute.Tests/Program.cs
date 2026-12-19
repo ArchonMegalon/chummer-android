@@ -43,7 +43,15 @@ internal static class Program
             RecoveryRechecksOwnerAfterLookupAsync);
         Run(nameof(LaterAcknowledgementRequiresRetentionFreshAuthorityAndCas),
             LaterAcknowledgementRequiresRetentionFreshAuthorityAndCas);
-        Console.WriteLine("SR5 Career Attribute authority tests passed: 15");
+        Run(nameof(RecoveryViewKeepsOriginalActionAndLiveBalance),
+            RecoveryViewKeepsOriginalActionAndLiveBalance);
+        Run(nameof(RecoveryViewBlocksUncertainOrForeignState),
+            RecoveryViewBlocksUncertainOrForeignState);
+        Run(nameof(RecoveryViewPreservesReviewedResumeAndEmptyRead),
+            RecoveryViewPreservesReviewedResumeAndEmptyRead);
+        await RunAsync(nameof(RecoveryViewKeepsJournalUntilExplicitActionAsync),
+            RecoveryViewKeepsJournalUntilExplicitActionAsync);
+        Console.WriteLine("SR5 Career Attribute authority tests passed: 19");
     }
 
     private static void Run(string name, Action test)
@@ -771,6 +779,152 @@ internal static class Program
         Require(!unboundStore.TryDeleteApplied(expected, receipt, out _, Retain)
             && !retained && backend.Read() == payload,
             "A missing live session owner context must not authorize acknowledgement.");
+    }
+
+    private static Sr5CareerAttributeRecoveryView RecoveryView(
+        Sr5CareerRunnerBinding binding,
+        CareerAttributeAdvanceEditorState editor,
+        Sr5CareerAttributeCheckpoint? checkpoint,
+        bool checkpointReady = true,
+        Guid? owner = null)
+    {
+        var authority = new Sr5CareerAttributeLiveCheckpointAuthority(
+            new FixedOwner(owner ?? OwnerId), editor, () => binding);
+        return Sr5CareerAttributeRecoveryView.Create(checkpointReady, authority.CurrentOwnerId,
+            binding, editor, checkpoint,
+            checkpoint is not null && authority.OwnsReviewed(checkpoint),
+            checkpoint is not null && authority.OwnsCurrentRunner(checkpoint));
+    }
+
+    private static void RecoveryViewKeepsOriginalActionAndLiveBalance()
+    {
+        foreach (var draft in RecoveryDrafts())
+        foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
+        {
+            var checkpoint = Sr5CareerAttributeCheckpoint.FromDraft(draft) with
+                { Phase = phase, Version = phase == Sr5CareerCheckpointPhase.Applying ? 2 : 3 };
+            var binding = FakePresenter.Before(draft).Binding with { ContentRevision = 44, SavedRevision = 44 };
+            var next = Successor(draft, availableKarma: 5);
+            var other = Quote(availableKarma: 5, abbreviation: "AGI");
+            var editor = Editor(44, next, [Receipt(draft)]) with { Attributes = [other, next] };
+            var view = RecoveryView(binding, editor, checkpoint);
+            Require(view.CanCheck && !view.CanChoose && !view.CanResume,
+                "Applying and Applied must expose only the original outcome check, never fresh choices or review.");
+            Require(view.ReviewedQuote is { } reviewed && ReferenceEquals(reviewed, draft.Quote)
+                && reviewed != other && reviewed != next
+                && reviewed.KarmaCost == draft.Quote.AvailableKarma - draft.Plan.SavedCharacterKarma
+                && reviewed.RepairsBurnedEdge == draft.Quote.RepairsBurnedEdge,
+                "Recovery must retain the exact reviewed attribute, ratings, cost and burned Edge repair.");
+            Require(view.AvailableKarma == 5 && view.AvailableKarma != draft.Quote.AvailableKarma
+                && view.AvailableKarma != draft.Plan.SavedCharacterKarma,
+                "The live balance must be separate from both historical balances; never subtract the old cost again.");
+
+            // Returning from a child apply may leave the chooser's editor at R.
+            // Its balance must disappear, while the existing R+1 recovery stays reachable.
+            var atNextRevision = binding with { ContentRevision = 42, SavedRevision = 42 };
+            var retained = RecoveryView(atNextRevision, Editor(41, draft.Quote), checkpoint);
+            Require(retained.CanCheck && retained.ReviewedQuote == draft.Quote && retained.AvailableKarma is null,
+                "A retained chooser can recover at R+1 without presenting its stale balance as current.");
+        }
+    }
+
+    private static void RecoveryViewBlocksUncertainOrForeignState()
+    {
+        var draft = Draft();
+        var presenter = FakePresenter.Before(draft);
+        var applying = Sr5CareerAttributeCheckpoint.FromDraft(draft) with
+            { Phase = Sr5CareerCheckpointPhase.Applying, Version = 2 };
+        void Locked(Sr5CareerAttributeRecoveryView view, string scenario)
+            => Require(!view.CanChoose && !view.CanResume && !view.CanCheck
+                && view.ReviewedQuote is null && view.AvailableKarma is null,
+                scenario + " must hide private recovery details and block every advancement route.");
+
+        foreach (var checkpoint in new Sr5CareerAttributeCheckpoint?[]
+            { null, Sr5CareerAttributeCheckpoint.FromDraft(draft), applying,
+                applying with { Phase = Sr5CareerCheckpointPhase.Applied, Version = 3 } })
+        {
+            // Pending, failed, canceled and superseded reads all deny readiness.
+            Locked(RecoveryView(presenter.Binding, presenter.Editor, checkpoint, checkpointReady: false),
+                "An unconfirmed checkpoint read");
+            Locked(RecoveryView(presenter.Binding, presenter.Editor, checkpoint, owner: Guid.Empty),
+                "An unauthorized page");
+        }
+        Locked(RecoveryView(presenter.Binding, presenter.Editor, applying, owner: Guid.NewGuid()), "A foreign owner");
+        foreach (var binding in new[]
+        {
+            presenter.Binding with { WorkspaceId = new CharacterWorkspaceId("another-runner") },
+            presenter.Binding with { ContentRevision = 44, SavedRevision = 44 },
+            presenter.Binding with { SavedRevision = 40 },
+            presenter.Binding with { IsDirty = true },
+            presenter.Binding with { Error = "read failed" },
+            presenter.Binding with { Created = false },
+            presenter.Binding with { GameEdition = "SR6" }
+        }) Locked(RecoveryView(binding, presenter.Editor, applying), "A changed runner context");
+        Locked(RecoveryView(presenter.Binding, presenter.Editor,
+            applying with { Phase = (Sr5CareerCheckpointPhase)99 }), "An unsupported saved phase");
+        Locked(RecoveryView(presenter.Binding, presenter.Editor,
+            applying with { IdempotencyKey = new string('0', 64) }), "An invalid saved action");
+    }
+
+    private static void RecoveryViewPreservesReviewedResumeAndEmptyRead()
+    {
+        var draft = Draft();
+        var presenter = FakePresenter.Before(draft);
+        var reviewed = Sr5CareerAttributeCheckpoint.FromDraft(draft);
+        var empty = RecoveryView(presenter.Binding, presenter.Editor, null);
+        Require(empty.CanChoose && !empty.CanResume && !empty.CanCheck && empty.ReviewedQuote is null,
+            "Only a confirmed empty checkpoint read may expose fresh choices.");
+        var resume = RecoveryView(presenter.Binding, presenter.Editor, reviewed);
+        Require(resume.CanResume && !resume.CanChoose && !resume.CanCheck,
+            "The exact Reviewed action must remain resumable and abandonable without creating another review.");
+        foreach (var editor in new[] { Editor(40, draft.Quote), Editor(41, Quote(abbreviation: "AGI")) })
+        {
+            var stale = RecoveryView(presenter.Binding, editor, reviewed);
+            Require(!stale.CanChoose && !stale.CanResume && !stale.CanCheck && stale.ReviewedQuote is null,
+                "A stale or mismatched review must remain locked instead of falling back to fresh choices.");
+        }
+        var staleEmpty = RecoveryView(presenter.Binding, Editor(40, draft.Quote), null);
+        Require(!staleEmpty.CanChoose, "An empty read cannot authorize a stale editor.");
+    }
+
+    private static async Task RecoveryViewKeepsJournalUntilExplicitActionAsync()
+    {
+        foreach (bool saved in new[] { false, true })
+        {
+            var draft = Draft();
+            var presenter = FakePresenter.Before(draft);
+            var backend = new MemoryBackend();
+            var (store, applying) = ApplyingStore(draft, presenter, backend);
+            if (saved) presenter.PublishApplied(draft);
+            var coordinator = new Sr5CareerAttributeCoordinator(presenter, new FixedOwner(OwnerId));
+            var resolution = await coordinator.ResolveAsync(applying);
+            Require(store.TryRecordAuthoritativeResolution(Sr5CareerAttributeCheckpointCas.From(applying),
+                resolution, out var resolved, out var blocker), blocker);
+            string retained = backend.Read();
+            for (int refresh = 0; refresh < 3; refresh++)
+            {
+                Require(store.TryRead(out var checkpoint, out blocker), blocker);
+                var view = RecoveryView(presenter.Binding, presenter.Editor, checkpoint);
+                Require(!view.CanChoose && view.CanCheck == saved && view.CanResume == !saved,
+                    "Refresh must preserve recovery or the original resume, never offer a fresh action.");
+            }
+            Require(backend.Read() == retained && presenter.ApplyCalls == 0,
+                "Reading and displaying a resolution must neither replay nor acknowledge the saved action.");
+            if (saved)
+            {
+                Require(!store.TryBeginApply(Sr5CareerAttributeCheckpointCas.From(resolved), out _, out _)
+                    && !store.TryDeleteReviewed(Sr5CareerAttributeCheckpointCas.From(resolved), out _)
+                    && backend.Read() == retained,
+                    "A recovered receipt must remain pending explicit acknowledgement, without replay or abandon.");
+            }
+            else
+            {
+                Require(store.TryDeleteReviewed(Sr5CareerAttributeCheckpointCas.From(resolved), out blocker), blocker);
+                Require(!store.TryRead(out _, out blocker) && string.IsNullOrWhiteSpace(blocker)
+                    && RecoveryView(presenter.Binding, presenter.Editor, null).CanChoose && presenter.ApplyCalls == 0,
+                    "Explicitly abandoning a verified unsaved review may restore fresh choices without applying it.");
+            }
+        }
     }
 
     private static Sr5CareerAttributeDraft[] RecoveryDrafts()
