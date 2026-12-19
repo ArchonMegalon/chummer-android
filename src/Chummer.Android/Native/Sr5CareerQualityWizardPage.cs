@@ -107,13 +107,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
 
         _choices = SelectableChoices(editor);
         _visibleChoices = _choices;
-        string[] names = _choices.Select(QualityName).ToArray();
-        var nameCounts = names.GroupBy(name => name, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-        _choiceLabels = _choices.Select((group, index) => (group, label:
-            nameCounts[names[index]] > 1
-                ? names[index] + " · " + Format("Option {0}", index + 1)
-                : names[index])).ToDictionary(item => item.group, item => item.label);
+        _choiceLabels = CreateChoiceLabels(_choices.Select(group => (group, QualityName(group))).ToArray());
         _selected = _choices.FirstOrDefault()?.Options[0];
         Title = Text("Change quality");
         AutomationId = Sr5CareerWizardRoutes.QualityChoose;
@@ -273,6 +267,19 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         string name = QualityCatalogStrings.Name(quote.Definition.SourceId, quote.Definition.Name);
         return string.Join(" · ", new[] { name, quote.Extra, quote.SourceName }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
+    }
+
+    internal static IReadOnlyDictionary<Sr5CareerQualityChoiceGroup, string> CreateChoiceLabels(
+        IReadOnlyList<(Sr5CareerQualityChoiceGroup Group, string Name)> choices)
+    {
+        // Project the full admitted catalog once, so filtering keeps both the
+        // group identity and its disambiguating ordinal without changing quotes.
+        var nameCounts = choices.GroupBy(choice => choice.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        return choices.Select((choice, index) => (choice.Group, Label:
+            nameCounts[choice.Name] > 1
+                ? choice.Name + " · " + Format("Option {0}", index + 1)
+                : choice.Name)).ToDictionary(item => item.Group, item => item.Label);
     }
 
     private static string[] LevelLabels(Sr5CareerQualityChoiceGroup group)
