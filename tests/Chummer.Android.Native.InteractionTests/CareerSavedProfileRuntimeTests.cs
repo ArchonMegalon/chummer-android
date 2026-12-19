@@ -176,6 +176,9 @@ internal static partial class AfterRunAuthorityHarness
         var root = new ContentPage();
         var navigation = new NavigationPage(root);
         var choose = new Sr5CareerActiveSkillWizardPage(runtime.Coordinator, editor);
+        Require(!MinimalVisible(choose).OfType<Picker>().Any()
+            && !MinimalVisible(choose).Any(x => x.AutomationId == "sr5-career-active-skill-review"),
+            "A new advancement was offered before checking for saved purchases.");
         await navigation.PushAsync(choose, false);
         var window = new Window(navigation);
         using (var alerts = new IssuedPageAlerts(choose, window))
@@ -206,6 +209,28 @@ internal static partial class AfterRunAuthorityHarness
         Require(navigation.CurrentPage is Sr5CareerActiveSkillReceiptPage, "Skill purchase did not reach its verified receipt.");
         var receiptPage = (Sr5CareerActiveSkillReceiptPage)navigation.CurrentPage;
         var saved = store.Get(runtime.Id).Value!;
+        // A new chooser gets the next quote while the previous receipt is still pending.
+        var fresh = (await runtime.Coordinator.PrepareCareerActiveSkillAdvanceAsync())!;
+        Require(fresh.Skills.Single(row => row.Identity == skill.Identity).TotalBaseRating == 6,
+            "The live editor did not advance beyond the original quote.");
+        var reopened = new Sr5CareerActiveSkillWizardPage(runtime.Coordinator, fresh);
+        var recovery = new NavigationPage(reopened);
+        var recoveryWindow = new Window(recovery);
+        using (var alerts = new IssuedPageAlerts(reopened, recoveryWindow))
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reopened, "OnAppearing")));
+            var visible = MinimalVisible(reopened).ToArray();
+            Require(visible.OfType<Label>().Single(x => x.AutomationId == "sr5-career-active-skill-pending-summary")
+                    .Text == "Computer · 5 → 6 · 12 Karma"
+                && !visible.OfType<Picker>().Any()
+                && !visible.Any(x => x.AutomationId is "sr5-career-active-skill-cost"
+                    or "sr5-career-active-skill-rating" or "sr5-career-active-skill-review"),
+                "Recovery showed a fresh skill or price instead of the original purchase.");
+            Require(alerts.Titles.Count == 0 && recovery.CurrentPage is Sr5CareerActiveSkillReceiptPage,
+                "Reopening an unacknowledged purchase did not recover its receipt.");
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(reopened, "OnDisappearing");
+        }
         using (var alerts = new IssuedPageAlerts(receiptPage, window))
         {
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));

@@ -108,6 +108,9 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
     private readonly Sr5CareerActiveSkillCoordinator _authority;
     private readonly Sr5CareerDraftCheckpointStore _store;
     private readonly ISr5CareerReviewedCheckpointAuthority _reviewedAuthority;
+    private readonly VerticalStackLayout _choices;
+    private readonly Label _pendingSummary;
+    private bool _canChooseSkill;
     private readonly Picker _skills;
     private readonly Label _rating;
     private readonly Label _cost;
@@ -196,12 +199,12 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             Spacing = 14
         };
         body.Add(NativeTheme.Eyebrow(Text("SR5 Career · 1 of 3")));
-        body.Add(NativeTheme.Title(Text("Choose an active skill")));
-        body.Add(NativeTheme.Body(
-            Text("Only exact saved skills from this created SR5 revision are shown. Core owns source resolution, rating limits, Karma cost and expense undo semantics."),
-            NativeTheme.Muted));
-
-        body.Add(NativeTheme.FieldLabel(Text("Active skill")));
+        _choices = new VerticalStackLayout { Spacing = 14 };
+        body.Add(_choices);
+        _choices.Add(NativeTheme.Title(Text("Choose an active skill")));
+        _pendingSummary = NativeTheme.Body(string.Empty, NativeTheme.Text);
+        _pendingSummary.AutomationId = "sr5-career-active-skill-pending-summary";
+        body.Add(_pendingSummary);
         _skills = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-career-active-skill-picker",
@@ -212,14 +215,14 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
         _skills.SelectedIndexChanged += (_, _) => SelectSkill();
-        body.Add(_skills);
+        _choices.Add(_skills);
 
         _rating = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _rating.AutomationId = "sr5-career-active-skill-rating";
-        body.Add(_rating);
+        _choices.Add(_rating);
         _cost = NativeTheme.Body(string.Empty, NativeTheme.Text);
         _cost.AutomationId = "sr5-career-active-skill-cost";
-        body.Add(_cost);
+        _choices.Add(_cost);
         _blocker = NativeTheme.Body(string.Empty, NativeTheme.Danger);
         _blocker.AutomationId = "sr5-career-active-skill-blocker";
         body.Add(_blocker);
@@ -236,7 +239,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                     editor.OmittedSkillCount.ToString(CultureInfo.InvariantCulture)),
                 NativeTheme.Danger);
             omitted.AutomationId = "sr5-career-active-skill-omitted";
-            body.Add(NativeTheme.Card(omitted));
+            _choices.Add(NativeTheme.Card(omitted));
         }
 
         _review = NativeTheme.PrimaryButton(Text("Review advancement"));
@@ -249,7 +252,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         _resume.Clicked += async (_, _) => await RunAsync(ResumeReviewAsync);
         body.Add(_resume);
 
-        _resolve = NativeTheme.PrimaryButton(Text("Resolve interrupted apply"));
+        _resolve = NativeTheme.PrimaryButton(Text("Check saved result"));
         _resolve.AutomationId = "sr5-career-active-skill-resolve-outcome";
         _resolve.Clicked += async (_, _) => await RunAsync(RefreshAndResolveCheckpointAsync);
         body.Add(_resolve);
@@ -287,12 +290,13 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
     protected override void Refresh() => RefreshEnabledState();
 
     private static string SkillLabel(CharacterCareerActiveSkillAdvanceQuote skill)
-        => Format(
-            "{0} · {1} → {2} · {3} Karma",
-            skill.Name,
-            skill.TotalBaseRating.ToString(CultureInfo.InvariantCulture),
-            (skill.TotalBaseRating + 1).ToString(CultureInfo.InvariantCulture),
-            skill.KarmaCost.ToString(CultureInfo.InvariantCulture));
+        => SkillLabel(skill.Name, skill.TotalBaseRating, skill.TotalBaseRating + 1, skill.KarmaCost);
+
+    private static string SkillLabel(string name, int from, int to, int cost)
+        => Format("{0} · {1} → {2} · {3} Karma", name,
+            from.ToString(CultureInfo.InvariantCulture),
+            to.ToString(CultureInfo.InvariantCulture),
+            cost.ToString(CultureInfo.InvariantCulture));
 
     private void SelectSkill()
     {
@@ -307,14 +311,25 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         bool sr5 = Sr5CareerWizardCatalog.IsSr5CareerRunner(
             Coordinator.State.Profile?.Created == true,
             Coordinator.State.Rules?.GameEdition);
-        bool revisionMatches = sr5
+        bool revisionMatches = sr5 && _reviewedAuthority.CurrentOwnerId != Guid.Empty
             && Coordinator.State.WorkspaceId == _editor.WorkspaceId
             && Coordinator.State.ContentRevision == _editor.ContentRevision;
         bool reviewedOwned = TryAuthenticateReviewedCheckpoint(
             _checkpoint,
             _recoveryDraft,
             out _);
-        _skills.IsEnabled = revisionMatches && _checkpoint is null && _editor.Skills.Count > 0;
+        bool canCheck = _checkpoint is { Phase: Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied } prior
+            && sr5 && Coordinator.State.WorkspaceId?.Value == prior.WorkspaceId
+            && (_reviewedAuthority.OwnsCurrentRunner(prior) || CanInspectLaterSave(prior));
+        // A fresh editor describes the next purchase, not the one awaiting a result.
+        _pendingSummary.Text = (canCheck || reviewedOwned) && _checkpoint is { } saved
+            ? SkillLabel(saved.SkillName, saved.PreviousRating, saved.TargetRating, -(int)saved.ExpenseAmount)
+            : string.Empty;
+        _pendingSummary.IsVisible = !string.IsNullOrEmpty(_pendingSummary.Text);
+        _choices.IsVisible = _canChooseSkill && _checkpoint is null && revisionMatches;
+        _skills.IsEnabled = _choices.IsVisible && _editor.Skills.Count > 0;
+        _recovery.IsVisible = !string.IsNullOrWhiteSpace(_recovery.Text);
+        _blocker.IsVisible = _choices.IsVisible || (!revisionMatches && !canCheck);
         _rating.Text = _selected is null
             ? Text("No exact active-skill quote is available.")
             : Format(
@@ -341,23 +356,24 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                         Text("The runner does not have enough Karma for this advancement."),
                     _ => string.Empty
                 };
-        _review.IsEnabled = revisionMatches
-            && _checkpoint is null
+        _review.IsVisible = _skills.IsEnabled;
+        _review.IsEnabled = _review.IsVisible
             && _selected is { CanAdvance: true }
             && CharacterCareerActiveSkillAdvanceRules.IsCoherent(_selected);
         _resume.IsVisible = reviewedOwned;
         _resume.IsEnabled = revisionMatches && reviewedOwned;
-        _resolve.IsVisible = _checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
-            or Sr5CareerCheckpointPhase.Applied);
-        _resolve.IsEnabled = _resolve.IsVisible
-            && _checkpoint is not null
-            && (_reviewedAuthority.OwnsCurrentRunner(_checkpoint) || CanInspectLaterSave(_checkpoint));
+        _resolve.IsVisible = canCheck;
+        _resolve.IsEnabled = canCheck;
+        _resolve.Text = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Applied
+            ? Text("View saved result") : Text("Check saved result");
         _abandon.IsVisible = reviewedOwned;
         _abandon.IsEnabled = revisionMatches && reviewedOwned;
     }
 
     private async Task OpenReviewAsync()
     {
+        RefreshEnabledState();
+        if (!_review.IsEnabled) return;
         long appearance = CaptureAppearanceGeneration();
         CharacterOverviewState original = Coordinator.State;
         Sr5CareerRunnerGuard.RequireCreated(
@@ -416,9 +432,13 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         blocker = created.Blocker;
         if (!created.Success)
         {
+            await LoadRecoveryCheckpointAsync();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            RefreshEnabledState();
             await DisplayAlertAsync(Text("Review not checkpointed"), blocker, Text("OK"));
             return;
         }
+        _canChooseSkill = false;
         _checkpoint = stored;
         _recoveryDraft = draft;
         await Navigation.PushAsync(new Sr5CareerActiveSkillReviewPage(
@@ -490,10 +510,12 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             return;
         }
 
-        var historical = HistoricalResult(_checkpoint);
+        var pending = _checkpoint;
+        var historical = HistoricalResult(pending);
         Sr5CareerRecoveryResolution resolution =
             historical ?? await _authority.ResolveAsync(_checkpoint);
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        if (!IsCurrentAppearanceGeneration(appearance) || _checkpoint != pending
+            || !(_reviewedAuthority.OwnsCurrentRunner(pending) || HistoricalResult(pending) is not null)) return;
         if (resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown)
         {
             _recovery.Text = resolution.Message;
@@ -520,7 +542,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             }
             stored = outcome.Saved;
         }
-        if (historical is not null && HistoricalResult(stored) != historical)
+        if (!_reviewedAuthority.OwnsCurrentRunner(stored)
+            || (historical is not null && HistoricalResult(stored) != historical))
         {
             _recovery.Text = Text("This runner changed. Reopen advancement.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
@@ -531,7 +554,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         if (resolution.Status == Sr5CareerRecoveryStatus.AppliedVerified
             && resolution.Receipt is { } receipt)
         {
-            _recovery.Text = Text("The interrupted apply was found in fresh typed projections.");
+            _recovery.Text = Text("The saved receipt confirms this advancement.");
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
             await Navigation.PushAsync(new Sr5CareerActiveSkillReceiptPage(
                 Coordinator,
@@ -543,8 +566,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         }
 
         await LoadRecoveryCheckpointAsync();
-        _recovery.Text = Text("Fresh typed projections prove the action was not saved. The reviewed draft may now be resumed.");
-        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+        if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
     }
 
     private async Task AbandonReviewedAsync()
@@ -587,13 +609,17 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         }
         _checkpoint = null;
         _recoveryDraft = null;
+        _canChooseSkill = true;
         _recovery.Text = string.Empty;
     }
 
     private async Task LoadRecoveryCheckpointAsync(CancellationToken cancellationToken = default)
     {
+        _canChooseSkill = false;
         _checkpoint = null;
         _recoveryDraft = null;
+        _recovery.Text = Text("Checking saved advancement…");
+        RefreshEnabledState();
         long appearance = CaptureAppearanceGeneration();
         var live = _reviewedAuthority as Sr5CareerLiveReviewedCheckpointAuthority;
         live?.Remember(null);
@@ -608,6 +634,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         string loadBlocker = loaded.Blocker;
         if (!loaded.Found)
         {
+            _canChooseSkill = string.IsNullOrWhiteSpace(loadBlocker);
             _recovery.Text = loadBlocker;
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, string.IsNullOrWhiteSpace(loadBlocker)
                 ? NativeTheme.Muted
@@ -628,7 +655,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             }
             _checkpoint = checkpoint;
             _recoveryDraft = draft;
-            _recovery.Text = Text("A durable reviewed advancement can be resumed with the same owner and action identity.");
+            _recovery.Text = string.Empty;
             NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
             int selectedIndex = _editor.Skills
                 .Select((candidate, index) => (candidate, index))
@@ -663,17 +690,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             return;
         }
         _checkpoint = checkpoint;
-        _recovery.Text = checkpoint.Phase switch
-        {
-            Sr5CareerCheckpointPhase.Applying =>
-                Text("An interrupted apply is locked. Chummer is resolving the exact skill and expense outcome; it cannot be cleared or replayed."),
-            Sr5CareerCheckpointPhase.Applied =>
-                Text("A verified applied action is awaiting receipt acknowledgement."),
-            _ => Text("The reviewed checkpoint no longer matches this runner revision.")
-        };
-        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
-            ? NativeTheme.Danger
-            : NativeTheme.Muted);
+        _recovery.Text = Text("Checking saved advancement…");
+        NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
     }
 
     private bool TryAuthenticateReviewedCheckpoint(
