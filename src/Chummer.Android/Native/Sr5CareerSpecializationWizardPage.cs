@@ -360,11 +360,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         }
         bool hasVerifiedResult = _outcome is { } outcome && HasVerifiedResult(outcome);
         bool retryChoices = !_busy && CanRetryCatalog;
-        _choiceStep.IsVisible = !hasVerifiedResult && !retryChoices;
-        _currentSpecializations.Text = hasVerifiedResult ? string.Empty : _catalog is null
-            ? _busy ? Text("Loading current specializations…")
-                : retryChoices ? string.Empty
-                : Text("Current specializations have not been loaded. Reopen this runner to try again.")
+        _choiceStep.IsVisible = !_locked && _catalog is not null && !hasVerifiedResult && !retryChoices;
+        _currentSpecializations.Text = !_choiceStep.IsVisible || _catalog is null ? string.Empty
             : _catalog.Skills.Count == 0 ? Text("No skills are available with the current sources.")
             : Selected is not { } selected ? Text("Choose a skill to view its current specializations.")
             : selected.CurrentSpecializations.Count != selected.ExistingSpecializationCount
@@ -460,6 +457,16 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     internal static CharacterCareerSpecializationReceipt? VerifiedReceipt(SpecializationNativeOutcome outcome)
         => HasVerifiedResult(outcome) ? outcome.Authority!.Receipt : null;
 
+    private static CharacterCareerSkillSpecializationQuote? OriginalReview(SpecializationNativeOutcome outcome)
+        // A lookup result is returned only after the coordinator checks the native owner.
+        // Require Core's exact live original as well; journal custody alone is not proof
+        // that these names belong to the displayed runner. This does not prove a charge.
+        => outcome.Journal is { Phase: not SpecializationJournalPhase.Acknowledged } journal
+            && journal.IsValid() && outcome.Authority is { } authority
+            && authority.OriginalLocation == CharacterCareerSpecializationOriginalLocation.LiveOriginal
+            && CharacterCareerSpecializationTransaction.MatchesOriginal(journal.Command, authority.Original)
+                ? journal.Command.Quote : null;
+
     private void ShowOutcome(SpecializationNativeOutcome outcome)
     {
         _outcome = outcome;
@@ -485,7 +492,10 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             _status.Text = outcome.Authority?.Outcome == CharacterCareerSpecializationOutcome.Pending
                 ? Text("The result is still pending. Do not buy this specialization again. Check the result later.")
                 : Text("The result could not be verified. Do not buy this specialization again. Reopen this runner with the same account and check the result.");
-            _review.Text = string.Empty;
+            var quote = OriginalReview(outcome);
+            _review.Text = quote is null ? string.Empty
+                : Format("{0}: {1}", ReviewedSkill(quote), quote.Selection.Name) + "\n"
+                    + Format("Karma cost: {0}", quote.KarmaCost.ToString(CultureInfo.InvariantCulture));
         }
         Refresh();
     }
