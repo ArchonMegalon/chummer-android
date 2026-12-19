@@ -132,7 +132,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _search = NativeTheme.WithColors(new SearchBar
         {
             AutomationId = "sr5-career-quality-search",
-            Placeholder = CreationFlowStrings.Get("Qualities.Search", "Search qualities"),
+            Placeholder = Text("Search qualities"),
             TextColor = NativeTheme.Text,
             PlaceholderColor = NativeTheme.Muted,
             BackgroundColor = NativeTheme.Paper
@@ -510,7 +510,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _summary.Text = !_summary.IsVisible ? string.Empty
             : displayed is null
             ? _choices.Count == 0 ? Text("No exact quality operation is available.")
-                : _visibleChoices.Count == 0 ? CreationFlowStrings.Get("Qualities.NoMatches", "No matching qualities")
+                : _visibleChoices.Count == 0 ? Text("No matching qualities")
                 : Text("Choose a quality, then check its Karma cost before applying the change.")
             : (recoveryOwned ? QualityLabel(displayed) + Environment.NewLine : string.Empty) + Format(
                 "{0} · Karma {1} → {2}",

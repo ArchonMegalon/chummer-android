@@ -91,7 +91,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _acknowledge = Button(Text("Done"), "sr5-career-specialization-receipt-acknowledge", AcknowledgeAsync,
             Text("Closing result…"));
         _abandon = Button(Text("Abandon earlier review"), "sr5-career-specialization-abandon", AbandonAsync);
-        _retryCatalog = Button(PhoneStrings.Get("HomeLoadRetry", "Try again"),
+        _retryCatalog = Button(Text("Try again"),
             "sr5-career-specialization-retry-choices", RetryCatalogAsync, Text("Loading current specializations…"));
         SemanticProperties.SetDescription(_retryCatalog, _retryCatalog.Text);
         // MAUI Element.AutomationId is immutable after its first assignment. Keep

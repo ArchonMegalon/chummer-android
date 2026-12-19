@@ -59,6 +59,14 @@ case; explicit aliases preserve distinct standalone/inline wording.
   were bulk-deleted. The fixed inventory rejects new unattributed entries and
   stale declarations; it is not generated from the current catalog at test time.
 
+The December review keeps 100 retired screen messages and four translations
+used only by the explicit wording checks in the retained list. The original
+screen literals are in `fcd046f1`, plus the later payment warning in
+`7b6cb1ec`. None of the 104 have a matching native literal at `e6bc9008`.
+The active check for a saved result and the unavailable payment notice now
+have native consumers. The reader also follows read-only expression properties
+on the same renderer so it checks both payment failure messages.
+
 A passing suite therefore proves the stated catalog and source checks, not all
 player-visible strings. Native layout, truncated text on a device, dynamically
 projected external messages and UI outside the strict page boundary still need

@@ -109,7 +109,7 @@ def test_compact_specialization_keeps_group_break_and_restart_warning_visible() 
 def test_specialization_read_retry_is_localized_and_read_only() -> None:
     page = read("Sr5CareerSpecializationWizardPage.cs")
     assert '"sr5-career-specialization-retry-choices", RetryCatalogAsync' in page
-    assert 'PhoneStrings.Get("HomeLoadRetry", "Try again")' in page
+    assert 'Button(Text("Try again")' in page
     assert 'Text("Choices could not be loaded.")' in page
     retry = page.split("private async Task RetryCatalogAsync(", 1)[1].split(
         "private static string SkillName(", 1)[0]
@@ -124,4 +124,6 @@ def test_specialization_read_retry_is_localized_and_read_only() -> None:
         failures = [item for item in messages if item.get("name") == "Choices could not be loaded."]
         assert len(failures) == 1 and failures[0].findtext("value")
         labels = ElementTree.parse(resources / f"PhoneStrings{locale}.resx").findall("data")
-        assert any(item.get("name") == "HomeLoadRetry" and item.findtext("value") for item in labels)
+        [home] = [item.findtext("value") for item in labels if item.get("name") == "HomeLoadRetry"]
+        [retry] = [item.findtext("value") for item in messages if item.get("name") == "Try again"]
+        assert retry and retry == home

@@ -15,6 +15,8 @@ internal static class CatalogUsageTests
                 namespace Example;
                 class Window
                 {
+                    bool Enabled { get; set; }
+                    string? Reason => Enabled ? null : "Payment unavailable";
                     void Render(bool choice)
                     {
                         Text("No owned programs on this RCC.");
@@ -24,6 +26,7 @@ internal static class CatalogUsageTests
                         Label(choice ? "First label" : "Second label");
                         Other.Text("Not a Career key");
                         Other.Format("Not a Career format", 1);
+                        Text(Reason ?? "Payment available");
                         Text(LocalProducer());
                     }
                     static string Label(string label) => Text(label);
@@ -47,7 +50,7 @@ internal static class CatalogUsageTests
                 """
         });
         string[] expected = ["No owned programs on this RCC.", "Alias label", "Whole template {0}",
-            "Named {0}", "First label", "Second label"];
+            "Named {0}", "First label", "Second label", "Payment unavailable", "Payment available"];
         Require(usage.Keys.SetEquals(expected), "Source ownership, aliases, helper parameters or concatenation regressed");
         Require(usage.Dynamic.Count == 1 && usage.Dynamic[0].EndsWith(" | LocalProducer()", StringComparison.Ordinal),
             "Crossing into another helper must remain unproven, not import its fallback keys");
