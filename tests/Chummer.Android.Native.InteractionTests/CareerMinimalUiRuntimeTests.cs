@@ -258,6 +258,71 @@ internal static partial class AfterRunAuthorityHarness
             "Missing localized payment guidance in " + locale);
     }
 
+    private static async Task VerifyLifestyleNumberEditsAsync(IssuedPageUiContext ui,
+        RunnerSessionCoordinator coordinator, CareerSocialEntry entry)
+    {
+        const string prefix = "sr5-career-lifestyle-";
+        var editor = new CareerLifestyleMaintenancePage(coordinator, entry);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(editor, animated: false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(editor, window);
+        await alerts.PreflightAsync();
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+            // Only the displayed options are synthetic. Invalid input must stay in
+            // the editor without asking for a quote or touching the saved runner.
+            var option = new CharacterCreationLifestyleCatalogOption("basic", Guid.NewGuid(), "Basic",
+                100, 1, 1m, 1, 0m, 0m, 0m, 1, 3, 1, 3, 1, 3, true, "month", "Test", "1",
+                [], true, true, [], [], "option");
+            var state = new CharacterCareerLifestyleMaintenanceState([option], [], 0)
+            {
+                Authority = new("test", "sr5", "test", [option], [], 0, false, [], [], true,
+                    "source", "profile", "policy", "runtime", "authority")
+            };
+            var screen = new CareerLifestyleMaintenanceScreen(entry, null, state, null);
+            typeof(CareerLifestyleMaintenancePage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(editor, screen);
+            MinimalRender(editor);
+            T Field<T>(string id) where T : View =>
+                MinimalVisible(editor).OfType<T>().Single(x => x.AutomationId == prefix + id);
+            async Task Click(string id)
+            {
+                var button = Field<Button>("maintenance-" + id);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            await Click("add");
+            var prior = Field<Entry>("maintenance-percentage");
+            prior.Text = "92.50";
+            Field<Entry>("maintenance-roommates").Text = "";
+            Field<Picker>("maintenance-tier").SelectedIndex = 0;
+            prior.Text = "10";
+            Require(Field<Entry>("maintenance-percentage").Text == "92.50" &&
+                Field<Entry>("maintenance-roommates").Text == "", "Tier selection replaced a number or admitted a retired field.");
+            Field<Entry>("maintenance-roommates").Text = "2";
+            Field<Entry>("area").Text = "";
+            await Click("review");
+            Require(Field<Entry>("area").Text == "" && Field<Entry>("maintenance-roommates").Text == "2"
+                && MinimalVisibleText(editor).Contains(Sr5CareerFlowStrings.Text(
+                    "Enter whole numbers for area, comforts, security and bonus lifestyle points.")),
+                "An unfinished source field reached review or became a synthetic number.");
+            Field<Entry>("area").Text = "1";
+            MinimalRender(editor);
+            var draft = (CareerLifestyleMaintenanceDraft)typeof(CareerLifestyleMaintenancePage)
+                .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+            Require(draft.Configuration?.Area == 1 && draft.Percentage == 92.5m && draft.Roommates == 2,
+                "The typed draft lost the corrected inputs.");
+            await Click("draft-cancel");
+            await Click("add");
+            Require(Field<Entry>("maintenance-percentage").Text == "100" &&
+                Field<Entry>("maintenance-roommates").Text == "0", "A new lifestyle inherited cancelled edits.");
+            ui.AssertHealthy();
+        }
+        finally { IssuedPageLifecycle(editor, "OnDisappearing"); }
+    }
+
     internal static async Task RunCareerMinimalUiAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -271,6 +336,7 @@ internal static partial class AfterRunAuthorityHarness
                 ?? throw new InvalidOperationException("Missing saved Career entry.");
             var lifestyles = await runtime.Coordinator.LoadCareerLifestylesAsync(entry, CancellationToken.None)
                 ?? throw new InvalidOperationException("Saved lifestyle section unavailable.");
+            await VerifyLifestyleNumberEditsAsync(ui, runtime.Coordinator, entry);
             CultureInfo prior = CultureInfo.CurrentUICulture;
             try
             {

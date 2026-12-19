@@ -105,12 +105,10 @@ public sealed partial class CareerLifestyleMaintenancePage
         void Number(string label, string id, int initial,
             Func<CharacterCreationLifestyleConfiguration, int, CharacterCreationLifestyleConfiguration> edit)
         {
-            _body.Add(NativeTheme.FieldLabel(label));
-            var field = new Entry { Text = initial.ToString(CultureInfo.CurrentCulture), Keyboard = Keyboard.Numeric,
-                AutomationId = "sr5-career-lifestyle-" + id };
-            field.TextChanged += (_, _) => Change(value => edit(value,
-                int.TryParse(field.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int number) ? number : -1));
-            _body.Add(field);
+            AddNumber(label, id, initial.ToString(CultureInfo.CurrentCulture), current,
+                (value, text) => value.Configuration is { } config &&
+                    int.TryParse(text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int number)
+                    ? value with { Configuration = edit(config, number) } : null);
         }
         void Text(string label, string id, string initial,
             Func<CharacterCreationLifestyleConfiguration, string, CharacterCreationLifestyleConfiguration> edit)

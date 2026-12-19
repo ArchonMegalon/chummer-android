@@ -5645,6 +5645,15 @@ No specialization added. No Karma spent.</value></data>
     <value>{0}: {1} → {2} · {3} Karma</value>
   </data>
   <data name="Choices could not be loaded." xml:space="preserve"><value>Choices could not be loaded.</value></data>
+  <data name="Cost percentage" xml:space="preserve"><value>Cost percentage</value></data>
+  <data name="Roommates" xml:space="preserve"><value>Roommates</value></data>
+  <data name="Split cost with roommates" xml:space="preserve"><value>Split cost with roommates</value></data>
+  <data name="Use trust fund" xml:space="preserve"><value>Use trust fund</value></data>
+  <data name="Area increase" xml:space="preserve"><value>Area increase</value></data>
+  <data name="Comforts increase" xml:space="preserve"><value>Comforts increase</value></data>
+  <data name="Security increase" xml:space="preserve"><value>Security increase</value></data>
+  <data name="Bonus lifestyle points" xml:space="preserve"><value>Bonus lifestyle points</value></data>
+  <data name="Enter whole numbers for area, comforts, security and bonus lifestyle points." xml:space="preserve"><value>Enter whole numbers for area, comforts, security and bonus lifestyle points.</value></data>
   <data name="Enter a valid percentage and whole number of roommates." xml:space="preserve"><value>Enter a valid percentage and whole number of roommates.</value></data>
   <data name="This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources." xml:space="preserve"><value>This saved lifestyle can only be viewed here because its options cannot be checked against the runner's current sources.</value></data>
   <data name="This saved lifestyle cannot be safely selected for editing. It can only be viewed here." xml:space="preserve"><value>This saved lifestyle cannot be safely selected for editing. It can only be viewed here.</value></data>

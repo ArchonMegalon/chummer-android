@@ -10,6 +10,9 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
     private CareerLifestyleMaintenanceScreen? _screen;
     private CareerLifestyleMaintenanceDraft? _draft;
+    // A tier change rebuilds the form. Keep the entered text, including unfinished
+    // numbers, separate from the last successfully parsed values in the draft.
+    private readonly Dictionary<string, (string Text, bool Valid)> _numberEdits = new();
     private CareerLifestyleMaintenanceReview? _review;
     private CancellationTokenSource? _lifetime;
     private readonly long _initialAppearance;
@@ -116,7 +119,7 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     private void ClearState()
     {
         if (_review is { } review) Coordinator.CancelCareerLifestyleMaintenance(review);
-        _review = null; _draft = null; _screen = null;
+        _review = null; DiscardDraft(); _screen = null;
         _completion = null; _notice = null; _readError = null;
     }
 
@@ -244,6 +247,33 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         }
     }
 
+    private void DiscardDraft()
+    {
+        _draft = null;
+        _numberEdits.Clear();
+    }
+
+    private void AddNumber(string label, string id, string initial, Func<bool> current,
+        Func<CareerLifestyleMaintenanceDraft, string, CareerLifestyleMaintenanceDraft?> parse)
+    {
+        _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text(label)));
+        var field = new Entry
+        {
+            Text = _numberEdits.TryGetValue(id, out var edit) ? edit.Text : initial,
+            Keyboard = Keyboard.Numeric,
+            AutomationId = "sr5-career-lifestyle-" + id
+        };
+        field.TextChanged += (_, _) =>
+        {
+            if (!current() || _busy || _draft is not { } draft) return;
+            string text = field.Text ?? "";
+            var parsed = parse(draft, text);
+            _numberEdits[id] = (text, parsed is not null);
+            if (parsed is not null) _draft = parsed;
+        };
+        _body.Add(field);
+    }
+
     private void AddForm(CareerLifestyleMaintenanceScreen screen, CharacterCareerLifestyleMaintenanceState state, Func<bool> current)
     {
         var draft = _draft!;
@@ -264,21 +294,14 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         var name = new Entry { Text = draft.Name, MaxLength = 200, Placeholder = "Lifestyle name", AutomationId = "sr5-career-lifestyle-maintenance-name" };
         name.TextChanged += (_, _) => { if (current() && !_busy && _draft is not null) _draft = _draft with { Name = name.Text ?? "" }; };
         _body.Add(name);
-        _body.Add(NativeTheme.FieldLabel("Cost percentage"));
-        var percentage = new Entry { Text = draft.Percentage.ToString(CultureInfo.CurrentCulture), Keyboard = Keyboard.Numeric,
-            AutomationId = "sr5-career-lifestyle-maintenance-percentage" };
-        percentage.TextChanged += (_, _) => { if (current() && !_busy && _draft is not null)
-            _draft = _draft with { Percentage = Sr5PlayDecimalInput.TryParse(percentage.Text, out var value) ? value : -1 }; };
-        _body.Add(percentage);
-        _body.Add(NativeTheme.FieldLabel("Roommates"));
-        var roommates = new Entry { Text = draft.Roommates.ToString(CultureInfo.CurrentCulture), Keyboard = Keyboard.Numeric,
-            AutomationId = "sr5-career-lifestyle-maintenance-roommates" };
-        roommates.TextChanged += (_, _) => { if (current() && !_busy && _draft is not null)
-            _draft = _draft with { Roommates = int.TryParse(roommates.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value) ? value : -1 }; };
-        _body.Add(roommates);
-        _body.Add(NativeTheme.FieldLabel("Split cost with roommates"));
+        AddNumber("Cost percentage", "maintenance-percentage", draft.Percentage.ToString(CultureInfo.CurrentCulture), current,
+            (value, text) => Sr5PlayDecimalInput.TryParse(text, out var number) ? value with { Percentage = number } : null);
+        AddNumber("Roommates", "maintenance-roommates", draft.Roommates.ToString(CultureInfo.CurrentCulture), current,
+            (value, text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var count)
+                ? value with { Roommates = count } : null);
+        _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Split cost with roommates")));
         var split = new Switch { IsToggled = draft.Split, AutomationId = "sr5-career-lifestyle-maintenance-split" }; _body.Add(split);
-        _body.Add(NativeTheme.FieldLabel("Use eligible trust fund (Core checks the saved quality)"));
+        _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Use trust fund")));
         var trust = new Switch { IsToggled = draft.TrustFund, AutomationId = "sr5-career-lifestyle-maintenance-trust" }; _body.Add(trust);
         split.Toggled += (_, _) => { if (current() && !_busy && _draft is not null) _draft = _draft with { Split = split.IsToggled }; };
         trust.Toggled += (_, _) => { if (current() && !_busy && _draft is not null) _draft = _draft with { TrustFund = trust.IsToggled }; };
@@ -286,16 +309,21 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         _body.Add(NativeTheme.Body("Review calculates the current interval cost from sources, settings and supported character effects. Nothing is saved until confirmation."));
         AddAction("Review lifestyle change", "sr5-career-lifestyle-maintenance-review", current, async token =>
         {
-            if (!Sr5PlayDecimalInput.TryParse(percentage.Text, out decimal percent)
-                || !int.TryParse(roommates.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int count))
-            { _notice = Sr5CareerFlowStrings.Text("Enter a valid percentage and whole number of roommates."); return; }
-            _draft = _draft! with { Percentage = percent, Roommates = count, Split = split.IsToggled, TrustFund = trust.IsToggled };
+            if (_numberEdits.Any(pair => !pair.Value.Valid))
+            {
+                _notice = Sr5CareerFlowStrings.Text(_numberEdits.Any(pair => !pair.Value.Valid &&
+                    pair.Key is "maintenance-percentage" or "maintenance-roommates")
+                    ? "Enter a valid percentage and whole number of roommates."
+                    : "Enter whole numbers for area, comforts, security and bonus lifestyle points.");
+                return;
+            }
+            if (_draft is null) return;
             var result = await Coordinator.PreviewCareerLifestyleMaintenanceAsync(screen, _draft, current, token);
             if (!current()) return;
             _review = result?.Preview is not null ? result : null;
             _notice = _review is null ? Message(result?.Error) : null;
         }, "Reviewing lifestyle change…");
-        AddAction("Cancel", "sr5-career-lifestyle-maintenance-draft-cancel", current, _ => { _draft = null; return Task.CompletedTask; });
+        AddAction("Cancel", "sr5-career-lifestyle-maintenance-draft-cancel", current, _ => { DiscardDraft(); return Task.CompletedTask; });
     }
 
     private void AddAction(string title, string id, Func<bool> current, Func<CancellationToken, Task> action,
@@ -349,7 +377,7 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
     {
         if (!current() || token.IsCancellationRequested) return;
         if (result is null || !Coordinator.IsCareerSocialEntryCurrent(result.Entry)) { ClearState(); return; }
-        _entry = result.Entry; _review = null; _draft = null;
+        _entry = result.Entry; _review = null; DiscardDraft();
         _completion = result.Status;
         _notice = null;
         SetFeedback(busyText: "Loading saved lifestyles…");
