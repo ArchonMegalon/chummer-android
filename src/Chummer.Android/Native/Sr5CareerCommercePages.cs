@@ -112,7 +112,7 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
             automationId: "sr5-career-custom-drug-recipe"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Vehicle and drone workshop"),
-            Text("Exact chassis → modifications and weapon mounts → Core quote → durable purchase receipt"),
+            Text("Choose a vehicle or drone, add upgrades and check the price."),
             () => Navigation.PushAsync(new Sr5CareerVehicleWorkshopPage(Coordinator)),
             enabled: Coordinator.CanEnterCareerVehicleWorkshop,
             automationId: "sr5-career-vehicle-workshop"));

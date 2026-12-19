@@ -79,7 +79,7 @@ public sealed class Sr5CareerVehicleWorkshopService(
                 || live.Checkpoint?.Phase != Sr5CareerVehicleWorkshopPhase.Editing
                 || !expected.BelongsTo(live.WorkspaceId)
                 || !expected.Matches(live.Preparation!)
-                || !SameFormSelection(displayed.Selection, live.Selection)
+                || !Sr5CareerVehicleWorkshopSelections.Equal(displayed.Selection, live.Selection)
                 || !string.Equals(displayed.Quote?.QuoteDigest, live.Quote?.QuoteDigest,
                     StringComparison.Ordinal))
                 return live with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
@@ -100,14 +100,42 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
     }
 
-    private static bool SameFormSelection(
-        CharacterVehicleWorkshopSelection left, CharacterVehicleWorkshopSelection right)
-        => Sr5CareerVehicleWorkshopSelections.Equal(
-               left with { WeaponMounts = [] }, right with { WeaponMounts = [] })
-           && left.WeaponMounts.Count == right.WeaponMounts.Count
-           && left.WeaponMounts.Zip(right.WeaponMounts).All(pair =>
-               pair.First.InstanceId == pair.Second.InstanceId
-               && pair.First.Components.SequenceEqual(pair.Second.Components));
+    public Sr5CareerVehicleWorkshopSnapshot EditReview(Sr5CareerVehicleWorkshopSnapshot displayed)
+    {
+        ArgumentNullException.ThrowIfNull(displayed);
+        CharacterWorkspaceId id = displayed.WorkspaceId;
+        Sr5CareerVehicleWorkshopSnapshot Expired() => Sr5CareerVehicleWorkshopSnapshot.Blocked(
+            id, CharacterVehicleWorkshopBlockers.StaleRevision) with
+            { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+
+        lock (_gate)
+        {
+            // Editing must never recover, replace or discard an in-flight purchase.
+            if (!displayed.IsReady || !displayed.CanConfirm
+                || displayed.Checkpoint is not { Command: { } expected } shown
+                || !shown.BelongsTo(id)
+                || checkpoints.Read(id) is not { Phase: Sr5CareerVehicleWorkshopPhase.Reviewed,
+                    Command: { } current } saved
+                || !saved.BelongsTo(id)
+                || !string.Equals(CharacterVehicleWorkshopRules.ComputeCommandDigest(expected),
+                    CharacterVehicleWorkshopRules.ComputeCommandDigest(current), StringComparison.Ordinal))
+                return Expired();
+
+            LiveAuthority live;
+            try { live = RequireLiveAuthority(id); }
+            catch (InvalidOperationException) { return Expired(); }
+            if (!live.Preparation.Exact || !saved.Matches(live.Preparation))
+                return Expired();
+
+            var editing = EditingCheckpoint(id, live.Preparation, saved.Selection);
+            var draft = Snapshot(id, live.Preparation, editing, string.Empty);
+            if (!draft.CanReview || !saved.HasFreshReview(draft.Quote!))
+                return Expired();
+
+            checkpoints.Write(editing);
+            return draft;
+        }
+    }
 
     private Sr5CareerVehicleWorkshopSnapshot ReviewLocked(Sr5CareerVehicleWorkshopSnapshot live)
     {

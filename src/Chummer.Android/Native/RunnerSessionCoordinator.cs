@@ -1101,16 +1101,23 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     internal Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopName(
         Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
         CareerSocialEntry? entry, Func<bool> currentPage)
-        => ApplyCareerVehicleWorkshopForm(displayed, customName, entry, currentPage, review: false);
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,
+            service => service.UpdateCustomName(displayed, customName));
 
     internal Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop(
         Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
         CareerSocialEntry? entry, Func<bool> currentPage)
-        => ApplyCareerVehicleWorkshopForm(displayed, customName, entry, currentPage, review: true);
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,
+            service => service.Review(displayed, customName));
+
+    internal Sr5CareerVehicleWorkshopSnapshot EditCareerVehicleWorkshopReview(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,
+            service => service.EditReview(displayed));
 
     private Sr5CareerVehicleWorkshopSnapshot ApplyCareerVehicleWorkshopForm(
-        Sr5CareerVehicleWorkshopSnapshot displayed, string? customName,
-        CareerSocialEntry? entry, Func<bool> currentPage, bool review)
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage,
+        Func<Sr5CareerVehicleWorkshopService, Sr5CareerVehicleWorkshopSnapshot> apply)
     {
         Sr5CareerVehicleWorkshopSnapshot Expired() => displayed with
         {
@@ -1125,9 +1132,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         {
             if (!Current() || _careerVehicleWorkshopService is null)
                 return Expired();
-            return review
-                ? _careerVehicleWorkshopService.Review(displayed, customName)
-                : _careerVehicleWorkshopService.UpdateCustomName(displayed, customName);
+            return apply(_careerVehicleWorkshopService);
         }
     }
 

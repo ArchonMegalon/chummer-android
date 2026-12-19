@@ -5675,4 +5675,21 @@ No specialization added. No Karma spent.</value></data>
 Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Purchase saved and linked to this training plan." xml:space="preserve"><value>Purchase saved and linked to this training plan.</value></data>
   <data name="This training plan matches a past purchase." xml:space="preserve"><value>This training plan matches a past purchase.</value></data>
+  <data name="Edit purchase" xml:space="preserve"><value>Edit purchase</value></data>
+  <data name="Choose a vehicle or drone" xml:space="preserve"><value>Choose a vehicle or drone</value></data>
+  <data name="Optional name" xml:space="preserve"><value>Optional name</value></data>
+  <data name="Add weapon mounts" xml:space="preserve"><value>Add weapon mounts</value></data>
+  <data name="Rating {0} · {1}" xml:space="preserve"><value>Rating {0} · {1}</value></data>
+  <data name="Buy {0} with the selected upgrades for {1}?" xml:space="preserve"><value>Buy {0} with the selected upgrades for {1}?</value></data>
+  <data name="The runner or available options changed. Check your choices again." xml:space="preserve"><value>The runner or available options changed. Check your choices again.</value></data>
+  <data name="This purchase was already saved." xml:space="preserve"><value>This purchase was already saved.</value></data>
+  <data name="The purchase was not saved. Review the price before trying again." xml:space="preserve"><value>The purchase was not saved. Review the price before trying again.</value></data>
+  <data name="We could not verify this purchase. It is locked to prevent a second charge." xml:space="preserve"><value>We could not verify this purchase. It is locked to prevent a second charge.</value></data>
+  <data name="Purchase undone." xml:space="preserve"><value>Purchase undone.</value></data>
+  <data name="Choose mount components" xml:space="preserve"><value>Choose mount components</value></data>
+  <data name="Choose four components" xml:space="preserve"><value>Choose four components</value></data>
+  <data name="Compatibility" xml:space="preserve"><value>Compatibility</value></data>
+  <data name="This mount fits the selected vehicle." xml:space="preserve"><value>This mount fits the selected vehicle.</value></data>
+  <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Choose the size, visibility, flexibility and controls for each mount.</value></data>
+  <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Choose a vehicle or drone, add upgrades and check the price.</value></data>
 </root>

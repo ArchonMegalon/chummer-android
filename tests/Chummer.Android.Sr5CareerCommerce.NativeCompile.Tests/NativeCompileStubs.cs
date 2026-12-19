@@ -22,6 +22,7 @@ namespace Chummer.Contracts.Presentation
 
 namespace Chummer.Android.Native
 {
+    public sealed record CareerSocialEntry;
     public sealed record CompileProfile(bool Created);
     public sealed record CompileRules(string GameEdition);
     public sealed record CompileState(
@@ -78,6 +79,20 @@ namespace Chummer.Android.Native
             => Task.FromResult(LoadCareerCustomDrugRecipe());
         public Sr5CareerCustomDrugRecipeSnapshot ReopenCareerCustomDrugRecipe(Sr5CareerCustomDrugRecipeSnapshot expected)
             => LoadCareerCustomDrugRecipe();
+        public CareerSocialEntry? CaptureCareerSocialEntry() => null;
+        public bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => false;
+        public Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopName(
+            Sr5CareerVehicleWorkshopSnapshot displayed, string? name, CareerSocialEntry? entry,
+            Func<bool> currentPage) => LoadCareerVehicleWorkshop();
+        public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop(
+            Sr5CareerVehicleWorkshopSnapshot displayed, string? name, CareerSocialEntry? entry,
+            Func<bool> currentPage) => LoadCareerVehicleWorkshop();
+        public Sr5CareerVehicleWorkshopSnapshot EditCareerVehicleWorkshopReview(
+            Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry,
+            Func<bool> currentPage) => LoadCareerVehicleWorkshop();
+        public Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
+            Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry, Func<bool> currentPage)
+            => Task.FromResult(LoadCareerVehicleWorkshop());
         public Sr5CareerVehicleWorkshopSnapshot LoadCareerVehicleWorkshop()
             => Sr5CareerVehicleWorkshopSnapshot.Blocked(
                 default,
