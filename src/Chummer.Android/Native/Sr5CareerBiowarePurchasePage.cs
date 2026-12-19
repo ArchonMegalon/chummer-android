@@ -154,8 +154,10 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
                 () => ExecuteAsync((token, current) => Coordinator.CancelCareerAugmentationReviewAsync(snapshot, current, token)), Current);
             return;
         }
+        var nameComparer = StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: true);
         var entries = preparation.Entries.Where(row => row.Kind == _kind
-            && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating).ToArray();
+            && row.Grades.Count > 0 && row.MinimumRating <= row.MaximumRating)
+            .OrderBy(row => row.Name, nameComparer).ThenBy(row => row.SourceId).ToArray();
         if (entries.Length == 0 || snapshot.Selection is not { } selected)
         {
             _body.Add(NativeTheme.Body(PurchaseText("No supported Bioware purchases are available for this runner."), NativeTheme.Muted));
@@ -165,7 +167,11 @@ public class Sr5CareerAugmentationPurchasePage : NativePageBase
         var sourceIndex = Array.FindIndex(entries, row => row.SourceId == selected.SourceId);
         if (sourceIndex < 0) { ShowRecoveryReload("The selected Bioware source changed. Reload the purchase options."); return; }
         var source = entries[sourceIndex];
-        var sourcePicker = Picker("Bioware", "bioware-purchase-source", entries.Select(row => row.Name).ToArray(), sourceIndex);
+        var duplicateNames = entries.GroupBy(row => row.Name, nameComparer).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet(nameComparer);
+        var sourceNames = entries.Select(row => duplicateNames.Contains(row.Name)
+            ? $"{row.Name} ({row.SourceBook} {row.Page} · {row.Category})" : row.Name).ToArray();
+        var sourcePicker = Picker("Bioware", "bioware-purchase-source", sourceNames, sourceIndex);
         var grades = source.Grades.ToArray();
         var gradePicker = Picker("Grade", "bioware-purchase-grade", grades.Select(grade => grade.Name).ToArray(),
             Array.FindIndex(grades, grade => grade.Id == selected.GradeId));

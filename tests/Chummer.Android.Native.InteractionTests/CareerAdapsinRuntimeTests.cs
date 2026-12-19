@@ -330,6 +330,47 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
                             await WaitAdapsinPageAsync(ui, page);
+                            var source = preparation.Entries.Single(row => row.SourceId == quote.Selection.SourceId);
+                            // Presentation-only fixtures keep distinct source identities even when names differ only by case.
+                            var pickerEntries = new[]
+                            {
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000001"), Name = "Cat's Eyes", SourceBook = "Fixture A" },
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000002"), Name = "cat's eyes", SourceBook = "Fixture B" },
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000003"), Name = "alpha" },
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000004"), Name = "Zulu" },
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000005"), Name = "Äther" },
+                                source with { SourceId = new Guid("00000000-0000-0000-0000-000000000006"), Name = "Ineligible", Grades = [] }
+                            };
+                            var pickerSelection = quote.Selection with { SourceId = pickerEntries[1].SourceId, GradeId = source.Grades.Last().Id };
+                            var pickerSnapshot = snapshot with { Selection = pickerSelection, Quote = null };
+                            string firstName = $"Cat's Eyes (Fixture A {source.Page} · {source.Category})";
+                            string selectedName = $"cat's eyes (Fixture B {source.Page} · {source.Category})";
+                            var priorSortingCulture = CultureInfo.CurrentCulture;
+                            try
+                            {
+                                foreach (string sortingCulture in new[] { "en-GB", "sv-SE" })
+                                {
+                                    // CurrentUICulture stays independent: sorting follows the user's CurrentCulture.
+                                    CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(sortingCulture);
+                                    string[] expected = sortingCulture == "sv-SE"
+                                        ? ["alpha", firstName, selectedName, "Zulu", "Äther"]
+                                        : ["alpha", "Äther", firstName, selectedName, "Zulu"];
+                                    foreach (var rows in new[] { pickerEntries.Reverse().ToArray(), pickerEntries })
+                                    {
+                                        await Show(pickerSnapshot with { Preparation = exact with { Entries = rows } });
+                                        var picker = Control<Picker>("source");
+                                        Require(picker.ItemsSource.Cast<string>().SequenceEqual(expected),
+                                            "Implant names must use culture-aware case-insensitive order, source ID ties, and duplicate-only labels.");
+                                        Require(picker.SelectedIndex == Array.IndexOf(expected, selectedName)
+                                            && IssuedElements(page).OfType<Label>().Any(l => l.Text == $"{source.Category} · Fixture B {source.Page}"),
+                                            "Sorting or rerendering selected a different source with the same visible name.");
+                                        var grade = Control<Picker>("grade");
+                                        Require((string)grade.ItemsSource[grade.SelectedIndex] == source.Grades.Single(g => g.Id == pickerSelection.GradeId).Name,
+                                            "Sorting implant names changed the selected grade.");
+                                    }
+                                }
+                            }
+                            finally { CultureInfo.CurrentCulture = priorSortingCulture; }
                             await Show(snapshot);
                             Essence(currentEssence);
                             var nuyen = IssuedElements(page).OfType<Label>().Single(l => l.Text == Sr5CareerFlowStrings.Text("Available nuyen"));
