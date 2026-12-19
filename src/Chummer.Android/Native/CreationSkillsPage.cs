@@ -89,6 +89,29 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         }
     }
 
+    protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        if (!CanReloadSavedAllocation || _revalidationAuthority is not { } original
+            || Coordinator.IsCreationSkillsStateCurrent(original)
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+
+        long appearance = CaptureAppearanceGeneration();
+        var loaded = await Task.Run(() => Coordinator.ReloadCreationSkillsForPage(original, cancellationToken),
+            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!CanReloadSavedAllocation || !IsCurrentAppearanceGeneration(appearance)
+            || !ReferenceEquals(_revalidationAuthority, original)
+            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            || loaded is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } fresh }
+            || !Coordinator.IsCreationSkillsStateCurrent(fresh)) return;
+
+        // Bind from the saved choices only. Retain the search, never an old
+        // preview or the draft session used by controls on a prior appearance.
+        _authority = _revalidationAuthority = fresh;
+        _draft = new CreationSkillsPhoneDraft();
+        _blockers = [];
+    }
+
     protected override void Refresh()
     {
         if (IsSaving) return;

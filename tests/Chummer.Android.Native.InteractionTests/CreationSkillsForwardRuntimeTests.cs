@@ -34,6 +34,8 @@ internal static partial class AfterRunAuthorityHarness
                     await coordinator.InitializeAsync();
                     await HydrateFinalizationOwnerAsync(runtime, owners, before);
                     var authority = coordinator.LoadCreationSkills().Value!;
+                    Require(coordinator.ReloadCreationSkillsForPage(authority with { }, default).Value is null,
+                        "Skills re-entry accepted an unissued copy of a snapshot.");
                     var native = authority.Authority.KnowledgeSkills.First(x => x.CanBeNativeLanguage);
                     var running = CreationSkillsPhoneAuthority.AvailableActiveSkills(authority).Single(x => x.Name == "Running");
                     CharacterCreationSkillAllocation[] allocations =
@@ -95,8 +97,14 @@ internal static partial class AfterRunAuthorityHarness
                         int loads = qualities.LoadCalls;
                         var next = (CreationQualitiesPage)navigation.Navigation.NavigationStack.Last();
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(next, "OnAppearing")));
-                        Require(qualities.LoadCalls == loads && MinimalVisible(next).OfType<Button>().Any(x => x.AutomationId == "creation-qualities-open-review"),
-                            "The handed-off catalogue was loaded twice or did not become usable.");
+                        Require(qualities.LoadCalls == loads, "The handed-off catalogue was loaded twice.");
+                        var target = MinimalVisible(next).OfType<VerticalStackLayout>()
+                            .SelectMany(layout => layout.Children.OfType<Button>())
+                            .Single(item => item.AutomationId == "creation-qualities-open-review");
+                        var reviewAction = next.ToolbarItems.Single(item => item.AutomationId == "creation-review-next-action");
+                        Require(!target.IsVisible && reviewAction.Text == target.Text
+                            && reviewAction.Command?.CanExecute(reviewAction.CommandParameter) == true,
+                            "The handed-off catalogue did not expose a usable Qualities review action in the toolbar.");
                         // A later appearance must not reuse that one-use handoff.
                         IssuedPageLifecycle(next, "OnDisappearing");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(next, "OnAppearing")));
@@ -105,9 +113,38 @@ internal static partial class AfterRunAuthorityHarness
                         await navigation.PopAsync(animated: false);
                         Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), editor),
                             "Back returned to a consumed review instead of the Skills editor.");
+                        // The retained editor belongs to the revision before confirmation.
+                        // It must display the new saved choices without reviving that review.
+                        int reads = skills.LoadCalls;
+                        int uiThread = Environment.CurrentManagedThreadId;
+                        skills.BeforeLoad = () => Require(Environment.CurrentManagedThreadId != uiThread,
+                            "Skills re-entry loaded its new snapshot on the UI thread.");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+                        string token = new(running.SourceSkillId.ToLowerInvariant()
+                            .Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
+                        var search = MinimalVisible(editor).OfType<SearchBar>().Single();
+                        search.Text = running.Name;
+                        await editor.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+                        Slider Rating() => MinimalVisible(editor).OfType<Slider>().Single(x =>
+                            x.AutomationId == "creation-skills-slider-active-" + token);
+                        Require(Rating().Value == 1 && skills.LoadCalls == reads + 1
+                            && !coordinator.IsCreationSkillsStateCurrent(authority),
+                            "Back did not restore the saved rating with a new Skills snapshot.");
+                        IssuedPageLifecycle(editor, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+                        Require(Rating().Value == 1 && skills.LoadCalls == reads + 1 && skills.ConfirmCalls == 1,
+                            "A second Skills appearance lost the rating, reloaded a current state, or saved again.");
+                        skills.BeforeLoad = null;
+                        IssuedPageLifecycle(editor, "OnDisappearing");
                     }
                     else Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), review),
                         "An uncertain, failed or departed continuation stole navigation.");
+                    if (scenario is "owner-b" or "owner-aba")
+                    {
+                        int reads = skills.LoadCalls;
+                        Require(coordinator.ReloadCreationSkillsForPage(authority, default).Value is null
+                            && skills.LoadCalls == reads, "An old Skills page loaded after an owner change.");
+                    }
                     if (scenario == "unknown") Require(qualities.LoadCalls == 0, "An uncertain commit entered the next step.");
                     if (scenario == "load-fault")
                     {
