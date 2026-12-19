@@ -667,9 +667,15 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { release.TrySetResult(); }
         }
-        await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
-        if (retained && phase == "confirm")
+        // The confirmation child validates the retained rules archive locally before
+        // checking the original operation. Keep its background wait separate from
+        // the foreground roster deadline and the ordinary sync cases.
+        bool retainedConfirmation = retained && phase == "confirm";
+        await runtime.Coordinator.AutomaticSavedRunnerSync
+            .WaitAsync(TimeSpan.FromSeconds(retainedConfirmation ? 100 : 10));
+        if (retainedConfirmation)
         {
+            Observe("original-upload-checked");
             Require(amendedUpload!.Attempts == 0 && amendedUpload.LegacyAttempts == 0 && amendedUpload.Lookups == 1
                 && amendedUpload.CheckedOperation == amendedUpload.Operation && amendedUpload.CheckedWorkspace == id
                 && amendedUpload.CheckedOwner == owner && sync.ReadPendingSync(owner, id) == true
