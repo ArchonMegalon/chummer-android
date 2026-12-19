@@ -332,7 +332,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         var copies = catalog.Rows.Where(candidate => string.Equals(candidate.Name, row.Name,
             StringComparison.CurrentCultureIgnoreCase)).OrderBy(candidate => candidate.InstanceId).ToList();
         return copies.Count > 1
-            ? Sr5CareerFlowStrings.Format("{0} · copy {1} of {2}", row.Name,
+            ? Sr5CareerFlowStrings.Format("{0} · Copy {1} of {2}", row.Name,
                 copies.FindIndex(candidate => ReferenceEquals(candidate, row)) + 1, copies.Count)
             : row.Name;
     }
