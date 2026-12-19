@@ -15,6 +15,7 @@ internal static partial class AfterRunAuthorityHarness
     internal static async Task RunCareerAdapsinAsync(string contentRoot)
     {
         await RunCareerAugmentationWaitFeedbackAsync(contentRoot);
+        await RunCareerAugmentationEditingSummaryAsync(contentRoot);
         string sources = Directory.CreateTempSubdirectory("chummer-adapsin-sources-").FullName;
         string state = Directory.CreateTempSubdirectory("chummer-adapsin-career-").FullName;
         string? evidence = Environment.GetEnvironmentVariable("CHUMMER_ADAPSIN_EVIDENCE_DIRECTORY");
@@ -214,6 +215,199 @@ internal static partial class AfterRunAuthorityHarness
             Application.Current = priorApplication;
             Directory.Delete(state, true); Directory.Delete(sources, true);
         }
+    }
+
+    // Use real controls and Core quotes, varying the preparation independently to check the source of each metric.
+    internal static async Task RunCareerAugmentationEditingSummaryAsync(string contentRoot)
+    {
+        var priorApplication = Application.Current;
+        var priorCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                await using var runtime = new NativeRewardRuntime(contentRoot,
+                    retainedRuleSources: true, careerAugmentationPurchases: true);
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                var authority = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
+                const string xml = """
+                    <character><name>Owned implant shop summary fixture</name><gameedition>SR5</gameedition>
+                    <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype><buildmethod>Priority</buildmethod>
+                    <createdversion>5.225.0</createdversion><appversion>5.225.0</appversion><created>True</created>
+                    <excon>False</excon><karma>30</karma><nuyen>1000000000</nuyen><magenabled>False</magenabled>
+                    <resenabled>False</resenabled><depenabled>False</depenabled>
+                    <attributes><attribute><name>ESS</name><metatypemax>6</metatypemax></attribute></attributes>
+                    <customdatadirectorynames/><improvements/><cyberwares/><contacts/><expenses/></character>
+                    """;
+                foreach (var kind in new[] { CharacterAugmentationKind.Bioware, CharacterAugmentationKind.Cyberware })
+                {
+                    var preparation = authority.PrepareAugmentation(xml, 1, kind);
+                    Require(preparation.Exact, string.Join("; ", preparation.Blockers));
+                    var quote = preparation.Entries.Where(row => row.Kind == kind && row.Grades.Count > 0
+                            && row.MinimumRating <= row.MaximumRating)
+                        .Select(row => authority.QuoteAugmentation(preparation, Sr5CareerAugmentationSelection.ForSource(row)))
+                        .First(row => row.Allowed && row.ChargedCost > 0m && row.InstalledEssence > 0m);
+                    var poor = authority.PrepareAugmentation(xml.Replace("<nuyen>1000000000</nuyen>", "<nuyen>0</nuyen>", StringComparison.Ordinal), 1, kind);
+                    var refused = authority.QuoteAugmentation(poor, quote.Selection);
+                    Require(poor.Exact && !refused.Allowed, "Summary fixture needs a blocked Core quote.");
+                    var unknown = preparation with { Exact = false };
+                    var command = new CharacterAugmentationPurchaseCommand(new("local", "owned-shop-summary", Guid.NewGuid()),
+                        1, preparation.CharacterDigest, preparation.CatalogDigest, quote.QuoteDigest, preparation.SettingsProfileId,
+                        quote.Selection, [Guid.NewGuid()], Guid.NewGuid(), new DateTimeOffset(2081, 5, 6, 7, 8, 9, TimeSpan.Zero));
+                    var applied = authority.MaterializeAugmentation(xml, 1, command);
+                    Require(applied.Applied && applied.Receipt is not null, "Summary fixture needs a Core receipt.");
+                    foreach (string culture in new[] { "en-GB", "de-DE", "es-MX" })
+                    {
+                        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                        IReadOnlyList<CharacterAugmentationPurchaseExclusion> exclusions =
+                        [
+                            new(Guid.NewGuid(), "First option", "Requires another implant"),
+                            new(Guid.NewGuid(), "Second option", "No compatible grade")
+                        ];
+                        // Deliberately differs from both quote values: the summary must read preparation, not infer Essence.
+                        const decimal currentEssence = 4.875m;
+                        Require(quote.PreviousEssence != currentEssence && quote.NewEssence != currentEssence,
+                            "Controlled summary value must distinguish the preparation from the quote.");
+                        var exact = preparation with { CurrentEssence = currentEssence, Exclusions = exclusions };
+                        var snapshot = new Sr5CareerAugmentationPurchaseSnapshot(default, 1, 1,
+                            poor with { CurrentEssence = currentEssence, Exclusions = exclusions }, quote.Selection,
+                            refused, null, null, null, Sr5CareerAugmentationPurchaseStatus.Editing, string.Empty, []);
+                        var page = new Sr5CareerAugmentationPurchasePage(runtime.Coordinator, kind);
+                        var window = new Window(new NavigationPage(page));
+                        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                        string prefix = kind == CharacterAugmentationKind.Bioware ? "bioware-purchase-" : "cyberware-purchase-";
+                        var execute = typeof(Sr5CareerAugmentationPurchasePage).GetMethod("ExecuteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                        int actions = 0;
+                        Task Show(Sr5CareerAugmentationPurchaseSnapshot value)
+                        {
+                            Func<CancellationToken, Func<bool>, Task<Sr5CareerAugmentationPurchaseSnapshot>> action = (_, _) =>
+                            { ++actions; return Task.FromResult(value); };
+                            return (Task)execute.Invoke(page, [action])!;
+                        }
+                        T Control<T>(string suffix) where T : Element
+                            => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == prefix + suffix);
+                        void Essence(decimal? expected)
+                        {
+                            string label = Sr5CareerFlowStrings.Text("Essence before");
+                            Require(IssuedElements(page).OfType<Label>().Count(l => l.Text == label) == (expected.HasValue ? 1 : 0),
+                                "Current Essence was missing, duplicated, or shown without authority.");
+                            if (expected.HasValue) Require(AdapsinMetric(page, label) == expected.Value, "Summary did not use exact preparation Essence.");
+                        }
+                        void DisclosureCycle()
+                        {
+                            var toggle = Control<Button>("exclusions-toggle");
+                            var details = Control<VerticalStackLayout>("exclusions");
+                            string heading = Sr5CareerFlowStrings.Text("Unavailable options") + " (" + exclusions.Count.ToString(CultureInfo.InvariantCulture) + ")";
+                            Require(toggle.Text == "▸ " + heading && !details.IsVisible && details.Children.Count == 0,
+                                "Unavailable options must start collapsed with a localized count and no built rows.");
+                            var controls = body.Children.ToArray();
+                            int previousActions = actions;
+                            ((IButtonController)toggle).SendClicked();
+                            Require(toggle.Text == "▾ " + heading && details.IsVisible
+                                && details.Children.OfType<Label>().Select(l => l.Text).SequenceEqual(
+                                    exclusions.Select(row => $"{row.Name}: {row.Reason}")),
+                                "Expanding unavailable options lost an exclusion or did not build rows on demand.");
+                            var cachedRows = details.Children.ToArray();
+                            ((IButtonController)toggle).SendClicked();
+                            Require(toggle.Text == "▸ " + heading && !details.IsVisible, "Unavailable options did not visibly collapse.");
+                            ((IButtonController)toggle).SendClicked();
+                            ((IButtonController)toggle).SendClicked();
+                            Require(actions == previousActions && body.Children.SequenceEqual(controls)
+                                && details.Children.SequenceEqual(cachedRows),
+                                "Disclosure toggles reran a quote, replaced editing controls, or rebuilt cached rows.");
+                        }
+                        try
+                        {
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                            await WaitAdapsinPageAsync(ui, page);
+                            await Show(snapshot);
+                            Essence(currentEssence);
+                            var nuyen = IssuedElements(page).OfType<Label>().Single(l => l.Text == Sr5CareerFlowStrings.Text("Available nuyen"));
+                            var essence = IssuedElements(page).OfType<Label>().Single(l => l.Text == Sr5CareerFlowStrings.Text("Essence before"));
+                            Require(body.Children.IndexOf((Grid)essence.Parent) == body.Children.IndexOf((Grid)nuyen.Parent) + 1
+                                && !Control<Button>("review").IsEnabled,
+                                "Blocked quote hid the adjacent Essence metric or eagerly read exclusions.");
+                            DisclosureCycle();
+                            var staleToggle = Control<Button>("exclusions-toggle");
+                            var staleDetails = Control<VerticalStackLayout>("exclusions");
+                            snapshot = snapshot with { Preparation = exact, Quote = quote };
+                            await Show(snapshot);
+                            Essence(currentEssence);
+                            Require(Control<Button>("review").IsEnabled, "Allowed quote changed summary authority or eagerly built exclusions.");
+                            ((IButtonController)staleToggle).SendClicked();
+                            Require(!staleDetails.IsVisible && Control<Button>("exclusions-toggle").Text.StartsWith("▸ ", StringComparison.Ordinal),
+                                "A stale disclosure callback changed old or current controls.");
+                            DisclosureCycle();
+                            var detachedToggle = Control<Button>("exclusions-toggle");
+                            var detachedDetails = Control<VerticalStackLayout>("exclusions");
+                            var pageType = typeof(Sr5CareerAugmentationPurchasePage);
+                            pageType.GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                                [snapshot, pageType.GetField("_generation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page),
+                                    typeof(NativePageBase).GetMethod("CaptureAppearanceGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)]);
+                            ((IButtonController)detachedToggle).SendClicked();
+                            Require(!detachedDetails.IsVisible, "A same-generation render left a detached disclosure active.");
+                            Essence(currentEssence);
+                            DisclosureCycle();
+                            Control<Entry>("quantity").Text = "2";
+                            Essence(currentEssence);
+                            Require(!Control<Button>("review").IsEnabled
+                                && !IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Essence after")),
+                                "Editing options cleared current Essence or kept the obsolete quote.");
+                            var withoutTotal = exact with { CurrentEssence = null };
+                            await Show(snapshot with { Preparation = withoutTotal, Quote = refused });
+                            Essence(null);
+                            await Show(snapshot with { Preparation = withoutTotal, Quote = quote with { PreviousEssence = null, NewEssence = null } });
+                            Require(AdapsinMetricText(page, Sr5CareerFlowStrings.Text("Essence before")) == Sr5CareerFlowStrings.Text("Unavailable"),
+                                "A missing total must remain unavailable on the quote.");
+                            await Show(snapshot with { Preparation = exact with { CurrentEssence = 0m }, Quote = refused });
+                            Essence(0m);
+                            const string blocker = "Owned summary fixture blocker.";
+                            await Show(snapshot with { Preparation = unknown with { CurrentEssence = currentEssence, Exclusions = exclusions }, Blockers = [blocker] });
+                            Essence(null);
+                            Require(IssuedElements(page).OfType<Label>().Any(l => l.Text == blocker), "Complete blocker lost its useful reason.");
+                            DisclosureCycle();
+                            await Show(snapshot with { Preparation = exact with { Entries = [] }, Selection = null, Quote = null });
+                            Essence(currentEssence);
+                            Require(!IssuedElements(page).Any(e => e.AutomationId == prefix + "source"), "No-entry fixture unexpectedly rendered a picker.");
+                            DisclosureCycle();
+                            await Show(snapshot with { Preparation = exact with { Exclusions = [] } });
+                            Require(!IssuedElements(page).Any(e => e.AutomationId == prefix + "exclusions-toggle"), "Empty exclusions rendered a disclosure.");
+                            await Show(snapshot with { Status = Sr5CareerAugmentationPurchaseStatus.Reviewed, Command = command });
+                            if (quote.PreviousEssence is null)
+                                Require(AdapsinMetricText(page, Sr5CareerFlowStrings.Text("Essence before")) == Sr5CareerFlowStrings.Text("Unavailable"),
+                                    "Review invented a total for ordinary cyberware.");
+                            else
+                                Essence(quote.PreviousEssence);
+                            foreach (var status in new[] { Sr5CareerAugmentationPurchaseStatus.Pending, Sr5CareerAugmentationPurchaseStatus.Applied })
+                            {
+                                await Show(snapshot with { Status = status, Command = command,
+                                    Pending = new Sr5CareerAugmentationPending(command, true), Receipt = status == Sr5CareerAugmentationPurchaseStatus.Applied ? applied.Receipt : null });
+                                Essence(null);
+                                Require(!IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text("Essence after")),
+                                    "Outstanding receipt displayed quote Essence.");
+                            }
+                            await Show(snapshot);
+                            var departedToggle = Control<Button>("exclusions-toggle");
+                            var departedDetails = Control<VerticalStackLayout>("exclusions");
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            ((IButtonController)departedToggle).SendClicked();
+                            Require(!departedDetails.IsVisible && departedDetails.Children.Count == 0, "Departed disclosure callback built exclusions.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                            await WaitAdapsinPageAsync(ui, page);
+                            await Show(snapshot);
+                            ((IButtonController)departedToggle).SendClicked();
+                            Essence(currentEssence);
+                            DisclosureCycle();
+                        }
+                        finally { IssuedPageLifecycle(page, "OnDisappearing"); window.Page = null; }
+                    }
+                }
+            });
+            Console.WriteLine("PASS augmentation editing summary: exact/unknown/zero Essence, blocked/allowed/review/receipt states, lazy complete exclusions, repeated renders and stale callbacks in bioware and typed cyberware.");
+        }
+        finally { CultureInfo.CurrentUICulture = priorCulture; Application.Current = priorApplication; }
     }
 
     // Hold the original task at the page boundary without issuing a Core purchase.

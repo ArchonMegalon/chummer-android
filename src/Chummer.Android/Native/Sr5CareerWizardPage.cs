@@ -271,9 +271,13 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("Career · Learn spells"),
             Sr5CareerFlowStrings.Text("Review spell learning and recover pending results."),
-            () => Current() ? RunAsync(() => Current()
-                ? Navigation.PushAsync(new CareerSpellLearningPage(Coordinator, entry)) : Task.CompletedTask)
-                : Task.CompletedTask,
+            () => Current() ? RunAsync(async () =>
+            {
+                if (!Current()) return;
+                var destination = new CareerSpellLearningPage(Coordinator, entry);
+                await Navigation.PushAsync(destination);
+                await destination.CompleteInitialNavigationAsync();
+            }) : Task.CompletedTask,
             automationId: "sr5-career-family-spell-learning"));
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("Career · Learn complex forms"),
