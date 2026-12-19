@@ -628,6 +628,22 @@ internal static partial class AfterRunAuthorityHarness
         => typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", throwOnError: true)!
             .GetMethod("PropagateUpClicked")!.Invoke(button, null);
 
+    private static async Task ShowSavedRewardOptionsAsync(
+        Sr5AfterRunRewardWizardPage page, IssuedPageUiContext ui)
+    {
+        // A newly constructed page keeps its taps cancelled until it appears.
+        await ui.DrainDispatchedAsyncVoidAsync();
+        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+        await ui.DrainDispatchedAsyncVoidAsync();
+        var view = RewardPageView(page);
+        var button = RewardElement<Button>(view, "sr5-reward-options-toggle");
+        Require(button.IsVisible && button.IsEnabled, "Saved reward has no further-actions button.");
+        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+        await ui.DrainDispatchedAsyncVoidAsync();
+        Require(RewardElement<View>(view, "sr5-reward-options").IsVisible,
+            "The live reward page did not expand its saved-result panel.");
+    }
+
     private static async Task ExpandRewardOptionsAsync(Sr5AfterRunRewardView view)
     {
         var button = RewardElement<Button>(view, "sr5-reward-options-toggle");
@@ -686,8 +702,7 @@ internal static partial class AfterRunAuthorityHarness
         await ExpectConsequencesRejectedAsync(() => InvokeTokenPageActionAsync(page, "OpenDowntimeAsync", default));
         Require(navigation.Navigation.NavigationStack.Count == 1, "Unconfirmed continuation changed navigation.");
         await reward.ConfirmAsync();
-        view.Refresh();
-        await ExpandRewardOptionsAsync(view);
+        await ShowSavedRewardOptionsAsync(page, ui);
         Require(button.IsEnabled && button.IsVisible && reward.CanContinue, "Saved reward did not enable local planning.");
         var store = new FileWorkspaceStore(runtime.StateDirectory);
         var rewarded = store.Get(runtime.Id).Value!;
@@ -698,6 +713,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(navigation.Navigation.NavigationStack.Count == 1, "Canceled continuation pushed a calendar.");
         }
         await NativeRewardDowntimeClickGateAsync(reward);
+        IssuedPageLifecycle(page, "OnDisappearing");
         var expiredEntry = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, reward);
         var expiredNavigation = new NavigationPage(expiredEntry);
         await InvokeTokenPageActionAsync(expiredEntry, "OpenDowntimeAsync", default);
@@ -711,8 +727,13 @@ internal static partial class AfterRunAuthorityHarness
         IssuedPageLifecycle(expiredCalendar, "OnDisappearing");
         await NativeRewardDowntimeProjectionExpirationAsync(runtime, reward, rewarded, ui);
         RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
-        await InvokeTokenPageActionAsync(page, "OpenDowntimeAsync", default);
+        // Recovery replaced the handoff. Reopen options for that saved result.
+        await ShowSavedRewardOptionsAsync(page, ui);
+        Require(button.IsEnabled && button.IsVisible, "Reopened reward did not offer Downtime.");
+        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+        await ui.DrainDispatchedAsyncVoidAsync();
         Require(navigation.CurrentPage is Sr5DowntimeCalendarWizardPage, "Local continuation did not reuse the governed Calendar wizard.");
+        IssuedPageLifecycle(page, "OnDisappearing");
         var calendar = (Sr5DowntimeCalendarWizardPage)navigation.CurrentPage;
         await ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
         RefreshCalendar(calendar);
@@ -964,17 +985,17 @@ internal static partial class AfterRunAuthorityHarness
         foreach (var control in new View[] { form, preview, review, apply })
             control.PropertyChanged += ObserveOffer;
 
-        // Only pause the presenter's real document read inside Calendar projection.
-        // The coordinator's before/after authority reads retain the real client.
+        // Saved Calendar projects between two owner-bound coordinator reads.
+        // Pause the first read after it returns, before the screen sees its result.
         var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
         var probe = (AfterRunCalendarProjectionProxy)(object)client;
         probe.Inner = runtime.Client;
-        var clientField = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var originalClient = clientField.GetValue(runtime.Presenter);
+        var clientField = typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = clientField.GetValue(runtime.Coordinator);
         Task? loading = null;
         try
         {
-            clientField.SetValue(runtime.Presenter, client);
+            clientField.SetValue(runtime.Coordinator, client);
             loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
             await Task.WhenAny(probe.ReadCompleted.Task, loading).WaitAsync(TimeSpan.FromSeconds(30));
             Require(probe.ReadCompleted.Task.IsCompletedSuccessfully && !loading.IsCompleted,
@@ -1019,7 +1040,7 @@ internal static partial class AfterRunAuthorityHarness
             try { if (loading is not null) await loading.WaitAsync(TimeSpan.FromSeconds(30)); }
             finally
             {
-                clientField.SetValue(runtime.Presenter, originalClient);
+                clientField.SetValue(runtime.Coordinator, originalClient);
                 IssuedPageLifecycle(calendar, "OnDisappearing");
                 foreach (var control in new View[] { form, preview, review, apply })
                     control.PropertyChanged -= ObserveOffer;
@@ -1256,10 +1277,18 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task NativeRewardConsequencesContinuationIsReadOnlyAsync(string contentRoot)
     {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(() => NativeRewardConsequencesContinuationIsReadOnlyOnUiAsync(contentRoot, ui));
+    }
+
+    private static async Task NativeRewardConsequencesContinuationIsReadOnlyOnUiAsync(
+        string contentRoot, IssuedPageUiContext ui)
+    {
         await using var runtime = new NativeRewardRuntime(contentRoot);
         await runtime.LoadRunnerAsync();
         var model = await runtime.PrepareRewardAsync();
         var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, model);
+        var navigation = new NavigationPage(page);
         var view = RewardPageView(page);
         var button = RewardElement<Button>(view, "sr5-reward-consequences");
         Require(button is not null, "The saved local reward has no continuation to independently reviewed run consequences.");
@@ -1273,8 +1302,7 @@ internal static partial class AfterRunAuthorityHarness
         await ExpectConsequencesRejectedAsync(() => unconfirmed.PrepareConsequencesAsync(default));
         Require(queries == 0, "Unconfirmed reward queried governed proposals.");
         await model.ConfirmAsync();
-        view.Refresh();
-        await ExpandRewardOptionsAsync(view);
+        await ShowSavedRewardOptionsAsync(page, ui);
         Require(model.CanContinue && button.IsEnabled && button.IsVisible,
             "Fresh saved reward did not enable the explicit read-only consequence query.");
         var stored = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
@@ -1282,8 +1310,9 @@ internal static partial class AfterRunAuthorityHarness
         Require(editor.WorkspaceId == runtime.Id && editor.WorkspaceRevision == stored.SavedRevision
                 && editor.Status == Sr5AfterRunCatalogStatus.Unavailable && editor.Candidates.Count == 0,
             "Missing governed proposal authority was replaced by a fabricated run or consequence quote.");
-        var navigation = new NavigationPage(page);
-        await page.OpenConsequencesAsync(default).WaitAsync(TimeSpan.FromSeconds(10));
+        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+        await ui.DrainDispatchedAsyncVoidAsync();
+        IssuedPageLifecycle(page, "OnDisappearing");
         Require(navigation.Navigation.NavigationStack.Count == 2
                 && navigation.CurrentPage is Sr5AfterRunSettlementWizardPage,
             "Read-only continuation did not reach the existing governed proposal page.");
