@@ -21,7 +21,8 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (bool cancel in new[] { false, true })
                 {
                     using var release = new ManualResetEventSlim();
-                    var service = new WaitingFocusService(release);
+                    using var listRelease = new ManualResetEventSlim();
+                    var service = new WaitingFocusService(release) { ListRelease = listRelease };
                     await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true, focusBonding: service);
                     await runtime.Coordinator.InitializeAsync();
                     await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
@@ -39,18 +40,71 @@ internal static partial class AfterRunAuthorityHarness
                     var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                         ?? throw new InvalidOperationException("SETUP: saved Career runner was not admitted.");
                     var page = new CareerFocusBondingPage(runtime.Coordinator, entry);
+                    var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                    void RequireLoading()
+                    {
+                        Require(body.Children.Count == 3
+                            && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-loading"
+                                && x.IsVisible && x.Text == Sr5CareerFlowStrings.Text("Loading…"))
+                            && body.Children.OfType<ActivityIndicator>().SingleOrDefault() is { IsVisible: true, IsRunning: true }
+                            && !body.Children.Any(x => x is Button or Picker),
+                            "Focus catalog loading must show localized feedback and activity without old content or actions.");
+                    }
+                    RequireLoading();
                     var root = new ContentPage();
                     var navigation = new NavigationPage(root);
                     await navigation.PushAsync(page, false);
                     var window = new Window(navigation);
                     Task? waiting = null;
+                    Task? loading = null;
                     const string stopId = "sr5-career-focus-bonding-stop";
-                    var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
                     Button? FindStop() => body.Children.OfType<Button>().SingleOrDefault(x => x.AutomationId == stopId);
                     try
                     {
-                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        await service.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(!loading.IsCompleted, "The initial focus catalog read was not held.");
+                        RequireLoading();
+                        listRelease.Set();
+                        await JoinIssuedPageAsync(loading);
                         await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-loading")
+                            && !body.Children.OfType<ActivityIndicator>().Any(x => x.IsVisible && x.IsRunning),
+                            "Focus loading feedback remained after the initial catalog read.");
+                        var oldPickers = body.Children.OfType<Picker>().ToArray();
+                        foreach (var picker in oldPickers.Where(x => x.IsEnabled)) picker.SelectedIndex = 0;
+                        var oldAction = body.Children.OfType<Button>()
+                            .Single(x => x.AutomationId == "focus-bonding-review-" + service.Focus.ToString("N"));
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        listRelease.Reset();
+                        service.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        RequireLoading();
+                        await service.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        ((IButtonController)oldAction).SendClicked();
+                        Require(service.PreviewCalls == 0 && oldPickers.All(x => !body.Children.Contains(x)),
+                            "Focus re-entry retained old choices or admitted an old review callback.");
+                        RequireLoading();
+                        if (cancel)
+                        {
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            var departedBody = body.Children.ToArray();
+                            listRelease.Set();
+                            await JoinIssuedPageAsync(loading);
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            Require(body.Children.SequenceEqual(departedBody), "A departed focus catalog read rendered its stale return.");
+                            listRelease.Reset();
+                            service.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                            loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                            await service.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            RequireLoading();
+                        }
+                        listRelease.Set();
+                        await JoinIssuedPageAsync(loading);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-loading")
+                            && !body.Children.OfType<ActivityIndicator>().Any(x => x.IsVisible && x.IsRunning),
+                            "Focus re-entry did not replace loading feedback with the current catalog.");
                         var pickers = body.Children.OfType<Picker>().ToArray();
                         var editable = pickers.Where(x => x.IsEnabled).ToArray();
                         Require(editable.Length == 3 && pickers.Length == 4, "Expected weapon, spirit and power choices plus a fixed weapon.");
@@ -87,7 +141,9 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     finally
                     {
+                        listRelease.Set();
                         release.Set();
+                        if (loading is not null) await JoinIssuedPageAsync(loading);
                         if (waiting is not null) await JoinIssuedPageAsync(waiting);
                         IssuedPageLifecycle(page, "OnDisappearing");
                         window.Page = null;
@@ -95,7 +151,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await CareerFocusFullJournalDoesNotStartAsync(contentRoot);
             });
-            Console.WriteLine("PASS Focus bonding waiting feedback, fixed pickers, single preview and cancellation.");
+            Console.WriteLine("PASS Focus bonding catalog loading, re-entry, stale returns, fixed pickers, preview and cancellation.");
         }
         finally { CultureInfo.CurrentUICulture = priorCulture; }
     }
@@ -223,6 +279,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class WaitingFocusService(ManualResetEventSlim release) : ICharacterCareerFocusBondingService
     {
+        internal TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal ManualResetEventSlim ListRelease = null!;
         internal readonly TaskCompletionSource<CharacterCareerFocusBondingRequest> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Guid Focus = Guid.NewGuid();
         internal readonly CharacterCareerFocusBondingPower Power = new(Guid.NewGuid(), "Improved Reflexes", "");
@@ -231,6 +289,8 @@ internal static partial class AfterRunAuthorityHarness
 
         public CharacterCareerFocusBondingListResult List(OwnerContextStamp owner, CharacterWorkspaceId workspaceId, long expectedRevision)
         {
+            ListEntered.TrySetResult();
+            if (!ListRelease.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Focus catalog read was not released.");
             var weapon = new CharacterCareerFocusBondingWeapon(Guid.NewGuid(), "Sword");
             return new(CharacterCareerFocusBondingOutcome.Available, [
                 new(Guid.NewGuid(), "Weapon Focus", 1, true) { Weapons = [weapon], WeaponId = weapon.WeaponId },

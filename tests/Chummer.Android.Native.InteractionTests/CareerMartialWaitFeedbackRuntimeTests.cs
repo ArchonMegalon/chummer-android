@@ -35,7 +35,9 @@ internal static partial class AfterRunAuthorityHarness
                     var service = DispatchProxy.Create<ICharacterCareerMartialAcquisitionService, CareerMartialFeedbackProxy>();
                     var gate = (CareerMartialFeedbackProxy)service;
                     using var release = new ManualResetEventSlim();
+                    using var listRelease = new ManualResetEventSlim();
                     gate.Release = release;
+                    gate.ListRelease = listRelease;
                     await using var runtime = new NativeRewardRuntime(sources, retainedRuleSources: true,
                         martialAcquisitionDecorator: inner => { gate.Inner = inner; return service; });
                     await runtime.Coordinator.InitializeAsync();
@@ -54,11 +56,23 @@ internal static partial class AfterRunAuthorityHarness
                     var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                         ?? throw new InvalidOperationException("SETUP: saved Career runner was not admitted.");
                     var page = new CareerMartialAcquisitionPage(runtime.Coordinator, entry);
+                    var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                    void RequireLoading()
+                    {
+                        Require(body.Children.Count == 3
+                            && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-loading"
+                                && x.IsVisible && x.Text == Sr5CareerFlowStrings.Text("Loading…"))
+                            && body.Children.OfType<ActivityIndicator>().SingleOrDefault() is { IsVisible: true, IsRunning: true }
+                            && !body.Children.Any(x => x is Button or Picker),
+                            "Martial catalog loading must show localized feedback and activity without old content or actions.");
+                    }
+                    RequireLoading();
                     var root = new ContentPage();
                     var navigation = new NavigationPage(root);
                     await navigation.PushAsync(page, false);
                     var window = new Window(navigation);
                     Task? waiting = null;
+                    Task? loading = null;
                     Button Find(string id) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == id);
                     async Task Click(Button button)
                     {
@@ -68,15 +82,58 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     try
                     {
-                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        await gate.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(!loading.IsCompleted, "The initial martial catalog read was not held.");
+                        RequireLoading();
+                        listRelease.Set();
+                        await JoinIssuedPageAsync(loading);
                         await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-loading")
+                            && !body.Children.OfType<ActivityIndicator>().Any(x => x.IsVisible && x.IsRunning),
+                            "Martial loading feedback remained after the initial catalog read.");
                         Require(!Find("sr5-career-martial-stop").IsVisible, "Stop waiting was visible while idle.");
                         await Click(Find("sr5-career-martial-art"));
-                        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
                         var reviews = body.Children.OfType<Button>()
                             .Where(x => x.AutomationId?.StartsWith("sr5-career-martial-review-", StringComparison.Ordinal) == true).ToArray();
                         Require(reviews.Length >= 20, "SETUP: fixture needs a long, available martial arts catalog.");
                         var button = reviews[^1];
+                        var oldChoice = Find("sr5-career-martial-art");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        listRelease.Reset();
+                        gate.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                        RequireLoading();
+                        await gate.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        ((IButtonController)button).SendClicked();
+                        ((IButtonController)oldChoice).SendClicked();
+                        Require(gate.PreviewCalls == 0 && reviews.All(x => !body.Children.Contains(x)),
+                            "Martial re-entry retained the old catalog or admitted an old review callback.");
+                        RequireLoading();
+                        if (cancel)
+                        {
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            var departedBody = body.Children.ToArray();
+                            listRelease.Set();
+                            await JoinIssuedPageAsync(loading);
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            Require(body.Children.SequenceEqual(departedBody), "A departed martial catalog read rendered its stale return.");
+                            listRelease.Reset();
+                            gate.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                            loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                            await gate.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                            RequireLoading();
+                        }
+                        listRelease.Set();
+                        await JoinIssuedPageAsync(loading);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(!body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-loading")
+                            && !body.Children.OfType<ActivityIndicator>().Any(x => x.IsVisible && x.IsRunning),
+                            "Martial re-entry did not replace loading feedback with the current catalog.");
+                        reviews = body.Children.OfType<Button>()
+                            .Where(x => x.AutomationId?.StartsWith("sr5-career-martial-review-", StringComparison.Ordinal) == true).ToArray();
+                        Require(reviews.Length >= 20, "Martial re-entry did not restore the selected art catalog.");
+                        button = reviews[^1];
                         var normalLabel = button.Text;
                         var stop = Find("sr5-career-martial-stop");
                         var close = Find("sr5-career-martial-close");
@@ -110,14 +167,16 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     finally
                     {
+                        listRelease.Set();
                         release.Set();
+                        if (loading is not null) await JoinIssuedPageAsync(loading);
                         if (waiting is not null) await JoinIssuedPageAsync(waiting);
                         IssuedPageLifecycle(page, "OnDisappearing");
                         window.Page = null;
                     }
                 }
             });
-            Console.WriteLine("PASS Martial arts waiting feedback: preview, cancellation and Close.");
+            Console.WriteLine("PASS Martial arts catalog loading, re-entry, stale returns, preview, cancellation and Close.");
         }
         finally
         {
@@ -127,16 +186,23 @@ internal static partial class AfterRunAuthorityHarness
     }
 }
 
-// Delay the real Core preview response; the shipping service supplies all results.
+// Delay real Core catalog and preview responses; the shipping service supplies all results.
 public class CareerMartialFeedbackProxy : DispatchProxy
 {
     public ICharacterCareerMartialAcquisitionService Inner = null!;
     public ManualResetEventSlim Release = null!;
+    public ManualResetEventSlim ListRelease = null!;
+    public TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int PreviewCalls;
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
+        if (targetMethod!.Name == nameof(ICharacterCareerMartialAcquisitionService.List))
+        {
+            ListEntered.TrySetResult();
+            if (!ListRelease.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Martial catalog read was not released.");
+        }
         if (targetMethod!.Name == nameof(ICharacterCareerMartialAcquisitionService.Preview))
         {
             Interlocked.Increment(ref PreviewCalls);

@@ -41,6 +41,7 @@ public sealed partial class CreationGearPage : NativePageBase
     private bool _ready;
     private bool _loading = true;
     private VerticalStackLayout _basketBody = new() { Spacing = 14 };
+    private VerticalStackLayout _budgetCard = new() { Spacing = 6 };
     private VerticalStackLayout _basketDetails = new() { Spacing = 6 };
     private sealed record CatalogRow(CharacterCreationGearCatalogOption Option, Border Card,
         Button Add, Label Quantity, string Description);
@@ -307,9 +308,9 @@ public sealed partial class CreationGearPage : NativePageBase
             && CharacterCreationResourcesRules.DigestsEqual(receipt.RawCharacterXmlDigest, state.Binding.RawCharacterXmlDigest))
             _technicalDetails.Add(CreationResourcesPreviewPage.CreateReceiptDetails(receipt));
         AddBinding(state);
-        AddPersistedBudget(state);
         // Initialize the shared basket first so the entry gate sees any unreviewed changes.
         InitializeLoadoutSelections();
+        AddBudget(state);
         AddCreationAugmentations(state, original);
         AddLoadout();
         if (!_ready)
@@ -362,23 +363,39 @@ public sealed partial class CreationGearPage : NativePageBase
         _technicalDetails.Add(ExactValue("creation-gear-binding-snapshot-digest", state.SnapshotDigest));
     }
 
-    private void AddPersistedBudget(CharacterCreationGearInteractionState state)
+    private void UpdateBudget(CharacterCreationGearInteractionState state)
     {
-        VerticalStackLayout card = new() { Spacing = 6 };
+        var card = _budgetCard;
+        card.Clear();
         card.Add(NativeTheme.Eyebrow(_copy["Gear.PersistedDraft"]));
         card.Add(NativeTheme.Metric(_copy["Gear.StartingNuyen"], Nuyen(state.Budget.TotalStartingNuyen)));
-        card.Add(NativeTheme.Metric(_copy["Gear.BasketCost"], Nuyen(state.Budget.BasketCost)));
-        if (_sharedPurchaseBudget is { } shared)
-            card.Add(NativeTheme.Metric(_copy["Common.Remaining"], Nuyen(shared.RemainingNuyen)));
-        else card.Add(NativeTheme.Body(LoadoutCopy("BudgetUnavailable", "Preview a purchase to review your remaining funds."), NativeTheme.Muted));
-        card.Add(NativeTheme.Metric(_copy["Common.Lines"], (state.PendingDraft?.Lines.Count ?? 0).ToString(_copy.DisplayCulture)));
-        card.Add(NativeTheme.Body(
-            state.PendingDraft is null
-                ? _copy["Gear.NoConfirmedBasket"]
-                : !CreationGearPhoneBasket.HasCurrentResourcesBinding(state.PendingDraft, state.Binding)
-                ? CreationFlowStrings.Get("Gear.BudgetChanged", "Your budget changed. Review your retained equipment to continue.")
-                : CreationFlowStrings.Get("Gear.SavedBasket", "Your equipment choices are saved."),
-            NativeTheme.Muted));
+        // The saved amounts only describe the unchanged selection. Core prices edits at review.
+        bool changed = state.PendingDraft is null
+            ? _basket.Count != 0
+            : CreationGearPhoneBasket.DiffersFromPersisted(_basket, state.PendingDraft);
+        bool stale = state.PendingDraft is not null
+            && !CreationGearPhoneBasket.HasCurrentResourcesBinding(state.PendingDraft, state.Binding);
+        bool needsReview = changed || stale || (_loadoutState is { } loadout && HasLoadoutChanges(loadout));
+        if (!needsReview)
+        {
+            card.Add(NativeTheme.Metric(_copy["Gear.BasketCost"], Nuyen(state.Budget.BasketCost)));
+            if (_sharedPurchaseBudget is { } shared)
+                card.Add(NativeTheme.Metric(_copy["Common.Remaining"], Nuyen(shared.RemainingNuyen)));
+            else card.Add(NativeTheme.Body(LoadoutCopy("BudgetUnavailable", "Preview a purchase to review your remaining funds."), NativeTheme.Muted));
+        }
+        card.Add(NativeTheme.Metric(_copy["Common.Lines"], _basket.Count.ToString(_copy.DisplayCulture)));
+        string status = stale
+            ? CreationFlowStrings.Get("Gear.BudgetChanged", "Your budget changed. Review your retained equipment to continue.")
+            : needsReview ? _copy["Gear.CoreWillCalculate"]
+            : state.PendingDraft is null ? _copy["Gear.NoConfirmedBasket"]
+            : CreationFlowStrings.Get("Gear.SavedBasket", "Your equipment choices are saved.");
+        card.Add(NativeTheme.Body(status, NativeTheme.Muted));
+    }
+
+    private void AddBudget(CharacterCreationGearInteractionState state)
+    {
+        _budgetCard = new() { Spacing = 6 };
+        UpdateBudget(state);
         _technicalDetails.Add(ExactValue("creation-gear-saved-basket-cost", state.Budget.BasketCost));
         if (_sharedPurchaseBudget is { } budget)
             _technicalDetails.Add(ExactValue("creation-gear-saved-remaining-nuyen", budget.RemainingNuyen));
@@ -387,7 +404,7 @@ public sealed partial class CreationGearPage : NativePageBase
             _technicalDetails.Add(ExactValue("creation-gear-saved-draft-revision", pending.DraftRevision));
             _technicalDetails.Add(ExactValue("creation-gear-saved-draft-digest", pending.DraftDigest));
         }
-        Border border = NativeTheme.Card(card);
+        Border border = NativeTheme.Card(_budgetCard);
         border.AutomationId = "creation-gear-saved-draft";
         _body.Add(border);
     }
@@ -814,6 +831,7 @@ public sealed partial class CreationGearPage : NativePageBase
         _basket = updated;
         // Quantity edits change the pending basket, not the catalog authority.
         // Preserve the catalog's native controls, search focus and scroll state.
+        UpdateBudget(state);
         AddBasket(state);
         foreach (var row in _catalogRows)
         {

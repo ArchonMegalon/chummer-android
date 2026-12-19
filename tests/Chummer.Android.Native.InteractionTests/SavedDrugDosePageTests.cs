@@ -22,7 +22,9 @@ internal static partial class AfterRunAuthorityHarness
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             try
             {
-                await using var runtime = new NativeRewardRuntime(contentRoot, durablePlay: true, runContacts: true);
+                var owners = new ControlledLinkedOwner();
+                await using var runtime = new NativeRewardRuntime(contentRoot, durablePlay: true, runContacts: true,
+                    linkedOwners: owners);
                 await runtime.Coordinator.InitializeAsync();
                 // This runner has no purchase inventory. The synthetic Core response below
                 // isolates Android routing; Core's own tests own persisted lifecycle validity.
@@ -72,18 +74,39 @@ internal static partial class AfterRunAuthorityHarness
                     if (!Sr5DrugDoseReviewContract.SavedStatusAvailable)
                     {
                         await Appear(page);
+                        await page.CompleteInitialNavigationAsync();
                         Require(probe.Reads == 0 && !Labels(page).Contains("Saved dose uses"),
                             "An earlier review-only Core must not expose saved status support.");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await navigation.PopAsync();
+                        await VerifyEarlyEntryAsync("current");
                         return;
                     }
+                    await page.CompleteInitialNavigationAsync();
+                    Require(probe.Reads == 0, "Push completion before appearance must not start an unbound read.");
                     probe.Defer();
                     Task appearance = Appear(page);
-                    await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-                    Require(IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-loading"),
-                        "Actual sheet I/O must show loading.");
-                    probe.Complete();
-                    await appearance;
-                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Task attached = Task.CompletedTask;
+                    try
+                    {
+                        await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        attached = page.CompleteInitialNavigationAsync();
+                        Require(IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-loading"),
+                            "Actual sheet I/O must show loading.");
+                        Require(probe.Reads == 1 && !attached.IsCompleted,
+                            "Push completion must join the already-top appearance read without starting another.");
+                    }
+                    finally
+                    {
+                        probe.Complete();
+                        await appearance;
+                        await attached;
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
+                    await page.CompleteInitialNavigationAsync();
+                    Require(probe.Reads == 1 && runtime.Coordinator.State.ContentRevision == entry.Runner.ContentRevision
+                        && runtime.Coordinator.State.SavedRevision == entry.Runner.SavedRevision,
+                        "First entry after top attachment must read once without changing the saved runner.");
                     var labels = Labels(page);
                     Require(labels.Contains("Saved dose 1 · Scheduled") && labels.Contains("Night shift · Active")
                         && labels.Contains("Saved dose 3 · Expired") && labels.Contains("synthetic-active: +2"),
@@ -120,6 +143,131 @@ internal static partial class AfterRunAuthorityHarness
                     await JoinIssuedPageAsync(pending);
                     await ui.DrainDispatchedAsyncVoidAsync();
                     Require(!Labels(page).Contains("Night shift · Active"), "A late read must not repopulate a departed page.");
+
+                    foreach (string interruption in new[] { "current", "leave", "modal", "covered", "revision", "owner" })
+                        await VerifyEarlyEntryAsync(interruption);
+
+                    async Task VerifyEarlyEntryAsync(string interruption)
+                    {
+                        var selected = runtime.Coordinator.CaptureCareerSocialEntry()!;
+                        Require(selected is not null, "SETUP: early entry needs the current saved runner.");
+                        var early = new Sr5DrugDoseReviewPage(runtime.Coordinator, selected);
+                        var host = new NavigationPage(new ContentPage());
+                        int before = probe.Reads;
+                        bool savedStatus = Sr5DrugDoseReviewContract.SavedStatusAvailable;
+                        Task read = Task.CompletedTask;
+                        bool departed = false;
+                        try
+                        {
+                            // Deliberately finish OnAppearing while this page is still unattached.
+                            await Appear(early);
+                            await early.CompleteInitialNavigationAsync();
+                            Require(probe.Reads == before
+                                && IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading")
+                                && !Labels(early).Contains("Saved doses could not be loaded. Try again."),
+                                "Early appearance must wait visibly for attachment without a read or a false failure.");
+                            await host.PushAsync(early, false);
+                            if (savedStatus) probe.Defer();
+                            try
+                            {
+                                read = early.CompleteInitialNavigationAsync();
+                                Task repeated = early.CompleteInitialNavigationAsync();
+                                Require(ReferenceEquals(read, repeated), "Repeated push completion must share the initial read.");
+                                if (savedStatus)
+                                {
+                                    await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                                    Require(probe.Reads == before + 1
+                                        && IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading"),
+                                        "The deferred initial read must start once and keep visible feedback.");
+                                }
+                                switch (interruption)
+                                {
+                                    case "leave":
+                                        IssuedPageLifecycle(early, "OnDisappearing");
+                                        departed = true;
+                                        await host.PopAsync(false);
+                                        break;
+                                    case "modal":
+                                        await host.Navigation.PushModalAsync(new ContentPage(), false);
+                                        break;
+                                    case "covered":
+                                        await host.PushAsync(new ContentPage(), false);
+                                        break;
+                                    case "revision":
+                                        Require((await runtime.Client.UpdateMetadataAsync(runtime.Id,
+                                            selected.Runner.ContentRevision, PersistenceMetadata(), default)).Success,
+                                            "SETUP: external revision change failed.");
+                                        Require((await runtime.Client.SaveAsync(runtime.Id, default)).Success,
+                                            "SETUP: external save failed.");
+                                        await runtime.Presenter.LoadAsync(runtime.Id, default);
+                                        break;
+                                    case "owner":
+                                        owners.Set(ContactsOwnerB);
+                                        break;
+                                }
+                            }
+                            finally
+                            {
+                                // The probe deliberately ignores cancellation. Join it before another UI callback.
+                                if (savedStatus) probe.Complete();
+                                await read.WaitAsync(TimeSpan.FromSeconds(30));
+                                await ui.DrainDispatchedAsyncVoidAsync();
+                            }
+                            await early.CompleteInitialNavigationAsync();
+                            Require(probe.Reads == before + (savedStatus ? 1 : 0),
+                                "An initial-navigation rendezvous must never replay its read.");
+                            if (interruption == "current")
+                            {
+                                Require(Labels(early).Contains("Source stock recipes")
+                                    && Labels(early).Contains("Saved dose uses") == savedStatus
+                                    && (!savedStatus || Labels(early).Contains("Night shift · Active"))
+                                    && !IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading")
+                                    && runtime.Coordinator.State.ContentRevision == selected.Runner.ContentRevision
+                                    && runtime.Coordinator.State.SavedRevision == selected.Runner.SavedRevision,
+                                    "First entry before top attachment must render its one read without saving.");
+                                foreach (bool modal in new[] { true, false })
+                                {
+                                    var reload = Find(early, "sr5-play-drug-dose-reload");
+                                    if (modal) await host.Navigation.PushModalAsync(new ContentPage(), false);
+                                    else await host.PushAsync(new ContentPage(), false);
+                                    await Click(reload);
+                                    Require(probe.Reads == before + (savedStatus ? 1 : 0),
+                                        "A covered page's retained Reload action must not read.");
+                                    if (modal) await host.Navigation.PopModalAsync(false);
+                                    else await host.PopAsync(false);
+                                }
+                            }
+                            else
+                            {
+                                Require(typeof(Sr5DrugDoseReviewPage).GetField("_frame",
+                                        BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(early) is null
+                                    && !Labels(early).Contains("Night shift · Active"),
+                                    $"A delayed initial read must not publish after {interruption}.");
+                                if (interruption is "revision" or "owner")
+                                    Require(!IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading")
+                                        && Labels(early).Contains(interruption == "revision"
+                                            ? "This runner has a newer save. Reload its saved doses."
+                                            : "Reopen the original saved SR5 runner and account to review its doses."),
+                                        "A changed context must show its refusal instead of leaving loading feedback behind.");
+                            }
+                            if (departed)
+                            {
+                                await host.PushAsync(early, false);
+                                await Appear(early);
+                                departed = false;
+                                int reopenedReads = probe.Reads;
+                                await early.CompleteInitialNavigationAsync();
+                                Require(reopenedReads == before + 2 && probe.Reads == reopenedReads
+                                    && Labels(early).Contains("Night shift · Active"),
+                                    "A new appearance must load once; an old push completion cannot replay it.");
+                            }
+                        }
+                        finally
+                        {
+                            if (!departed) IssuedPageLifecycle(early, "OnDisappearing");
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                        }
+                    }
                 }
                 finally { clientField.SetValue(runtime.Coordinator, originalClient); }
             }
@@ -141,7 +289,7 @@ public class SavedDoseProjectionProbe : DispatchProxy
     public bool Fail;
     public JsonNode Payload = SavedUses();
     public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private TaskCompletionSource<JsonNode>? _pending;
+    private TaskCompletionSource? _pending;
     public void Defer()
     {
         Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -151,20 +299,38 @@ public class SavedDoseProjectionProbe : DispatchProxy
     {
         var pending = _pending!;
         _pending = null;
-        pending.SetResult(Payload.DeepClone());
+        pending.SetResult();
     }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == nameof(IOwnerBoundWorkspaceDisplayObservationClient.ObserveWorkspaceDisplayAsync))
+        {
+            // Delay delivery after the real observation releases its gates. Context changes
+            // in the test must not compete with an observation still holding those gates.
+            var pending = _pending;
+            int before = Reads;
+            var result = method.Invoke(Inner, args);
+            return pending is not null && result is Task<JsonNode?> observation
+                ? DelayObservationAsync(observation, pending.Task, before) : result;
+        }
         if (method!.Name == "GetSectionAsync" && args is { Length: 4 } && args[2] is "sheetderived")
         {
             if (!Equals(args[0], Owner) || !Equals(args[1], Workspace))
                 throw new InvalidOperationException("Sheet read escaped its selected owner/runner.");
             Reads++;
-            Started.TrySetResult();
             if (Fail) return Task.FromException<JsonNode>(new IOException("Synthetic sheet I/O failure."));
-            return _pending?.Task ?? Task.FromResult(Payload.DeepClone());
+            return Task.FromResult(Payload.DeepClone());
         }
         return method.Invoke(Inner, args);
+    }
+
+    private async Task<JsonNode?> DelayObservationAsync(Task<JsonNode?> observation, Task release, int before)
+    {
+        var payload = await observation;
+        if (Reads == before) return payload;
+        Started.TrySetResult();
+        await release;
+        return payload;
     }
     public static JsonNode SavedUses() => JsonNode.Parse("""
         {"drugDoseReview":[

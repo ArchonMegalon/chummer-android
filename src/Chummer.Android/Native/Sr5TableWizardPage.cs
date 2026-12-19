@@ -119,7 +119,9 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
     private Task OpenDrugDoseReviewAsync(CareerSocialEntry entry) => RunAsync(async () =>
     {
         if (!Coordinator.IsDrugDoseCurrent(entry)) return;
-        await Navigation.PushAsync(new Sr5DrugDoseReviewPage(Coordinator, entry));
+        var page = new Sr5DrugDoseReviewPage(Coordinator, entry);
+        await Navigation.PushAsync(page);
+        await page.CompleteInitialNavigationAsync();
     });
 
     protected override void OnAppearing()
