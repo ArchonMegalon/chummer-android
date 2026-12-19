@@ -9,7 +9,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
     private readonly List<View> _actions = [];
     private string _search = string.Empty;
-    private bool _availableOnly;
+    private bool? _availableOnly;
     private int _firstResult;
     private DateTime? _expenseDate = DateTime.Today;
     private CareerComplexFormLearningScreen? _screen;
@@ -205,29 +205,24 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         }
         else if (_screen is { Catalog: { } catalog } ready)
         {
-            AddNotice(Sr5CareerFlowStrings.Text("Choose a complex form"), "sr5-career-complex-form-learning-select");
-            AddNotice(Sr5CareerFlowStrings.Text("Repeat learning, submersion and echoes are not supported here yet."),
-                "sr5-career-complex-form-learning-variants");
             if (catalog.Entries.Count == 0)
                 AddNotice(Sr5CareerFlowStrings.Text("No complex form sources are available for this runner."),
                     "sr5-career-complex-form-learning-empty");
             else
+            {
+                AddNotice(Sr5CareerFlowStrings.Text("Choose a complex form"), "sr5-career-complex-form-learning-select");
                 AddChooser(ready, currentPage);
+            }
             AddAction("Refresh available sources", "sr5-career-complex-form-learning-reload", "Checking complex form learning…", currentPage,
                 _ => Task.CompletedTask); // ExecuteAsync reloads once after the action.
         }
         else
         {
-            AddNotice(Sr5CareerFlowStrings.Text("The available complex form list cannot be loaded. New learning is unavailable."),
-                "sr5-career-complex-form-learning-unavailable");
-            AddNotice(Sr5CareerFlowStrings.Text("Repeat learning, submersion and echoes are not supported here yet."),
-                "sr5-career-complex-form-learning-variants");
             if (_screen?.Blocker is { } blocker)
                 AddNotice(CareerComplexFormLearningModel.BlockerText(blocker), "sr5-career-complex-form-learning-blocker");
-            var select = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Choose a complex form"));
-            select.AutomationId = "sr5-career-complex-form-learning-select";
-            select.IsEnabled = false;
-            _body.Add(select);
+            else
+                AddNotice(Sr5CareerFlowStrings.Text("The available complex form list cannot be loaded. New learning is unavailable."),
+                    "sr5-career-complex-form-learning-unavailable");
             AddAction("Retry", "sr5-career-complex-form-learning-reload", "Checking complex form learning…", currentPage,
                 _ => Task.CompletedTask);
         }
@@ -258,7 +253,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
     private void ResetChooser()
     {
         _search = string.Empty;
-        _availableOnly = false;
+        _availableOnly = null;
         _firstResult = 0;
         _expenseDate = DateTime.Today;
     }
@@ -280,7 +275,8 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         };
         var available = new Switch
         {
-            IsToggled = _availableOnly,
+            // Show why learning is blocked if the runner has no eligible choices.
+            IsToggled = _availableOnly ?? entries.Any(CareerComplexFormLearningModel.CanReview),
             AutomationId = "sr5-career-complex-form-learning-available"
         };
         var previous = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Previous results"));
@@ -310,7 +306,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
             int issued = ++generation;
             bool CurrentResults() => issued == generation && currentPage();
             results.Clear();
-            var matches = CareerComplexFormLearningModel.Filter(entries, _search, _availableOnly);
+            var matches = CareerComplexFormLearningModel.Filter(entries, _search, available.IsToggled);
             _firstResult = Math.Min(_firstResult, Math.Max(0, matches.Count - 1) / pageSize * pageSize);
             int end = Math.Min(_firstResult + pageSize, matches.Count);
             count.Text = matches.Count == 0

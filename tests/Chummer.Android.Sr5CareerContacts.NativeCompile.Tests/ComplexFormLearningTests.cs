@@ -6,7 +6,7 @@ internal static partial class Program
 {
     private const string ComplexFormPrefix = "sr5-career-complex-form-learning-";
 
-    private static RunnerSessionCoordinator ComplexFormCoordinator()
+    private static RunnerSessionCoordinator ComplexFormCoordinator(bool blockedOnly = false)
     {
         var entries = Enumerable.Range(1, 16).Select(i => new CharacterCareerComplexFormLearningCatalogEntry(
             Guid.Parse($"00000000-0000-0000-0000-{i:000000000000}"),
@@ -17,7 +17,7 @@ internal static partial class Program
         {
             ComplexFormCatalog = new(new("owner-a", default, 1, "source", "auxiliary", "runtime",
                 "profile", "profile-digest", "catalog-digest", "context-digest"),
-                ["CoreBook", "SpecialBook"], entries)
+                ["CoreBook", "SpecialBook"], blockedOnly ? entries[14..] : entries)
         };
     }
 
@@ -46,7 +46,9 @@ internal static partial class Program
         var coordinator = ComplexFormCoordinator();
         coordinator.ComplexFormReadFailures = 1;
         var page = await OpenComplexFormAsync(coordinator);
-        Check(!Button(page, ComplexFormPrefix + "select").IsEnabled, "failed read disables the chooser");
+        Check(!Views(page).Any(v => v.AutomationId == ComplexFormPrefix + "select"
+                || v.AutomationId == ComplexFormPrefix + "variants") && ComplexFormRows(page).Length == 0,
+            "failed read offers retry without inactive choices or unrelated restrictions");
         var retry = Button(page, ComplexFormPrefix + "reload");
         await ClickAsync(page, retry);
         Equal(Sr5CareerFlowStrings.Text("Checking complex form learning…"), retry.Text,
@@ -60,9 +62,19 @@ internal static partial class Program
 
     private static async Task ComplexFormChooserAsync()
     {
+        var blockedPage = await OpenComplexFormAsync(ComplexFormCoordinator(blockedOnly: true));
+        Check(!Find<Switch>(blockedPage, ComplexFormPrefix + "available").IsToggled
+            && ComplexFormRows(blockedPage) is { Length: 2 } unavailable && unavailable.All(row => !row.IsEnabled),
+            "a runner with no learnable forms sees blocked choices and their reasons");
+
         var coordinator = ComplexFormCoordinator();
         var page = await OpenComplexFormAsync(coordinator);
-        Find<Switch>(page, ComplexFormPrefix + "available").IsToggled = false;
+        var availability = Find<Switch>(page, ComplexFormPrefix + "available");
+        Check(availability.IsToggled && !Views(page).Any(v => v.AutomationId == ComplexFormPrefix + "variants"),
+            "learning opens with available forms and no unrelated restrictions");
+        await ClickAsync(page, Button(page, ComplexFormPrefix + "next"));
+        Equal(2, ComplexFormRows(page).Length, "the initial list omits blocked and unpriced forms");
+        availability.IsToggled = false;
         var first = ComplexFormRows(page);
         Equal(12, first.Length, "first page has twelve source rows");
         Check(!Button(page, ComplexFormPrefix + "previous").IsEnabled, "first page cannot go back");

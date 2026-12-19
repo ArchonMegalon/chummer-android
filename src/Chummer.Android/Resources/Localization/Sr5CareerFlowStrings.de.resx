@@ -2665,7 +2665,6 @@ Status: {6}
   <data name="Learning with this runner's implants, submersion or alternate Resonance rules is not supported here yet." xml:space="preserve"><value>Lernen mit den Implantaten, der Submersion oder alternativen Resonanzregeln dieses Runners wird hier noch nicht unterstützt.</value></data>
   <data name="No complex form sources are available for this runner." xml:space="preserve"><value>Für diesen Runner sind keine Quellen komplexer Formen verfügbar.</value></data>
   <data name="Open a clean, saved SR5 Career runner to learn complex forms." xml:space="preserve"><value>Öffne einen gespeicherten SR5-Karriere-Runner ohne ausstehende Änderungen, um komplexe Formen zu lernen.</value></data>
-  <data name="Repeat learning, submersion and echoes are not supported here yet." xml:space="preserve"><value>Wiederholtes Lernen, Submersion und Echos werden hier noch nicht unterstützt.</value></data>
   <data name="Review available complex forms and their Karma cost." xml:space="preserve"><value>Prüfe verfügbare komplexe Formen und ihre Karmakosten.</value></data>
   <data name="Source: {0}, page {1}" xml:space="preserve"><value>Quelle: {0}, Seite {1}</value></data>
   <data name="The available complex form list cannot be loaded. New learning is unavailable." xml:space="preserve"><value>Die Liste verfügbarer komplexer Formen kann nicht geladen werden. Neues Lernen ist nicht verfügbar.</value></data>
