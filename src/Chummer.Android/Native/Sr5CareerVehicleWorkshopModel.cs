@@ -96,6 +96,18 @@ public sealed record Sr5CareerVehicleWorkshopSnapshot(
         { Phase: Sr5CareerVehicleWorkshopPhase.Applied, Receipt: { } };
     public bool IsRecoveryUnknown => Checkpoint?.Phase == Sr5CareerVehicleWorkshopPhase.RecoveryUnknown;
 
+    public bool CanEditSelection => IsReady
+        && Checkpoint is { Phase: Sr5CareerVehicleWorkshopPhase.Editing } checkpoint
+        && checkpoint.BelongsTo(WorkspaceId) && checkpoint.Matches(Preparation!)
+        && Sr5CareerVehicleWorkshopSelections.Equal(Selection, checkpoint.Selection);
+
+    internal bool IsCurrentEditableSelection(Sr5CareerVehicleWorkshopSnapshot current)
+        => CanEditSelection && current.CanEditSelection
+           && WorkspaceId == current.WorkspaceId
+           && Checkpoint!.Matches(current.Preparation!)
+           && Sr5CareerVehicleWorkshopSelections.Equal(Selection, current.Selection)
+           && string.Equals(Quote?.QuoteDigest, current.Quote?.QuoteDigest, StringComparison.Ordinal);
+
     public static Sr5CareerVehicleWorkshopSnapshot Blocked(
         CharacterWorkspaceId workspaceId,
         params string[] blockers)
@@ -107,6 +119,16 @@ public sealed record Sr5CareerVehicleWorkshopSnapshot(
             null,
             string.Empty,
             blockers.Where(static value => !string.IsNullOrWhiteSpace(value)).ToArray());
+}
+
+internal sealed class Sr5CareerVehicleWorkshopSelectionAction(Sr5CareerVehicleWorkshopSnapshot displayed)
+{
+    private int _used;
+
+    // All controls from one render share this admission. A retained callback cannot
+    // act again, even if its first selection left the draft values unchanged.
+    public bool TryUse(Sr5CareerVehicleWorkshopSnapshot current)
+        => Interlocked.Exchange(ref _used, 1) == 0 && displayed.IsCurrentEditableSelection(current);
 }
 
 public sealed record Sr5CareerVehicleWorkshopWorkspaceSnapshot(

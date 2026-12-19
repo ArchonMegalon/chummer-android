@@ -39,7 +39,10 @@ internal static class Program
             EditsCannotUnlockOtherPurchaseStates();
             StaleFormsCannotReplaceNewerSelectionOrReview();
             ChangedAuthorityAndRunnerRefuseFormEdits();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (12 scenarios).");
+            PickerActionsAreSingleUseAndPreserveNewerDrafts();
+            PickerActionsRejectLockedAndUnboundSelections();
+            PickerActionsExpireWhenCoreAuthorityChanges();
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (15 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -47,6 +50,99 @@ internal static class Program
             Console.Error.WriteLine(exception);
             return 1;
         }
+    }
+
+    private static void PickerActionsAreSingleUseAndPreserveNewerDrafts()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        var displayed = service.UpdateSelection(WorkspaceId, service.Load(WorkspaceId).Selection with
+        {
+            Modifications = [new(ModId, new CharacterVehicleModificationInstanceId(Guid.NewGuid()), 1)],
+            WeaponMounts = [CompleteMount()]
+        });
+        checkpoints.Reload();
+        var restored = service.Load(WorkspaceId);
+        var action = new Sr5CareerVehicleWorkshopSelectionAction(displayed);
+        Assert(restored.CanEditSelection && action.TryUse(restored),
+            "the exact serialized draft retains selection admission including mount/component identities");
+        Assert(!action.TryUse(restored),
+            "a repeated picker callback is rejected even when its first action left the selection unchanged");
+
+        var stale = new Sr5CareerVehicleWorkshopSelectionAction(displayed);
+        var newer = service.UpdateSelection(WorkspaceId,
+            restored.Selection with { ChassisSourceId = DroneId, CustomName = "Newer drone" });
+        var retained = checkpoints.Current;
+        Assert(!stale.TryUse(newer) && ReferenceEquals(retained, checkpoints.Current)
+            && service.Load(WorkspaceId).Selection.CustomName == "Newer drone",
+            "a retained picker cannot overwrite a later chassis/name or its checkpoint");
+        var returned = service.UpdateSelection(WorkspaceId, displayed.Selection);
+        Assert(!stale.TryUse(returned) && authority.CommitCalls == 0 && workspaces.Revision == 20,
+            "a rejected callback stays retired even if the original choices are later restored");
+    }
+
+    private static void PickerActionsRejectLockedAndUnboundSelections()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        var displayed = service.Load(WorkspaceId);
+        var reviewed = service.Review(WorkspaceId);
+        foreach (var phase in new[] { Sr5CareerVehicleWorkshopPhase.Reviewed,
+                     Sr5CareerVehicleWorkshopPhase.Applying, Sr5CareerVehicleWorkshopPhase.RecoveryUnknown,
+                     Sr5CareerVehicleWorkshopPhase.Applied })
+        {
+            var locked = reviewed with { Checkpoint = reviewed.Checkpoint! with { Phase = phase } };
+            Assert(!locked.CanEditSelection
+                && !new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(locked),
+                $"a retained picker cannot edit {phase} even when the selection and Core quote are unchanged");
+        }
+        foreach (var invalid in new[]
+        {
+            displayed with { WorkspaceId = new("another-runner") },
+            displayed with { Blockers = ["blocked"] },
+            displayed with { Preparation = displayed.Preparation! with { Exact = false } },
+            displayed with { Checkpoint = null },
+            displayed with { Selection = displayed.Selection with { NewVehicleInstanceId = new(Guid.NewGuid()) } },
+            displayed with { Quote = displayed.Quote! with { QuoteDigest = Digest("different quote") } }
+        })
+        {
+            Assert(!new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(invalid),
+                "selection admission requires the same ready runner, checkpoint, instance and quoted choices");
+            Assert(!new Sr5CareerVehicleWorkshopSelectionAction(invalid).TryUse(displayed),
+                "an invalid displayed selection cannot acquire a valid live draft");
+        }
+        Assert(ReferenceEquals(reviewed.Checkpoint, checkpoints.Current)
+            && authority.CommitCalls == 0 && workspaces.Revision == 20,
+            "rejected picker callbacks preserve the reviewed command without a character write");
+    }
+
+    private static void PickerActionsExpireWhenCoreAuthorityChanges()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeSourceData source = new(Catalog());
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, new FakeCheckpointStore());
+        var displayed = service.Load(WorkspaceId);
+        workspaces.ExternalReplace(CharacterXml().Replace("100000", "90000", StringComparison.Ordinal));
+        var changedRunner = service.Load(WorkspaceId);
+        Assert(changedRunner.CanEditSelection
+            && !new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(changedRunner),
+            "unchanged choices on a newer saved runner cannot authorize a retained picker");
+        source.Catalog = Rehashed(source.Catalog with
+        {
+            Chassis = source.Catalog.Chassis.Select(row => row with { Cost = row.Cost + 1m }).ToArray()
+        });
+        var changedCatalog = service.Load(WorkspaceId);
+        Assert(changedCatalog.CanEditSelection
+            && !new Sr5CareerVehicleWorkshopSelectionAction(changedRunner).TryUse(changedCatalog)
+            && authority.CommitCalls == 0 && workspaces.Revision == 21,
+            "a changed Core catalog and price require fresh picker controls without replaying a purchase");
     }
 
     private static void FormNameIsReviewedAndRestored()
