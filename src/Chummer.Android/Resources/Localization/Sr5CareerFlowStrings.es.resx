@@ -8,7 +8,7 @@
   <data name="Advance attribute" xml:space="preserve"><value>Mejorar un atributo</value></data>
   <data name="SR5 Career · 1 of 3" xml:space="preserve"><value>Carrera SR5 · 1 de 3</value></data>
   <data name="Choose an attribute" xml:space="preserve"><value>Elige un atributo</value></data>
-  <data name="Only exact attributes projected from this saved SR5 revision are shown. Core owns identity, natural maximum, special-attribute eligibility, Burned Edge repair, Karma cost and expense semantics." xml:space="preserve"><value>Elige un atributo para revisar su siguiente valor y coste de karma.</value></data>
+  <data name="Choose an attribute to review its next value and Karma cost." xml:space="preserve"><value>Elige un atributo para revisar su siguiente valor y coste de karma.</value></data>
   <data name="Attribute" xml:space="preserve"><value>Atributo</value></data>
   <data name="Saved attribute" xml:space="preserve"><value>Atributo guardado</value></data>
   <data name="{0} attribute quote(s) and {1} receipt(s) were omitted because exact authority could not be reproduced." xml:space="preserve"><value>Se omitieron {0} cotización(es) de atributo y {1} recibo(s) porque no se pudo reproducir la autoridad exacta.</value></data>
@@ -86,7 +86,7 @@
   <data name="The SR5 Active Skill route requires the current exact runner revision." xml:space="preserve"><value>La ruta de habilidad activa SR5 requiere la revisión exacta actual del runner.</value></data>
   <data name="Advance skill" xml:space="preserve"><value>Mejorar habilidad</value></data>
   <data name="Choose an active skill" xml:space="preserve"><value>Elige una habilidad activa</value></data>
-  <data name="Only exact saved skills from this created SR5 revision are shown. Core owns source resolution, rating limits, Karma cost and expense undo semantics." xml:space="preserve"><value>Elige una habilidad para revisar su siguiente nivel y coste de karma.</value></data>
+  <data name="Choose a skill to review its next rating and Karma cost." xml:space="preserve"><value>Elige una habilidad para revisar su siguiente nivel y coste de karma.</value></data>
   <data name="Active skill" xml:space="preserve"><value>Habilidad activa</value></data>
   <data name="Saved active skill" xml:space="preserve"><value>Habilidad activa guardada</value></data>
   <data name="{0} skill(s) are omitted because their exact authority cannot be reproduced safely." xml:space="preserve"><value>Se omiten {0} habilidad(es) porque su autoridad exacta no puede reproducirse de forma segura.</value></data>
@@ -696,7 +696,7 @@ Vista previa: {3}…</value></data>
   <data name="Define custom drug" xml:space="preserve">
     <value>Definir droga personalizada</value>
   </data>
-  <data name="Name the recipe, choose one exact grade and exactly one Foundation, then add bounded Blocks or Enhancers. Core calculates every effect and saves one unstolen free initial dose." xml:space="preserve">
+  <data name="Name the recipe, choose a grade and one Foundation, then add Blocks or Enhancers. Review the effects before saving one free, unstolen initial dose." xml:space="preserve">
     <value>Dale un nombre a la receta, elige un grado y una base y añade bloques o potenciadores. Revisa los efectos antes de guardar una dosis inicial gratuita y no robada.</value>
   </data>
   <data name="Rules" xml:space="preserve">
@@ -953,7 +953,7 @@ Vista previa: {3}…</value></data>
   <data name="The receipt-bound vehicle purchase was undone in one saved revision." xml:space="preserve"><value>La compra del vehículo vinculada al recibo se deshizo en una revisión guardada.</value></data>
   <data name="A new vehicle workshop draft is bound to the current saved runner revision." xml:space="preserve"><value>Un nuevo borrador del taller de vehículos está vinculado a la revisión guardada actual del runner.</value></data>
   <data name="The vehicle purchase outcome is not provable from the current receipt and runner revision." xml:space="preserve"><value>El resultado de la compra del vehículo no puede demostrarse con el recibo y la revisión actuales del runner.</value></data>
-  <data name="Choose one exact source chassis, compose modifications and weapon mounts, review Core's cost and legality, then confirm one atomic saved purchase." xml:space="preserve"><value>Elige un chasis, añade modificaciones y monturas de armas y revisa el coste y la legalidad antes de comprar.</value></data>
+  <data name="Choose a chassis, add modifications and weapon mounts, then review cost and legality before buying." xml:space="preserve"><value>Elige un chasis, añade modificaciones y monturas de armas y revisa el coste y la legalidad antes de comprar.</value></data>
   <data name="Weapon mounts" xml:space="preserve"><value>Montajes de armas</value></data>
   <data name="Compose exact weapon mounts" xml:space="preserve"><value>Componer montajes de armas exactos</value></data>
   <data name="{0} weapon mounts · {1} complete" xml:space="preserve"><value>{0} montajes de armas · {1} completos</value></data>
@@ -1535,7 +1535,7 @@ Decisión del DJ: {1}</value></data>
   <data name="No Nuyen entries have been recorded for this runner." xml:space="preserve"><value>Este runner aún no tiene movimientos de nuyen.</value></data>
   <data name="Training purchases" xml:space="preserve"><value>Compras de entrenamiento</value></data>
   <data name="Training purchase" xml:space="preserve"><value>Compra de entrenamiento</value></data>
-  <data name="Read original attribute training purchases. Checking changes nothing." xml:space="preserve"><value>Consulta las compras anteriores de entrenamiento de atributos sin modificar a tu runner.</value></data>
+  <data name="View past attribute training purchases without changing your runner." xml:space="preserve"><value>Consulta las compras anteriores de entrenamiento de atributos sin modificar a tu runner.</value></data>
   <data name="The runner or account changed. Reopen Training purchases from Career." xml:space="preserve"><value>El runner o la cuenta han cambiado. Abre de nuevo Compras de entrenamiento desde Carrera.</value></data>
   <data name="Loading training purchases…" xml:space="preserve"><value>Cargando compras de entrenamiento…</value></data>
   <data name="Training purchases are temporarily unavailable. Keep the original plan and try loading again." xml:space="preserve"><value>Las compras de entrenamiento no están disponibles temporalmente. Conserva el plan original e intenta cargar de nuevo.</value></data>
@@ -2728,7 +2728,7 @@ Estado: {6}
   <data name="Choose a saved whole stack, enter a percentage, and review the sale." xml:space="preserve"><value>Elige una pila guardada completa, introduce un porcentaje y revisa la venta.</value></data>
   <data name="Choose a skill and specialization, then review the Karma cost before confirming." xml:space="preserve"><value>Elige una habilidad y una especialización y revisa el coste de Karma antes de confirmar.</value></data>
   <data name="Choose a skill to view its current specializations." xml:space="preserve"><value>Elige una habilidad para ver sus especializaciones actuales.</value></data>
-  <data name="Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged." xml:space="preserve"><value>Revisa los costes o ingresos de la venta antes de confirmar. Retirar equipo no cambia los nuyen ni el historial de gastos.</value></data>
+  <data name="Review costs or sale proceeds before confirming. Removing gear leaves Nuyen and expense history unchanged." xml:space="preserve"><value>Revisa los costes o ingresos de la venta antes de confirmar. Retirar equipo no cambia los nuyen ni el historial de gastos.</value></data>
   <data name="Chummer will cancel only if it can safely prevent the original purchase from being submitted. Otherwise its saved result will be checked." xml:space="preserve"><value>Chummer solo cancelará si puede impedir con seguridad que se envíe la compra original. En caso contrario, se comprobará su resultado guardado.</value></data>
   <data name="Current specializations" xml:space="preserve"><value>Especializaciones actuales</value></data>
   <data name="Current specializations could not be loaded. Reopen this runner to try again." xml:space="preserve"><value>No se pudieron cargar las especializaciones actuales. Abre este runner de nuevo para reintentarlo.</value></data>

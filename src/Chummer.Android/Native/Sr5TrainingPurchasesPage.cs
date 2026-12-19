@@ -109,7 +109,7 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
             AddStatus("The runner or account changed. Reopen Training purchases from Career.", "expired");
             return;
         }
-        _body.Add(NativeTheme.Body(Text("Read original attribute training purchases. Checking changes nothing."), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(Text("View past attribute training purchases without changing your runner."), NativeTheme.Muted));
         if (_loading)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-training-purchases-progress" });

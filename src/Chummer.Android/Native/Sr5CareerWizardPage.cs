@@ -156,7 +156,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("Training purchases"),
-            Sr5CareerFlowStrings.Text("Read original attribute training purchases. Checking changes nothing."),
+            Sr5CareerFlowStrings.Text("View past attribute training purchases without changing your runner."),
             () => Current() ? Navigation.PushAsync(new Sr5TrainingPurchasesPage(Coordinator)) : Task.CompletedTask,
             automationId: "sr5-career-training-purchases"));
 
