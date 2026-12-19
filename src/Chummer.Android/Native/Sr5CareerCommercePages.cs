@@ -28,12 +28,6 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Typed commerce")));
-        _body.Add(NativeTheme.Title(Text("Gear and implants")));
-        _body.Add(NativeTheme.Body(
-            Text("Choose an action. Review its options and any applicable cost or sale proceeds before confirming. Gear removal leaves Nuyen and expense history unchanged."),
-            NativeTheme.Muted));
-
         if (Coordinator.State.Profile?.Created != true
             || !string.Equals(Coordinator.State.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
             || Coordinator.State.WorkspaceId is null)
@@ -138,7 +132,7 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
             }, enabled: saleEntry is not null && Coordinator.CanEnterCareerGearSale,
             automationId: "sr5-career-sell-gear"));
         _body.Add(NativeTheme.NavigationRow(
-            Text("Remove gear"), Text("Review a whole stack and its supported contents, then confirm removal."),
+            Text("Remove gear"), Text("The listed whole stacks leave inventory. Nuyen and existing purchase and expense history stay unchanged."),
             async () =>
             {
                 if (openingSale || !IsCurrentAppearanceGeneration(saleAppearance)
@@ -220,12 +214,6 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _preview = new Sr5CareerCyberwarePurchasePreview(snapshot);
         _quoteAndActions.Clear();
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("SR5 Career · Atomic purchase receipt")));
-        _body.Add(NativeTheme.Title(Text("Purchase cyberware")));
-        _body.Add(NativeTheme.Body(
-            Text("Select one exact top-level Cyberware source and grade, review Core's current Nuyen and Essence quote, then confirm separately."),
-            NativeTheme.Muted));
-
         AddNotice(_operationNotice ?? snapshot.Notice);
         if (snapshot.IsRecoveryUnknown)
         {
@@ -316,7 +304,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation!.Entries.SingleOrDefault(candidate =>
             candidate.SourceId == original.SourceId);
         Entry? rating = null;
-        if (source is not null && (source.MinimumRating != 0 || source.MaximumRating != 0))
+        if (source is not null && source.MinimumRating != source.MaximumRating)
         {
             rating = NativeTheme.TextField(
                 "career-cyberware-purchase-rating",
@@ -327,6 +315,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             _body.Add(NativeTheme.Body(
                 Format("Allowed ratings: {0}–{1}", source.MinimumRating, source.MaximumRating), NativeTheme.Muted));
         }
+        else if (source is not null && original.Rating != 0)
+            _body.Add(NativeTheme.Metric(Text("Rating"), original.Rating.ToString(CultureInfo.InvariantCulture)));
         Entry essenceDiscount = NativeTheme.TextField(
             "career-cyberware-purchase-essence-discount",
             original.EssenceDiscountPercent.ToString(CultureInfo.InvariantCulture),
@@ -379,7 +369,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             RequireCurrentConfiguration(preview, appearance);
             int selectedRating = 0;
             if (source is null || !Sr5CareerCyberwarePurchaseSelectionModel.TryParseRating(
-                    source, rating is null ? "0" : rating.Text, out selectedRating))
+                    source, rating is null ? original.Rating.ToString(CultureInfo.InvariantCulture) : rating.Text, out selectedRating))
                 throw new InvalidOperationException(Text("Choose a rating within the current source range."));
             if (!int.TryParse(
                     essenceDiscount.Text,
@@ -726,8 +716,6 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
     protected override void RenderCatalog(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("Pinned effective cyberware catalog")));
-        _body.Add(NativeTheme.Title(Text("Choose cyberware")));
         if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
         {
             AddUnavailable();
@@ -801,8 +789,6 @@ public sealed class Sr5CareerCyberwareGradePage : CareerCommerceCatalogPage<Sr5C
     protected override void RenderCatalog(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
         _body.Clear();
-        _body.Add(NativeTheme.Eyebrow(Text("Source-authorized grades")));
-        _body.Add(NativeTheme.Title(Text("Choose grade")));
         CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation?.Entries.SingleOrDefault(candidate =>
             candidate.SourceId == snapshot.Selection.SourceId);
         if (!snapshot.IsReady || source is null)
