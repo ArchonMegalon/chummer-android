@@ -267,6 +267,125 @@ internal static class CommerceSelectionRuntimeTests
         }
     }
 
+    internal static async Task VerifyInstalledImplantDraftAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui,
+        RunnerSessionCoordinator coordinator, Func<Task> changeRevisionAsync)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        var entry = coordinator.CaptureCareerSocialEntry()
+            ?? throw new InvalidOperationException("Expected a saved implanted Career runner.");
+        var page = new CareerImplantCommercePage(coordinator, entry);
+        var navigation = new NavigationPage(page);
+        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        const string prefix = "sr5-career-implant-commerce-";
+        const string exactRefund = "02,50";
+        T Find<T>(string suffix) where T : View
+            => body.Children.OfType<T>().Single(view => view.AutomationId == prefix + suffix);
+        CareerImplantCommerceScreen Screen()
+            => (CareerImplantCommerceScreen)typeof(CareerImplantCommercePage).GetField("_screen", flags)!.GetValue(page)!;
+        void Lifecycle(string name) => typeof(CareerImplantCommercePage).GetMethod(name, flags)!.Invoke(page, null);
+        void Refresh() => Lifecycle("Refresh");
+        string DefaultRefund() => Screen().Catalog!.RefundDefault.ToString(CultureInfo.CurrentCulture);
+        Button Sell() => Find<Button>("review-" + Screen().Catalog!.Rows.First().InstanceId!.Value.ToString("D") + "-sell");
+        async Task ClickAsync(Button button)
+        {
+            Require(button.IsEnabled, "Expected an eligible installed implant action.");
+            await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()).WaitAsync(TimeSpan.FromSeconds(30));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task AppearAsync()
+        {
+            await ui.BeginAsyncVoid(() => Lifecycle("OnAppearing")).WaitAsync(TimeSpan.FromSeconds(30));
+            await page.CompleteInitialNavigationAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        void RequireDefault(string reason)
+        {
+            Require(Find<Entry>("refund").Text == DefaultRefund(), reason);
+            Require(!Find<Button>("stop").IsVisible, "Idle implant page offered Stop waiting.");
+        }
+        try
+        {
+            await AppearAsync();
+            var rows = Screen().Catalog!.Rows;
+            Require(rows.Count == 2 && rows.Select(row => row.Name).Distinct().Count() == 1,
+                "Draft fixture must contain two same-name installed implants.");
+            foreach (var row in rows)
+                Require(Find<Label>("item-" + row.InstanceId!.Value.ToString("D")).Text!
+                    .Contains(row.InstanceId.Value.ToString("D"), StringComparison.Ordinal),
+                    "Same-name implants need visible saved identities.");
+            RequireDefault("Initial refund did not use the live catalog default.");
+
+            var replaced = Find<Entry>("refund");
+            replaced.Text = exactRefund;
+            Refresh();
+            Require(Find<Entry>("refund").Text == exactRefund, "Refresh normalized or reset the refund draft.");
+            replaced.Text = "99";
+            Refresh();
+            Require(Find<Entry>("refund").Text == exactRefund, "A replaced refund Entry changed the current draft.");
+            await ClickAsync(Sell());
+            var review = (CareerImplantCommerceReview)typeof(CareerImplantCommercePage).GetField("_review", flags)!.GetValue(page)!;
+            Require(review.Preview.Quote.Canonical.RefundPercentage == 2.5m
+                && !body.Children.OfType<Entry>().Any(), "Review lost the entered percentage or retained editable terms.");
+            foreach (string suffix in new[] { "identity", "source", "action", "grade", "terms", "nuyen", "cost", "credit",
+                "essence", "bookkeeping", "consequences" })
+                Require(!string.IsNullOrWhiteSpace(Find<Label>(suffix).Text), "Review lost implant quote detail: " + suffix);
+            await ClickAsync(Find<Button>("cancel-review"));
+            Require(Find<Entry>("refund").Text == exactRefund
+                && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
+                "Cancel review reset the raw refund or retained confirmation.");
+            Require(await coordinator.ConfirmCareerImplantCommerceAsync(review, () => true, CancellationToken.None) is null,
+                "Canceled implant review retained confirmation authority.");
+
+            foreach (string invalid in new[] { "", "2,5001", "10000", "not a percentage" })
+            {
+                Find<Entry>("refund").Text = invalid;
+                await ClickAsync(Sell());
+                Require(Find<Label>("refund-error").IsVisible && Find<Entry>("refund").Text == invalid
+                    && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
+                    "Invalid refund was replaced or admitted to review: " + invalid);
+                await ClickAsync(Find<Button>("reload"));
+                Require(Find<Entry>("refund").Text == invalid, "Catalog refresh replaced invalid raw input: " + invalid);
+                await ClickAsync(Sell());
+                Require(Find<Label>("refund-error").IsVisible
+                    && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm"),
+                    "Restored refund draft bypassed validation against the reloaded catalog.");
+            }
+
+            Find<Entry>("refund").Text = "63,25";
+            await changeRevisionAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            // A new appearance refreshes the same selection's revision without a test-injected entry.
+            await AppearAsync();
+            Require(Screen().Entry.Runner.SavedRevision > entry.Runner.SavedRevision,
+                "Fixture did not advance the same runner through Core.");
+            RequireDefault("An external runner revision retained the old refund draft.");
+
+            Find<Entry>("refund").Text = "37,50";
+            await ClickAsync(Sell());
+            await ClickAsync(Find<Button>("confirm"));
+            Require(Screen().Catalog!.Rows.Count == 1 && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text),
+                "Confirmed sale did not leave the other installed implant and saved feedback.");
+            RequireDefault("A completed implant action retained its refund draft.");
+
+            var departed = Find<Entry>("refund");
+            departed.Text = "43,25";
+            Lifecycle("OnDisappearing");
+            departed.Text = "91,25";
+            await AppearAsync();
+            RequireDefault("Leaving and returning retained a refund draft or admitted a departed callback.");
+            ui.AssertHealthy();
+        }
+        finally
+        {
+            Lifecycle("OnDisappearing");
+            CultureInfo.CurrentCulture = originalCulture;
+            GC.KeepAlive(navigation);
+        }
+        Console.WriteLine("PASS installed implant raw refund refresh, cancellation, invalid input, revision, sale and departure boundaries.");
+    }
+
     private static void VerifyCustomDrugPurchaseQuantities()
     {
         string digest = new('a', 64);
