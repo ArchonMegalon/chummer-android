@@ -112,26 +112,27 @@ internal static partial class AfterRunAuthorityHarness
                     Require(ReferenceEquals(Field(shop, "_entry"), originalEntry), "The shop must receive the exact displayed entry.");
                     IssuedPageLifecycle(parent, "OnDisappearing");
                     appeared = shop;
-                    async Task CancelCatalogWait(bool reload)
+                    async Task CancelReadWait(string? buttonId)
                     {
                         var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
                         await activation.WaitAsync();
                         Button back;
                         try
                         {
-                            Task loading = reload
-                                ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, "sr5-career-gear-reload")).SendClicked())
+                            Task loading = buttonId is not null
+                                ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, buttonId)).SendClicked())
                                 : ui.BeginAsyncVoid(() => IssuedPageLifecycle(shop, "OnAppearing"));
-                            Require(!loading.IsCompleted, "The catalog must wait for workspace activation.");
+                            Require(!loading.IsCompleted, "The gear read must wait for workspace activation.");
                             back = Find(shop, "sr5-career-gear-back");
                             Require(back.IsEnabled && ((ScrollView)shop.Content!).Content!.IsEnabled
                                 && IssuedElements(shop).OfType<ActivityIndicator>().Any(x => x.IsRunning)
-                                && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-confirm" or "sr5-career-gear-reload"),
-                                "While the catalog loads, offer Back without a duplicate load or purchase.");
+                                && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-confirm" or "sr5-career-gear-reload"
+                                        or "sr5-career-gear-preview" or "sr5-career-gear-change-item"),
+                                "While the gear read waits, offer Back without a duplicate load or purchase.");
                             // The loading callback still owns the UI pump. Join both callbacks after leaving.
                             ((IButtonController)back).SendClicked();
                             await Task.Yield();
-                            Require(ReferenceEquals(navigation.CurrentPage, parent), "Back must leave without waiting for the catalog.");
+                            Require(ReferenceEquals(navigation.CurrentPage, parent), "Back must leave without waiting for the gear read.");
                             IssuedPageLifecycle(shop, "OnDisappearing");
                             await loading.WaitAsync(TimeSpan.FromSeconds(5));
                             Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!,
@@ -147,8 +148,8 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     if (!linked)
                     {
-                        await CancelCatalogWait(reload: false);
-                        await CancelCatalogWait(reload: true);
+                        await CancelReadWait(null);
+                        await CancelReadWait("sr5-career-gear-reload");
                     }
                     else await Appear(shop);
                     var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
@@ -195,9 +196,17 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!details.IsVisible && ReferenceEquals(edited, screen.Input) && edited.Quantity == "2"
                             && edited.MarkupPercent == "-5" && quantity.Text == "2" && markup.Text == "-5",
                         "Viewing the limits must preserve the current quantity and signed markup.");
-                    VerifyGearAmounts(edited);
+                        VerifyGearAmounts(edited);
+                        await CancelReadWait("sr5-career-gear-preview");
+                        var reopened = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
+                        Require(!ReferenceEquals(reopened, screen) && reopened.Entry == originalEntry
+                            && reopened.Input is { Quantity: "2", MarkupPercent: "-5" } restored
+                            && restored.Row.SourceId == stock.SourceId && reopened.Pending is null
+                            && Field(shop, "_review") is null && Find(shop, "sr5-career-gear-preview").IsEnabled
+                            && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
+                            "Leaving a price check must restore the edited draft without a review or a purchase.");
                         await Click(Find(shop, "sr5-career-gear-change-item"));
-                        Require(screen.Input is null && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
+                        Require(reopened.Input is null && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
                             "Switching items without confirming must not purchase either item.");
                     }
                     IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "Flashlight";
