@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -28,9 +30,15 @@ internal static partial class AfterRunAuthorityHarness
             await KnowledgeRecoveryBlocksBadJournalAsync(ui);
             await KnowledgeRecoveryReviewedActionsAsync();
             await KnowledgeRecoveryNotAppliedAsync();
+            foreach (string category in new[] { "Academic", "Language" })
+            foreach (bool empty in new[] { false, true })
+                await KnowledgeSupersededReviewDiscardAsync(ui, category, empty);
+            await KnowledgeSupersededDiscardGuardsAsync();
+            await KnowledgeSupersededDiscardConfirmationAsync();
             foreach (string culture in new[] { "en-GB", "de-AT", "es-MX" })
             foreach (string key in new[] { "Check saved result", "Checking saved actions…", "Checking saved advancement…",
-                "Reviewed {0} {1} → {2}\nCost {3} Karma · Expected balance {4} Karma" })
+                "Reviewed {0} {1} → {2}\nCost {3} Karma · Expected balance {4} Karma",
+                "The runner changed since this Knowledge/Language review. Discard it to choose again." })
                 Require(!string.IsNullOrWhiteSpace(Sr5CareerFlowStrings.Text(key, CultureInfo.GetCultureInfo(culture)))
                     && (culture == "en-GB" || Sr5CareerFlowStrings.Text(key, CultureInfo.GetCultureInfo(culture)) != key),
                     $"Missing recovery localization: {culture}/{key}");
@@ -176,14 +184,206 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task KnowledgeRecoveryNotAppliedAsync()
     {
-        using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applying, originalRevision: true);
+        foreach (bool bound in new[] { false, true })
+        {
+            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applying, originalRevision: true, bindReview: bound);
+            await f.LoadAsync();
+            f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(f.Editor);
+            await f.CallAsync("ResolveCheckpointAsync");
+            Require(f.Store.TryRead(out var reviewed, out _) && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed
+                && reviewed.Version == 3 && reviewed.MatchesActionDraft(f.Draft) && f.Element<Button>("resume").IsEnabled
+                && f.Element<Button>("abandon-reviewed").IsEnabled && f.Presenter.Dispatches == 0,
+                "Verified not-applied recovery lost owned resume/abandon or repeated the advance.");
+            string journal = f.Journal.Payload;
+            f.ReopenAfterUnrelatedSave();
+            await f.LoadAsync();
+            Require(!f.Element<Button>("abandon-reviewed").IsVisible
+                && !f.Store.TryDiscardSuperseded(reviewed, out _) && f.Journal.Payload == journal,
+                "A recovered Reviewed checkpoint gained the untouched-review discard permission.");
+        }
+    }
+
+    private static async Task KnowledgeSupersededReviewDiscardAsync(IssuedPageUiContext ui, string category, bool empty)
+    {
+        using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Reviewed, category);
+        f.Journal.Payload = string.Empty; // Start the actual chooser without a pending fixture journal.
         await f.LoadAsync();
-        f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(f.Editor);
-        await f.CallAsync("ResolveCheckpointAsync");
-        Require(f.Store.TryRead(out var reviewed, out _) && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed
-            && reviewed.MatchesActionDraft(f.Draft) && f.Element<Button>("resume").IsEnabled
-            && f.Element<Button>("abandon-reviewed").IsEnabled && f.Presenter.Dispatches == 0,
-            "Verified not-applied recovery lost owned resume/abandon or repeated the advance.");
+        await f.CallAsync("OpenReviewAsync");
+        Require(f.Navigation.NavigationStack.Last() is Sr5CareerKnowledgeSkillReviewPage
+            && f.Store.TryRead(out _, out _), "The actual chooser did not issue the original review.");
+        Require(f.Store.TryRead(out var review, out _) && review.StandaloneReviewOwner is not null,
+            "The actual chooser did not persist the original account binding.");
+        f.Navigation.Stack.RemoveAt(f.Navigation.Stack.Count - 1);
+        await f.LoadAsync();
+        Require(f.Element<Button>("resume").IsEnabled, "The original review must be resumable before the unrelated save.");
+        string original = f.Journal.Payload;
+        f.ReopenAfterUnrelatedSave(empty);
+        string character = f.CharacterState;
+        await f.LoadAsync();
+        RequireDiscardOnly();
+        Require(f.Journal.Payload == original && !review.TryResume(f.Editor, out _, out _)
+            && !f.Store.TryBeginApply(Sr5CareerKnowledgeSkillCheckpointCas.From(review), out _, out _)
+            && !f.Store.TryDeleteReviewed(Sr5CareerKnowledgeSkillCheckpointCas.From(review), out _),
+            "An unrelated save rewrote the review or relaxed resume/apply/exact-revision deletion.");
+
+        foreach (bool confirm in new[] { false, true })
+        {
+            var window = new Window(f.Page);
+            ((NavigationProxy)f.Page.Navigation).Inner = f.Navigation;
+            using (var alerts = new IssuedPageAlerts(f.Page, window, confirm: args => args.SetResult(confirm)))
+            {
+                await alerts.PreflightAsync();
+                f.Journal.BeforeRemove = () => Require(f.Accounts.ActiveLeases == 1,
+                    "Discard must retain the exact account lease through durable removal.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
+                    ((IButtonController)f.Element<Button>("abandon-reviewed")).SendClicked()));
+            }
+            Require(f.CharacterState == character && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0
+                && f.Accounts.ActiveLeases == 0, "Discard changed character data, dispatched recovery or leaked its lease.");
+            if (!confirm)
+            {
+                Require(f.Journal.Payload == original, "Keep deleted or rebound the original review.");
+                // A fresh authority/page must recognize the persisted original binding.
+                f.RestartAccountAuthority();
+                await f.LoadAsync();
+                RequireDiscardOnly();
+            }
+        }
+        Require(string.IsNullOrEmpty(f.Journal.Payload) && f.Element<VerticalStackLayout>("selection").IsVisible
+            && !f.Element<Button>("resume").IsVisible && !f.Element<Button>("abandon-reviewed").IsVisible
+            && f.Element<Button>("review").IsEnabled == !empty,
+            "Explicit discard did not restore only the current editor's available choices.");
+        await f.CallAsync("OpenReviewAsync");
+        if (empty)
+            Require(f.Journal.Payload.Length == 0 && f.Navigation.Stack.Count == 1,
+                "An empty current editor reused the old reviewed choice.");
+        else
+            Require(f.Store.TryRead(out var next, out _) && next.StandaloneReviewOwner is not null
+                && next.Draft.ExpectedContentRevision == f.Editor.ContentRevision
+                && next.Draft.Plan.ExpenseId != review.Draft.Plan.ExpenseId
+                && f.Navigation.NavigationStack.Last() is Sr5CareerKnowledgeSkillReviewPage,
+                "The actual chooser did not bind a new distinct review to the current editor and account.");
+        Require(f.CharacterState == character && f.Presenter.Dispatches == 0, "Creating a review changed the runner.");
+
+        void RequireDiscardOnly()
+        {
+            f.RequireNoNewChoice();
+            Require(f.Element<Button>("abandon-reviewed").IsVisible && f.Element<Button>("abandon-reviewed").IsEnabled
+                && !f.Element<Button>("resume").IsVisible && !f.Resolve.IsVisible
+                && f.Element<Label>("pending").Text.Contains(f.Draft.Quote.Name, StringComparison.Ordinal),
+                "A superseded unsubmitted review must offer explicit discard without resume or saved-result recovery.");
+        }
+    }
+
+    private static async Task KnowledgeSupersededDiscardGuardsAsync()
+    {
+        using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Reviewed, bindReview: true);
+        f.ReopenAfterUnrelatedSave();
+        var review = f.Checkpoint;
+        string original = f.Journal.Payload;
+        Require(!original.Contains(f.Accounts.Current.NormalizedValue, StringComparison.Ordinal),
+            "The persisted review must not expose the account identity.");
+        foreach (var changed in new[]
+        {
+            review with { StandaloneReviewOwner = null },
+            review with { StandaloneReviewOwner = new string('0', 64) },
+            review with { Version = 3 }, // Verified not-applied recovery cannot use later-revision discard.
+            review with { Version = 2, Phase = Sr5CareerCheckpointPhase.Applying },
+            review with { Version = 3, Phase = Sr5CareerCheckpointPhase.Applied },
+            Sr5CareerKnowledgeSkillCheckpoint.FromDraft(f.Draft with { OwnerId = Guid.NewGuid() }),
+            Sr5CareerKnowledgeSkillCheckpoint.FromDraft(f.Draft with { WorkspaceId = new("foreign-knowledge-runner") })
+        })
+        {
+            f.Journal.Payload = JsonSerializer.Serialize(changed);
+            await f.LoadAsync();
+            f.RequireNoNewChoice();
+            Require(!f.Element<Button>("abandon-reviewed").IsVisible, "A foreign, unbound or submitted journal exposed discard.");
+            Refuse(changed);
+            Refuse(review); // Original CAS must also reject the replacement.
+        }
+        f.Journal.Payload = original.Insert(1, "\"Phase\":1,");
+        Refuse(review); // Ambiguous raw JSON cannot pass exact-record deletion.
+        f.Journal.Payload = original;
+        f.DenyLease = true;
+        Refuse(review);
+        f.DenyLease = false;
+        f.SetMutationOwner(true);
+        Refuse(review);
+        f.SetMutationOwner(false);
+        f.Journal.FailRemove = true;
+        Refuse(review);
+        f.Journal.FailRemove = false;
+        f.Journal.RetainOnRemove = true;
+        Refuse(review);
+        f.Journal.RetainOnRemove = false;
+        var account = f.Accounts.Current;
+        var retained = f.Store;
+        f.Change("account");
+        f.Reopen(); // Same installation/runner, different account after reopening.
+        await f.LoadAsync();
+        Require(!f.Element<Button>("abandon-reviewed").IsVisible, "Today's account was assigned an existing review.");
+        Refuse(review);
+        f.Accounts.Set(account);
+        Require(!retained.TryDiscardSuperseded(review, out _) && f.Journal.Payload == original,
+            "A retained authority survived its account session change.");
+        f.RestartAccountAuthority();
+        f.Journal.BeforeRemove = () => Require(f.Accounts.ActiveLeases == 1, "The reopened original account lost its lease.");
+        Require(f.Store.TryDiscardSuperseded(review, out _) && f.Journal.Payload.Length == 0 && f.Accounts.ActiveLeases == 0,
+            "The original account could not discard after restart.");
+
+        void Refuse(Sr5CareerKnowledgeSkillCheckpoint expected)
+        {
+            string before = f.Journal.Payload;
+            Require(!f.Store.TryDiscardSuperseded(expected, out _) && f.Journal.Payload == before
+                && before.Length > 0 && f.Accounts.ActiveLeases == 0, "Rejected discard changed the journal or leaked a lease.");
+        }
+    }
+
+    private static async Task KnowledgeSupersededDiscardConfirmationAsync()
+    {
+        foreach (string change in new[] { "owner", "runner", "account", "revision", "dirty", "error",
+            "departed", "returned", "covered", "checkpoint", "binding", "reload", "lease", "mutation", "delete" })
+        {
+            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Reviewed, bindReview: true);
+            f.ReopenAfterUnrelatedSave();
+            await f.LoadAsync();
+            var window = new Window(f.Page);
+            ((NavigationProxy)f.Page.Navigation).Inner = f.Navigation;
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var alerts = new IssuedPageAlerts(f.Page, window, confirm: args =>
+            {
+                opened.TrySetResult();
+                _ = AnswerAsync();
+                async Task AnswerAsync() => args.SetResult(await answer.Task);
+            });
+            await alerts.PreflightAsync();
+            Task pending = f.CallAsync("AbandonReviewedAsync");
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            switch (change)
+            {
+                case "checkpoint": f.Journal.Payload = JsonSerializer.Serialize(f.Checkpoint with { Version = 3 }); break;
+                case "binding": f.Journal.Payload = JsonSerializer.Serialize(f.Checkpoint with { StandaloneReviewOwner = null }); break;
+                case "reload": await f.LoadAsync(); break;
+                case "lease": f.DenyLease = true; break;
+                case "mutation": f.SetMutationOwner(true); break;
+                case "delete": f.Journal.FailRemove = true; break;
+                default: f.Change(change); break;
+            }
+            string journal = f.Journal.Payload;
+            string character = f.CharacterState;
+            answer.SetResult(true);
+            await pending;
+            f.Refresh();
+            f.RequireNoNewChoice();
+            Require(f.Journal.Payload == journal && f.CharacterState == character
+                && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0 && f.Accounts.ActiveLeases == 0,
+                $"Confirmation after {change} deleted a changed review, mutated the runner or leaked a lease.");
+            if (change is "owner" or "runner" or "account" or "revision" or "dirty" or "error"
+                or "checkpoint" or "binding" or "lease" or "mutation" or "delete")
+                Require(!f.Store.TryDiscardSuperseded(f.Checkpoint, out _) && f.Journal.Payload == journal
+                    && f.Accounts.ActiveLeases == 0, $"The store accepted {change} after the page refused it.");
+        }
     }
 
     private sealed class KnowledgeRecoveryFixture : IDisposable
@@ -192,19 +392,25 @@ internal static partial class AfterRunAuthorityHarness
         public readonly KnowledgeRecoveryBackend Journal = new();
         private readonly KnowledgeRecoveryBackend _custody = new();
         public readonly KnowledgeRecoveryOwner Owner = new();
+        public ControlledLinkedOwner Accounts { get; private set; } = new();
+        public bool DenyLease;
         public readonly Sr5CareerKnowledgeSkillDraft Draft;
         public readonly Sr5CareerKnowledgeSkillCheckpoint Checkpoint;
-        public readonly CareerKnowledgeSkillAdvanceEditorState Editor;
+        public CareerKnowledgeSkillAdvanceEditorState Editor { get; private set; }
         public readonly CareerKnowledgeSkillAdvanceEditorState SavedEditor;
-        public readonly Sr5CareerKnowledgeSkillCheckpointStore Store;
+        public Sr5CareerKnowledgeSkillCheckpointStore Store { get; private set; } = null!;
+        public Sr5CareerKnowledgeSkillLiveCheckpointAuthority Authority { get; private set; } = null!;
         public readonly KnowledgeRecoveryPresenter Presenter;
-        public readonly Sr5CareerKnowledgeSkillWizardPage Page;
-        public readonly ResultCheckNavigation Navigation;
+        public Sr5CareerKnowledgeSkillWizardPage Page { get; private set; } = null!;
+        public ResultCheckNavigation Navigation { get; private set; } = null!;
+        public string CharacterState => JsonSerializer.Serialize(_host.State);
         public Button Resolve => Element<Button>("resolve-outcome");
 
         public KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase phase, string category = "Academic",
-            bool sourceBacked = false, bool originalRevision = false, bool noFreshChoices = false)
+            bool sourceBacked = false, bool originalRevision = false, bool noFreshChoices = false,
+            bool bindReview = false)
         {
+            Accounts.Set(new OwnerScope("knowledge-review-owner"));
             var original = KnowledgeRecoveryQuote(category, sourceBacked, "Reviewed skill", 50);
             CareerKnowledgeSkillAdvanceEditorState originalEditor = new(WorkspaceId, 41, [original], 0, [], 0);
             Require(Sr5CareerKnowledgeSkillDraft.TryCreate(originalEditor, original, Owner.CurrentOwnerId,
@@ -213,9 +419,11 @@ internal static partial class AfterRunAuthorityHarness
                 Draft.Plan.SavedSkillKarmaPoints, Draft.Plan.SavedCharacterKarma, true, out var receipt), "Receipt fixture rejected.");
             var fresh = KnowledgeRecoveryQuote("Language", true, "Newly loaded different skill", 19);
             SavedEditor = new(WorkspaceId, 42, noFreshChoices ? [] : [fresh], 0, [receipt], 0);
-            var seedAuthority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(Owner, originalEditor, Binding);
+            var seedAuthority = CreateAuthority(originalEditor);
             var seed = new Sr5CareerKnowledgeSkillCheckpointStore(Journal, seedAuthority, new Sr5CareerMutationOwnerStore(_custody));
-            Require(seed.TryCreate(Sr5CareerKnowledgeSkillCheckpoint.FromDraft(Draft), out var checkpoint, out blocker), blocker);
+            var candidate = Sr5CareerKnowledgeSkillCheckpoint.FromDraft(Draft);
+            if (bindReview) candidate = seedAuthority.BindStandaloneReview(candidate);
+            Require(seed.TryCreate(candidate, out var checkpoint, out blocker), blocker);
             if (phase != Sr5CareerCheckpointPhase.Reviewed)
                 Require(seed.TryBeginApply(Sr5CareerKnowledgeSkillCheckpointCas.From(checkpoint), out checkpoint, out blocker), blocker);
             if (phase == Sr5CareerCheckpointPhase.Applied)
@@ -229,13 +437,56 @@ internal static partial class AfterRunAuthorityHarness
             Editor = phase == Sr5CareerCheckpointPhase.Reviewed || originalRevision ? originalEditor : SavedEditor;
             SetRevision(Editor.ContentRevision);
             Presenter = new(Binding);
-            var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(Owner, Editor, Binding);
-            Store = new(Journal, authority, new Sr5CareerMutationOwnerStore(_custody));
-            Page = new(_host.Coordinator, Editor, new(Presenter, Owner), Store, authority);
+            OpenPage();
+        }
+
+        private Sr5CareerKnowledgeSkillLiveCheckpointAuthority CreateAuthority(CareerKnowledgeSkillAdvanceEditorState editor)
+        {
+            var account = Accounts.Capture();
+            return new(Owner, editor, Binding, account: account,
+                acquireOwner: () => !DenyLease && Accounts.TryAcquire(account, out var lease) ? lease : null,
+                isAccountCurrent: () => Accounts.Capture() == account);
+        }
+
+        private void OpenPage()
+        {
+            Authority = CreateAuthority(Editor);
+            Store = new(Journal, Authority, new Sr5CareerMutationOwnerStore(_custody));
+            Page = new(_host.Coordinator, Editor, new(Presenter, Authority), Store, Authority);
             Navigation = new(Page);
             ((NavigationProxy)Page.Navigation).Inner = Navigation;
             Admit();
         }
+
+        public void ReopenAfterUnrelatedSave(bool empty = false)
+        {
+            Depart();
+            // Advance the saved runner without a knowledge receipt or purchase.
+            // The current projection can legitimately contain no available rows.
+            Editor = new(WorkspaceId, 43, empty ? [] : [Draft.Quote], 0, [], 0);
+            SetRevision(Editor.ContentRevision);
+            OpenPage();
+        }
+
+        public void Reopen()
+        {
+            Depart();
+            OpenPage();
+        }
+
+        public void RestartAccountAuthority()
+        {
+            var account = Accounts.Current;
+            Accounts = new();
+            Accounts.Set(account);
+            Reopen();
+        }
+
+        public void SetMutationOwner(bool owned)
+            => _custody.Payload = owned ? JsonSerializer.Serialize(new Sr5CareerMutationOwner(
+                Sr5CareerMutationOwner.CurrentSchemaVersion, Sr5CareerMutationDomains.KnowledgeSkillAdvance,
+                Draft.WorkspaceId.Value, Draft.OwnerId, Guid.NewGuid(), 2,
+                Draft.ExpectedContentRevision, Draft.ActionPlan.IdempotencyKey)) : string.Empty;
 
         private Sr5CareerRunnerBinding Binding() => new RunnerSessionSr5CareerKnowledgeSkillPresenter(_host.Coordinator).Binding;
         private void SetRevision(long revision)
@@ -295,6 +546,12 @@ internal static partial class AfterRunAuthorityHarness
                 case "owner": Owner.CurrentOwnerId = Guid.NewGuid(); break;
                 case "runner": _host.State = _host.State with { WorkspaceId = new("another-runner") }; break;
                 case "revision": SetRevision(44); break;
+                case "account": Accounts.Set(new OwnerScope("another-knowledge-owner")); break;
+                case "dirty":
+                    var dirty = _host.State.ActiveWorkspace! with { ContentRevision = 44, SavedRevision = 43 };
+                    _host.State = _host.State with { OpenWorkspaces = [dirty], Session = new(WorkspaceId, [dirty], [WorkspaceId]) };
+                    break;
+                case "error": _host.State = _host.State with { Error = "Synthetic save failure" }; break;
                 case "departed": Depart(); break;
                 case "returned": Depart(); Admit(); break;
                 case "covered": Navigation.Stack.Add(new ContentPage()); break;
@@ -331,9 +588,17 @@ internal static partial class AfterRunAuthorityHarness
     {
         public string Payload = string.Empty;
         public Action? OnRead;
+        public Action? BeforeRemove;
+        public bool FailRemove;
+        public bool RetainOnRemove;
         public string Read() { OnRead?.Invoke(); return Payload; }
         public void Write(string payload) => Payload = payload;
-        public void Remove() => Payload = string.Empty;
+        public void Remove()
+        {
+            BeforeRemove?.Invoke();
+            if (FailRemove) throw new IOException("Synthetic deletion failure");
+            if (!RetainOnRemove) Payload = string.Empty;
+        }
     }
     private sealed class KnowledgeRecoveryPresenter(Func<Sr5CareerRunnerBinding> binding) : ISr5CareerKnowledgeSkillPresenter
     {

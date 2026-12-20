@@ -1151,6 +1151,7 @@ Preview: {3}…</value></data>
   <data name="The review could not be canceled. Check any pending change." xml:space="preserve"><value>The review could not be canceled. Check any pending change.</value></data>
   <data name="A contact change is pending. Check its result before making another change." xml:space="preserve"><value>A contact change is pending. Check its result before making another change.</value></data>
   <data name="An earlier review was not confirmed. Discard it before starting another change." xml:space="preserve"><value>An earlier review was not confirmed. Discard it before starting another change.</value></data>
+  <data name="The runner changed since this Knowledge/Language review. Discard it to choose again." xml:space="preserve"><value>The runner changed since this Knowledge/Language review. Discard it to choose again.</value></data>
   <data name="Check saved result" xml:space="preserve"><value>Check saved result</value></data>
   <data name="Discard unconfirmed review" xml:space="preserve"><value>Discard unconfirmed review</value></data>
   <data name="The contact change is still pending. Check its result again when available." xml:space="preserve"><value>The contact change is still pending. Check its result again when available.</value></data>
@@ -2731,7 +2732,7 @@ Status: {6}
   <data name="Street Cred adjustment" xml:space="preserve"><value>Street Cred adjustment</value></data>
   <data name="The action was rejected before dispatch. Reopen the review." xml:space="preserve"><value>The action was rejected before dispatch. Reopen the review.</value></data>
   <data name="The action was rejected before saving. Reopen the current review." xml:space="preserve"><value>The action was rejected before saving. Reopen the current review.</value></data>
-  <data name="The earlier review was kept. Open its original unchanged runner to abandon it." xml:space="preserve"><value>The earlier review was kept. Open its original unchanged runner to abandon it.</value></data>
+  <data name="Review kept. Open the original runner and save any changes before discarding it." xml:space="preserve"><value>Review kept. Open the original runner and save any changes before discarding it.</value></data>
   <data name="The result could not be acknowledged. Its record is still protected." xml:space="preserve"><value>The result could not be acknowledged. Its record is still protected.</value></data>
   <data name="The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation." xml:space="preserve"><value>The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation.</value></data>
   <data name="The save result has not been verified. Keep this review and reopen the runner to recover it." xml:space="preserve"><value>The save result has not been verified. Keep this review and reopen the runner to recover it.</value></data>
