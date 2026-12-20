@@ -505,8 +505,9 @@ internal static partial class AfterRunAuthorityHarness
                 && !body.Children.OfType<Picker>().Any()
                 && !body.Children.OfType<Button>().Any(x => x.AutomationId == "sr5-career-focus-bonding-confirm"),
                 "Interrupted focus reload did not expose only an admitted same-page original-operation check.");
+            var afterInterruption = await File.ReadAllBytesAsync(journalPath);
             Require(journal.Read(entry.Owner, runtime.Id) == pending
-                && journalBytes.SequenceEqual(await File.ReadAllBytesAsync(journalPath)) && service.LookupCalls == 1,
+                && journalBytes.SequenceEqual(afterInterruption) && service.LookupCalls == 1,
                 "Interrupted focus reload cleared/replaced the journal or automatically checked again.");
             ((IButtonController)oldCheck).SendClicked();
             Require(service.LookupCalls == 1, "A late focus callback retained recovery authority.");
