@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
@@ -643,6 +644,7 @@ internal static class CommerceSelectionRuntimeTests
 
     public static Task RunAsync()
     {
+        VerifyGearNuyenDisplay();
         VerifyCyberwareReceiptIdentity();
         VerifyImplantRefunds();
         VerifyCustomDrugPurchaseQuantities();
@@ -726,6 +728,170 @@ internal static class CommerceSelectionRuntimeTests
         }
         Console.WriteLine("Commerce selector regressions passed: 12 scenarios.");
         return Task.CompletedTask;
+    }
+
+    private static void VerifyGearNuyenDisplay()
+    {
+        using var fixture = new Fixture();
+        CharacterOverviewState Gear(long content, long saved, decimal? nuyen)
+        {
+            var state = Program.NewCreationOverview(fixture.Overview.WorkspaceId!.Value, content, saved);
+            // Supply only a synthetic progress projection, never a quote or receipt.
+            var progress = nuyen is null ? null : JsonSerializer.Deserialize<CharacterOverviewState>(
+                "{\"Progress\":{\"Nuyen\":" + nuyen.Value.ToString(CultureInfo.InvariantCulture) + "}}")!.Progress;
+            return state with
+            {
+                Profile = fixture.Overview.Profile,
+                Rules = fixture.Overview.Rules,
+                DisplayOwnerContext = fixture.Owners.Capture(),
+                Session = state.Session with { OwnerContext = fixture.Owners.Capture() },
+                Progress = progress,
+                ActiveSectionId = "gear",
+                ActiveCollectionEditor = new("gear", WorkspaceCollectionKind.Gear, null,
+                [new(new(WorkspaceCollectionKind.Gear, "gear-a"), 0, "Gear A", [], null, null, [], [],
+                    CanDelete: false, CanMove: false)])
+            };
+        }
+
+        fixture.Overview = Gear(7, 7, 1000.25m);
+        var target = fixture.Overview.ActiveCollectionEditor!.Items.Single().Target;
+        var list = new BuildSectionPage(fixture.Coordinator, "gear", "Gear");
+        var detail = new CollectionItemEditorPage(fixture.Coordinator, target);
+        void Check(NativePageBase page, decimal? expected)
+        {
+            page.GetType().GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+            var scroll = (ScrollView)page.Content!;
+            var body = (VerticalStackLayout)scroll.Content;
+            Label[] amounts = body.Children.OfType<Label>()
+                .Where(label => label.AutomationId == "career-gear-available-nuyen").ToArray();
+            Require(amounts.Length == (expected is null ? 0 : 1), "Gear balance was missing, duplicated, or stale.");
+            if (expected is { } amount)
+            {
+                string text = PhoneStrings.Get("GearAvailableNuyen", "Available nuyen")
+                    + ": " + amount.ToString(CultureInfo.CurrentCulture);
+                Require(amounts[0].Text == text && SemanticProperties.GetDescription(amounts[0]) == text,
+                    "Gear balance lost its current exact value or accessible caption.");
+            }
+        }
+        void Both(decimal? expected) { Check(list, expected); Check(detail, expected); }
+
+        CultureInfo priorCulture = CultureInfo.CurrentCulture;
+        CultureInfo priorUi = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (culture, caption) in new[]
+            {
+                ("en-US", "Available nuyen"), ("de-DE", "Verfügbare Nuyen"), ("es-ES", "Nuyen disponibles")
+            })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                Require(PhoneStrings.Get("GearAvailableNuyen", "Available nuyen") == caption,
+                    "Gear balance caption was not localized.");
+                Both(1000.25m);
+            }
+        }
+        finally { CultureInfo.CurrentCulture = priorCulture; CultureInfo.CurrentUICulture = priorUi; }
+
+        var listScroll = list.Content;
+        var detailScroll = detail.Content;
+        fixture.Overview = Gear(8, 8, 875.25m); // Loaded overview after a saved purchase.
+        Both(875.25m);
+        fixture.Overview = Gear(9, 9, 925.75m); // Loaded overview after a saved sale/removal.
+        Both(925.75m);
+        fixture.Overview = Gear(10, 10, 0m);
+        Both(0m);
+        Require(ReferenceEquals(list.Content, listScroll) && ReferenceEquals(detail.Content, detailScroll)
+            && detail.AutomationId == "collection-editor-gear-gear-a"
+            && list.ToolbarItems.Count == 1
+            && ((VerticalStackLayout)((ScrollView)list.Content!).Content).Children.OfType<Border>()
+                .Select(card => card.Content).OfType<Grid>().SelectMany(row => row.Children.OfType<Button>())
+                .Any(button => button.AutomationId == "collection-item-gear-gear-a")
+            && ((VerticalStackLayout)((ScrollView)detail.Content!).Content).Children.OfType<Button>()
+                .Any(button => button.AutomationId == "collection-save-gear-a"),
+            "Refreshing Gear balance replaced scrolling, item identity, or Save navigation.");
+
+        CharacterOverviewState clean = fixture.Overview;
+        fixture.ShellOwnerOverride = new(new OwnerScope("gear-shell-owner"), "synthetic-shell", 1);
+        Both(null);
+        fixture.ShellOwnerOverride = null;
+        Both(0m);
+        var otherWorkspace = clean.ActiveWorkspace! with { Id = new("other-gear-runner") };
+        foreach (var unavailable in new[]
+        {
+            clean with { Progress = null },
+            clean with { IsBusy = true },
+            clean with { Error = "Saved balance refresh failed." },
+            clean with { DisplayOwnerContext = null },
+            clean with { Session = clean.Session with { OwnerContext = null } },
+            clean with { Session = clean.Session with { ActiveWorkspaceId = otherWorkspace.Id, OpenWorkspaces = [otherWorkspace] } },
+            clean with { Profile = clean.Profile! with { Created = false } },
+            clean with { Rules = clean.Rules! with { GameEdition = "SR6" } },
+            clean with { ActiveSectionId = "armor" },
+            clean with { ActiveCollectionEditor = clean.ActiveCollectionEditor! with { Kind = WorkspaceCollectionKind.Armor } },
+            clean with { ActiveCollectionEditor = null }
+        })
+        {
+            fixture.Overview = unavailable;
+            Both(null);
+            fixture.Overview = clean;
+            Both(0m);
+        }
+
+        fixture.Overview = Gear(9, 9, 1000.25m); // A previously observed revision must not return.
+        Both(null);
+        fixture.Overview = Gear(11, 10, 42m); // Unsaved content must not expose the previous saved balance.
+        Both(null);
+
+        // A later clean saved frame restores the amount; absence never means zero.
+        fixture.Overview = Gear(12, 12, 17.5m);
+        Both(17.5m);
+        Check(new BuildSectionPage(fixture.Coordinator, "armor", "Armor"), null);
+        var armor = target with { Kind = WorkspaceCollectionKind.Armor };
+        fixture.Overview = fixture.Overview with
+        {
+            ActiveCollectionEditor = fixture.Overview.ActiveCollectionEditor! with
+            { Items = [fixture.Overview.ActiveCollectionEditor!.Items.Single() with { Target = armor }] }
+        };
+        Check(new CollectionItemEditorPage(fixture.Coordinator, armor), null);
+        fixture.Overview = Gear(12, 12, 17.5m);
+
+        // Keep equal item IDs, balances and revisions across a runner switch.
+        clean = fixture.Overview;
+        fixture.Overview = clean with
+        {
+            WorkspaceId = otherWorkspace.Id,
+            Session = clean.Session with { ActiveWorkspaceId = otherWorkspace.Id, OpenWorkspaces = [otherWorkspace] }
+        };
+        Both(null);
+        fixture.Overview = clean;
+        Both(null); // Returning to A must not revive pages from the earlier activation.
+        Check(new BuildSectionPage(fixture.Coordinator, "gear", "Gear"), 17.5m);
+        Check(new CollectionItemEditorPage(fixture.Coordinator, target), 17.5m);
+
+        var ownerList = new BuildSectionPage(fixture.Coordinator, "gear", "Gear");
+        var ownerDetail = new CollectionItemEditorPage(fixture.Coordinator, target);
+        fixture.Owners.Set(new OwnerScope("gear-owner-b"));
+        Check(ownerList, null); Check(ownerDetail, null); // Old display frame under a new live owner.
+        fixture.Owners.Set(OwnerScope.LocalSingleUser);
+        fixture.Overview = Gear(12, 12, 17.5m);
+        Check(ownerList, null); Check(ownerDetail, null); // Equal owner name, different generation.
+        Check(new BuildSectionPage(fixture.Coordinator, "gear", "Gear"), 17.5m);
+        Check(new CollectionItemEditorPage(fixture.Coordinator, target), 17.5m);
+
+        // A newly constructed coordinator/page uses the reopened projection immediately.
+        CharacterOverviewState reopened = fixture.Overview;
+        using var cold = new Fixture();
+        cold.Overview = reopened with
+        {
+            DisplayOwnerContext = cold.Owners.Capture(),
+            Session = reopened.Session with { OwnerContext = cold.Owners.Capture() }
+        };
+        Check(new BuildSectionPage(cold.Coordinator, "gear", "Gear"), 17.5m);
+        Check(new CollectionItemEditorPage(cold.Coordinator, target), 17.5m);
+        Require(fixture.Writes == 0 && fixture.WorkspaceWrites == 0 && fixture.RuleMutations == 0
+            && cold.Writes == 0 && cold.WorkspaceWrites == 0 && cold.RuleMutations == 0,
+            "Rendering a Gear balance performed commerce work.");
+        Console.WriteLine("PASS Gear list/detail current, zero, stale, selection, owner, revision and reopened balances.");
     }
 
     public static async Task RunBackgroundAsync()
@@ -1298,6 +1464,8 @@ internal static class CommerceSelectionRuntimeTests
         private string _catalog = new('a', 64);
         private string _rules = new('c', 64);
         private CharacterOverviewState _state;
+        public CharacterOverviewState Overview { get => _state; set => _state = value; }
+        public OwnerContextStamp? ShellOwnerOverride { get; set; }
         public RunnerSessionCoordinator Coordinator { get; }
         public int Writes { get; private set; }
         public int WorkspaceWrites { get; private set; }
@@ -1330,7 +1498,7 @@ internal static class CommerceSelectionRuntimeTests
             Coordinator = new RunnerSessionCoordinator(
                 StrictPageProxy.Create<ICharacterOverviewPresenter>(() => _state),
                 ownerBound ? CommerceOwnerClient.Create(Owners) : null!, null!, null!, null!, null!, null!,
-                StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with { OwnerContext = _state.DisplayOwnerContext }),
+                StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with { OwnerContext = ShellOwnerOverride ?? _state.DisplayOwnerContext }),
                 null!, null!, null!, null!, null!,
                 StrictPageProxy.Create<Chummer.Android.Platform.IAndroidAccountLinkService>(), null!, null!,
                 careerCyberwarePurchaseService: new(this, this, this),

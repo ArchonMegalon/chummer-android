@@ -1,13 +1,66 @@
+using System.Globalization;
+using Chummer.Contracts.Characters;
 using Chummer.Contracts.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Rulesets;
 
 namespace Chummer.Android.Native;
 
+// Display only. Keep the page's original selection, but read each amount from
+// the current immutable overview so saved purchases/removals can advance it.
+internal sealed class CareerGearNuyenDisplay
+{
+    private readonly CareerSocialEntry? _entry;
+    private long _latestRevision;
+
+    internal CareerGearNuyenDisplay(RunnerSessionCoordinator coordinator)
+    {
+        CharacterOverviewState state = coordinator.State;
+        // Only the in-memory activation is needed; do not read a stored owner ID.
+        if (state.DisplayOwnerContext is { IsValid: true } owner)
+            _entry = new(owner, coordinator.CaptureAfterRunRewardBinding(Guid.Empty));
+        _latestRevision = state.ContentRevision;
+    }
+
+    internal void AddTo(VerticalStackLayout body, RunnerSessionCoordinator coordinator)
+    {
+        if (_entry is not { } entry || !coordinator.IsCareerGearPurchaseIdentityCurrent(entry))
+            return;
+        CharacterOverviewState state = coordinator.State;
+        var current = coordinator.CaptureAfterRunRewardBinding(entry.Runner.OwnerId);
+        var surface = coordinator.Surface;
+        if (!current.SameSelection(entry.Runner) || state.ContentRevision < _latestRevision)
+            return;
+        _latestRevision = state.ContentRevision;
+        if (state.DisplayOwnerContext != entry.Owner || state.Session.OwnerContext != entry.Owner
+            || state.WorkspaceId != entry.Runner.WorkspaceId || state.WorkspaceId != current.WorkspaceId
+            || state.Session.ActiveWorkspaceId != state.WorkspaceId
+            || state.ActiveWorkspace?.Id != state.WorkspaceId || !state.HasSavedWorkspace
+            || state.ContentRevision <= 0 || state.SavedRevision != state.ContentRevision
+            || current.ContentRevision != state.ContentRevision || current.SavedRevision != state.SavedRevision
+            || state.Profile?.Created != true
+            || !string.Equals(state.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(state.ActiveSectionId, "gear", StringComparison.OrdinalIgnoreCase)
+            || state.ActiveCollectionEditor?.Kind != WorkspaceCollectionKind.Gear
+            || state.IsDirty || state.IsBusy || surface.IsBusy
+            || state.Error is not null || surface.Error is not null || state.ConflictState is not null
+            || state.Progress is not { } progress || !ReferenceEquals(state, coordinator.State)
+            || !coordinator.IsCareerGearPurchaseIdentityCurrent(entry))
+            return;
+
+        string caption = PhoneStrings.Get("GearAvailableNuyen", "Available nuyen");
+        Label amount = NativeTheme.Body($"{caption}: {progress.Nuyen.ToString(CultureInfo.CurrentCulture)}", NativeTheme.Muted);
+        amount.AutomationId = "career-gear-available-nuyen";
+        SemanticProperties.SetDescription(amount, amount.Text);
+        body.Add(amount);
+    }
+}
+
 public sealed class BuildSectionPage : NativePageBase
 {
     private readonly string _tabId;
     private readonly string _title;
+    private readonly CareerGearNuyenDisplay _nuyen;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -18,6 +71,7 @@ public sealed class BuildSectionPage : NativePageBase
     {
         _tabId = tabId;
         _title = title;
+        _nuyen = new(coordinator);
         Title = title;
         ToolbarItems.Add(new ToolbarItem
         {
@@ -35,6 +89,9 @@ public sealed class BuildSectionPage : NativePageBase
             ?? "Runner";
         _body.Add(NativeTheme.Eyebrow(runner));
         _body.Add(NativeTheme.Title(_title));
+
+        if (string.Equals(_tabId, "gear", StringComparison.OrdinalIgnoreCase))
+            _nuyen.AddTo(_body, Coordinator);
 
         AddLocationActions();
 
