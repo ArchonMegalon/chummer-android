@@ -182,9 +182,11 @@ public sealed class Sr5CareerReputationView : ContentView
             _facts.Text = current && _model.Snapshot is { } snapshot ? Facts(snapshot.Reputation) : "";
             _facts.IsVisible = !string.IsNullOrEmpty(_facts.Text);
             _recover.IsVisible = current && _model.HasRetainedIntent && !_model.CanFinish;
-            _retry.IsVisible = _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
+            _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
+            _retry.IsVisible = _close.IsVisible && !_model.ExpiredReview;
             _recover.IsEnabled = active && !busy && _model.CanRecover;
-            _retry.IsEnabled = _close.IsEnabled = active && !busy && _model.CanRetry;
+            _close.IsEnabled = active && !busy && _model.CanCloseSuperseded;
+            _retry.IsEnabled = active && !busy && _model.CanRetry;
             _reload.IsVisible = current && !busy && !_model.HasRetainedIntent
                 && (_model.Snapshot is null || !_model.CanEdit
                     || _model.Status is Sr5CareerReputationPhoneStatus.Unavailable
