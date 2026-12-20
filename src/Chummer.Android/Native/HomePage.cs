@@ -3,6 +3,7 @@ using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
+using Microsoft.Maui.Networking;
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
 using Chummer.Android.Proof;
 #endif
@@ -35,6 +36,10 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
     private CancellationTokenSource? _automaticRosterRead;
     private OwnerContextStamp? _rosterAttempt;
     private OwnerContextStamp? _failedRosterOwner;
+    private readonly IConnectivity? _rosterConnectivity;
+    private object? _rosterConnectivitySubscription;
+    private Action? _detachRosterConnectivity;
+    private bool _rosterReconnectRetried;
     private bool _openingRunner;
     private Button? _runnerToolsButton;
     private Button? _rosterRecovery;
@@ -78,6 +83,11 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
 
     public HomePage(RunnerSessionCoordinator coordinator) : this(coordinator, "//tablet-build", "Home")
     {
+    }
+
+    internal HomePage(RunnerSessionCoordinator coordinator, IConnectivity connectivity) : this(coordinator)
+    {
+        _rosterConnectivity = connectivity;
     }
 
     protected HomePage(
@@ -1825,10 +1835,21 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
 
     private void RetireRosterLoad()
     {
+        StopObservingRosterConnectivity();
+        _rosterReconnectRetried = false;
         _automaticRosterRead?.Cancel();
         _automaticRosterRead = null;
         _rosterAttempt = null;
         _failedRosterOwner = null;
+    }
+
+    private void StopObservingRosterConnectivity()
+    {
+        _rosterConnectivitySubscription = null;
+        Action? detach = _detachRosterConnectivity;
+        _detachRosterConnectivity = null;
+        try { detach?.Invoke(); }
+        catch (Exception error) when (error is NotImplementedException or NotSupportedException) { }
     }
 
     private void EnsureOnlineRoster()
@@ -1839,9 +1860,56 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         long appearance = CaptureAppearanceGeneration();
         if (owner is not { } expected || !IsCurrentAppearanceGeneration(appearance)) return;
         _rosterAttempt = expected;
+        ObserveRosterConnectivity(expected, appearance);
         if (!Coordinator.NeedsOnlineRoster(expected)) return;
+        StartOnlineRosterLoad(expected, appearance);
+    }
+
+    private void ObserveRosterConnectivity(OwnerContextStamp owner, long appearance)
+    {
+        try
+        {
+            IConnectivity connectivity = _rosterConnectivity ?? Connectivity.Current;
+            NetworkAccess previous = connectivity.NetworkAccess;
+            object subscription = new();
+            _rosterConnectivitySubscription = subscription;
+            void Changed(object? sender, ConnectivityChangedEventArgs args)
+            {
+                if (!ReferenceEquals(_rosterConnectivitySubscription, subscription)) return;
+                bool afterLoad = Volatile.Read(ref _automaticRosterRead) is null;
+                Dispatcher.Dispatch(() =>
+                {
+                    if (!ReferenceEquals(_rosterConnectivitySubscription, subscription)
+                        || !IsCurrentAppearanceGeneration(appearance) || Coordinator.LinkedRosterOwner != owner) return;
+                    bool restored = args.NetworkAccess == NetworkAccess.Internet
+                        && previous is NetworkAccess.None or NetworkAccess.Local or NetworkAccess.ConstrainedInternet;
+                    previous = args.NetworkAccess;
+                    if (!restored || !afterLoad || _rosterReconnectRetried || _failedRosterOwner != owner
+                        || _automaticRosterRead is not null || IsPageActionRunning
+                        || Coordinator.OnlineRunnersLoaded || !Coordinator.NeedsOnlineRoster(owner)) return;
+                    // One read-only recovery per owner/appearance. A failed retry
+                    // cannot re-arm itself through renders or connectivity flaps.
+                    _rosterReconnectRetried = true;
+                    StartOnlineRosterLoad(owner, appearance);
+                });
+            }
+            _detachRosterConnectivity = () => connectivity.ConnectivityChanged -= Changed;
+            connectivity.ConnectivityChanged += Changed;
+        }
+        catch (Exception error) when (error is NotImplementedException or NotSupportedException)
+        {
+            // MAUI connectivity is unavailable in the managed UI host. Keep
+            // the normal initial load and explicit retry available there.
+            StopObservingRosterConnectivity();
+        }
+    }
+
+    private void StartOnlineRosterLoad(OwnerContextStamp expected, long appearance)
+    {
+        _failedRosterOwner = null;
         var read = new CancellationTokenSource();
         _automaticRosterRead = read;
+        if (_onlineRunnersRefreshButton is { } refresh) refresh.Text = OnlineRefreshLabel();
         AutomaticRosterLoad = LoadAsync();
 
         async Task LoadAsync()
@@ -1850,12 +1918,14 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             try
             {
                 await Task.Yield();
+                if (!IsCurrentAppearanceGeneration(appearance) || Coordinator.LinkedRosterOwner != expected
+                    || !ReferenceEquals(_automaticRosterRead, read)) return;
                 await Coordinator.LoadOnlineRosterAsync(expected, read.Token);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 // Leave local runners and any previously verified list usable.
-                // Only an explicit retry or a new appearance may try again.
+                // A genuine reconnect gets one retry; explicit retry stays available.
             }
             finally
             {
@@ -1975,6 +2045,9 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             refresh.Clicked += async (_, _) =>
             {
                 if (!ReferenceEquals(refresh, _onlineRunnersRefreshButton)) return;
+                // Explicit retry/cancellation takes ownership of recovery, including
+                // any connectivity notification already waiting on the dispatcher.
+                _rosterReconnectRetried = true;
                 if (_automaticRosterRead is { } loading) loading.Cancel();
                 else await RunLinkedDataRefreshAsync(refresh, runnersOnly: true);
             };
