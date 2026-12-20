@@ -369,13 +369,26 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Completion<Button>("cancel").IsVisible && Completion<Button>("cancel").IsEnabled,
                     "The actual completion review was not retained and cancellable.");
             }
-            async Task ReturnToCalendar(bool cancelAppearance = false)
+            async Task ReturnToCalendar(bool cancelAppearance = false, Sr5DowntimeTrainingPlan? reviewed = null)
             {
+                Button[] retained = reviewed is null
+                    ? Array.Empty<Button>()
+                    : new[] { Completion<Button>("apply"), Completion<Button>("cancel") };
+                Require(retained.All(button => button.IsVisible && button.IsEnabled),
+                    "The review must offer both Apply and Cancel before leaving.");
                 var load = CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load");
                 int reads = probe.Reads, localReads = backend.Reads, writes = backend.Writes;
                 IssuedPageLifecycle(completion!, "OnDisappearing");
                 await navigation.PopAsync();
                 completion = null;
+                foreach (Button stale in retained)
+                {
+                    await ui.BeginAsyncVoid(() => ((IButtonController)stale).SendClicked());
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    Require(backend.Writes == writes && navigation.CurrentPage == page,
+                        "A departed training action changed the plan or navigated away: " + stale.AutomationId);
+                    RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+                }
                 if (cancelAppearance) backend.PauseNextRead();
                 Task returning = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
                 if (cancelAppearance)
@@ -404,6 +417,9 @@ internal static partial class AfterRunAuthorityHarness
                     "Returning from training replaced the runner or owner.");
                 RequireInputs();
                 RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+                if (reviewed is not null)
+                    Require(Read(reviewed.OperationId).Digest == reviewed.Digest,
+                        "Late Apply or Cancel changed the linked training review.");
             }
 
             try
@@ -427,7 +443,7 @@ internal static partial class AfterRunAuthorityHarness
                     var linked = Read(plan.OperationId);
                     Require(linked.AttributeAdvancement is { Receipt: null }
                         || linked.KnowledgeAdvancement is { Receipt: null }, "Review did not link its original checkpoint.");
-                    await ReturnToCalendar();
+                    await ReturnToCalendar(reviewed: linked);
                     string attention = subject == Sr5TrainingSubject.Attribute
                         ? "Original attribute advancement review or outcome needs attention; reopen it, do not start another advancement."
                         : "Original advancement review or outcome needs attention; reopen it, do not start another advancement.";

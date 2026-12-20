@@ -59,7 +59,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         {
             _reloadAttributes = NativeTheme.SecondaryButton(Text("Reload saved attributes"));
             _reloadAttributes.AutomationId = "sr5-training-reload-attributes";
-            _reloadAttributes.Clicked += async (_, _) => await RunAsync(ReloadAttributesAsync);
+            _reloadAttributes.Clicked += async (_, _) => await RunTrainingActionAsync(_reloadAttributes, ReloadAttributesAsync);
             body.Add(_reloadAttributes);
         }
         _skills = NativeTheme.WithColors(new Picker
@@ -106,11 +106,21 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         MinimumHeightRequest = 52, BackgroundColor = NativeTheme.Surface, TextColor = NativeTheme.Text
     }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
 
+    private Task RunTrainingActionAsync(Button source, Func<Task> action)
+    {
+        // A queued tap can arrive after Back with the same runner and revision.
+        // Check appearance at entry only so an admitted save can finish recording its outcome.
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance) || !source.IsVisible || !source.IsEnabled)
+            return Task.CompletedTask;
+        return RunAsync(() => IsCurrentAppearanceGeneration(appearance) ? action() : Task.CompletedTask);
+    }
+
     private Button Button(string id, string label, Func<Task> action)
     {
         var button = NativeTheme.PrimaryButton(Text(label));
         button.AutomationId = "sr5-training-completion-" + id;
-        button.Clicked += async (_, _) => await RunAsync(async () =>
+        button.Clicked += async (_, _) => await RunTrainingActionAsync(button, async () =>
         {
             if ((_receiptOnly && id != "recover") || _busy || _loadingAppearance != 0 || !EntryCurrent()) { Refresh(); return; }
             _progressMessage.Text = Text(id switch
