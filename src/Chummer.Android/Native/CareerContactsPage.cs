@@ -172,8 +172,7 @@ public sealed partial class CareerContactsPage : NativePageBase
         close.AutomationId = "sr5-career-contacts-close";
         close.Clicked += async (_, _) =>
         {
-            if (render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
-                && IsTopPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
+            if (render == _renderGeneration && ContactsPageCurrent(appearance))
                 await Navigation.PopAsync();
         };
         _body.Add(close);

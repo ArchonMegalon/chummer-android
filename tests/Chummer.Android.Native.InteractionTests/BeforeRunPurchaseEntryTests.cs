@@ -1,6 +1,13 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Xml.Linq;
 using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
+using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
@@ -35,7 +42,8 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (var (linked, provider) in new[] { (false, false), (false, true), (true, true) })
+            foreach (var (linked, provider, interruptShellSync) in new[]
+                { (false, false, false), (false, true, false), (true, true, false), (true, true, true) })
             {
                 using var account = linked ? new ActualAccountFixture() : null;
                 if (account is not null)
@@ -43,9 +51,11 @@ internal static partial class AfterRunAuthorityHarness
                     await account.Account.InitializeAsync();
                     await account.LinkAsync("before-run-purchase-A", "before-run-purchase-grant-A");
                 }
+                Action? beforeShellWorkspaceList = null;
                 await using var runtime = new NativeRewardRuntime(contentRoot,
                     linkedOwners: account?.Owner, accountService: account?.Account,
-                    careerGearPurchases: provider, beforeRunGear: linked);
+                    careerGearPurchases: provider, beforeRunGear: linked,
+                    beforeShellWorkspaceList: interruptShellSync ? () => beforeShellWorkspaceList?.Invoke() : null);
                 await runtime.Coordinator.InitializeAsync();
                 if (account is not null)
                     await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
@@ -220,8 +230,75 @@ internal static partial class AfterRunAuthorityHarness
                         "Cancel must send no purchase, and its old review cannot confirm.");
                     await Click(Find(shop, "sr5-career-gear-preview"));
                     var purchase = (CareerGearPurchaseReview)Field(shop, "_review")!;
-                    await Click(Find(shop, "sr5-career-gear-confirm"));
-                    var completed = (CareerGearPurchaseResolution?)Field(shop, "_completedPurchase");
+                    CareerGearPurchaseResolution? completed;
+                    if (interruptShellSync)
+                    {
+                        var entry = purchase.Screen.Entry;
+                        var command = purchase.Preview.Command with { ExplicitlyConfirmed = true };
+                        var pending = new CareerGearPurchasePending(command,
+                            CharacterCareerGearPurchaseTransaction.CommandDigest(command), entry.Owner.Owner.IsLocalSingleUser);
+                        var journal = new CareerGearPurchaseJournal(Path.Combine(runtime.StateDirectory, "career-gear-purchases"));
+                        var store = new FileWorkspaceStore(runtime.StateDirectory);
+                        int interruptions = 0;
+                        beforeShellWorkspaceList = () =>
+                        {
+                            if (runtime.Coordinator.State.SavedRevision != entry.Runner.SavedRevision + 1) return;
+                            beforeShellWorkspaceList = null;
+                            interruptions++;
+                            // Interrupt only the shell refresh following the committed purchase.
+                            throw new IOException("Injected post-purchase roster failure.");
+                        };
+                        try { await Click(Find(shop, "sr5-career-gear-confirm")); }
+                        finally { beforeShellWorkspaceList = null; }
+                        Require(interruptions == 1, "SETUP: interrupt the actual shell sync once at r+1.");
+                        var purchases = (WorkspaceCharacterCareerGearPurchaseService)runtime.Services
+                            .GetRequiredService<ICharacterCareerGearPurchaseService>();
+                        var owners = (IOwnerContextLeaseAccessor)runtime.Services.GetRequiredService<IOwnerContextAccessor>();
+                        var retained = journal.Read(entry.Owner, entry.Runner.WorkspaceId);
+                        var committed = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+                        var originalReceipt = purchases.RunWithOwnerLease(owners, entry.Owner, current => current.Lookup(
+                            entry.Owner.Owner, entry.Runner.WorkspaceId, command.Request.OperationId, pending.CommandDigest)).Receipt;
+                        Require(originalReceipt is not null && originalReceipt.Command == command
+                            && originalReceipt.CommandDigest == pending.CommandDigest
+                            && CharacterCareerGearPurchaseTransaction.IsCoherent(originalReceipt)
+                            && originalReceipt.CommittedWorkspaceRevision == entry.Runner.SavedRevision + 1
+                            && committed.ContentRevision == originalReceipt.CommittedWorkspaceRevision
+                            && committed.SavedRevision == committed.ContentRevision,
+                            "The interruption must follow the exact real purchase receipt and its single saved revision.");
+                        var reloaded = (CareerGearPurchaseScreen?)Field(shop, "_screen");
+                        Require(ReferenceEquals(navigation.CurrentPage, shop) && retained == pending
+                            && reloaded is { CatalogResult: null } && reloaded.Pending == pending
+                            && reloaded.Entry.Owner == entry.Owner && reloaded.Entry.Runner.SameSelection(entry.Runner)
+                            && reloaded.Entry.Runner.SavedRevision == originalReceipt!.CommittedWorkspaceRevision
+                            && runtime.Coordinator.IsCareerSocialEntryCurrent(reloaded.Entry)
+                            && !IssuedElements(shop).Any(c => c.AutomationId == "sr5-career-gear-confirm"),
+                            "After interruption the shop must offer recovery for the pending purchase at the new revision.");
+                        RequireSameRewardDocument(committed, store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!);
+                        var check = Find(shop, "sr5-career-gear-recover");
+                        Require(check.IsEnabled, "The player must be able to check the original result.");
+                        await Click(check);
+                        completed = (CareerGearPurchaseResolution?)Field(shop, "_completedPurchase");
+                        Require(completed is { Status: CareerGearPurchaseStatus.Saved, Pending: null, Receipt: not null }
+                            && completed.Entry == reloaded!.Entry
+                            && JsonSerializer.Serialize(completed.Receipt) == JsonSerializer.Serialize(originalReceipt)
+                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && Current(),
+                            "Recovery must return the original exact receipt and clear only its pending command on the same selection.");
+                        await Click(check);
+                        Require(ReferenceEquals(Field(shop, "_completedPurchase"), completed),
+                            "A retained recovery button cannot resolve the cleared purchase again.");
+                        var after = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+                        RequireSameRewardDocument(committed, after);
+                        var xml = XElement.Parse(after.Document.Content);
+                        Require((decimal?)xml.Element("nuyen") == originalReceipt!.Quote.NuyenAfter
+                            && xml.Element("gears")!.Elements("gear").Count() == 1
+                            && (string?)xml.Element("gears")!.Element("gear")!.Element("guid") == originalReceipt.Quote.GearId.ToString("D"),
+                            "Recovery must not debit more money, save another revision, or purchase a second item.");
+                    }
+                    else
+                    {
+                        await Click(Find(shop, "sr5-career-gear-confirm"));
+                        completed = (CareerGearPurchaseResolution?)Field(shop, "_completedPurchase");
+                    }
                     Require(completed is { Status: CareerGearPurchaseStatus.Saved, Receipt: not null },
                         "The existing Core purchase must save and reconcile its exact receipt.");
                     Require(await runtime.Coordinator.ConfirmCareerGearPurchaseAsync(purchase, () => true, default) is null,
@@ -264,7 +341,7 @@ internal static partial class AfterRunAuthorityHarness
                     await Click(stale);
                     Require(ReferenceEquals(navigation.CurrentPage, parent), "An owner or runner change must reject the retained route.");
                     Refresh(); Require(!HasRoute(), "Stale runner state must not advertise Buy gear."); AssertCapability(false);
-                    Console.WriteLine($"PASS Before Run purchase: linked={linked}, empty inventory, pending/stale entry, cancel, confirm once, saved-revision return.");
+                    Console.WriteLine($"PASS Before Run purchase: linked={linked}, interrupted shell={interruptShellSync}, empty inventory, pending/stale entry, cancel, confirm once, saved-revision return.");
                 }
                 finally
                 {

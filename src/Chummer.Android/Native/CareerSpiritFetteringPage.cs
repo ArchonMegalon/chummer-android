@@ -237,22 +237,26 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         // Confirm consumes the issued review even when its reply is canceled or
         // missing. Reload the journal so recovery cannot reuse that confirmation.
         _review = null;
-        if (token.IsCancellationRequested || result is null)
+        if (result is null || token.IsCancellationRequested && result.Status != CareerSpiritFetteringStatus.Pending)
         {
             _notice = Text("The result could not be checked. Reopen this page to recover the original operation.");
             return;
         }
+        if (_lifetime is not { IsCancellationRequested: false } lifetime
+            || result.Entry.Owner != _entry.Owner || !result.Entry.Runner.SameSelection(_entry.Runner)
+            || !Coordinator.IsCareerSocialEntryCurrent(result.Entry)) return;
+        bool rebound = result.Status == CareerSpiritFetteringStatus.Pending && result.Entry != _entry;
         _entry = result.Entry;
-        if (result.Status is CareerSpiritFetteringStatus.Saved or CareerSpiritFetteringStatus.NotApplied)
+        if (rebound || result.Status is CareerSpiritFetteringStatus.Saved or CareerSpiritFetteringStatus.NotApplied)
             _reloadRequired = true;
         _notice = result.Status == CareerSpiritFetteringStatus.NotApplied
             ? Text("The original operation was not applied. A new review is required.")
             : result.Status == CareerSpiritFetteringStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
                 ? string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter)
                 : Text("A fettering result is pending. Check the original operation before making another change.");
-        // Only a resolution needs a fresh screen. Stopped reads retain their
-        // admitted screen; an uncertain confirmation keeps its explicit check.
-        if (_reloadRequired && current() && !token.IsCancellationRequested)
-            await ReloadScreenAsync(current, token);
+        // A post-load entry needs a newly admitted pending screen even when
+        // Stop waiting canceled the operation. This read never resolves it.
+        if (_reloadRequired && current() && (rebound || !token.IsCancellationRequested))
+            await ReloadScreenAsync(current, rebound ? lifetime.Token : token);
     }
 }
