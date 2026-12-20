@@ -341,7 +341,12 @@ public sealed class CareerFocusBondingPage : NativePageBase
     }
     private Task CompleteAsync(CareerFocusBondingResolution? result, Func<bool> current, CancellationToken token)
     {
-        if (!current() || token.IsCancellationRequested || result is null) return Task.CompletedTask;
+        if (!current() || _lifetime is not { IsCancellationRequested: false } || result is null
+            || result.Entry.Owner != _entry.Owner || !result.Entry.Runner.SameSelection(_entry.Runner)
+            || !Coordinator.IsCareerSocialEntryCurrent(result.Entry)
+            || token.IsCancellationRequested && result.Status != CareerFocusBondingStatus.Pending) return Task.CompletedTask;
+        // A stopped operation may still carry an admitted post-load entry.
+        // The lifetime-token reload in finally exposes only the original pending check.
         ClearChoices();
         _entry = result.Entry; _review = null;
         _notice = result.Status == CareerFocusBondingStatus.NotStarted
