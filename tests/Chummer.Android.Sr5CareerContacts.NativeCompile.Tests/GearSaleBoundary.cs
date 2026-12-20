@@ -55,12 +55,13 @@ namespace Chummer.Android.Native
             return new("Catalog retry must not prepare, confirm, cancel, or write a gear operation.");
         }
 
+        internal bool GearDraftAccepted = true;
         internal bool SaveCareerGearSaleDraft(CareerGearSaleScreen screen, Guid? instance, string percent,
             Func<bool> currentPage)
         {
             if (GearPreview is null) throw UnexpectedGearMutation();
             GearSelections.Add(instance);
-            return true;
+            return GearDraftAccepted;
         }
         internal Task<CareerGearSalePreviewState?> PreviewCareerGearSaleAsync(CareerGearSaleScreen screen,
             CharacterCareerGearSaleNode row, decimal percent, Func<bool> currentPage, CancellationToken token)

@@ -284,9 +284,11 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         _progress = NativeTheme.Body("", NativeTheme.Muted);
         _progress.AutomationId = Id("progress");
+        _progress.IsVisible = false;
         _body.Add(_progress);
         _cancel = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         _cancel.AutomationId = Id("stop");
+        _cancel.IsVisible = false;
         _cancel.IsEnabled = false;
         _cancel.Clicked += (_, _) =>
         {
@@ -310,7 +312,7 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
         _notice = Sr5CareerFlowStrings.Text("Your gear draft could not be saved. Reopen this page before reviewing a change.");
-        if (_progress is not null) _progress.Text = _notice;
+        ShowProgress(_notice);
         return false;
     }
 
@@ -459,6 +461,13 @@ public sealed class CareerGearSalePage : NativePageBase
         _body.Add(button);
     }
 
+    private void ShowProgress(string message)
+    {
+        if (_progress is null) return;
+        _progress.Text = message;
+        _progress.IsVisible = true;
+    }
+
     private Task ExecuteAsync(string progress, Func<bool> currentPage, Func<CancellationToken, Task> action)
     {
         if (!currentPage() || _lifetime is null || _operation is not null) return Task.CompletedTask;
@@ -469,8 +478,12 @@ public sealed class CareerGearSalePage : NativePageBase
             _operation = operation;
             foreach (var button in _actions) button.IsEnabled = false;
             if (_percentEntry is not null) _percentEntry.IsEnabled = false;
-            if (_cancel is not null) _cancel.IsEnabled = true;
-            if (_progress is not null) _progress.Text = Sr5CareerFlowStrings.Text(progress);
+            ShowProgress(Sr5CareerFlowStrings.Text(progress));
+            if (_cancel is not null)
+            {
+                _cancel.IsEnabled = true;
+                _cancel.IsVisible = true;
+            }
             try { await action(operation.Token); }
             catch (OperationCanceledException)
             {
