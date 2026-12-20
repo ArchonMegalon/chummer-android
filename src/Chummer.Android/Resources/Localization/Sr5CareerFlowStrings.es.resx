@@ -5740,4 +5740,5 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Whole-number percentage" xml:space="preserve"><value>Porcentaje entero</value></data>
   <data name="Your choices changed. Update the price and Essence before reviewing or confirming." xml:space="preserve"><value>Tus opciones han cambiado. Actualiza el precio y la Esencia antes de revisar o confirmar.</value></data>
   <data name="Your saved purchase progress was restored." xml:space="preserve"><value>Se ha recuperado el progreso guardado de tu compra.</value></data>
+  <data name="No matching cyberware." xml:space="preserve"><value>No se encontró ciberware.</value></data>
 </root>
