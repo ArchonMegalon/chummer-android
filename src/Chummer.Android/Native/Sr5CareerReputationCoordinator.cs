@@ -86,6 +86,7 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
             var read = _core.Read(before.WorkspaceId);
             if (!OwnsExact(before) || read.Outcome != CharacterCareerReputationOutcome.Available || read.Snapshot is null)
                 return new(null, read.Error ?? "The saved reputation context is unavailable.");
+            token.ThrowIfCancellationRequested();
             var result = _core.Preview(request);
             var review = result.Preview is null ? null : new Sr5CareerReputationReview(before, read.Snapshot, result.Preview)
             { SelectionOwner = (_authority as ISr5CareerReputationOwnerFrame)?.Owner };

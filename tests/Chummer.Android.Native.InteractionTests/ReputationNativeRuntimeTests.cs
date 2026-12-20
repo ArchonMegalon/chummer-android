@@ -1268,6 +1268,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(saved.ContentRevision == 1 && saved.SavedRevision == 1
                     && (saved.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Count ?? 0) == 0,
                 "Appearance recovery wrote the character.");
+            await NativeReputationPreviewCancellationAsync(runtime, model, gate);
         }
         finally
         {
@@ -1279,23 +1280,87 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS overlapping native reputation appearances drain old read and freshly enable the returning page");
     }
 
+    private static async Task NativeReputationPreviewCancellationAsync(NativeRewardRuntime runtime,
+        Sr5CareerReputationPhoneModel model, BlockingNativeReputationRead gate)
+    {
+        Require(model.UpdateDraft(new("1", "", "", "Canceled preview")), "Canceled preview draft is unavailable.");
+        var draft = model.Draft;
+        var snapshot = model.Snapshot;
+        var status = model.Status;
+        Guid operation = model.OperationId;
+        var originalState = runtime.Presenter.State;
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        string journal = ReputationJournalBytes(runtime);
+        int reads = gate.Reads, previews = gate.Previews, commits = gate.Commits;
+        using var cancellation = new CancellationTokenSource();
+        Task? preview = null;
+        try
+        {
+            // Setup reads must finish before the next preview read is gated.
+            gate.ArmNextRead();
+            preview = model.PreviewAsync(culture: CultureInfo.InvariantCulture, token: cancellation.Token);
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            cancellation.Cancel();
+            gate.Release.Set();
+            await preview;
+            Require(gate.Reads == reads + 1 && gate.LastReadOutcome == CharacterCareerReputationOutcome.Available,
+                "Canceled preview did not complete its valid owner read.");
+            Require(gate.Previews == previews && gate.Commits == commits,
+                "Canceled preview dispatched Core preview or commit after its read.");
+            Require(!model.IsBusy && model.CanEdit && !model.CanConfirm && !model.HasRetainedIntent
+                    && model.Review is null && model.Checkpoint is null && model.Status == status
+                    && model.Draft == draft && model.Snapshot == snapshot && model.OperationId == operation
+                    && runtime.Presenter.State == originalState,
+                "Canceled preview changed the original reputation or selected runner state.");
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            Require(ReputationJournalBytes(runtime) == journal, "Canceled preview changed the reputation journal.");
+        }
+        finally
+        {
+            cancellation.Cancel();
+            gate.Release.Set();
+            if (preview is not null) await preview;
+        }
+        Console.WriteLine("PASS canceled reputation preview stops after read without preview, commit or state changes");
+    }
+
     private sealed class BlockingNativeReputationRead(ICharacterCareerReputationService inner) : ICharacterCareerReputationService
     {
-        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly ManualResetEventSlim Release = new(false);
-        public int Reads;
+        public int Reads, Previews, Commits;
+        public CharacterCareerReputationOutcome? LastReadOutcome { get; private set; }
+        private int _readToBlock = 1;
+
+        public void ArmNextRead()
+        {
+            Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Release.Reset();
+            _readToBlock = Reads + 1;
+        }
+
         public CharacterCareerReputationReadResult Read(CharacterWorkspaceId id)
         {
-            if (Interlocked.Increment(ref Reads) == 1)
+            if (Interlocked.Increment(ref Reads) == _readToBlock)
             {
                 Entered.SetResult();
                 if (!Release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Controlled read gate was not released.");
             }
-            return inner.Read(id);
+            var result = inner.Read(id);
+            LastReadOutcome = result.Outcome;
+            return result;
         }
-        public CharacterCareerReputationPreviewResult Preview(CharacterCareerReputationRequest request) => inner.Preview(request);
+        public CharacterCareerReputationPreviewResult Preview(CharacterCareerReputationRequest request)
+        {
+            Interlocked.Increment(ref Previews);
+            return inner.Preview(request);
+        }
         public CharacterCareerReputationResult Commit(CharacterCareerReputationCommand command, CancellationToken token = default)
-            => inner.Commit(command, token);
+        {
+            Interlocked.Increment(ref Commits);
+            return inner.Commit(command, token);
+        }
         public CharacterCareerReputationResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
             => inner.Lookup(id, operation, digest);
     }
