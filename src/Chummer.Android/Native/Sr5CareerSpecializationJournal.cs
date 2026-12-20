@@ -46,6 +46,11 @@ internal sealed class SpecializationPreferenceBackend(string key) : ISr5CareerCh
 public sealed class Sr5CareerSpecializationJournal
 {
     private static readonly object Gate = new();
+    private static readonly JsonSerializerOptions LegacyReadOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
     private readonly ISr5CareerCheckpointBackend primary, witness, legacy;
     private readonly Sr5CareerMutationOwnerStore mutations;
     private string? _stateDirectory;
@@ -111,8 +116,10 @@ public sealed class Sr5CareerSpecializationJournal
             checkpoint = null;
             try
             {
-                checkpoint = JsonSerializer.Deserialize<Sr5CareerSpecializationCheckpoint>(legacy.Read());
-                return checkpoint is { SchemaVersion: 1 } && checkpoint.IsStructurallyValid();
+                var parsed = JsonSerializer.Deserialize<Sr5CareerSpecializationCheckpoint>(legacy.Read(), LegacyReadOptions);
+                if (parsed is not { SchemaVersion: 1 } || !parsed.IsStructurallyValid()) return false;
+                checkpoint = parsed;
+                return true;
             }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
@@ -131,11 +138,13 @@ public sealed class Sr5CareerSpecializationJournal
                     || current.Version != 1 // Later Reviewed may be a process-only recovery of Applying.
                     || current.Draft.OwnerId != localOwner
                     || binding.WorkspaceId != current.Draft.WorkspaceId
-                    || binding.ContentRevision != current.Draft.ExpectedContentRevision
+                    // A later save invalidates the quote, but a first review has never been submitted.
+                    // This only permits discarding it. It cannot authorize applying the old quote.
+                    || binding.ContentRevision < current.Draft.ExpectedContentRevision
                     || binding.SavedRevision != binding.ContentRevision || binding.IsDirty
                     || !string.IsNullOrWhiteSpace(binding.Error)
                     || !string.IsNullOrEmpty(primary.Read()) || !string.IsNullOrEmpty(witness.Read()))
-                    return (false, "Only this runner's unchanged earlier review can be abandoned here.");
+                    return (false, "Only an unsubmitted review on its original saved runner can be discarded.");
                 try
                 {
                     legacy.Remove();

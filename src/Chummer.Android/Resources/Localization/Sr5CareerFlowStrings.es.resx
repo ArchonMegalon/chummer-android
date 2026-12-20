@@ -1081,6 +1081,7 @@ Vista previa: {3}…</value></data>
   <data name="The review could not be canceled. Check any pending change." xml:space="preserve"><value>No se pudo cancelar la revisión. Comprueba cualquier cambio pendiente.</value></data>
   <data name="A contact change is pending. Check its result before making another change." xml:space="preserve"><value>Hay un cambio de contacto pendiente. Comprueba su resultado antes de realizar otro cambio.</value></data>
   <data name="An earlier review was not confirmed. Discard it before starting another change." xml:space="preserve"><value>No se confirmó una revisión anterior. Descártala antes de iniciar otro cambio.</value></data>
+  <data name="The runner changed since this Knowledge/Language review. Discard it to choose again." xml:space="preserve"><value>El personaje cambió desde esta revisión de Conocimientos/Idiomas. Descártala para volver a elegir.</value></data>
   <data name="Check saved result" xml:space="preserve"><value>Comprobar resultado guardado</value></data>
   <data name="Discard unconfirmed review" xml:space="preserve"><value>Descartar revisión sin confirmar</value></data>
   <data name="The contact change is still pending. Check its result again when available." xml:space="preserve"><value>El cambio del contacto sigue pendiente. Vuelve a comprobar su resultado cuando esté disponible.</value></data>
@@ -2732,7 +2733,7 @@ Estado: {6}
   <data name="Street Cred adjustment" xml:space="preserve"><value>Ajuste de reputación callejera</value></data>
   <data name="The action was rejected before dispatch. Reopen the review." xml:space="preserve"><value>La acción se rechazó antes del envío. Abre la revisión de nuevo.</value></data>
   <data name="The action was rejected before saving. Reopen the current review." xml:space="preserve"><value>La acción se rechazó antes de guardar. Abre la revisión actual de nuevo.</value></data>
-  <data name="The earlier review was kept. Open its original unchanged runner to abandon it." xml:space="preserve"><value>Se conservó la revisión anterior. Abre su runner original sin cambios para descartarla.</value></data>
+  <data name="Review kept. Open the original runner and save any changes before discarding it." xml:space="preserve"><value>Se ha conservado la revisión. Abre el runner original y guarda los cambios antes de descartarla.</value></data>
   <data name="The result could not be acknowledged. Its record is still protected." xml:space="preserve"><value>No se pudo reconocer el resultado. Su registro sigue protegido.</value></data>
   <data name="The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation." xml:space="preserve"><value>El runner o la revisión de compra han cambiado. Abre el taller de nuevo y vuelve a revisar la compra. Esta confirmación no guardó nada.</value></data>
   <data name="The save result has not been verified. Keep this review and reopen the runner to recover it." xml:space="preserve"><value>No se ha verificado el resultado del guardado. Conserva esta revisión y abre el runner de nuevo para recuperarlo.</value></data>
