@@ -18,29 +18,53 @@ internal static partial class Program
 
     private static async Task GearDuplicateItemsAsync(CharacterCareerGearOperationKind kind)
     {
+        foreach (string result in new[] { "saved", "saved-copy-2", "request", "quote", "historical", "owner", "operation", "canceled" })
+            await GearDuplicateItemsAsync(kind, result);
+    }
+
+    private static async Task GearDuplicateItemsAsync(CharacterCareerGearOperationKind kind, string result)
+    {
         // Same prefix and identical descriptors: neither names, short GUID prefixes nor list positions select a copy.
-        var firstId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        var secondId = Guid.Parse("11111111-1111-1111-1111-111111111112");
-        var first = GearDisplayNode(firstId, $"<gear><guid>{firstId:D}</guid><location>Go bag</location><children /></gear>");
-        var second = GearDisplayNode(secondId, $"<gear><guid>{secondId:D}</guid><location>Go bag</location><children /></gear>");
+        bool saved = result is "saved" or "saved-copy-2";
+        int firstCopy = result == "saved-copy-2" ? 2 : 1;
+        var firstId = Guid.Parse(firstCopy == 1 ? "11111111-1111-1111-1111-111111111111" : "11111111-1111-1111-1111-111111111112");
+        var secondId = Guid.Parse(firstCopy == 1 ? "11111111-1111-1111-1111-111111111112" : "11111111-1111-1111-1111-111111111111");
+        var childId = Guid.Parse("22222222-2222-2222-2222-222222222221");
+        var otherChildId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        bool removal = kind == CharacterCareerGearOperationKind.Remove;
+        string Children(Guid id) => removal ? $"<children><gear><guid>{id:D}</guid></gear></children>" : "<children />";
+        var first = GearDisplayNode(firstId, $"<gear><guid>{firstId:D}</guid><location>Go bag</location>{Children(childId)}</gear>");
+        var second = GearDisplayNode(secondId, $"<gear><guid>{secondId:D}</guid><location>Go bag</location>{Children(otherChildId)}</gear>");
+        var child = GearDisplayNode(childId, "<gear><rating>3</rating><qty>2.5</qty></gear>", name: "Patch");
+        var otherChild = GearDisplayNode(otherChildId, "<gear><rating>3</rating><qty>2.5</qty></gear>", name: "Patch");
         var coordinator = new RunnerSessionCoordinator();
         CareerGearSaleScreen Screen(params CharacterCareerGearSaleNode[] rows)
-            => new(coordinator.Current, coordinator.Current.Owner, null, new(null!, rows), OperationKind: kind);
+        {
+            var nodes = rows.ToList();
+            if (removal && rows.Contains(first)) nodes.Add(child);
+            if (removal && rows.Contains(second)) nodes.Add(otherChild);
+            var binding = new CharacterCareerGearSaleBinding(coordinator.Current.Owner.Owner.NormalizedValue, true,
+                new CharacterWorkspaceId("runner"), coordinator.Current.Revision, coordinator.Current.Revision,
+                "source", "aux", "rules", "runtime", "incarnation", "slot");
+            return new(coordinator.Current, coordinator.Current.Owner, null, new(binding, nodes), OperationKind: kind);
+        }
         void Read(CareerGearSaleScreen screen)
             => coordinator.GearReads.Enqueue(() => Task.FromResult<CareerGearSaleScreen?>(screen));
         coordinator.GearPreview = (screen, row, percent) =>
         {
             var request = kind == CharacterCareerGearOperationKind.Remove
-                ? CharacterCareerGearSaleRequest.ForRemoval(default, Guid.NewGuid(), row.InstanceId!.Value, row.NodeRevision)
-                : new CharacterCareerGearSaleRequest(default, Guid.NewGuid(), row.InstanceId!.Value, row.NodeRevision,
+                ? CharacterCareerGearSaleRequest.ForRemoval(screen.Catalog!.Binding.WorkspaceId, Guid.NewGuid(), row.InstanceId!.Value, row.NodeRevision)
+                : new CharacterCareerGearSaleRequest(screen.Catalog!.Binding.WorkspaceId, Guid.NewGuid(), row.InstanceId!.Value, row.NodeRevision,
                     percent, Guid.NewGuid(), new DateTimeOffset(2042, 3, 17, 12, 0, 0, TimeSpan.Zero));
             var quote = new CharacterCareerGearSaleQuote(row, 100m, 0m, 37.5m, 1037.5m,
                 "<expense><reason>Sale: Medkit</reason><amount>37.5</amount></expense>")
             {
                 RemovedItems = kind == CharacterCareerGearOperationKind.Remove
-                    ? [new(row.InstanceId!.Value, row.Name, 2.5m, row.NodeRevision)] : null
+                    ? [new(row.InstanceId!.Value, row.Name, 2.5m, row.NodeRevision),
+                        new(row.InstanceId == firstId ? childId : otherChildId, child.Name, 2.5m,
+                            row.InstanceId == firstId ? child.NodeRevision : otherChild.NodeRevision)] : null
             };
-            return new(request, null!, quote);
+            return new(request, screen.Catalog!.Binding, quote);
         };
         Read(Screen(first, second));
         var page = new CareerGearSalePage(coordinator, coordinator.Current, kind);
@@ -50,8 +74,13 @@ internal static partial class Program
         await page.CompleteInitialNavigationAsync();
         string Label(Guid id) => Find<Label>(page, GearId(kind, "item-label-" + id.ToString("D"))).Text!;
         string firstLabel = Label(firstId), secondLabel = Label(secondId);
-        Check(firstLabel != secondLabel && firstLabel.Contains(Sr5CareerFlowStrings.Format("Copy {0}", 1))
-            && secondLabel.Contains(Sr5CareerFlowStrings.Format("Copy {0}", 2)), "identical saved names have distinct copy labels");
+        string? childLabel = removal ? Label(childId) : null;
+        if (removal)
+            Check(childLabel!.Contains(Sr5CareerFlowStrings.Format("Copy {0}", 1))
+                && childLabel.Contains(Sr5CareerFlowStrings.Format("Stored in: {0}",
+                    "Medkit · " + Sr5CareerFlowStrings.Format("Copy {0}", firstCopy))), "child label includes its exact parent copy");
+        Check(firstLabel != secondLabel && firstLabel.Contains(Sr5CareerFlowStrings.Format("Copy {0}", firstCopy))
+            && secondLabel.Contains(Sr5CareerFlowStrings.Format("Copy {0}", 3 - firstCopy)), "identical saved names have distinct copy labels");
         Check(secondLabel.Contains(Sr5CareerFlowStrings.Format("Location: {0}", "Go bag"))
             && secondLabel.Contains(Sr5CareerFlowStrings.Format("Rating: {0}", 6)), "chooser shows actual location and rating");
         Equal(Sr5CareerFlowStrings.Format("Whole stack: {0}", 2.5m),
@@ -121,14 +150,66 @@ internal static partial class Program
                 ? Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", firstLabel, 2.5m) : firstLabel,
             Find<Label>(page, GearId(kind, kind == CharacterCareerGearOperationKind.Remove
                 ? "item-" + firstId.ToString("D") : "item-label")).Text!, "new review retains the other copy label after another reorder");
+        if (removal)
+            Equal(Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", childLabel, 2.5m),
+                Find<Label>(page, GearId(kind, "item-" + childId.ToString("D"))).Text!,
+                "removal review preserves the exact child and parent copy labels");
         await ClickAsync(page, oldConfirm);
         await ClickAsync(page, oldCancel);
         Equal(0, coordinator.GearConfirmed.Count, "old confirm cannot confirm a new review");
         Equal(1, coordinator.GearCanceled.Count, "old cancel cannot cancel a new review");
-        Read(Screen(second, first));
+        coordinator.GearConfirmation = review =>
+        {
+            var command = review.Preview with { ExplicitlyConfirmed = true };
+            if (result == "request") command = command with { Request = command.Request with { OperationId = Guid.NewGuid() } };
+            if (result == "quote") command = command with { Quote = command.Quote with { Proceeds = command.Quote.Proceeds + 1m } };
+            if (result == "canceled") ((IButtonController)Button(page, GearId(kind, "stop"))).SendClicked();
+            coordinator.Current = coordinator.Current with { Revision = coordinator.Current.Revision + 1 };
+            // Presentation fixture only: the coordinator owns real receipt coherence/settlement checks.
+            var receipt = new CharacterCareerGearSaleReceipt(command, CharacterCareerGearSaleTransaction.CommandDigest(command),
+                CharacterCareerGearSaleOutcome.Applied, coordinator.Current.Revision, coordinator.Current.Revision,
+                null, null, "test-receipt");
+            return new(result == "historical" ? CareerGearSaleStatus.HistoricalSaved : CareerGearSaleStatus.Saved,
+                result == "owner" ? coordinator.Current with { OwnerKey = "other-owner" } : coordinator.Current,
+                null, receipt, result == "operation"
+                    ? (removal ? CharacterCareerGearOperationKind.Sale : CharacterCareerGearOperationKind.Remove) : kind);
+        };
+        coordinator.GearReads.Enqueue(() => Task.FromResult<CareerGearSaleScreen?>(Screen(second)));
         await ClickAsync(page, Button(page, GearId(kind, "confirm")));
         Check(ReferenceEquals(coordinator.GearPrepared.Last(), coordinator.GearConfirmed.Single().Preview),
             "explicit confirmation dispatches exactly the current immutable command");
+        if (result == "owner")
+            Check(!GearHas(page, kind, "saved") && !VisibleText(page).Contains(firstLabel),
+                "changed result owner cannot retain reviewed labels or receipt");
+        else
+        {
+            string ReceiptItem(Guid id) => Find<Label>(page, GearId(kind,
+                removal ? "receipt-item-" + id.ToString("D") : "receipt-item-label")).Text!;
+            string expected = saved ? firstLabel : CareerGearSaleModel.DisplayItems([first]).Single().Label;
+            Equal(removal ? Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", expected, 2.5m) : expected,
+                ReceiptItem(firstId), "only the exact immediate success keeps its reviewed copy label: " + result);
+            if (removal)
+                Equal(Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", saved ? childLabel : child.Name, 2.5m),
+                    ReceiptItem(childId), "only exact immediate success keeps the reviewed child and parent labels: " + result);
+            if (saved)
+            {
+                Check(!GearHas(page, kind, "item-label-" + firstId.ToString("D")), "refreshed inventory no longer has the confirmed stack");
+                string receiptIdentity = GearId(kind, removal ? "receipt-identity-" + firstId.ToString("D") : "receipt-identity");
+                await ClickAsync(page, Button(page, receiptIdentity + "-toggle"));
+                Check(Find<Label>(page, receiptIdentity).Text!.Contains(firstId.ToString("D")), "receipt still discloses the full exact identity");
+                Read(Screen(second));
+                await ClickAsync(page, Button(page, GearId(kind, "reload")));
+                Equal(removal ? Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", firstLabel, 2.5m) : firstLabel,
+                    ReceiptItem(firstId), "later inventory reads cannot renumber the immediate receipt");
+                if (!removal) Find<Entry>(page, GearId(kind, "percent")).Text = 37.5m.ToString(CultureInfo.CurrentCulture);
+                await ClickAsync(page, Button(page, GearId(kind, "review-" + secondId.ToString("D"))));
+                Check(!GearHas(page, kind, "receipt-item-label") && !GearHas(page, kind, "receipt-items"),
+                    "later review retires the earlier receipt labels");
+                coordinator.Current = coordinator.Current with { OwnerKey = "other-owner" };
+                page.NotifyCoordinatorChanged();
+                Check(!VisibleText(page).Contains(firstLabel), "owner change retires reviewed labels");
+            }
+        }
     }
 
     private static Task GearDisplayEvidenceAsync()
