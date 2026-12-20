@@ -543,6 +543,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.CheckTrainingRecoveryAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--career-learning-recovery-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerLearningRecoveryAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-calendar-recovery-content-root")
         {
             await AfterRunAuthorityHarness.RunCalendarStaleReviewAsync(args[1]);

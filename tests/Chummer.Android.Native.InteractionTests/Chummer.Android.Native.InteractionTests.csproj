@@ -14,6 +14,7 @@
     <Compile Include="CareerMartialWaitFeedbackRuntimeTests.cs" />
     <Compile Include="CustomDosePurchaseRuntimeTests.cs" />
     <Compile Include="CareerFocusWaitFeedbackRuntimeTests.cs" />
+    <Compile Include="CareerLearningRecoveryRuntimeTests.cs" />
     <Compile Include="Sr6LifePathStoryTests.cs" />
     <Compile Include="Sr6LifePathChapterTests.cs" />
     <Compile Include="RccIndependentSetupTests.cs" />

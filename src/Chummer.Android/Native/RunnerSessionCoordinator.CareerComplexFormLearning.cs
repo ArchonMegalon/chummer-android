@@ -208,8 +208,12 @@ public sealed partial class RunnerSessionCoordinator
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerComplexFormLearningIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
+                || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
                 || fresh.Runner.SavedRevision < (saved ? receipt!.CommittedWorkspaceRevision
                     : result.CurrentWorkspaceRevision!.Value)) return unresolved;
+            // Stop waiting can interrupt shell sync. The next journal read needs the
+            // revision we just loaded, even while the original operation is pending.
+            unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh)
                 || !IsCareerComplexFormLearningIdentityCurrent(entry) || token.IsCancellationRequested) return unresolved;

@@ -2023,7 +2023,10 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerFocusBondingService? focusBonding = null,
             ICharacterCareerCustomDrugPurchaseService? dosePurchases = null, bool implantCommerce = false,
             Func<IServiceProvider, IDesktopWorkspaceRoamingSync>? persistenceRoamingFactory = null,
-            bool ownerBoundRewards = false)
+            bool ownerBoundRewards = false,
+            ICharacterCareerSpellLearningService? spellLearning = null,
+            ICharacterCareerComplexFormLearningService? complexFormLearning = null,
+            Func<IShellPresenter, IShellPresenter>? coordinatorShell = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -2226,7 +2229,8 @@ internal static partial class AfterRunAuthorityHarness
                     contactsPresenter!, creationLifestyles ? new CharacterCreationLifestylesInteractionPresenter(
                         _provider.GetRequiredService<ICharacterCreationLifestylesService>(),
                         lifestylesDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>())
-                            ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>()) : null!, null!, Shell,
+                            ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationLifestylesService>()) : null!, null!,
+                    coordinatorShell?.Invoke(Shell) ?? Shell,
                     _provider.GetRequiredService<IShellSurfaceResolver>(),
                     _provider.GetRequiredService<ICommandAvailabilityEvaluator>(),
                     outputDocuments!, linkedCharacters!, outputSystem!, accountService ?? CreationPageAccount.For(AndroidAccountLinkStatus.Unlinked),
@@ -2355,6 +2359,12 @@ internal static partial class AfterRunAuthorityHarness
                     careerCustomDrugPurchases: dosePurchases,
                     careerCustomDrugPurchaseJournal: dosePurchases is null ? null
                         : new CareerCustomDrugPurchaseJournal(Path.Combine(StateDirectory, "career-custom-drug-purchase")),
+                    careerSpellLearning: spellLearning,
+                    careerSpellLearningJournal: spellLearning is null ? null
+                        : new CareerSpellLearningJournal(Path.Combine(StateDirectory, "career-spell-learning")),
+                    careerComplexFormLearning: complexFormLearning,
+                    careerComplexFormLearningJournal: complexFormLearning is null ? null
+                        : new CareerComplexFormLearningJournal(Path.Combine(StateDirectory, "career-complex-form-learning")),
                     careerFocusBonding: focusBonding,
                     careerFocusBondingJournal: focusBonding is null ? null
                         : new CareerFocusBondingJournal(Path.Combine(StateDirectory, "career-focus-bonding")));
