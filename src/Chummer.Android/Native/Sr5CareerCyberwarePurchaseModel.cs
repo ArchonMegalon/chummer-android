@@ -11,6 +11,7 @@ public static class Sr5CareerCyberwarePurchaseSchemas
 
 public static class Sr5CareerCyberwarePurchaseNotices
 {
+    public const string DraftUpdated = "cyberware-purchase-draft-updated";
     public const string DraftRestored = "cyberware-purchase-draft-restored";
     public const string ReviewStale = "cyberware-purchase-review-stale";
     public const string ReviewReady = "cyberware-purchase-review-ready";
@@ -122,6 +123,15 @@ public sealed record Sr5CareerCyberwarePurchaseSnapshot(
     string Notice,
     IReadOnlyList<string> Blockers)
 {
+    // A routine refresh after editing reads the same saved draft as a restart.
+    // Only that exact edit can suppress the restoration message.
+    public string NoticeAfterEdit(Sr5CareerCyberwarePurchaseCheckpoint? edited)
+        => Notice == Sr5CareerCyberwarePurchaseNotices.DraftRestored
+           && edited is { Phase: Sr5CareerCyberwarePurchasePhase.Editing }
+           && edited == Checkpoint && edited.WorkspaceId == WorkspaceId && edited.Selection == Selection
+            ? Sr5CareerCyberwarePurchaseNotices.DraftUpdated
+            : Notice;
+
     public bool IsReady => Preparation is { Exact: true } && Blockers.Count == 0;
 
     public bool HasMatchingQuote => IsReady

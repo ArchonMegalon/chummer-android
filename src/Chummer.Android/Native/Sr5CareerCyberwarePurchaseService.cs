@@ -117,7 +117,7 @@ public sealed class Sr5CareerCyberwarePurchaseService(
                 workspaceId,
                 live.Preparation!,
                 editing,
-                Sr5CareerCyberwarePurchaseNotices.DraftRestored);
+                Sr5CareerCyberwarePurchaseNotices.DraftUpdated);
         }
     }
 

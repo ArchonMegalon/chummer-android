@@ -10,6 +10,8 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="CoreCompileStubs.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterGearQuantityRules.cs"
+             Link="Core/CharacterGearQuantityRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCyberwarePurchaseRules.cs"
              Link="Core/CharacterCyberwarePurchaseRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Application/Characters/ICharacterCyberwarePurchaseAuthority.cs"
