@@ -23,6 +23,7 @@ public sealed class CreationResourcesPage : NativePageBase
     private bool _ready;
     private bool _loading = true;
     private CancellationTokenSource? _continueLifetime;
+    private CancellationTokenSource? _previewLifetime;
     private IReadOnlyList<string> _loadBlockers = [];
     private readonly VerticalStackLayout _technicalDetails = new() { Spacing = 10 };
     private readonly VerticalStackLayout _body = new()
@@ -34,6 +35,9 @@ public sealed class CreationResourcesPage : NativePageBase
     protected override void OnDisappearing()
     {
         _continueLifetime?.Cancel();
+        _continueLifetime = null;
+        _previewLifetime?.Cancel();
+        _previewLifetime = null;
         base.OnDisappearing();
     }
 
@@ -64,6 +68,10 @@ public sealed class CreationResourcesPage : NativePageBase
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken ct)
     {
+        _previewLifetime?.Cancel();
+        _previewLifetime = null;
+        _continueLifetime?.Cancel();
+        _continueLifetime = null;
         _loading = true;
         _ready = false;
         _loadedDisplay = null;
@@ -96,7 +104,7 @@ public sealed class CreationResourcesPage : NativePageBase
 
     protected override void Refresh()
     {
-        if (_continueLifetime is not null && _loadedDisplay is { } continuing
+        if ((_continueLifetime is not null || _previewLifetime is not null) && _loadedDisplay is { } continuing
             && Coordinator.IsCreationCatalogDisplayCurrent(continuing)) return;
         _body.Clear();
         _technicalDetails.Clear();
@@ -145,11 +153,11 @@ public sealed class CreationResourcesPage : NativePageBase
             Border savedCard = NativeTheme.Card(saved);
             savedCard.AutomationId = "creation-resources-saved-draft";
             _body.Add(savedCard);
-            AddGearRoute(state);
         }
 
-        AddTechnicalDetailsDisclosure();
         AddKarmaConversion(state);
+        if (state.PendingDraft is not null) AddGearRoute(state);
+        AddTechnicalDetailsDisclosure();
 
         AddAuthority(state);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
@@ -177,17 +185,18 @@ public sealed class CreationResourcesPage : NativePageBase
         }
         var selected = available.FirstOrDefault(row => row.OptionId == state.PendingDraft?.SelectedOptionId)
             ?? available[0];
-        var next = _body.Children.OfType<Button>().SingleOrDefault(b => b.AutomationId == "creation-resources-open-gear");
+        Button? Next() => _body.Children.OfType<Button>().SingleOrDefault(b => b.AutomationId == "creation-resources-open-gear");
+        CreationIntegerSlider? slider = null;
         var action = new VerticalStackLayout { Spacing = 6 };
         long appearance = CaptureAppearanceGeneration();
-        bool Current() => _continueLifetime is null && ReferenceEquals(state, _authority)
+        bool Current() => _continueLifetime is null && _previewLifetime is null && _ready && ReferenceEquals(state, _authority)
             && _body.Contains(action) && IsCurrentAppearanceGeneration(appearance)
             && _loadedDisplay is { } display && Coordinator.IsCreationCatalogDisplayCurrent(display);
         void RenderChoice()
         {
             var option = selected;
             bool saved = option.OptionId == state.PendingDraft?.SelectedOptionId;
-            if (next is not null) next.IsEnabled = saved && _gear is not null;
+            if (Next() is { } next) next.IsEnabled = saved && _gear is not null;
             action.Clear();
             string detail = _copy.Format("Resources.OptionDetail", option.KarmaInvestment,
                 option.NuyenFromKarma.ToString("N0", _copy.DisplayCulture),
@@ -197,31 +206,39 @@ public sealed class CreationResourcesPage : NativePageBase
                 action.Add(NativeTheme.Body(detail));
                 return;
             }
-            action.Add(NativeTheme.NavigationRow(
+            Border? choice = null;
+            choice = NativeTheme.NavigationRow(
                 option.KarmaInvestment == 0 ? _copy["Resources.KeepAllKarma"]
                     : _copy.Format("Resources.ConvertKarma", option.KarmaInvestment),
                 detail,
                 () => Current() && ReferenceEquals(selected, option)
-                    ? OpenPreviewAsync(state, option.OptionId) : Task.CompletedTask,
-                true, $"creation-resources-option-{Token(option.OptionId)}"));
+                    ? OpenPreviewAsync(state, option.OptionId, action, choice!, slider!, Next(),
+                        () => ReferenceEquals(selected, option) && slider!.Value == option.KarmaInvestment) : Task.CompletedTask,
+                true, $"creation-resources-option-{Token(option.OptionId)}");
+            action.Add(choice);
         }
 
-        if (available.Length > 1)
-        {
-            var slider = new CreationIntegerSlider("creation-resources-karma-slider", _copy["Resources.KarmaInvested"],
-                () => selected.KarmaInvestment,
-                () => (available[0].KarmaInvestment, available[^1].KarmaInvestment, true),
-                target =>
+        _body.Add(NativeTheme.FieldLabel(_copy["Resources.KarmaToNuyen"]));
+        slider = new CreationIntegerSlider("creation-resources-karma-slider", _copy["Resources.KarmaToNuyen"],
+            () => selected.KarmaInvestment,
+            () => (available[0].KarmaInvestment, available[^1].KarmaInvestment,
+                _previewLifetime is null && _continueLifetime is null),
+            target =>
+            {
+                if (Current() && available.FirstOrDefault(row => row.KarmaInvestment == target) is { } option)
                 {
-                    if (Current() && available.FirstOrDefault(row => row.KarmaInvestment == target) is { } option)
-                    {
-                        selected = option;
-                        RenderChoice();
-                    }
-                    return Task.CompletedTask;
-                }, canSelect: value => available.Any(row => row.KarmaInvestment == value));
-            _body.Add(slider);
-            _body.Add(slider.RatingScale);
+                    selected = option;
+                    RenderChoice();
+                }
+                return Task.CompletedTask;
+            }, canSelect: value => available.Any(row => row.KarmaInvestment == value));
+        _body.Add(slider);
+        _body.Add(slider.RatingScale);
+        if (!available.Any(option => option.KarmaInvestment > 0))
+        {
+            var explanation = NativeTheme.Body(_copy["Resources.ConversionUnavailable"], NativeTheme.Muted);
+            explanation.AutomationId = "creation-resources-conversion-unavailable";
+            _body.Add(explanation);
         }
         _body.Add(action);
         RenderChoice();
@@ -231,7 +248,9 @@ public sealed class CreationResourcesPage : NativePageBase
     {
         Button next = NativeTheme.PrimaryButton(CreationFlowStrings.Get("Resources.ContinueNext", "Continue to gear"));
         next.AutomationId = "creation-resources-open-gear";
-        next.IsEnabled = state.PendingDraft is not null && _gear is not null;
+        next.IsEnabled = state.PendingDraft is { } pending && _gear is not null
+            && state.Options.Any(option => option.IsEnabled && option.Blockers.Count == 0
+                && option.OptionId == pending.SelectedOptionId);
         long appearance = CaptureAppearanceGeneration();
         next.Clicked += async (_, _) => await ContinueSavedAsync(state, next, appearance);
         SetReviewNavigationNext(next);
@@ -243,7 +262,7 @@ public sealed class CreationResourcesPage : NativePageBase
 
     private async Task ContinueSavedAsync(CharacterCreationResourcesInteractionState state, Button next, long appearance)
     {
-        if (!next.IsEnabled || _continueLifetime is not null || _loadedDisplay is not { } display || _gear is null) return;
+        if (!next.IsEnabled || _continueLifetime is not null || _previewLifetime is not null || _loadedDisplay is not { } display || _gear is null) return;
         var navigation = Navigation;
         var stack = navigation.NavigationStack.ToArray();
         bool Current() => _ready && IsCurrentAppearanceGeneration(appearance)
@@ -287,39 +306,84 @@ public sealed class CreationResourcesPage : NativePageBase
 
     private async Task OpenPreviewAsync(
         CharacterCreationResourcesInteractionState state,
-        string optionId)
+        string optionId, VerticalStackLayout action, Border choice,
+        CreationIntegerSlider slider, Button? next, Func<bool> isSelected)
     {
-        if (_continueLifetime is not null || _loadedDisplay is not { } original || !ReferenceEquals(state, _authority)
-            || !Coordinator.IsCreationCatalogDisplayCurrent(original)) return;
-        var review = await Task.Run(() => Coordinator.ReadCreationAuthority(original, () =>
+        if (_continueLifetime is not null || _previewLifetime is not null
+            || _loadedDisplay is not { } original) return;
+        long appearance = CaptureAppearanceGeneration();
+        var navigation = Navigation;
+        var stack = navigation.NavigationStack.ToArray();
+        if (choice.Content is not Grid choiceGrid
+            || choiceGrid.Children.OfType<Button>().SingleOrDefault() is not { } button) return;
+        bool Current() => _ready && IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(state, _authority) && ReferenceEquals(original, _loadedDisplay)
+            && Coordinator.IsCreationCatalogDisplayCurrent(original)
+            && CreationResourcesPhoneAuthority.IsBound(state, original)
+            && ReferenceEquals(action.Parent, _body) && action.Contains(choice)
+            && ReferenceEquals(choice.Content, choiceGrid) && ReferenceEquals(button.Parent, choiceGrid)
+            && ReferenceEquals(slider.Parent, _body) && isSelected()
+            && (next is null || ReferenceEquals(next.Parent, _body))
+            && ReferenceEquals(stack.LastOrDefault(), this)
+            && navigation.ModalStack.Count == 0 && navigation.NavigationStack.SequenceEqual(stack);
+        if (!button.IsEnabled || !Current()) return;
+        using var lifetime = new CancellationTokenSource();
+        _previewLifetime = lifetime;
+        button.IsEnabled = false;
+        slider.UpdateProjection();
+        if (next is not null) next.IsEnabled = false;
+        foreach (var oldFeedback in action.Children.OfType<Label>()
+            .Where(label => label.AutomationId == "creation-resources-preview-status").ToArray())
+            action.Remove(oldFeedback);
+        var progress = new ActivityIndicator { IsRunning = true, AutomationId = "creation-resources-preview-progress" };
+        var feedback = NativeTheme.Body(_copy["Resources.Calculating"], NativeTheme.Muted);
+        feedback.AutomationId = "creation-resources-preview-status";
+        action.Add(progress);
+        action.Add(feedback);
+        bool unavailable = false;
+        try
         {
-            var candidate = _resources.Prepare(original, optionId);
-            return (Result: candidate, Exact: candidate.PreparedPreview is { } preview
-                && CreationResourcesPhoneAuthority.PreparedMatches(preview, state, original));
-        }, CancellationToken.None));
-        var result = review.Result;
-        if (result.PreparedPreview is not { } prepared
-            || !string.Equals(result.Outcome, CharacterCreationResourcesOutcomes.Available, StringComparison.Ordinal)
-            || !review.Exact || !Coordinator.IsCreationCatalogDisplayCurrent(original))
-        {
-            string blocker = result.Blockers.FirstOrDefault()
-                             ?? CharacterCreationResourcesInteractionBlockers.PreparedPreviewMismatch;
-            await DisplayAlertAsync(
-                _copy["Resources.PreviewUnavailable"],
-                blocker,
-                _copy["Common.Ok"]);
-            Refresh();
-            return;
+            var review = await Task.Run(() => Coordinator.ReadCreationAuthority(original, () =>
+            {
+                var candidate = _resources.Prepare(original, optionId);
+                return (Result: candidate, Exact: candidate.PreparedPreview is { } preview
+                    && string.Equals(preview.SelectedOption.OptionId, optionId, StringComparison.Ordinal)
+                    && CreationResourcesPhoneAuthority.PreparedMatches(preview, state, original)
+                    && candidate.State is { } reviewed
+                    && CreationResourcesPhoneAuthority.PreparedMatches(preview, reviewed, original));
+            }, lifetime.Token), lifetime.Token);
+            if (lifetime.IsCancellationRequested || !ReferenceEquals(_previewLifetime, lifetime) || !Current()) return;
+            var result = review.Result;
+            if (result.PreparedPreview is not { } prepared || !review.Exact
+                || !string.Equals(result.Outcome, CharacterCreationResourcesOutcomes.Available, StringComparison.Ordinal))
+            {
+                unavailable = true;
+                return;
+            }
+            await navigation.PushAsync(new CreationResourcesPreviewPage(
+                Coordinator, _resources, _overview, prepared, _copy, original, result.State));
         }
-
-        await Navigation.PushAsync(new CreationResourcesPreviewPage(
-            Coordinator,
-            _resources,
-            _overview,
-            prepared,
-            _copy,
-            original,
-            result.State));
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { unavailable = true; }
+        finally
+        {
+            bool ownsOperation = ReferenceEquals(_previewLifetime, lifetime);
+            if (ownsOperation) _previewLifetime = null;
+            if (ownsOperation && !lifetime.IsCancellationRequested && Current())
+            {
+                progress.IsRunning = false;
+                action.Remove(progress);
+                action.Remove(feedback);
+                button.IsEnabled = true;
+                slider.UpdateProjection();
+                if (next is not null) next.IsEnabled = state.PendingDraft?.SelectedOptionId == optionId && _gear is not null;
+                if (unavailable)
+                {
+                    feedback.Text = _copy["Resources.CalculationUnavailable"];
+                    action.Add(feedback);
+                }
+            }
+        }
     }
 
     private void AddBinding(CharacterCreationResourcesInteractionState state)

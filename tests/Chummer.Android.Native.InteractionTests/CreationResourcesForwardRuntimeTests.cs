@@ -153,6 +153,7 @@ internal static partial class AfterRunAuthorityHarness
                     IssuedPageLifecycle(review, "OnDisappearing");
                     Console.WriteLine("PASS Resources forward: " + scenario);
                 }
+                await RunResourcesPreviewLifetimeAsync(contentRoot, ui);
                 await RunSavedResourcesForwardAsync(contentRoot, ui);
                 await RunFundingChangedGearForwardAsync(contentRoot, ui);
             }
@@ -354,8 +355,8 @@ internal static partial class AfterRunAuthorityHarness
             var next = MinimalVisible(editor).OfType<Button>().Single(x => x.AutomationId == "creation-resources-open-gear");
             var views = MinimalVisible(editor).ToArray();
             Require(next.IsEnabled && !views.Any(x => x.AutomationId == "creation-resources-option-karma-0")
-                && Array.IndexOf(views, next) < Array.FindIndex(views, x => x.AutomationId == "creation-resources-karma-slider"),
-                "Saved Resources must offer Continue before changes, without a redundant no-change preview.");
+                && Array.IndexOf(views, next) > Array.FindIndex(views, x => x.AutomationId == "creation-resources-karma-slider"),
+                "Saved Resources must show conversion above Continue, without a redundant no-change preview.");
             var investment = views.OfType<Slider>().Single(x => x.AutomationId == "creation-resources-karma-slider");
             Require(investment.Value == 0, "Saved zero conversion was not restored on the slider.");
             investment.Value = 1;
@@ -430,12 +431,144 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task RunResourcesPreviewLifetimeAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        foreach (string scenario in new[] { "zero", "saved", "fault", "wrong-option", "stale-result",
+            "owner-aba", "departure", "return", "detached", "selection", "navigation" })
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(
+                scenario == "zero" ? "de-AT" : scenario == "saved" ? "es-ES" : "en-GB");
+            var copy = AndroidSurfaceStrings.Resolve();
+            var owners = new ControlledLinkedOwner();
+            ResourcesNextGearProbe? gear = null;
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                creationFinalization: true, productionCreationOverview: true,
+                gearDecorator: presenter => gear = new(presenter));
+            var before = scenario == "saved"
+                ? PrepareActualFinalizationReadyContext(runtime, stopBeforeGear: true)
+                : PrepareActualFinalizationReadyContext(runtime, stopBeforeResources: true);
+            var coordinator = runtime.Coordinator;
+            await HydrateFinalizationOwnerAsync(runtime, owners, before);
+            await coordinator.InitializeAsync();
+            await HydrateFinalizationOwnerAsync(runtime, owners, before);
+            var resources = new ResourcesForwardProbe(new CharacterCreationResourcesInteractionPresenter(
+                runtime.Services.GetRequiredService<ICharacterCreationResourcesService>(),
+                runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationResourcesService>()));
+            if (scenario == "zero") resources.StateOverride = state => state with
+            { Options = state.Options.Where(option => option.KarmaInvestment == 0).ToArray() };
+            var editor = new CreationResourcesPage(coordinator, resources, runtime.Presenter, gear);
+            var navigation = new NavigationPage(editor);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(editor, window);
+            await alerts.PreflightAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(editor, "OnAppearing")));
+            var slider = CompletionPageControl<Slider>(editor, "creation-resources-karma-slider");
+            Require(MinimalVisible(editor).OfType<Label>().Any(label => label.Text == copy["Resources.KarmaToNuyen"]),
+                "Conversion needs a visible localized Karma-to-nuyen label.");
+            if (scenario == "zero")
+            {
+                Require(!slider.IsEnabled && slider.Value == 0
+                    && MinimalVisible(editor).Any(x => x.AutomationId == "creation-resources-karma-slider-scale")
+                    && MinimalVisible(editor).Any(x => x.AutomationId == "creation-resources-conversion-unavailable")
+                    && !MinimalVisible(editor).Any(x => x.AutomationId == "creation-resources-karma-slider-value-1"),
+                    "Zero-only Core choices must retain a disabled scale and explanation without an invented amount.");
+            }
+            Button? next = MinimalVisible(editor).OfType<Button>().SingleOrDefault(x => x.AutomationId == "creation-resources-open-gear");
+            if (scenario == "saved")
+            {
+                slider.Value = 1;
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            var choose = CompletionPageControl<Button>(editor,
+                scenario == "saved" ? "creation-resources-option-karma-1" : "creation-resources-option-karma-0");
+            Exception? observationFailure = null;
+            resources.BeforePrepare = () =>
+            {
+                Require(SynchronizationContext.Current != ui, "Resources preview blocked the UI.");
+                var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                ui.Post(async _ =>
+                {
+                    try
+                    {
+                        Require(!choose.IsEnabled && !slider.IsEnabled && (next is null || !next.IsEnabled)
+                            && MinimalVisible(editor).OfType<ActivityIndicator>().Any(x =>
+                                x.AutomationId == "creation-resources-preview-progress" && x.IsRunning)
+                            && MinimalVisible(editor).OfType<Label>().Any(x =>
+                                x.AutomationId == "creation-resources-preview-status" && x.Text == copy["Resources.Calculating"]),
+                            "Slow preview must immediately show progress and lock its controls.");
+                        ((IButtonController)choose).SendClicked();
+                        if (next is not null) ((IButtonController)next).SendClicked();
+                        if (scenario == "owner-aba") { owners.Set(ContactsOwnerB); owners.Set(ContactsOwnerA); }
+                        if (scenario is "departure" or "return") IssuedPageLifecycle(editor, "OnDisappearing");
+                        if (scenario == "return") IssuedPageLifecycle(editor, "OnAppearing");
+                        if (scenario == "detached") ((VerticalStackLayout)slider.Parent).Remove(slider);
+                        if (scenario == "selection") slider.Value = slider.Maximum;
+                        if (scenario == "navigation") await navigation.Navigation.PushAsync(new ContentPage(), animated: false);
+                        observed.SetResult();
+                    }
+                    catch (Exception error) { observationFailure = error; observed.SetException(error); }
+                }, null);
+                Require(observed.Task.Wait(TimeSpan.FromSeconds(5)), "Preview blocked cancellation or progress feedback.");
+                observed.Task.GetAwaiter().GetResult();
+                if (scenario == "fault") throw new IOException("synthetic-private-preview-error");
+            };
+            if (scenario == "wrong-option")
+            {
+                string otherOption = resources.Load(coordinator.State).State!.Options.Single(option =>
+                    option.IsEnabled && option.KarmaInvestment == 1).OptionId;
+                resources.PrepareOptionOverride = _ => otherOption;
+            }
+            if (scenario == "stale-result") resources.PrepareResultOverride = result => result with
+            { State = result.State! with { SnapshotDigest = "sha256:" + new string('1', 64) } };
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)choose).SendClicked()));
+            if (observationFailure is not null) throw observationFailure;
+            resources.BeforePrepare = null;
+            resources.PrepareOptionOverride = null;
+            resources.PrepareResultOverride = null;
+            Require(resources.PrepareCalls == 1 && resources.ConfirmCalls == 0 && gear!.LoadCalls == 0,
+                "Preview or Continue double tap replayed work or saved a choice.");
+            bool opened = scenario is "zero" or "saved";
+            Require(navigation.Navigation.NavigationStack.Last() is CreationResourcesPreviewPage == opened,
+                "A stale or failed Resources preview navigated: " + scenario);
+            if (scenario is "fault" or "wrong-option" or "stale-result")
+            {
+                Require(choose.IsEnabled && slider.IsEnabled
+                    && MinimalVisible(editor).OfType<Label>().Any(x => x.AutomationId == "creation-resources-preview-status"
+                        && x.Text == copy["Resources.CalculationUnavailable"]),
+                    "Preview failure must restore controls with localized safe feedback.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)choose).SendClicked()));
+                Require(resources.PrepareCalls == 2 && navigation.Navigation.NavigationStack.Last() is CreationResourcesPreviewPage,
+                    "A failed preview lost its explicit retry.");
+            }
+            if (scenario == "return")
+            {
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var fresh = CompletionPageControl<Button>(editor, "creation-resources-option-karma-0");
+                Require(!ReferenceEquals(fresh, choose) && fresh.IsEnabled, "Return retained an old preview operation.");
+                ((IButtonController)choose).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(resources.PrepareCalls == 1, "A retired control admitted a preview after return.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)fresh).SendClicked()));
+                Require(resources.PrepareCalls == 2 && navigation.Navigation.NavigationStack.Last() is CreationResourcesPreviewPage,
+                    "A fresh appearance could not prepare its own preview.");
+            }
+            Require(resources.ConfirmCalls == 0 && alerts.Titles.Count == 0,
+                "Preview committed without confirmation or exposed a raw error.");
+            RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+            IssuedPageLifecycle(editor, "OnDisappearing");
+            Console.WriteLine("PASS Resources preview lifetime: " + scenario);
+        }
+    }
+
     private sealed class ResourcesForwardProbe(ICharacterCreationResourcesInteractionPresenter inner)
         : ICharacterCreationResourcesInteractionPresenter
     {
         public int PrepareCalls, ConfirmCalls;
         public bool FailLoad;
         public Action? AfterConfirm;
+        public Action? BeforePrepare;
+        public Func<string, string>? PrepareOptionOverride;
+        public Func<CharacterCreationResourcesInteractionPrepareResult, CharacterCreationResourcesInteractionPrepareResult>? PrepareResultOverride;
         public Func<CharacterCreationResourcesInteractionState, CharacterCreationResourcesInteractionState>? StateOverride;
         public CharacterCreationResourcesInteractionLoadResult Load(CharacterOverviewState display)
         {
@@ -444,7 +577,12 @@ internal static partial class AfterRunAuthorityHarness
             return StateOverride is not null && result.State is { } state ? result with { State = StateOverride(state) } : result;
         }
         public CharacterCreationResourcesInteractionPrepareResult Prepare(CharacterOverviewState display, string optionId)
-        { PrepareCalls++; return inner.Prepare(display, optionId); }
+        {
+            PrepareCalls++;
+            BeforePrepare?.Invoke();
+            var result = inner.Prepare(display, PrepareOptionOverride?.Invoke(optionId) ?? optionId);
+            return PrepareResultOverride?.Invoke(result) ?? result;
+        }
         public CharacterCreationResourcesInteractionConfirmResult Confirm(CharacterOverviewState display, CharacterCreationResourcesConfirmation confirmation)
         { ConfirmCalls++; var result = inner.Confirm(display, confirmation); AfterConfirm?.Invoke(); return result; }
         public CharacterCreationResourcesInteractionReceiptLookupResult LookupReceipt(CharacterOverviewState display, string idempotencyKey)
