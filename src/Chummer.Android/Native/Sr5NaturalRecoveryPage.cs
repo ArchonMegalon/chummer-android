@@ -338,14 +338,23 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
             // A pending operation may still be inspected when the current character snapshot is unavailable.
             // Show history only from the loaded runner and revision, independently of action availability.
-            var completed = screen.State.WorkspaceId == screen.Entry.Runner.WorkspaceId
-                && screen.State.WorkspaceRevision == screen.Entry.Runner.SavedRevision
+            bool historyCurrent = screen.State.WorkspaceId == screen.Entry.Runner.WorkspaceId
+                && screen.State.WorkspaceRevision == screen.Entry.Runner.SavedRevision;
+            var completed = historyCurrent
                 ? screen.State.Activities.LastOrDefault(a => a.Phase == Sr5RecoveryPhase.Completed) : null;
             if (completed is not null) AddCompletedRest(completed);
             if (screen.TransferPending is not null)
             {
                 _body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)));
                 AddButton(Text("Check original Play save result"), "sr5-healing-condition-recover", () => ExecuteTransferAsync(true));
+            }
+            else if (historyCurrent && screen.Pending is null && screen.Session?.Blocker is not null)
+            {
+                foreach (var activity in screen.State.Activities.Where(a => a.Phase == Sr5RecoveryPhase.Rolled))
+                {
+                    AddActivityPhase(activity);
+                    _body.Add(NativeTheme.Body(RecoveryActivitySummary(activity)));
+                }
             }
             else if (screen.Pending is null && screen.Session is { NeedsTransfer: true, Blocker: null })
             {

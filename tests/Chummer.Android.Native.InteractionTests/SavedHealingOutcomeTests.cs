@@ -1658,6 +1658,7 @@ internal static partial class AfterRunAuthorityHarness
         var priorSaved = probe.Saved;
         var priorSession = probe.Session;
         int recoveries = probe.Recoveries;
+        int submits = probe.Submits;
         serviceField.SetValue(runtime.Coordinator, service);
         journalField.SetValue(runtime.Coordinator, new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "loaded-healing-history")));
         probe.Session = new(false);
@@ -1729,6 +1730,46 @@ internal static partial class AfterRunAuthorityHarness
             Require(Outcome().Text == text && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-condition-review"),
                 "A session blocker must retain saved history without offering live transfer.");
             RequireReadOnly();
+
+            var rolled = Rolled(2, 1);
+            const string rolledSummary = "Saved roll: 2 hits. Review 1 box of healing before applying.";
+            void RequireBlockedRollHistory(bool visible, string expected = rolledSummary)
+            {
+                var summaries = Labels().Where(x => x.Text?.Contains("Saved roll:", StringComparison.Ordinal) == true).ToArray();
+                Require(visible ? summaries.Length == 1 && summaries[0].IsVisible && summaries[0].Text == expected
+                    : summaries.Length == 0,
+                    "Blocked rolled history must show its actual saved hits and healing boxes once, only for the current workspace and revision.");
+                var intervals = Labels().Where(x => x.Text?.Contains("campaign time (UTC)", StringComparison.Ordinal) == true).ToArray();
+                Require(visible ? intervals.Length == 1 && intervals[0].IsVisible
+                    && intervals[0].Text.Contains(rolled.Reservation.Plan.StartsAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                    && intervals[0].Text.Contains(rolled.Reservation.Plan.CompletesAtUtc.UtcDateTime.ToString("g", CultureInfo.CurrentUICulture), StringComparison.Ordinal)
+                    : intervals.Length == 0,
+                    "Only the matching saved recovery interval may appear while Play is blocked.");
+                Require(!Labels().Any(x => x.AutomationId is "sr5-healing-saved-outcome" or "sr5-healing-completed-outcome")
+                    && IssuedElements(page).OfType<Button>().All(x => x.AutomationId is "sr5-healing-reload" or "sr5-healing-back"),
+                    "Blocked rolled history must offer only reload and back, without a duplicate receipt or mutation controls.");
+            }
+            await CheckRefreshAndReopen(rolled, () => RequireBlockedRollHistory(true));
+            var glitch = rolled with
+            {
+                Roll = new CharacterSr5HealingRollReceipt(Guid.NewGuid(), rolled.Quote.ActivityId, 7,
+                    [5, 5, 1, 1, 1, 1, 2], 2, 4, true, false, rolled.Reservation.Plan.StartsAtUtc.AddHours(1), "start", "roll"),
+                Completion = null
+            };
+            await CheckRefreshAndReopen(glitch, () => RequireBlockedRollHistory(true,
+                "Saved roll: 2 hits. Review the saved glitch with your GM. Healing from this roll is unavailable here."));
+            var matchingState = state;
+            foreach (var stale in new[]
+            {
+                matchingState with { WorkspaceId = new(Guid.NewGuid().ToString("D")) },
+                matchingState with { WorkspaceRevision = entry.Runner.SavedRevision + 1 }
+            })
+            {
+                state = stale;
+                await CheckRefreshAndReopen(rolled, () => RequireBlockedRollHistory(false));
+            }
+            state = matchingState;
+            await CheckRefreshAndReopen(rolled, () => RequireBlockedRollHistory(true));
             probe.Session = new(false);
 
             // Zero is a saved fact; absent rolls must not be reconstructed from healed boxes.
@@ -1784,8 +1825,8 @@ internal static partial class AfterRunAuthorityHarness
                 });
             }
             Require(reader.UnexpectedCalls == 0 && reader.Recoveries == 0
-                && probe.UnexpectedCalls == 0 && probe.Recoveries == recoveries,
-                "Loading and reopening completed history must never dispatch a recovery write.");
+                && probe.UnexpectedCalls == 0 && probe.Recoveries == recoveries && probe.Submits == submits,
+                "Loading, reloading and reopening recovery history must never submit or dispatch a recovery write.");
         }
         finally
         {
