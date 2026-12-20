@@ -71,7 +71,8 @@ public sealed partial class AndroidAccountLinkService
         // Own a bounded snapshot of Quality choices before leaving the caller.
         // No command identity or journal transition is created by transport.
         if (!TryCaptureCompletionQuality(original, out var captured))
-            return Task.FromResult(new AndroidCompletionRoundResult(AndroidCompletionRoundOutcome.InvalidRequest));
+            return Task.FromResult(new AndroidCompletionRoundResult(AndroidCompletionRoundOutcome.InvalidRequest,
+                RequiresStatusReconciliation: action == "quality-status" && original?.Quality is not null));
         // Native HTTP disposal can block: keep the complete lifetime off the UI.
         return Task.Run(() => SendCompletionRequestAsync(owner, captured!, action, ct));
     }
@@ -95,9 +96,10 @@ public sealed partial class AndroidAccountLinkService
         AndroidAccountOwnerState? expected = null;
         bool proofReleased = false, responseReceived = false, hostedObserved = false, readLimited = false;
         bool changesRemote = action is not ("status" or "operation-status" or "quality-status");
+        bool reconcilingQuality = action == "quality-status" && original.Quality is not null;
         AndroidCompletionRoundResult Failure(AndroidCompletionRoundOutcome outcome,
             AndroidCompletionRoundError code = AndroidCompletionRoundError.None)
-            => new(outcome, Error: code, RequiresStatusReconciliation: hostedObserved || readLimited
+            => new(outcome, Error: code, RequiresStatusReconciliation: reconcilingQuality || hostedObserved || readLimited
                 || action == "operation-status" || changesRemote && proofReleased);
         void CheckCurrent()
         {
@@ -222,7 +224,9 @@ public sealed partial class AndroidAccountLinkService
                 CheckCurrent();
                 return new(AndroidCompletionRoundOutcome.Response, observed,
                     RequiresStatusReconciliation: observed.State is "opening" or "execution-unknown" or "result-retained"
-                        or nameof(CompletionOodaOutcome.OutcomeUnknown));
+                        or nameof(CompletionOodaOutcome.OutcomeUnknown)
+                        // Only the validated successor acknowledges the retained command.
+                        || reconcilingQuality && observed.QualityBundle?.Revision != original.Quality!.ExpectedRevision + 1);
             }
         }
         catch (UnauthorizedAccessException) { return Failure(AndroidCompletionRoundOutcome.OwnerChanged); }
