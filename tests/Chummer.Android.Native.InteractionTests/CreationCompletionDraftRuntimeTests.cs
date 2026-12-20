@@ -325,6 +325,10 @@ internal static partial class AfterRunAuthorityHarness
                     "Draft Apply failed to return to Creation, reused its proposal, or asked for Career loss consent.");
                 Depart(page);
                 await JoinAppearanceAsync(root, departed);
+                Require(!coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && !coordinator.HasColdCompletionCustody(),
+                    "A confirmed hosted draft still showed as pending after returning to Creation.");
+                RequireStarterEntry();
                 var cold = ReadSaved();
                 Require(cold.ContentRevision == before.ContentRevision + 1 && cold.SavedRevision == cold.ContentRevision
                     && cold.Document.Content == before.Document.Content && coordinator.State.Profile?.Created == false
@@ -367,7 +371,7 @@ internal static partial class AfterRunAuthorityHarness
                     IssuedPageLifecycle(root, "Refresh");
                     await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
                     Console.WriteLine("Saved selections matched the editor. Reopening Starter Suggestions.");
-                    await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
+                    await ClickHostedAsync(RequireStarterEntry());
                     savedPage = root.Navigation.NavigationStack.Last() as CreationCompletionPage
                         ?? throw new InvalidOperationException("The saved Starter Suggestions route did not open.");
                     Depart(root);
@@ -430,6 +434,29 @@ internal static partial class AfterRunAuthorityHarness
                     Depart(root);
                     if (pending is not null) await JoinIssuedPageAsync(pending);
                     await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    // Cancelled projection workers are not async-void callbacks. Join the
+                    // last real reader before the fixture disposes its presenter and files.
+                    var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                        .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .GetValue(coordinator)!;
+                    Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                        "Creation dashboard did not finish its last read after leaving.");
+                    gate.Release();
+                }
+
+                Button RequireStarterEntry()
+                {
+                    var visible = MinimalVisible(root).OfType<Button>().ToArray();
+                    var entries = visible.Where(x => x.AutomationId == "creation-completion-open").ToArray();
+                    bool pendingSave = coordinator.TryGetPendingCreationCompletion(out _, out _, out _);
+                    bool recovery = visible.Any(x => x.AutomationId is "creation-completion-pending-open"
+                        or "creation-completion-cold-open");
+                    string state = $"entries={entries.Length}, pending={pendingSave}, recovery={recovery}, "
+                        + $"linked={coordinator.Account.IsLinked}, wizard={coordinator.State.CreationWizard is not null}";
+                    Console.WriteLine("Returning Creation dashboard: " + state);
+                    Require(!pendingSave && !recovery && entries.Length == 1 && entries[0].IsEnabled,
+                        "Expected one usable Starter suggestions action after the confirmed save. " + state);
+                    return entries[0];
                 }
 
                 WorkspaceStoredDocument ReadSaved()

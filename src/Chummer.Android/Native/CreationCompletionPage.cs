@@ -1760,7 +1760,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 return;
             }
             await Navigation.PopToRootAsync(animated: false);
-            Coordinator.CompleteCreationCompletionNavigation(review);
+            await Coordinator.CompleteSavedDraftNavigationAsync(review, receipt);
         }
         catch (OperationCanceledException)
         {
