@@ -364,7 +364,10 @@ internal static partial class AfterRunAuthorityHarness
                 await JoinIssuedPageAsync(pending);
                 pending = null;
                 RequireNoReview($"A delayed preview restored the earlier {edit} choice (restored={restore}).");
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                // A retired, disabled confirmation must not start another async handler.
+                int starts = ui.AsyncVoidStarts;
+                ((IButtonController)apply).SendClicked();
+                Require(ui.AsyncVoidStarts == starts, "A retired confirmation started another operation after a selection edit.");
                 Require(service.Previews == previews + 1 && service.Reads == 1 && service.OtherCalls == 0 && string.IsNullOrEmpty(store.Read()),
                     "An edited preview repeated a read/preview or dispatched/persisted a purchase.");
                 service.PreviewEntered = service.PreviewRelease = null;
