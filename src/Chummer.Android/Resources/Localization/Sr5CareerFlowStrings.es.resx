@@ -5752,4 +5752,5 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Hide saved item ID" xml:space="preserve"><value>Ocultar ID del objeto guardado</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Mostrar ID del gasto</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Ocultar ID del gasto</value></data>
+  <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>El personaje ha cambiado desde la revisión. Descártala para volver a elegir una habilidad.</value></data>
 </root>

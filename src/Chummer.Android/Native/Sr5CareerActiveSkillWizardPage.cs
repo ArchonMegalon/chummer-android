@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
@@ -9,7 +12,9 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerActiveSkillAdvanceEditorState editor,
     Func<Sr5CareerRunnerBinding> currentBinding,
-    Func<bool>? isAccountCurrent = null) :
+    Func<bool>? isAccountCurrent = null,
+    OwnerContextStamp? account = null,
+    Func<IDisposable?>? acquireOwner = null) :
     ISr5CareerReviewedCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -19,12 +24,43 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
+    // The session epoch is checked live. Persist only an opaque binding to
+    // the stable account and this individual review, so a restart is safe.
+    private string? ReviewOwner(Sr5CareerDraftCheckpoint checkpoint)
+        => account is { IsValid: true } stamp
+            ? Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+                { stamp.Owner.NormalizedValue, stamp.Owner.IsLocalSingleUser, checkpoint.IdempotencyKey })))
+            : null;
+
+    internal Sr5CareerDraftCheckpoint BindStandaloneReview(Sr5CareerDraftCheckpoint checkpoint)
+        => checkpoint with { StandaloneReviewOwner = ReviewOwner(checkpoint) };
+
+    internal bool MatchesAccount(Sr5CareerDraftCheckpoint checkpoint)
+        => checkpoint.StandaloneReviewOwner is null || checkpoint.StandaloneReviewOwner == ReviewOwner(checkpoint);
+
+    internal bool CanDiscardSuperseded(Sr5CareerDraftCheckpoint checkpoint)
+    {
+        if (checkpoint is not { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1, StandaloneReviewOwner: not null }
+            || acquireOwner is null || !MatchesAccount(checkpoint)
+            || !checkpoint.IsStructurallyValid() || CurrentOwnerId != checkpoint.OwnerId) return false;
+        Sr5CareerRunnerBinding binding = _currentBinding();
+        return Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId?.Value == checkpoint.WorkspaceId
+            && binding.WorkspaceId == _editor.WorkspaceId
+            && binding.ContentRevision == _editor.ContentRevision
+            && binding.ContentRevision > checkpoint.ExpectedContentRevision
+            && binding.SavedRevision == binding.ContentRevision && !binding.IsDirty
+            && string.IsNullOrWhiteSpace(binding.Error);
+    }
+
+    internal IDisposable? AcquireDiscardOwner() => acquireOwner?.Invoke();
+
     private Sr5VerifiedSkillHistory? _history;
 
     internal void Remember(Sr5VerifiedSkillHistory? history) => _history = history;
 
     internal Sr5CareerRecoveryResolution? HistoricalResult(Sr5CareerDraftCheckpoint checkpoint)
-        => CurrentOwnerId == checkpoint.OwnerId && _history is { } history && history.Matches(checkpoint)
+        => MatchesAccount(checkpoint) && CurrentOwnerId == checkpoint.OwnerId && _history is { } history && history.Matches(checkpoint)
             ? history.Resolution : null;
 
     public Guid CurrentOwnerId =>
@@ -57,6 +93,7 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
         if (CurrentOwnerId == Guid.Empty || CurrentOwnerId != checkpoint.OwnerId) return false;
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (!checkpoint.IsStructurallyValid()
+            || !MatchesAccount(checkpoint)
             || CurrentOwnerId == Guid.Empty
             || checkpoint.OwnerId != CurrentOwnerId
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(
@@ -163,7 +200,9 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             editor,
             () => new RunnerSessionSr5CareerActiveSkillPresenter(coordinator).Binding,
             () => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
-                && coordinator.State.ConflictState is null);
+                && coordinator.State.ConflictState is null,
+            account,
+            () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
         return new(
             Sr5CareerDraftCheckpointStore.CreateDefault(reviewedAuthority),
             reviewedAuthority);
@@ -366,8 +405,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         _resolve.IsEnabled = canCheck;
         _resolve.Text = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Applied
             ? Text("View saved result") : Text("Check saved result");
-        _abandon.IsVisible = reviewedOwned;
-        _abandon.IsEnabled = revisionMatches && reviewedOwned;
+        _abandon.IsVisible = reviewedOwned || CanDiscardSuperseded(_checkpoint);
+        _abandon.IsEnabled = revisionMatches && _abandon.IsVisible;
     }
 
     private async Task OpenReviewAsync()
@@ -422,6 +461,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         }
 
         Sr5CareerDraftCheckpoint candidate = Sr5CareerDraftCheckpoint.FromDraft(draft);
+        if (_reviewedAuthority is Sr5CareerLiveReviewedCheckpointAuthority live)
+            candidate = live.BindStandaloneReview(candidate);
         var created = await Task.Run(() =>
         {
             bool success = _store.TryCreate(candidate, out var saved, out var failure);
@@ -478,7 +519,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
     private bool CanInspectLaterSave(Sr5CareerDraftCheckpoint checkpoint)
         => _reviewedAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
-            && live.CurrentOwnerId == checkpoint.OwnerId
+            && live.MatchesAccount(checkpoint) && live.CurrentOwnerId == checkpoint.OwnerId
             && Coordinator.State.WorkspaceId?.Value == checkpoint.WorkspaceId
             && checkpoint.ExpectedContentRevision < long.MaxValue
             && Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1;
@@ -569,15 +610,16 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
     }
 
+    private bool CanDiscardSuperseded(Sr5CareerDraftCheckpoint? checkpoint)
+        => checkpoint is not null && _reviewedAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
+            && live.CanDiscardSuperseded(checkpoint);
+
     private async Task AbandonReviewedAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (_checkpoint is null
-            || _checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
-            || !TryAuthenticateReviewedCheckpoint(
-                _checkpoint,
-                _recoveryDraft,
-                out _))
+        var review = _checkpoint;
+        bool superseded = CanDiscardSuperseded(review);
+        if (review is null || (!superseded && !TryAuthenticateReviewedCheckpoint(review, _recoveryDraft, out _)))
         {
             await DisplayAlertAsync(
                 Text("Cannot abandon"),
@@ -585,19 +627,22 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
-        var expected = Sr5CareerCheckpointCas.From(_checkpoint);
+        var expected = Sr5CareerCheckpointCas.From(review);
         bool confirmed = await DisplayAlertAsync(
             Text("Abandon reviewed draft?"),
             Text("This removes only the durable review checkpoint and does not change the runner."),
             Text("Abandon"),
             Text("Keep"));
-        if (!confirmed || !IsCurrentAppearanceGeneration(appearance))
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || _checkpoint != review)
         {
             return;
         }
         var removed = await Task.Run(() =>
         {
-            bool success = _store.TryDeleteReviewed(expected, out var failure);
+            string failure;
+            bool success = superseded
+                ? _store.TryDiscardSuperseded(review, out failure)
+                : _store.TryDeleteReviewed(expected, out failure);
             return (Success: success, Blocker: failure);
         });
         if (!IsCurrentAppearanceGeneration(appearance)) return;
@@ -643,6 +688,13 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         }
         if (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
         {
+            if (CanDiscardSuperseded(checkpoint))
+            {
+                _checkpoint = checkpoint;
+                _recovery.Text = Text("The runner changed since this review. Discard it to choose a skill again.");
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+                return;
+            }
             if (!checkpoint.TryResume(
                     _editor,
                     out Sr5CareerActiveSkillDraft draft,
@@ -676,7 +728,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         {
             // The same runner may have advanced beyond an unresolved purchase.
             // Keep the lock visible and block a second review until we have proof.
-            if (live is not null && live.CurrentOwnerId == checkpoint.OwnerId
+            if (live is not null && live.MatchesAccount(checkpoint) && live.CurrentOwnerId == checkpoint.OwnerId
                 && Coordinator.State.WorkspaceId?.Value == checkpoint.WorkspaceId)
             {
                 _checkpoint = checkpoint;

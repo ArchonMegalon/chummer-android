@@ -924,6 +924,11 @@ public sealed partial record Sr5CareerDraftCheckpoint(
 {
     public const int CurrentSchemaVersion = 3;
 
+    // Optional on old checkpoints and deliberately absent from linked training
+    // plans. An installation ID alone cannot authorize a later account's discard.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StandaloneReviewOwner { get; init; }
+
     public bool IsStructurallyValid()
     {
         DateTime normalizedExpenseDate = DateTime.SpecifyKind(
