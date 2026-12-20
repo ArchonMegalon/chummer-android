@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Xml.Linq;
 using Chummer.Android.Native;
+using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
@@ -63,7 +64,7 @@ internal static partial class AfterRunAuthorityHarness
             {
                 string guidance = Sr5CareerFlowStrings.Text("Enter the amount, description and date.");
                 Require(menu.Title == Sr5CareerFlowStrings.Text("Add Career entry")
-                    && NumericElements(menu).OfType<Label>().Any(x => x.Text == Sr5CareerFlowStrings.Text("Choose Karma or Nuyen entry to record."))
+                    && NumericElements(menu).OfType<Label>().Any(x => x.Text == Sr5CareerFlowStrings.Text("Choose the Karma or Nuyen entry to record."))
                     && NumericElements(page).OfType<Label>().Any(x => x.Text == guidance)
                     && NumericElements(menu).Concat(NumericElements(page)).OfType<Label>()
                         .All(x => !(x.Text?.Contains("CreateExpense", StringComparison.OrdinalIgnoreCase) ?? false)
@@ -270,7 +271,9 @@ internal static partial class AfterRunAuthorityHarness
         async Task CheckOwnerAsync(bool returning, bool heldReview)
         {
             var owners = new ControlledLinkedOwner();
-            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            var account = DispatchProxy.Create<IAndroidAccountLinkService, ExpenseAccount>();
+            var ownerEvents = (ExpenseAccount)(object)account;
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account);
             await runtime.Coordinator.InitializeAsync();
             await runtime.LoadRunnerAsync();
             var editor = (await runtime.Coordinator.PrepareCareerCreateExpenseEditAsync(CharacterCareerCreateExpenseOperation.NuyenGained))!;
@@ -306,6 +309,7 @@ internal static partial class AfterRunAuthorityHarness
                 owners.Set(new OwnerScope("expense-outcome-other"));
                 if (!returning)
                 {
+                    ownerEvents.RaiseChanged();
                     await Task.Yield(); // Observe live privacy handling, without a manual page refresh.
                     RequireExpenseDraftCleared(page);
                 }
@@ -528,7 +532,9 @@ internal static partial class AfterRunAuthorityHarness
         async Task CheckManualPrivacyAsync(string currency, string transition, bool heldReview)
         {
             var owners = new ControlledLinkedOwner();
-            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            var account = DispatchProxy.Create<IAndroidAccountLinkService, ExpenseAccount>();
+            var ownerEvents = (ExpenseAccount)(object)account;
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account);
             await runtime.Coordinator.InitializeAsync();
             await runtime.LoadRunnerAsync();
             var c = runtime.Coordinator;
@@ -585,9 +591,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 // A notification with the same selection must preserve the draft, even while reviewing.
-                void NotifySameSelection() => typeof(RunnerSessionCoordinator)
-                    .GetMethod("NotifySaveFeedbackProgress", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(c, null);
-                NotifySameSelection();
+                NotifyCareerExpenseCoordinatorChanged(c);
                 await Task.Yield();
                 Require(Field<Entry>("amount").Text == "5" && Field<Entry>("amount").IsEnabled
                     && Field<Editor>("reason").Text == reason, "A same-selection rerender retired the manual draft.");
@@ -614,7 +618,7 @@ internal static partial class AfterRunAuthorityHarness
                     PropagateExpenseClick(Field<Button>("gain"));
                     PropagateExpenseClick(Field<Button>("options-toggle"));
                     await NumericApply(page, false, currency, false);
-                    NotifySameSelection();
+                    NotifyCareerExpenseCoordinatorChanged(c);
                     await Task.Yield();
                     Require(!pending.IsCompleted, "A stale callback/reentry or same-selection rerender dismissed the review.");
                     RequireCareerExpenseReview(page, prefix, expected);
@@ -630,6 +634,7 @@ internal static partial class AfterRunAuthorityHarness
                             // Coordinator notifications can arrive under a different background culture.
                             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
                             owners.Set(new OwnerScope("manual-review-other"));
+                            ownerEvents.RaiseChanged();
                         }
                         finally { CultureInfo.CurrentUICulture = originalUi; }
                         await Task.Yield();
@@ -658,6 +663,9 @@ internal static partial class AfterRunAuthorityHarness
                     case "departure":
                         NumericLifecycle(page, "OnDisappearing");
                         RequireManualExpenseDraftCleared(page, currency);
+                        // Verify immediate retirement before joining the dismissed review. The harness
+                        // only admits the next async-void lifecycle once that callback has returned.
+                        if (pending is not null) { await pending; pending = null; }
                         await ui.BeginAsyncVoid(() => NumericLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(15));
                         break;
                 }
@@ -704,13 +712,45 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static T Find<T>(CareerCreateExpensePage page, string suffix) where T : Element
-        => NumericElements(page).OfType<T>().Single(x => x.AutomationId == "career-create-expense-" + suffix);
+        => FindCareerExpense<T>(page, "career-create-expense", suffix);
 
     private static void RefreshExpense(CareerCreateExpensePage page)
         => typeof(CareerCreateExpensePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
 
+    // ControlledLinkedOwner.Set updates the stamp silently. Deliver the account event
+    // through the actual coordinator subscription, including while a review is open.
+    public class ExpenseAccount : CreationPageAccount
+    {
+        private EventHandler? _changed;
+
+        public void RaiseChanged()
+        {
+            Require(_changed is not null, "The coordinator did not subscribe to account changes.");
+            _changed!.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method?.Name)
+            {
+                case "add_Changed": _changed += (EventHandler)args![0]!; return null;
+                case "remove_Changed": _changed -= (EventHandler)args![0]!; return null;
+                default: return base.Invoke(method, args);
+            }
+        }
+    }
+
+    private static void NotifyCareerExpenseCoordinatorChanged(RunnerSessionCoordinator coordinator)
+    {
+        // A progress update under the same owner must preserve the draft.
+        MethodInfo notify = typeof(RunnerSessionCoordinator)
+            .GetMethod("NotifySaveFeedbackProgress", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("SETUP: coordinator progress notification is unavailable.");
+        notify.Invoke(coordinator, null);
+    }
+
     private static Button ExpenseMenuButton(CareerCreateExpenseMenuPage menu)
-        => NumericElements(menu).OfType<Button>().Single(x => x.AutomationId == "career-create-expense-nuyen-gained");
+        => FindCareerExpense<Button>(menu, "career-create-expense", "nuyen-gained");
 
     private static void RequireExpenseMenuRetired(CareerCreateExpenseMenuPage menu, NavigationPage navigation)
         => Require(!ExpenseMenuButton(menu).IsEnabled && navigation.Navigation.NavigationStack.Count == 1
@@ -737,7 +777,12 @@ internal static partial class AfterRunAuthorityHarness
         => BeginCareerExpenseReview(ui, page, "career-create-expense", "ok");
 
     private static T FindCareerExpense<T>(NativePageBase page, string prefix, string suffix) where T : Element
-        => NumericElements(page).OfType<T>().Single(x => x.AutomationId == prefix + "-" + suffix);
+    {
+        string id = prefix + "-" + suffix;
+        T[] controls = NumericElements(page).OfType<T>().Where(x => x.AutomationId == id).ToArray();
+        Require(controls.Length == 1, $"Expected one {typeof(T).Name} control {id}; found {controls.Length}.");
+        return controls[0];
+    }
 
     private static Task BeginCareerExpenseReview(IssuedPageUiContext ui, NativePageBase page, string prefix, string action)
     {
@@ -779,9 +824,11 @@ internal static partial class AfterRunAuthorityHarness
     private static void RequireCareerExpenseReviewCleared(NativePageBase page, string prefix)
     {
         var review = FindCareerExpense<VerticalStackLayout>(page, prefix, "review");
-        Require(!review.IsVisible && string.IsNullOrEmpty(FindCareerExpense<Label>(page, prefix, "review-text").Text)
-            && NumericElements(review).OfType<Button>().All(x => !x.IsEnabled),
-            "A dismissed review retained private text or actionable buttons.");
+        RequireCareerExpenseCleared(prefix,
+            (!review.IsVisible, "review.IsVisible must be false"),
+            (string.IsNullOrEmpty(FindCareerExpense<Label>(page, prefix, "review-text").Text), "review-text.Text must be empty"));
+        foreach (Button button in NumericElements(review).OfType<Button>())
+            Require(!button.IsEnabled, $"A dismissed {prefix} review retained an enabled {button.AutomationId} button.");
     }
 
     private static void RequireManualExpenseDraftCleared(NativePageBase page, string currency)
@@ -789,23 +836,29 @@ internal static partial class AfterRunAuthorityHarness
         string prefix = "career-manual-" + currency;
         T Field<T>(string suffix) where T : Element => FindCareerExpense<T>(page, prefix, suffix);
         RequireCareerExpenseReviewCleared(page, prefix);
-        Require(string.IsNullOrEmpty(Field<Entry>("amount").Text)
-            && (currency != "nuyen" || string.IsNullOrEmpty(Field<Entry>("percent").Text))
-            && string.IsNullOrEmpty(Field<Editor>("reason").Text)
-            && string.IsNullOrEmpty(Field<Label>("summary").Text)
-            && string.IsNullOrEmpty(Field<Label>("amount-validation").Text)
-            && Field<DatePicker>("date").Date is null && Field<TimePicker>("time").Time is null
-            && !Field<Switch>("refund").IsToggled && !Field<Switch>("exchange").IsToggled
-            && !Field<Switch>("force-career-visible").IsToggled
-            && !Field<Button>("gain").IsEnabled && !Field<Button>("spend").IsEnabled
-            && !Field<Button>("options-toggle").IsEnabled && !Field<VerticalStackLayout>("options").IsVisible
-            && !Field<Entry>("amount").IsEnabled
-            && Field<Entry>("amount").Parent is VisualElement { IsVisible: false, IsEnabled: false }
-            && !Field<ActivityIndicator>("save-progress").IsRunning && !Field<ActivityIndicator>("save-progress").IsVisible,
-            "A retired manual editor retained private draft values, progress or actionable controls.");
-        Require(Field<Label>("save-status").IsVisible && Field<Label>("save-status").Text
-            == Sr5CareerFlowStrings.Text("Reopen the runner and check the balance before trying again."),
-            "A retired manual editor lost localized recovery guidance.");
+        RequireCareerExpenseCleared(prefix,
+            (string.IsNullOrEmpty(Field<Entry>("amount").Text), "amount.Text must be empty"),
+            (currency != "nuyen" || string.IsNullOrEmpty(Field<Entry>("percent").Text), "percent.Text must be empty"),
+            (string.IsNullOrEmpty(Field<Editor>("reason").Text), "reason.Text must be empty"),
+            (string.IsNullOrEmpty(Field<Label>("summary").Text), "summary.Text must be empty"),
+            (string.IsNullOrEmpty(Field<Label>("amount-validation").Text), "amount-validation.Text must be empty"),
+            (Field<DatePicker>("date").Date is null, "date.Date must be null"),
+            (Field<TimePicker>("time").Time is null, "time.Time must be null"),
+            (!Field<Switch>("refund").IsToggled, "refund.IsToggled must be false"),
+            (!Field<Switch>("exchange").IsToggled, "exchange.IsToggled must be false"),
+            (!Field<Switch>("force-career-visible").IsToggled, "force-career-visible.IsToggled must be false"),
+            (!Field<Button>("gain").IsEnabled, "gain.IsEnabled must be false"),
+            (!Field<Button>("spend").IsEnabled, "spend.IsEnabled must be false"),
+            (!Field<Button>("options-toggle").IsEnabled, "options-toggle.IsEnabled must be false"),
+            (!Field<VerticalStackLayout>("options").IsVisible, "options.IsVisible must be false"),
+            (!Field<Entry>("amount").IsEnabled, "amount.IsEnabled must be false"),
+            (Field<Entry>("amount").Parent is VisualElement { IsVisible: false }, "amount.Parent must be a hidden draft"),
+            (Field<Entry>("amount").Parent is VisualElement { IsEnabled: false }, "amount.Parent must be a disabled draft"),
+            (!Field<ActivityIndicator>("save-progress").IsRunning, "save-progress.IsRunning must be false"),
+            (!Field<ActivityIndicator>("save-progress").IsVisible, "save-progress.IsVisible must be false"),
+            (Field<Label>("save-status").IsVisible, "save-status.IsVisible must be true"),
+            (Field<Label>("save-status").Text == Sr5CareerFlowStrings.Text("Reopen the runner and check the balance before trying again."),
+                "save-status.Text must match localized recovery guidance"));
     }
 
     private static void PropagateExpenseClick(Button button)
@@ -820,21 +873,43 @@ internal static partial class AfterRunAuthorityHarness
     private static void RequireExpenseDraftCleared(CareerCreateExpensePage page, bool saved = false)
     {
         RequireExpenseReviewCleared(page);
-        Require(string.IsNullOrEmpty(Find<Entry>(page, "amount").Text)
-            && string.IsNullOrEmpty(Find<Entry>(page, "percent").Text)
-            && string.IsNullOrEmpty(Find<Editor>(page, "description").Text)
-            && string.IsNullOrEmpty(Find<Label>(page, "summary").Text)
-            && string.IsNullOrEmpty(Find<Label>(page, "feedback").Text)
-            && Find<DatePicker>(page, "date").Date is null && Find<TimePicker>(page, "time").Time is null
-            && !Find<Switch>(page, "refund").IsToggled && !Find<Switch>(page, "exchange").IsToggled
-            && !Find<Switch>(page, "force-career-visible").IsToggled
-            && !Find<Button>(page, "ok").IsEnabled && !Find<Entry>(page, "amount").IsEnabled
-            && Find<Entry>(page, "amount").Parent is VisualElement { IsVisible: false }
-            && !Find<ActivityIndicator>(page, "save-progress").IsRunning,
-            "A retired editor retained private draft values, progress or actionable controls.");
-        Require(Find<Label>(page, "save-status").IsVisible
-            && Find<Label>(page, "save-status").Text == Sr5CareerFlowStrings.Text(saved
+        RequireCareerExpenseCleared("career-create-expense",
+            (string.IsNullOrEmpty(Find<Entry>(page, "amount").Text), "amount.Text must be empty"),
+            (string.IsNullOrEmpty(Find<Entry>(page, "percent").Text), "percent.Text must be empty"),
+            (string.IsNullOrEmpty(Find<Editor>(page, "description").Text), "description.Text must be empty"),
+            (string.IsNullOrEmpty(Find<Label>(page, "summary").Text), "summary.Text must be empty"),
+            (string.IsNullOrEmpty(Find<Label>(page, "feedback").Text), "feedback.Text must be empty"),
+            (!Find<Label>(page, "feedback").IsVisible, "feedback.IsVisible must be false"),
+            (Find<DatePicker>(page, "date").Date is null, "date.Date must be null"),
+            (Find<TimePicker>(page, "time").Time is null, "time.Time must be null"),
+            (!Find<Switch>(page, "refund").IsToggled, "refund.IsToggled must be false"),
+            (!Find<Switch>(page, "exchange").IsToggled, "exchange.IsToggled must be false"),
+            (!Find<Switch>(page, "force-career-visible").IsToggled, "force-career-visible.IsToggled must be false"),
+            (!Find<Button>(page, "ok").IsEnabled, "ok.IsEnabled must be false"),
+            (!Find<Entry>(page, "amount").IsEnabled, "amount.IsEnabled must be false"),
+            (!Find<Entry>(page, "percent").IsEnabled, "percent.IsEnabled must be false"),
+            (!Find<Editor>(page, "description").IsEnabled, "description.IsEnabled must be false"),
+            (!Find<DatePicker>(page, "date").IsEnabled, "date.IsEnabled must be false"),
+            (!Find<TimePicker>(page, "time").IsEnabled, "time.IsEnabled must be false"),
+            (!Find<Switch>(page, "refund").IsEnabled, "refund.IsEnabled must be false"),
+            (!Find<Switch>(page, "exchange").IsEnabled, "exchange.IsEnabled must be false"),
+            (!Find<Switch>(page, "force-career-visible").IsEnabled, "force-career-visible.IsEnabled must be false"),
+            (Find<Entry>(page, "amount").Parent is VisualElement { IsVisible: false }, "amount.Parent must be a hidden draft"),
+            (Find<Entry>(page, "amount").Parent is VisualElement { IsEnabled: false }, "amount.Parent must be a disabled draft"),
+            (!Find<Label>(page, "amount-validation").IsVisible, "amount-validation.IsVisible must be false"),
+            (!Find<Label>(page, "percent-validation").IsVisible, "percent-validation.IsVisible must be false"),
+            (!Find<ActivityIndicator>(page, "save-progress").IsRunning, "save-progress.IsRunning must be false"),
+            (!Find<ActivityIndicator>(page, "save-progress").IsVisible, "save-progress.IsVisible must be false"),
+            (Find<Label>(page, "save-status").IsVisible, "save-status.IsVisible must be true"),
+            (Find<Label>(page, "save-status").Text == Sr5CareerFlowStrings.Text(saved
                 ? "Entry saved. Return to Career to continue." : "Reopen the runner and check the balance before trying again."),
-            "A retired editor did not show recovery guidance in the original language.");
+                "save-status.Text must match localized recovery guidance"));
+    }
+
+    private static void RequireCareerExpenseCleared(string prefix, params (bool Cleared, string Requirement)[] checks)
+    {
+        // Report only control/property names and expectations, never private field values.
+        string[] failures = checks.Where(check => !check.Cleared).Select(check => check.Requirement).ToArray();
+        Require(failures.Length == 0, $"Retired {prefix} controls failed: {string.Join("; ", failures)}.");
     }
 }
