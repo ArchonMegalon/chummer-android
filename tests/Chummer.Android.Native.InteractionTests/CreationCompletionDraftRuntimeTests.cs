@@ -369,8 +369,13 @@ internal static partial class AfterRunAuthorityHarness
 
                 WorkspaceStoredDocument ReadSaved()
                 {
-                    var read = new FileWorkspaceStore(runtime.StateDirectory).Get(owner.Owner, workspace);
-                    Require(read.Success && read.Value is not null, "Fresh owner-bound Core store could not read the saved draft.");
+                    // Reopen with the same retained sources and private trust domain as NativeRewardRuntime.
+                    var fresh = FileWorkspaceStore.CreateWithRetainedRuleSources(
+                        runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                        new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+                    var read = fresh.Get(owner.Owner, workspace);
+                    Require(read.Success && read.Value is not null,
+                        $"Fresh owner-bound Core store could not read the saved draft ({read.Outcome}, {read.Error}).");
                     return read.Value!;
                 }
 
