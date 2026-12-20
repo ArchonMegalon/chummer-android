@@ -538,12 +538,21 @@ internal static partial class Program
         Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-notes").Text = "Entered notes";
         Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-connection").Text = "4";
         Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-loyalty").Text = "3";
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-group-name").Text = "Entered group name";
+        foreach (string field in new[] { "group", "family", "blackmail" })
+        {
+            var check = Find<Microsoft.Maui.Controls.CheckBox>(page, "sr5-career-contact-draft-" + field);
+            Check(check.IsEnabled, field + " choice is editable");
+            Equal(false, check.IsChecked, field + " fixture starts unselected");
+            check.IsChecked = true;
+        }
         coordinator.FailNextPreview = true;
         if (recovery != "clear")
             coordinator.ActionsReads.Enqueue(() => throw new IOException("private journal error"));
         var detachedPreview = Button(page, "sr5-career-contact-preview");
         await ClickAsync(page, detachedPreview);
         AssertDraft();
+        AssertPreviewChoices(coordinator.PreviewChanges.Single());
         Check(!VisibleText(page).Contains("private"), "preview exception details stay private");
         Equal(0, coordinator.Writes.Count, "failed preview cannot write");
         AssertContactAction(page, "sr5-career-contact-preview", recovery == "clear");
@@ -580,6 +589,7 @@ internal static partial class Program
             AssertDraft();
             await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
             Equal(2, coordinator.Previews, "only explicit retry previews again");
+            AssertPreviewChoices(coordinator.PreviewChanges[1]);
             Equal(coordinator.PreviewChanges[0], coordinator.PreviewChanges[1],
                 "retry retains every field and the original contact identity");
             await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
@@ -597,6 +607,18 @@ internal static partial class Program
             Equal("Entered notes", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-notes").Text!, "notes retained");
             Equal("4", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-connection").Text!, "connection retained");
             Equal("3", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-loyalty").Text!, "loyalty retained");
+            Equal("Entered group name", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-group-name").Text!, "group name retained");
+            foreach (string field in new[] { "group", "family", "blackmail" })
+                Equal(true, Find<Microsoft.Maui.Controls.CheckBox>(page, "sr5-career-contact-draft-" + field).IsChecked,
+                    field + " choice retained");
+        }
+
+        void AssertPreviewChoices(CharacterCareerContactChange change)
+        {
+            Equal<bool?>(true, change.IsGroup, "preview sends selected Group");
+            Equal<bool?>(true, change.Family, "preview sends selected Family");
+            Equal<bool?>(true, change.Blackmail, "preview sends selected Blackmail");
+            Equal("Entered group name", change.Identity?.GroupName, "preview sends exact group name");
         }
     }
 

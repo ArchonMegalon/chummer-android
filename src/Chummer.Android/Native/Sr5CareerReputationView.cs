@@ -15,7 +15,7 @@ public sealed class Sr5CareerReputationView : ContentView
     private readonly Editor _reason;
     private readonly Label _status, _facts, _review, _receipt, _separateBurn, _historyHeading;
     private readonly ActivityIndicator _working;
-    private readonly Button _preview, _burn, _confirm, _recover, _retry, _close, _reload, _done, _resume, _older, _newer;
+    private readonly Button _preview, _burn, _confirm, _cancel, _recover, _retry, _close, _reload, _done, _resume, _older, _newer;
     private readonly Picker _history;
     private Sr5CareerReputationCheckpoint[] _historyEntries = [];
     private IReadOnlyList<Sr5CareerReputationCheckpoint>? _historySource, _supersededSource;
@@ -53,6 +53,11 @@ public sealed class Sr5CareerReputationView : ContentView
         _burn = AddButton(_inputs, "burn", "Burn", t => model.PreviewAsync(burnStreetCred: true, token: t));
         _review = NativeTheme.Body(""); _review.AutomationId = "sr5-reputation-review"; body.Add(_review);
         _confirm = AddButton(body, "confirm", "Confirm", model.ConfirmAsync);
+        _cancel = AddButton(body, "cancel", "CancelReview", _ =>
+        {
+            model.CancelReview();
+            return Task.CompletedTask;
+        });
         _recover = AddButton(body, "recover", "Recover", model.RecoverAsync);
         _retry = AddButton(body, "retry", "Retry", model.RetryAsync);
         _close = AddButton(body, "close-superseded", "CloseSuperseded", model.CloseSupersededAsync);
@@ -106,7 +111,7 @@ public sealed class Sr5CareerReputationView : ContentView
                 Refresh();
                 if (_actionActive || token.IsCancellationRequested || token != _lifetime
                     || !button.IsVisible || !button.IsEnabled || _model.OperationId != operation
-                    || _model.Draft != draft || _model.Review != review
+                    || _model.Draft != draft || !ReferenceEquals(_model.Review, review)
                     || button == _resume && SelectedHistoryOperation != historyOperation) return;
                 _actionActive = true; Refresh();
                 try { await action(token); }
@@ -165,9 +170,9 @@ public sealed class Sr5CareerReputationView : ContentView
             _separateBurn.IsVisible = burnAvailable && _model.HasManualInput;
             _burn.IsVisible = burnAvailable && !_model.HasManualInput;
             _burn.IsEnabled = edit && _burn.IsVisible;
-            _confirm.IsVisible = current && _model.CanConfirm;
+            _cancel.IsVisible = _confirm.IsVisible = current && _model.CanConfirm;
             _review.IsVisible = _confirm.IsVisible || pending.HasValue;
-            _confirm.IsEnabled = active && !busy && _model.CanConfirm;
+            _cancel.IsEnabled = _confirm.IsEnabled = active && !busy && _model.CanConfirm;
             _review.Text = pendingBurn ? T("PendingBurn") +
                     (string.IsNullOrWhiteSpace(draft?.Reason) ? "" : Environment.NewLine + draft.Reason)
                 : pending.HasValue ? T("PendingAdjustment")

@@ -232,6 +232,7 @@
   <data name="ReputationWizardPendingAdjustment" xml:space="preserve"><value>Pending: manual reputation changes</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Review Street Cred burn</value></data>
   <data name="ReputationWizardSeparateBurn" xml:space="preserve"><value>Save or clear the manual changes before burning Street Cred.</value></data>
+  <data name="ReputationWizardCancelReview" xml:space="preserve"><value>Cancel preview</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Confirm and save</value></data>
   <data name="ReputationWizardRecover" xml:space="preserve"><value>Check saved reputation</value></data>
   <data name="ReputationWizardRetry" xml:space="preserve"><value>Retry the same confirmed change</value></data>

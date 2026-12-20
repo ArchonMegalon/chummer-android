@@ -225,6 +225,7 @@
   <data name="ReputationWizardPendingAdjustment" xml:space="preserve"><value>Noch offen: manuelle Rufänderungen</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Straßenruf verbrennen: Vorschau</value></data>
   <data name="ReputationWizardSeparateBurn" xml:space="preserve"><value>Speichere oder lösche die manuellen Änderungen, bevor du Straßenruf verbrennst.</value></data>
+  <data name="ReputationWizardCancelReview" xml:space="preserve"><value>Vorschau abbrechen</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Bestätigen und speichern</value></data>
   <data name="ReputationWizardRecover" xml:space="preserve"><value>Gespeicherten Ruf prüfen</value></data>
   <data name="ReputationWizardRetry" xml:space="preserve"><value>Dieselbe bestätigte Änderung erneut versuchen</value></data>
