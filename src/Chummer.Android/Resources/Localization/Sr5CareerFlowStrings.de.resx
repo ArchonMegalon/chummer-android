@@ -5753,4 +5753,5 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Hide saved item ID" xml:space="preserve"><value>Gespeicherte Gegenstands-ID ausblenden</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Ausgaben-ID anzeigen</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Ausgaben-ID ausblenden</value></data>
+  <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>Der Charakter wurde seit der Prüfung geändert. Verwirf die Prüfung, um erneut eine Fertigkeit auszuwählen.</value></data>
 </root>
