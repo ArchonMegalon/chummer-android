@@ -73,6 +73,18 @@ internal static partial class Program
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
         await page.CompleteInitialNavigationAsync();
         string Label(Guid id) => Find<Label>(page, GearId(kind, "item-label-" + id.ToString("D"))).Text!;
+        void AssertIdle() => Check(!GearHas(page, kind, "progress") && !GearHas(page, kind, "stop"),
+            "idle gear does not present waiting controls");
+        AssertIdle();
+        if (!removal && result == "saved")
+        {
+            coordinator.GearDraftAccepted = false;
+            Find<Entry>(page, GearId(kind, "percent")).Text = "1";
+            Check(GearHas(page, kind, "progress") && !GearHas(page, kind, "stop")
+                && !string.IsNullOrWhiteSpace(Find<Label>(page, GearId(kind, "progress")).Text),
+                "a failed draft still shows the error without offering cancellation");
+            coordinator.GearDraftAccepted = true;
+        }
         string firstLabel = Label(firstId), secondLabel = Label(secondId);
         string? childLabel = removal ? Label(childId) : null;
         if (removal)
@@ -95,6 +107,7 @@ internal static partial class Program
         var oldRow = Button(page, GearId(kind, "review-" + secondId.ToString("D")));
         Read(Screen(second, first));
         await ClickAsync(page, Button(page, GearId(kind, "reload")));
+        AssertIdle();
         Equal(firstLabel, Label(firstId), "reordering preserves first copy label");
         Equal(secondLabel, Label(secondId), "reordering preserves second copy label");
         await ClickAsync(page, oldRow);
@@ -104,6 +117,7 @@ internal static partial class Program
         if (kind == CharacterCareerGearOperationKind.Sale)
             Find<Entry>(page, GearId(kind, "percent")).Text = 37.5m.ToString(CultureInfo.CurrentCulture);
         await ClickAsync(page, Button(page, GearId(kind, "review-" + secondId.ToString("D"))));
+        AssertIdle();
         var original = coordinator.GearPrepared.Single();
         Equal(secondId, coordinator.GearSelections.Last()!.Value, "draft targets exact selected saved instance");
         Equal(secondId, original.Request.InstanceId, "review targets exact selected saved instance");
@@ -158,8 +172,12 @@ internal static partial class Program
         await ClickAsync(page, oldCancel);
         Equal(0, coordinator.GearConfirmed.Count, "old confirm cannot confirm a new review");
         Equal(1, coordinator.GearCanceled.Count, "old cancel cannot cancel a new review");
+        bool sawProgress = false;
         coordinator.GearConfirmation = review =>
         {
+            sawProgress = GearHas(page, kind, "progress")
+                && !string.IsNullOrWhiteSpace(Find<Label>(page, GearId(kind, "progress")).Text)
+                && GearHas(page, kind, "stop") && Button(page, GearId(kind, "stop")).IsEnabled;
             var command = review.Preview with { ExplicitlyConfirmed = true };
             if (result == "request") command = command with { Request = command.Request with { OperationId = Guid.NewGuid() } };
             if (result == "quote") command = command with { Quote = command.Quote with { Proceeds = command.Quote.Proceeds + 1m } };
@@ -176,6 +194,8 @@ internal static partial class Program
         };
         coordinator.GearReads.Enqueue(() => Task.FromResult<CareerGearSaleScreen?>(Screen(second)));
         await ClickAsync(page, Button(page, GearId(kind, "confirm")));
+        Check(sawProgress, "in-flight confirmation shows progress and allows stopping the wait");
+        AssertIdle();
         Check(ReferenceEquals(coordinator.GearPrepared.Last(), coordinator.GearConfirmed.Single().Preview),
             "explicit confirmation dispatches exactly the current immutable command");
         if (result == "owner")
