@@ -3711,7 +3711,7 @@
   <data name="Completion.Review.Retained" xml:space="preserve"><value>{0} · retained</value></data>
   <data name="Completion.Review.BeforeAfter" xml:space="preserve"><value>before {0} → after {1}</value></data>
   <data name="Completion.Review.Cost" xml:space="preserve"><value>reviewed total: {0} Karma, {1} ¥</value></data>
-  <data name="Completion.Karma.Qualities" xml:space="preserve"><value>Proposed positive qualities</value></data>
+  <data name="Completion.Karma.Qualities" xml:space="preserve"><value>Proposed qualities</value></data>
   <data name="Completion.Karma.Reserved" xml:space="preserve"><value>This Karma is reserved and stays unspent.</value></data>
   <data name="Completion.Karma.Remaining" xml:space="preserve"><value>The checked suggestions leave Karma available. Further legal options may exist; Karma purchases for skills and specializations still need manual selection.</value></data>
   <data name="Completion.Karma.Courage" xml:space="preserve"><value>Helps this character face fear.</value></data>

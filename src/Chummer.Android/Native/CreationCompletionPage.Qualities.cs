@@ -97,6 +97,7 @@ public sealed partial class CreationCompletionPage
             AutomationId = "completion-quality-search", MinimumHeightRequest = 48 };
         _body.Add(search);
         var options = new VerticalStackLayout { Spacing = 8 };
+        long optionsGeneration = 0;
         _body.Add(options);
         search.TextChanged += (_, args) =>
         {
@@ -176,6 +177,8 @@ public sealed partial class CreationCompletionPage
         }
         void RenderOptions()
         {
+            long generation = ++optionsGeneration;
+            bool CurrentOptions() => generation == optionsGeneration && CurrentEditor();
             options.Clear();
             var selected = draft.Selection.SelectedOptionIds.ToHashSet(StringComparer.Ordinal);
             var matches = snapshot.Options.Where(x => (x.Selectable || x.Original || selected.Contains(x.Id))
@@ -199,7 +202,7 @@ public sealed partial class CreationCompletionPage
                     + " · " + Copy("Quality.SourceCost", "Source karma") + " " + option.SourceKarma, NativeTheme.Muted));
                 check.CheckedChanged += (_, args) =>
                 {
-                    if (CurrentEditor() && draft.Choose(option.Id, args.Value)) Refresh();
+                    if (CurrentOptions() && draft.Choose(option.Id, args.Value)) Refresh();
                 };
                 if (selected.Contains(option.Id) && !option.Original && option.Type == "Negative")
                 {
@@ -213,17 +216,17 @@ public sealed partial class CreationCompletionPage
                     card.Add(consentRow);
                     consent.CheckedChanged += (_, args) =>
                     {
-                        if (CurrentEditor() && draft.AcceptNegative(option.Id, args.Value)) Refresh();
+                        if (CurrentOptions() && draft.AcceptNegative(option.Id, args.Value)) Refresh();
                     };
                 }
                 options.Add(card);
             }
             if (_qualityPage > 0)
                 AddAction(options, Copy("Quality.Previous", "Previous qualities"), "completion-quality-previous", () =>
-                { if (CurrentEditor()) { _qualityPage--; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
+                { if (CurrentOptions()) { _qualityPage--; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
             if ((_qualityPage + 1) * 32 < matches.Length)
                 AddAction(options, Copy("Quality.More", "More qualities"), "completion-quality-more", () =>
-                { if (CurrentEditor()) { _qualityPage++; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
+                { if (CurrentOptions()) { _qualityPage++; RenderOptions(); } return Task.CompletedTask; }, appearance, render);
             if (matches.Length == 0) options.Add(NativeTheme.Body(Copy("Quality.NoMatches", "No matching qualities.")));
         }
     }

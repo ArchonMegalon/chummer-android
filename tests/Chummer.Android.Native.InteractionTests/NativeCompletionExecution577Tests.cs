@@ -8,6 +8,7 @@ using Chummer.Application.Workspaces;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Infrastructure.Xml;
 using Chummer.Presentation.Creation;
@@ -339,6 +340,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         ContinuationAccountFixture? accountFixture = null;
         NativeRewardRuntime? activeRuntime = null;
+        WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
         Native577CompletionProxy? completionService = null;
         var phases = new List<CharacterCreationCampaignPhase>();
         var order = new List<string>();
@@ -368,14 +370,19 @@ internal static partial class AfterRunAuthorityHarness
                         AuthorityTransitionDigest = null
                     }
                     : Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
-            })));
+            })), productionDeadlines: true);
         accountFixture = fixture;
         await fixture.LinkAsync("subject", "native577-" + disposition);
         await using var runtime = new NativeRewardRuntime(contentRoot,
-            linkedOwners: fixture.Owner, accountService: fixture.Account,
+            linkedOwners: fixture.Owner, accountService: fixture.Account, retainedRuleSources: true,
             creationCompletion: true, creationFinalization: true, productionCreationOverview: true,
             completionServiceDecorator: inner => completionService = new Native577CompletionProxy(inner,
-                disposition == "lost-draft-result"));
+                disposition == "lost-draft-result"),
+            ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
+                services.GetRequiredService<IWorkspaceStore>(),
+                services.GetRequiredService<IOwnerContextAccessor>(),
+                services.GetRequiredService<ICharacterSourceDataResolver>(),
+                services.GetRequiredService<ICharacterFileQueries>()));
         activeRuntime = runtime;
         var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
         CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, before);
@@ -383,10 +390,21 @@ internal static partial class AfterRunAuthorityHarness
         await runtime.Presenter.InitializeAsync(default);
         await runtime.Presenter.LoadAsync(runtime.Id, default);
         var owner = fixture.Owner.Capture();
-        var exported = new WorkspaceContinuationExportService(new FileWorkspaceStore(runtime.StateDirectory), fixture.Owner)
+        var exported = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner)
             .Export(owner, runtime.Id);
         Require(exported.Success && exported.Value is not null, "SETUP: real owner export is required.");
-        fixture.ListRows = new JsonArray(ContinuationRow(exported.Value!));
+        async Task<JsonObject> RuleEnvironmentRowAsync(WorkspaceContinuationExport continuation)
+        {
+            using var bundle = await ruleEnvironments!.ExportAsync(owner, runtime.Id, default);
+            Require(bundle.Continuation.SnapshotDigest == continuation.SnapshotDigest,
+                "SETUP: rule environment changed the exported continuation.");
+            var row = JsonSerializer.SerializeToNode(
+                WorkspaceRoamingRuleEnvironmentSnapshot.From(bundle.Continuation, bundle.Transfer), RoundTestJson)!.AsObject();
+            row["remoteRevision"] = 1;
+            row["serverToken"] = new string('b', 64);
+            return row;
+        }
+        fixture.ListRows = new JsonArray(await RuleEnvironmentRowAsync(exported.Value!));
         var loaded = await runtime.Coordinator.LoadCreationCompletionPolicyInputsAsync();
         Require(loaded.Value is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
                 SourcebookSelection: not null },
@@ -427,21 +445,82 @@ internal static partial class AfterRunAuthorityHarness
         };
         CompletionRoundRequest? open = null;
         CompletionRoundResponse? selected = null;
-        int paid = 0, statusCalls = 0;
+        CompletionOodaPreparedContext? prepared = null;
+        CharacterCreationCompletionPlanRequest? candidate = null;
+        string? decision = null;
+        DateTimeOffset deadline = default;
+        int paid = 0, statusCalls = 0, qualityReads = 0, reviews = 0, confirmations = 0;
+        CompletionRoundResponse Observation(long version = 1, int next = 1)
+            => CompletionObservation(open!, version, next) with
+            { DeadlineUtc = deadline, Limits = open!.Open!.Limits };
+
+        CompletionQualityBundleQuote Quote(CompletionQualityBundleSelection choice)
+        {
+            var binding = prepared!.AuthorizedBaseline.CampaignAuthority!;
+            var reader = ActivatorUtilities.CreateInstance<WorkspaceContinuationCompletionReader>(runtime.Services);
+            // This is the synthetic SERVER peer. The production server creates a
+            // phase-specific campaign adapter under its request deadline; it does
+            // not borrow one Android 60-second operation for the whole quote.
+            // Native preparation/final review/Apply still use the real signed
+            // Android operations with their unchanged lifetime and read budget.
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(open!.Open!.Limits.MaximumSeconds));
+            var current = new WorkspaceContinuationExportService(
+                runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner).Export(owner, runtime.Id);
+            Require(current.Success && current.Value?.SnapshotDigest == open!.Open!.Selection.ContinuationDigest,
+                "SETUP quote source changed.");
+            byte[] bytes = WorkspaceContinuationCodec.Encode(current.Value!, 512 * 1024);
+            try
+            {
+                return reader.EvaluateCompletionInputs(owner, bytes, 512 * 1024,
+                    CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4, (fresh, sources) =>
+                    {
+                        Require(fresh.Success && fresh.Identity == binding.RetainedIdentity && sources is not null,
+                            "SETUP quote lost exact fresh Core/source identity.");
+                        var evaluation = new CompletionOodaFreshEvaluation((run, token) =>
+                        { token.ThrowIfCancellationRequested(); run(fresh.Inputs!, sources); });
+                        var live = prepared with { Inputs = fresh.Inputs!, RuleSources = sources,
+                            Campaign = new(binding, (phase, token) => CharacterCreationCampaignExecutionContext.Capture(
+                                new NativeQualityPeerCampaign8539(binding, phase, () => fixture.Owner.Capture() == owner), phase, token)),
+                            FreshEvaluation = evaluation };
+                        var quote = CompletionQualityBundleReview.Prepare(live, candidate!, choice, lifetime.Token);
+                        Require(quote.Quote is not null, "SETUP real Complete quote unavailable: " + string.Join(",", quote.Blockers));
+                        lifetime.Token.ThrowIfCancellationRequested();
+                        Require(fixture.Owner.Capture() == owner, "SETUP quote owner changed.");
+                        return quote.Quote!;
+                    }, lifetime.Token, sourcebookSelection: true);
+            }
+            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+        }
         fixture.CompletionResponse = (path, body) =>
         {
             var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson)!;
-            order.Add(path.Split('/').Last());
-            if (path.EndsWith("/status", StringComparison.Ordinal))
+            string route = path.Split('/').Last();
+            order.Add(route);
+            if (route is "status" or "quality-status")
             {
-                statusCalls++;
+                // Keep final advice reconciliation distinct from the initial quote read.
+                if (route == "status" || selected?.QualityBundle?.State == "confirmed") statusCalls++;
+                else qualityReads++;
                 Require(command.OpenId == open!.OpenId && command.Open is null && command.Round is null,
                     "Readback changed the original operation.");
+                Require(command.Quality is null, "Read-only observation repeated a Quality mutation.");
+                if (selected?.QualityBundle is { Quote: null } bundle)
+                {
+                    var choice = new CompletionQualityBundleSelection("suggested", inputs.SnapshotDigest,
+                        CompletionQualityBundleReview.CandidateDigest(candidate!), candidate!.QualityOptionIds.ToArray(), [], [])
+                    { SupportsQualityContactReviewV1 = open.SupportsQualityContactReviewV1 };
+                    var (completed, quoted) = QuoteNativeSimulatedQualityEquipment(choice, Quote);
+                    selected = selected with { QualityBundle = bundle with
+                    { State = quoted.CanConfirm ? "awaiting-confirmation" : "changes-required", Selection = completed, Quote = quoted } };
+                }
                 return CompletionReply(selected!);
             }
             if (path.EndsWith("/open", StringComparison.Ordinal))
             {
                 open = command;
+                deadline = DateTimeOffset.UtcNow.AddSeconds(open.Open!.Limits.MaximumSeconds);
+                Require(open.Open.QualityReviewSchema == CompletionQualityBundleQuote.SchemaV1,
+                    "Native Open omitted shared Quality protocol.");
                 var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
                 Require(retained.RequestSemantics?.Schema == CompletionOodaRequestSemantics.ResultExecutionV5
                     && retained.RequestSemantics.RuleSourceExecutionSchema == CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4
@@ -450,7 +529,34 @@ internal static partial class AfterRunAuthorityHarness
                     && retained.RequestSemantics.SourcebookSelection == inputs.SourcebookSelection
                     && retained.RequestSemantics.ProfileSettingsExecutionSchema == CharacterCreationCompletionReviewSchemas.ProfileSettingsExecutionV1,
                     "New dispatch retained legacy or relabeled execution identity.");
-                return CompletionReply(CompletionObservation(open));
+                return CompletionReply(Observation());
+            }
+            if (route is "quality-review" or "quality-confirm")
+            {
+                var pending = runtime.CompletionCustody.ReadActiveRounds().Single().Quality?.PendingCommand;
+                Require(JsonSerializer.Serialize(pending, RoundTestJson) == JsonSerializer.Serialize(command, RoundTestJson),
+                    "Quality request preceded exact durable custody.");
+                bool confirm = route == "quality-confirm";
+                if (confirm) confirmations++; else reviews++;
+                var quality = command.Quality!;
+                var quoted = Quote(quality.Selection);
+                Require(!confirm || quoted.CanConfirm && quality.ExpectedReviewDigest == quoted.ReviewDigest,
+                    "SETUP fresh Core confirmation changed: " + string.Join(",", quoted.Blockers));
+                selected = selected! with
+                {
+                    State = confirm ? "ReadyForReview" : "AwaitingQualities",
+                    Progress = confirm ? "review-ready" : "quality-review-required",
+                    QualityBundle = new(quality.ExpectedRevision + 1, confirm ? "confirmed" : "awaiting-confirmation",
+                        selected.QualityBundle!.ExpiresUtc, quality.Selection, quoted)
+                    { LastOperation = new(quality.OperationId, route,
+                        AndroidAccountLinkService.CompletionQualityCommandDigest(quality), quality.ExpectedRevision + 1) },
+                    CandidateAdvice = confirm ? new("candidate-a", disposition == "wrong-digest"
+                        ? Native577Decision(CharacterCreationFinalizationDigest.Compute("wrong"), inputs) : decision!)
+                        { CandidateRound = 1, AcceptedQualities = quality.Selection, QualityReviewDigest = quoted.ReviewDigest } : null
+                };
+                Require(AndroidAccountLinkService.ValidCompletionQualityObservation(selected, command),
+                    "SETUP synthetic Quality reply does not match the production wire contract.");
+                return CompletionReply(selected);
             }
             Require(path.EndsWith("/round", StringComparison.Ordinal), "Unexpected mutation route.");
             paid++;
@@ -459,16 +565,25 @@ internal static partial class AfterRunAuthorityHarness
             if (disposition == "unknown-paid") throw new HttpRequestException("Synthetic interrupted result");
             var feedback = new CompletionRoundFeedback("candidate-a", "Success", [], new string('a', 64));
             if (command.Round == 1)
-                return CompletionReply(CompletionObservation(open!, 3, 2) with { Feedback = [feedback] });
+                return CompletionReply(Observation(3, 2) with { Feedback = [feedback] });
             Require(command.Round == 2 && paid == 2, "Unexpected replay or extra round.");
             var row = runtime.CompletionCustody.ReadActiveRounds().Single();
-            selected = CompletionObservation(open!, 5, 2) with
+            decision = Native577Decision(row.ScopeDigest, inputs);
+            var scope = Enum.GetValues<CompletionOodaAspect>()
+                .Select(a => new CompletionOodaScope(a, CompletionOodaRequirement.Evaluate)).ToArray();
+            var observation = new CompletionOodaObservation(row.ScopeDigest, 1, inputs.SnapshotDigest,
+                intent.ArchetypeId, null, null, null, scope, [])
+                { Inputs = inputs, AuthorizedBaseline = prepared!.AuthorizedBaseline };
+            Require(CompletionOodaDecisionReader.TryReadCandidateAdvice(System.Text.Encoding.UTF8.GetBytes(decision),
+                observation, "candidate-a", out var parsed, out var error), "SETUP explicit fixture advice invalid: " + error);
+            candidate = parsed!.Request;
+            // The paid result announces review; only a read obtains the fresh Core quote.
+            selected = Observation(5, 2) with
             {
-                State = nameof(CompletionOodaOutcome.ReadyForReview), CanDispatch = false,
-                Progress = "review-ready-or-closed", PaidStatus = "Completed", Feedback = [feedback],
-                CandidateAdvice = new("candidate-a", Native577Decision(
-                    disposition == "wrong-digest" ? CharacterCreationFinalizationDigest.Compute("wrong") : row.ScopeDigest,
-                    inputs))
+                State = "AwaitingQualities", CanDispatch = false,
+                Progress = "quality-review-required", PaidStatus = "Completed", Feedback = [feedback],
+                QualityBundle = new(0, "awaiting-review",
+                    deadline.AddHours(24).AddSeconds(-open!.Open!.Limits.MaximumSeconds), null, null)
             };
             if (disposition == "wrong-version") selected = selected with { Version = 4 };
             if (disposition == "cancel") cancellation.Cancel();
@@ -482,13 +597,40 @@ internal static partial class AfterRunAuthorityHarness
         // Observe the exact production local and transported preparations, not a
         // test copy of the converter or a separately read baseline. No raw values,
         // hashes, source XML, owner IDs, credentials or exception text are logged.
-        if (intentRoundtripOnly)
-            runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = (authored, transported, local, remote) =>
-            {
-                try { (equal1480, tamperRejected1480) = Native1480ComparePreparedIntents(local, remote); }
-                catch (Exception error) { probeError1480 = error; }
-                finally { Interlocked.Increment(ref comparisons1480); }
-            };
+        runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = (authored, transported, local, remote) =>
+        {
+            prepared = local with { Campaign = null, RuleSources = null, FreshEvaluation = null, OriginalReviewAdmission = null };
+            if (!intentRoundtripOnly) return;
+            try { (equal1480, tamperRejected1480) = Native1480ComparePreparedIntents(local, remote); }
+            catch (Exception error) { probeError1480 = error; }
+            finally { Interlocked.Increment(ref comparisons1480); }
+        };
+        var observePrepared = runtime.Coordinator.ObserveNativeIntentRoundtrip1480;
+        async Task<CharacterCreationFoundationResult<CompletionAssistantProposal>> ConfirmQualitiesAsync(
+            CharacterCreationFoundationResult<CompletionAssistantProposal> result)
+        {
+            Require(result.Value is null && result.Blockers.Contains(RunnerSessionCoordinator.QualityReviewRequired),
+                $"Native Quality handoff failed (paid={paid}, reads={qualityReads}, reviews={reviews}, " +
+                $"confirmations={confirmations}, quoted={selected?.QualityBundle?.Quote is not null}): " +
+                string.Join(",", result.Blockers));
+            var snapshot = runtime.Coordinator.CreationCompletionQualitySnapshot();
+            Require(snapshot is { PendingCommand: false, Status.Quote: not null }
+                && paid == 2 && qualityReads == 1 && reviews == 0 && confirmations == 0,
+                "Initial unquoted reply did not become a read-only Quality review.");
+            Require(snapshot!.Status.Quote!.CanConfirm,
+                "SETUP Quality quote is not complete: " + string.Join(",", snapshot.Status.Quote.Blockers));
+            AssertCompletionFilesUnchanged(runtime, files);
+            var confirmed = await runtime.Coordinator.SubmitCreationCompletionQualityAsync(snapshot.Identity,
+                snapshot.Status.Selection!, confirm: true, () => !cancellation.IsCancellationRequested, cancellation.Token);
+            Require(paid == 2 && confirmations == 1 && reviews == 0,
+                "Quality confirmation repeated paid work or skipped the explicit confirmation.");
+            Require(confirmed.Value is not { CanReview: true }
+                || runtime.Coordinator.CreationCompletionQualitySnapshot() is null,
+                "Confirmed final review left obsolete Quality editor state.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            return confirmed;
+        }
+
         CharacterCreationFoundationResult<CompletionAssistantProposal> built;
         var intentPreparationClock1612 = System.Diagnostics.Stopwatch.StartNew();
         NativePreparationReturn1621? preparationTrace1621 = null;
@@ -525,12 +667,14 @@ internal static partial class AfterRunAuthorityHarness
             Require(tamperRejected1480, "Intent roundtrip normalized a deliberate intent or sourcebook difference.");
             return;
         }
+        if (disposition is not ("wrong-version" or "cancel" or "unknown-paid"))
+            built = await ConfirmQualitiesAsync(built);
         if (disposition is "wrong-digest" or "wrong-version" or "cancel" or "unknown-paid")
         {
             Require(built.Value is null && runtime.CompletionCustody.ReadActiveRounds().Length == 1,
                 "Rejected/interrupted advice lost the durable no-replay fence.");
             int requests = paid;
-            selected ??= CompletionObservation(open!, 2, 1) with
+            selected ??= Observation(2, 1) with
             {
                 State = "execution-unknown", PendingRound = 1, CanDispatch = false,
                 PaidStatus = "AwaitingDispatch", Progress = "observing-retained-round", PollAfterMilliseconds = 1000
@@ -710,12 +854,11 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (bool careerAfterDraft in new[] { false, true })
                 {
                     var freshExport = new WorkspaceContinuationExportService(
-                        FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
-                            runtime.Services.GetRequiredService<ICharacterFileQueries>()),
+                        runtime.Services.GetRequiredService<IWorkspaceStore>(),
                         runtime.Services.GetRequiredService<Chummer.Application.Owners.IOwnerContextAccessor>())
                         .Export(owner, runtime.Id);
                     Require(freshExport.Success && freshExport.Value is not null, "History588 private export failed.");
-                    var freshRow = ContinuationRow(freshExport.Value!);
+                    var freshRow = await RuleEnvironmentRowAsync(freshExport.Value!);
                     freshRow["remoteRevision"] = openIds.Count + 1;
                     freshRow["serverToken"] = new string(careerAfterDraft ? 'd' : 'c', 64);
                     fixture.ListRows = new JsonArray(freshRow);
@@ -728,9 +871,18 @@ internal static partial class AfterRunAuthorityHarness
                         MaximumAdditionalPurchaseSpend = 0m,
                         MaximumAdditionalPowerPointKarmaSpend = 0
                     };
-                    open = null; selected = null; paid = 0; statusCalls = 0;
-                    var next = await runtime.Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent,
-                        true, () => true, null, default);
+                    open = null; selected = null; prepared = null; candidate = null; decision = null;
+                    paid = 0; statusCalls = 0; qualityReads = 0; reviews = 0; confirmations = 0;
+                    files = CompletionFiles(runtime);
+                    runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = observePrepared;
+                    CharacterCreationFoundationResult<CompletionAssistantProposal> next;
+                    try
+                    {
+                        next = await runtime.Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent,
+                            true, () => true, null, default);
+                    }
+                    finally { runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = null; }
+                    next = await ConfirmQualitiesAsync(next);
                     Require(next.Value is { CanReview: true }, "History588 fresh preparation/advice failed: " + string.Join(",", next.Blockers));
                     Require(open is not null && openIds.Add(open.OpenId) && paid == 2 && statusCalls == 1,
                         "History588 reused a paid operation or omitted independent advice readback.");
@@ -1107,6 +1259,26 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> ReviewDraftWithCampaign(OwnerContextStamp owner,
             CharacterWorkspaceId workspace, CharacterCreationCompletionReviewRequest request, CharacterCreationCampaignExecutionContext campaign,
             CancellationToken ct = default) => core.ReviewDraftWithCampaign(owner, workspace, request, campaign, ct);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftComputation> PrepareDraftReviewWithCampaign(OwnerContextStamp owner,
+            CharacterWorkspaceId workspace, CharacterCreationCompletionReviewRequest request, CharacterCreationCampaignExecutionContext campaign,
+            CancellationToken ct = default) => core.PrepareDraftReviewWithCampaign(owner, workspace, request, campaign, ct);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> CompleteDraftReviewWithCampaign(OwnerContextStamp owner,
+            CharacterWorkspaceId workspace, CharacterCreationCompletionReviewRequest request, CharacterCreationCompletionDraftComputation computation,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken ct = default)
+            => core.CompleteDraftReviewWithCampaign(owner, workspace, request, computation, campaign, ct);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftApplyComputation> PrepareDraftApplyWithCampaign(OwnerContextStamp owner,
+            CharacterCreationCompletionDraftApplyRequest request, CharacterCreationCampaignExecutionContext campaign, CancellationToken ct = default)
+            => core.PrepareDraftApplyWithCampaign(owner, request, campaign, ct);
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyCalculatedDraftWithCampaign(OwnerContextStamp owner,
+            CharacterCreationCompletionDraftApplyRequest request, CharacterCreationCompletionDraftApplyComputation calculation,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken ct = default)
+        {
+            DraftApplyCalls++;
+            LastDraftCommandBytes = JsonSerializer.Serialize(request);
+            var result = core.ApplyCalculatedDraftWithCampaign(owner, request, calculation, campaign, ct);
+            if (loseDraftReply && result.Value is not null) throw new IOException("Synthetic reply lost after durable Core commit");
+            return result;
+        }
         public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyDraftWithCampaign(OwnerContextStamp owner,
             CharacterCreationCompletionDraftApplyRequest request, CharacterCreationCampaignExecutionContext campaign, CancellationToken ct = default)
         {

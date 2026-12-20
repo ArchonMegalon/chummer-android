@@ -488,6 +488,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             Console.WriteLine("PASS native577:result-transport");
             return;
         }
+        if (args.Length == 2 && args[0] == "--creation-completion-hosted-draft-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCreationCompletionHostedDraftReopenAsync(args[1]);
+            return;
+        }
+
         if (args.Length == 2 && args[0] == "--native-completion-post-execution-content-root")
         {
             Console.WriteLine("START native completion post-execution checks");

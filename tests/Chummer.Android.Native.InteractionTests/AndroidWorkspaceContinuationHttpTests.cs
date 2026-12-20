@@ -1176,6 +1176,7 @@ internal static partial class AfterRunAuthorityHarness
         internal int SceneRequests;
         internal Func<string, JsonObject, HttpResponseMessage>? SceneResponse;
         internal int StarterAiPreferenceReads;
+        internal bool EnableStarterAi { get; init; }
         internal int RunnerGrantsRequests;
         internal Func<JsonObject, HttpResponseMessage>? RunnerGrantsResponse;
         internal int RunnerGrantReviewRequests;
@@ -1185,6 +1186,9 @@ internal static partial class AfterRunAuthorityHarness
         internal JsonObject? LinkedGroupsResponse;
         private string _subject = "subject";
         private string _grant = "continuation-grant";
+        private DateTimeOffset _issuedAt;
+        private DateTimeOffset _expiresAt;
+        internal int GrantStatusReads;
 
         internal ContinuationAccountFixture(Func<AndroidNativeCampaignHttpTransport>? nativeCampaignTransportFactory = null,
             bool productionDeadlines = false)
@@ -1218,7 +1222,8 @@ internal static partial class AfterRunAuthorityHarness
             if (path.Contains("/continuation/", StringComparison.Ordinal)) BusinessPaths.Add(path);
             byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
             JsonObject body = JsonNode.Parse(bytes)!.AsObject();
-            if (path.Contains("/continuation/workspaces/", StringComparison.Ordinal)
+            bool grantStatus = path == "/api/v2/install-linking/grants/status";
+            if (grantStatus || path.Contains("/continuation/workspaces/", StringComparison.Ordinal)
                 || path == "/api/v2/android/linked/account/ai-preference/read"
                 || path == RunnerGrantsPath
                 || path is RunnerGrantReviewPath or RunnerGrantConfirmPath or "/api/v2/android/linked/groups"
@@ -1236,7 +1241,8 @@ internal static partial class AfterRunAuthorityHarness
                 bool runnerGrantReviewRequest = path is RunnerGrantReviewPath or RunnerGrantConfirmPath;
                 bool runnerGrantConfirmRequest = path == RunnerGrantConfirmPath;
                 bool linkedGroupsRequest = path == "/api/v2/android/linked/groups";
-                if (aiPreferenceRead) StarterAiPreferenceReads++;
+                if (grantStatus) GrantStatusReads++;
+                else if (aiPreferenceRead) StarterAiPreferenceReads++;
                 else if (runnerGrantsRequest) RunnerGrantsRequests++;
                 else if (runnerGrantReviewRequest)
                 {
@@ -1253,7 +1259,7 @@ internal static partial class AfterRunAuthorityHarness
                     && body.All(property => !property.Key.Equals("accessToken", StringComparison.OrdinalIgnoreCase)),
                     "The real continuation packet omitted its header credential or leaked it into the body.");
                 string Header(string name) => request.Headers.GetValues(name).Single();
-                if (completionRequest || runnerGrantsRequest || runnerGrantReviewRequest || linkedGroupsRequest || aiPreferenceRead)
+                if (grantStatus || completionRequest || runnerGrantsRequest || runnerGrantReviewRequest || linkedGroupsRequest || aiPreferenceRead)
                     Require(request.Method == HttpMethod.Post && request.RequestUri.Scheme == "https"
                         && request.RequestUri.Host == "chummer.run" && request.RequestUri.Port == 443
                         && request.RequestUri.UserInfo.Length == 0 && request.RequestUri.Query.Length == 0
@@ -1269,6 +1275,20 @@ internal static partial class AfterRunAuthorityHarness
                 Require(rsa.VerifyData(Encoding.UTF8.GetBytes(canonical),
                     Convert.FromBase64String(Header("X-Chummer-Packet-Signature")), HashAlgorithmName.SHA256,
                     RSASignaturePadding.Pkcs1), "The real continuation HTTP body was not covered by the device signature.");
+                if (grantStatus)
+                {
+                    Require(body.Count == 1 && _issuedAt != default, "The startup grant check lost its original installation.");
+                    return ContinuationJsonResponse(new JsonObject
+                    {
+                        ["installationId"] = Header("X-Chummer-Installation"),
+                        ["grantId"] = _grant,
+                        ["subjectId"] = _subject,
+                        ["status"] = "active",
+                        ["issuedAtUtc"] = _issuedAt,
+                        ["expiresAtUtc"] = _expiresAt,
+                        ["observedAtUtc"] = DateTimeOffset.UtcNow
+                    });
+                }
                 if (runnerGrantsRequest)
                     Require(body.Count == 2 && body["groupId"]!.GetValue<string>() == RunnerGrantsGroup,
                         "Runner-grant read sent more than the exact installation/group selectors.");
@@ -1287,7 +1307,9 @@ internal static partial class AfterRunAuthorityHarness
                     Require(body.Count == 1, "The AI preference check must not send runner data.");
                     return ContinuationJsonResponse(new JsonObject
                     {
-                        ["enabled"] = false, ["revision"] = 0, ["revisionId"] = Guid.Empty.ToString("D")
+                        ["enabled"] = EnableStarterAi,
+                        ["revision"] = EnableStarterAi ? 1 : 0,
+                        ["revisionId"] = EnableStarterAi ? "683743a2-42de-471e-8329-dac632406ed3" : Guid.Empty.ToString("D")
                     });
                 }
                 if (runnerGrantsRequest) return RunnerGrantsResponse?.Invoke(body) ?? new(HttpStatusCode.NotFound);
@@ -1317,13 +1339,15 @@ internal static partial class AfterRunAuthorityHarness
             if (path.EndsWith("/revoke", StringComparison.Ordinal)) return ContinuationJsonResponse(new JsonObject());
             string installation = body["installationId"]!.GetValue<string>();
             string operation = body["operationId"]!.GetValue<string>();
+            _issuedAt = DateTimeOffset.UtcNow;
+            _expiresAt = _issuedAt.AddDays(30);
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
                 {
                     installation = new { installationId = installation, grantId = _grant, subjectId = _subject, status = "active" },
                     grant = new { installationId = installation, grantId = _grant, status = "active",
-                        issuedAtUtc = DateTimeOffset.UtcNow, expiresAtUtc = DateTimeOffset.UtcNow.AddDays(30) },
+                        issuedAtUtc = _issuedAt, expiresAtUtc = _expiresAt },
                     alreadyClaimed = false, rotated = true, operationId = operation, grantTransport = "android-linked-v2"
                 }), Encoding.UTF8, "application/json")
             };

@@ -1142,13 +1142,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
             var requested = proposal.Evaluation.Value?.Selections.QualityOptionIds ?? proposal.Request.QualityOptionIds;
             foreach (bool kept in new[] { true, false })
             {
-                var ids = (kept ? savedIds : requested.Where(id => !retained.Contains(id)))
+                var ids = requested.Where(id => retained.Contains(id) == kept)
                     .Distinct(StringComparer.Ordinal).ToArray();
                 var grants = kept && authority.IsAuthoritative ? authority.GrantedQualities : [];
                 if (ids.Length == 0 && grants.Count == 0) continue;
                 changes.Add(NativeTheme.Eyebrow(kept
                     ? Copy("Karma.KeptQualities", "Kept qualities")
-                    : Copy("Karma.Qualities", "Proposed positive qualities")));
+                    : Copy("Karma.Qualities", "Proposed qualities")));
                 foreach (string id in ids)
                 {
                     var matches = authority.Options.Where(row => row.OptionId == id).Take(2).ToArray();
@@ -1174,7 +1174,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (rows.Length == 0 && (!kept || qualities.GrantedQualities.Count == 0)) continue;
             changes.Add(NativeTheme.Eyebrow(kept
                 ? Copy("Karma.KeptQualities", "Kept qualities")
-                : Copy("Karma.Qualities", "Proposed positive qualities")));
+                : Copy("Karma.Qualities", "Proposed qualities")));
             foreach (var option in rows)
             {
                 AddQuality(option.SourceId, option.Name, option.CountsAgainstKarma ? option.KarmaCost : 0, kept);

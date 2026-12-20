@@ -2487,7 +2487,7 @@
   <data name="Completion.Review.Retained" xml:space="preserve"><value>{0} · beibehalten</value></data>
   <data name="Completion.Review.BeforeAfter" xml:space="preserve"><value>vorher {0} → nachher {1}</value></data>
   <data name="Completion.Review.Cost" xml:space="preserve"><value>geprüfte Gesamtkosten: {0} Karma, {1} ¥</value></data>
-  <data name="Completion.Karma.Qualities" xml:space="preserve"><value>Vorgeschlagene Vorteile</value></data>
+  <data name="Completion.Karma.Qualities" xml:space="preserve"><value>Vorgeschlagene Vor- und Nachteile</value></data>
   <data name="Completion.Karma.Reserved" xml:space="preserve"><value>Dieses Karma ist reserviert und bleibt unangetastet.</value></data>
   <data name="Completion.Karma.Remaining" xml:space="preserve"><value>Nach den geprüften Vorschlägen bleibt Karma übrig. Weitere regelgültige Optionen können verfügbar sein; Fertigkeiten und Spezialisierungen mit Karma wählst du weiterhin selbst.</value></data>
   <data name="Completion.Karma.Courage" xml:space="preserve"><value>Hilft dem Charakter, Angst zu überwinden.</value></data>
