@@ -38,17 +38,21 @@ internal static partial class AfterRunAuthorityHarness
     {
         using var ui = new IssuedPageUiContext();
 
-        // The simulated peer computes real quotes. Observe a single click for
-        // the complete-round budget without extending the client's deadline.
-        async Task ClickHostedAsync(Button button)
+        // The simulated peer and reopening the saved draft both run full Core
+        // reviews. Join each once without extending the client's deadline.
+        static async Task JoinHostedReviewAsync(Task callback)
         {
-            Require(button.IsEnabled, "The hosted action is unavailable.");
-            var callback = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
             try { await callback.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)); }
             catch (TimeoutException error)
             {
                 throw new IssuedPageUnjoinedException("The hosted action did not finish in the allowed time.", error);
             }
+        }
+
+        Task ClickHostedAsync(Button button)
+        {
+            Require(button.IsEnabled, "The hosted action is unavailable.");
+            return JoinHostedReviewAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
         }
 
         await ui.RunAsync(async () =>
@@ -309,11 +313,20 @@ internal static partial class AfterRunAuthorityHarness
                     Require(cold.Document.AuxiliaryState.CharacterCreationCompletionDrafts is not null
                         && !savedIds!.Contains(excludedQualityId),
                         "The saved composite draft retained the excluded quality.");
-                var qualities = coordinator.LoadCreationQualities().Value!;
+                // The returning Creation dashboard can already be reading prerequisites.
+                // Enter the same owner-bound queue as the Qualities page.
+                var display = coordinator.State;
+                Console.WriteLine("Hosted draft saved once. Checking the Qualities editor.");
+                var loadedQualities = await coordinator.LoadCreationQualitiesForDisplayAsync(
+                    display, CancellationToken.None);
+                Require(loadedQualities.Value is not null && coordinator.IsCreationCatalogDisplayCurrent(display),
+                    $"The reopened Qualities editor was unavailable ({loadedQualities.Outcome}, "
+                    + string.Join(",", loadedQualities.Blockers) + ").");
+                var qualities = loadedQualities.Value!;
                 var editor = new CreationQualitiesPhoneDraft();
-                Require(editor.Bind(qualities, coordinator.State)
+                Require(editor.Bind(qualities, display)
                     && editor.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
-                    && CreationQualitiesPhoneAuthority.ProjectEditor(qualities, coordinator.State)
+                    && CreationQualitiesPhoneAuthority.ProjectEditor(qualities, display)
                         .SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
                     "The reopened Qualities editor did not select the exact saved hosted qualities.");
                 var persisted = CompletionFiles(runtime);
@@ -324,10 +337,11 @@ internal static partial class AfterRunAuthorityHarness
                     && savedCalls.QualityConfirmCalls == confirmed.QualityConfirmCalls,
                     "Apply repeated a hosted request, quality confirmation, or character mutation.");
                 IssuedPageLifecycle(root, "Refresh");
-                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
+                Console.WriteLine("Saved selections matched the editor. Reopening Starter Suggestions.");
+                await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
                 var savedPage = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
                 IssuedPageLifecycle(root, "OnDisappearing");
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(savedPage, "OnAppearing")));
+                await JoinHostedReviewAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(savedPage, "OnAppearing")));
                 const string savedPrefix = "creation-completion-saved-quality:";
                 var labels = MinimalVisible(savedPage).OfType<Label>()
                     .Where(label => label.AutomationId?.StartsWith(savedPrefix, StringComparison.Ordinal) == true).ToArray();
