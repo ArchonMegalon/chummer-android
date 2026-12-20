@@ -70,7 +70,13 @@ public sealed partial class CareerMagicPage
             else if (!string.IsNullOrWhiteSpace(adjustment.Obligation)) _body.Add(NativeTheme.Body(adjustment.Obligation));
             check.CheckedChanged += async (_, args) =>
             {
-                if (_busy || !selectionCurrent() || adjustment.Blockers.Count > 0 && !(canClear && !args.Value)) return;
+                if (_busy || !selectionCurrent()) return;
+                if (adjustment.Blockers.Count > 0 && !(canClear && !args.Value))
+                {
+                    // A queued change can arrive after this choice becomes unavailable.
+                    if (check.IsChecked != adjustment.Selected) check.IsChecked = adjustment.Selected;
+                    return;
+                }
                 var selected = adjustment.Id switch
                 {
                     "group" => _initiationSelection with { Group = args.Value, AcceptObligations = false },
