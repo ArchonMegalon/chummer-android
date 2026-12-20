@@ -5745,4 +5745,12 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Your choices changed. Update the price and Essence before reviewing or confirming." xml:space="preserve"><value>Deine Auswahl hat sich geändert. Aktualisiere Preis und Essenz, bevor du den Kauf prüfst oder bestätigst.</value></data>
   <data name="Your saved purchase progress was restored." xml:space="preserve"><value>Dein gespeicherter Kaufstand wurde wiederhergestellt.</value></data>
   <data name="No matching cyberware." xml:space="preserve"><value>Keine passende Cyberware.</value></data>
+  <data name="Copy {0}" xml:space="preserve"><value>Exemplar {0}</value></data>
+  <data name="Location: {0}" xml:space="preserve"><value>Ort: {0}</value></data>
+  <data name="Stored in: {0}" xml:space="preserve"><value>In: {0}</value></data>
+  <data name="Rating: {0}" xml:space="preserve"><value>Stufe: {0}</value></data>
+  <data name="Show saved item ID" xml:space="preserve"><value>Gespeicherte Gegenstands-ID anzeigen</value></data>
+  <data name="Hide saved item ID" xml:space="preserve"><value>Gespeicherte Gegenstands-ID ausblenden</value></data>
+  <data name="Show expense ID" xml:space="preserve"><value>Ausgaben-ID anzeigen</value></data>
+  <data name="Hide expense ID" xml:space="preserve"><value>Ausgaben-ID ausblenden</value></data>
 </root>
