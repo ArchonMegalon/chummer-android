@@ -92,6 +92,93 @@ internal static partial class AfterRunAuthorityHarness
                     "Swap route unavailable: " + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(x => x.Text)));
                 var frame = typeof(Sr5BeforeRunWeaponSwapPage).GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
                 var cat = (CharacterCareerGearEquipmentCatalog)frame.GetType().GetProperty("Catalog")!.GetValue(frame)!;
+                var originalFrame = (Sr5BeforeRunGearFrame)frame;
+                var swaps = cat.WeaponSwaps!;
+                Picker SwapPicker(string kind) => IssuedElements(page).OfType<Picker>().Single(p => p.AutomationId == "weapon-swap-" + kind);
+                void RefreshChoices() => typeof(Sr5BeforeRunWeaponSwapPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                void ShowChoices(CharacterOwnedWeaponSwapCatalog choices, bool initial = true)
+                {
+                    typeof(Sr5BeforeRunWeaponSwapPage).GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .SetValue(page, originalFrame with { Catalog = cat with { WeaponSwaps = choices } });
+                    if (initial) typeof(Sr5BeforeRunWeaponSwapPage).GetField("_hasShownChoices", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, false);
+                    RefreshChoices();
+                }
+                bool Shows(string text) => IssuedElements(page).OfType<Label>().Any(label => label.Text == text);
+                int readsBeforeChoices = gear.Reads, previewsBeforeChoices = gear.Previews, commitsBeforeChoices = gear.Commits;
+                var eligibleInventory = swaps.Inventory[0];
+                var mountedWeapon = swaps.Mounts[0].Weapons[0];
+                var blockedMounted = mountedWeapon with { Id = Guid.NewGuid(), Blocker = "This weapon has separate dependent records; use desktop authoring." };
+                var blockedInventory = eligibleInventory with { Id = Guid.NewGuid(), Blocker = "Unload ammunition before moving this weapon; loaded ammunition belongs to its current inventory." };
+                var choiceMount = swaps.Mounts[0] with
+                {
+                    Capacity = 2, Weapons = [blockedMounted, mountedWeapon],
+                    AllowedCategories = [eligibleInventory.Category], AllowedWeapons = [eligibleInventory.Name]
+                };
+                var laterMount = choiceMount with
+                {
+                    VehicleId = Guid.NewGuid(), MountId = Guid.NewGuid(), Weapons = [mountedWeapon with { Id = Guid.NewGuid() }]
+                };
+                var choices = swaps with
+                {
+                    Mounts = [choiceMount, laterMount],
+                    Inventory = [blockedInventory,
+                        eligibleInventory with { Id = Guid.NewGuid(), Category = "Not an allowed category" },
+                        eligibleInventory with { Id = Guid.NewGuid(), Name = "Not an allowed model" },
+                        eligibleInventory with { Id = mountedWeapon.Id }, eligibleInventory]
+                };
+                ShowChoices(choices);
+                Require(SwapPicker("mounted").SelectedIndex == 1 && SwapPicker("inventory").SelectedIndex == 4
+                    && Button(page, "review").IsEnabled,
+                    "Initial choices must skip Core-blocked weapons, categories, models and identical IDs, even with duplicate names.");
+                Require(SwapPicker("mounted").Items.Count == 3 && SwapPicker("inventory").Items.Count == 5,
+                    "Choosing an eligible default must retain every mounted and inventory option.");
+                foreach (var picker in new[] { SwapPicker("mounted"), SwapPicker("inventory") })
+                    Require(picker.Items.Distinct(StringComparer.Ordinal).Count() == picker.Items.Count
+                        && Equals(picker.SelectedItem, picker.Items[picker.SelectedIndex]),
+                        "A repeated display name must not make the picker point to a different weapon than the review.");
+                Require(!IssuedElements(page).OfType<Label>().Any(label => label.Text.StartsWith("Unload both weapons first.", StringComparison.Ordinal)),
+                    "An eligible pair must not show unconditional unload/Windows guidance.");
+                SwapPicker("inventory").SelectedIndex = 0;
+                RefreshChoices();
+                Require(SwapPicker("inventory").SelectedIndex == 0 && !Button(page, "review").IsEnabled && Shows(blockedInventory.Blocker!),
+                    "Explicit blocked inventory choices must survive refresh with the original Core guidance.");
+                ShowChoices(choices with { Mounts = choices.Mounts.Reverse().ToArray(), Inventory = choices.Inventory.Reverse().ToArray() }, initial: false);
+                Require(SwapPicker("mounted").SelectedIndex == 2 && SwapPicker("inventory").SelectedIndex == 4
+                    && !Button(page, "review").IsEnabled && Shows(blockedInventory.Blocker!),
+                    "Catalog reorder must retain the exact mount, mounted weapon and blocked inventory IDs.");
+                SwapPicker("mounted").SelectedIndex = 1;
+                RefreshChoices();
+                Require(SwapPicker("mounted").SelectedIndex == 1 && !Button(page, "review").IsEnabled && Shows(blockedMounted.Blocker!),
+                    "An explicit blocked mounted weapon must retain Core's blocker precedence on refresh.");
+                ShowChoices(choices with { Inventory = [eligibleInventory] }, initial: false);
+                Require(SwapPicker("inventory").SelectedIndex == -1
+                    && !IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-review"),
+                    "A missing selected ID must require a new choice rather than reseeding the default.");
+                const string mountBlocker = "This mount has additional modifications or filters that need desktop authoring.";
+                ShowChoices(choices with { Mounts = [choiceMount with { Blocker = mountBlocker }, laterMount] });
+                Require(SwapPicker("mounted").SelectedIndex == 0 && SwapPicker("inventory").SelectedIndex == 0
+                    && !Button(page, "review").IsEnabled && Shows(mountBlocker),
+                    "The bounded initial search must keep the original first pair when the first mount is blocked.");
+                SwapPicker("mounted").SelectedIndex = 2;
+                SwapPicker("inventory").SelectedIndex = 4;
+                Require(Button(page, "review").IsEnabled, "Later mounts must remain available for explicit eligible choices.");
+                ShowChoices(swaps with { Inventory = [blockedInventory] });
+                Require(SwapPicker("mounted").SelectedIndex == 0 && SwapPicker("inventory").SelectedIndex == 0
+                    && !Button(page, "review").IsEnabled && Shows(blockedInventory.Blocker!),
+                    "An all-blocked inventory must keep the original first pair and Core feedback.");
+                foreach (var empty in new[] { swaps with { Mounts = [] }, swaps with { Inventory = [] } })
+                {
+                    ShowChoices(empty);
+                    Require(!IssuedElements(page).OfType<Picker>().Any()
+                        && Shows("A swap needs a weapon already in a mount and another owned weapon in character inventory. Author mount configurations in Windows first."),
+                        "Empty mounted or inventory choices must retain the existing explanation.");
+                }
+                ShowChoices(swaps);
+                Require(gear.Reads == readsBeforeChoices && gear.Previews == previewsBeforeChoices && gear.Commits == commitsBeforeChoices
+                    && !IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-confirm"),
+                    "Initial choice, refresh and picker changes must not re-query, review or write.");
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Console.WriteLine("PASS eligible initial swap choice, exact-ID refresh, explicit blockers, bounded mount scope and empty choices without review/write");
                 var limits = IssuedElements(page).OfType<Label>().Single(l => l.AutomationId == "weapon-swap-mount-limits");
                 Require(cat.WeaponSwaps!.Mounts[0].AllowedCategories.All(limits.Text.Contains),
                     "The ordinary page must disclose the mount restrictions projected by Core.");
