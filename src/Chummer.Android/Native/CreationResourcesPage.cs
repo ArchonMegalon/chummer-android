@@ -192,6 +192,7 @@ public sealed class CreationResourcesPage : NativePageBase
         bool Current() => _continueLifetime is null && _previewLifetime is null && _ready && ReferenceEquals(state, _authority)
             && _body.Contains(action) && IsCurrentAppearanceGeneration(appearance)
             && _loadedDisplay is { } display && Coordinator.IsCreationCatalogDisplayCurrent(display);
+        string? appliedOption = null;
         void RenderChoice()
         {
             var option = selected;
@@ -201,6 +202,26 @@ public sealed class CreationResourcesPage : NativePageBase
             string detail = _copy.Format("Resources.OptionDetail", option.KarmaInvestment,
                 option.NuyenFromKarma.ToString("N0", _copy.DisplayCulture),
                 option.TotalStartingNuyen.ToString("N0", _copy.DisplayCulture));
+            if (option.OptionId == appliedOption)
+            {
+                var message = NativeTheme.Body(_copy["Resources.AlreadyApplied"] + " " + detail);
+                message.AutomationId = "creation-resources-already-applied";
+                action.Add(message);
+                if (Navigation.NavigationStack.Count > 1)
+                {
+                    var done = NativeTheme.PrimaryButton(_copy["Resources.Done"]);
+                    done.AutomationId = "creation-resources-done";
+                    done.Clicked += async (_, _) =>
+                    {
+                        if (!done.IsEnabled || !Current() || !action.Contains(done)
+                            || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+                        done.IsEnabled = false;
+                        await Navigation.PopAsync(animated: false);
+                    };
+                    action.Add(done);
+                }
+                return;
+            }
             if (saved)
             {
                 action.Add(NativeTheme.Body(detail));
@@ -213,7 +234,8 @@ public sealed class CreationResourcesPage : NativePageBase
                 detail,
                 () => Current() && ReferenceEquals(selected, option)
                     ? OpenPreviewAsync(state, option.OptionId, action, choice!, slider!, Next(),
-                        () => ReferenceEquals(selected, option) && slider!.Value == option.KarmaInvestment) : Task.CompletedTask,
+                        () => ReferenceEquals(selected, option) && slider!.Value == option.KarmaInvestment,
+                        () => { appliedOption = option.OptionId; RenderChoice(); }) : Task.CompletedTask,
                 true, $"creation-resources-option-{Token(option.OptionId)}");
             action.Add(choice);
         }
@@ -307,7 +329,7 @@ public sealed class CreationResourcesPage : NativePageBase
     private async Task OpenPreviewAsync(
         CharacterCreationResourcesInteractionState state,
         string optionId, VerticalStackLayout action, Border choice,
-        CreationIntegerSlider slider, Button? next, Func<bool> isSelected)
+        CreationIntegerSlider slider, Button? next, Func<bool> isSelected, Action showApplied)
     {
         if (_continueLifetime is not null || _previewLifetime is not null
             || _loadedDisplay is not { } original) return;
@@ -346,13 +368,24 @@ public sealed class CreationResourcesPage : NativePageBase
             var review = await Task.Run(() => Coordinator.ReadCreationAuthority(original, () =>
             {
                 var candidate = _resources.Prepare(original, optionId);
-                return (Result: candidate, Exact: candidate.PreparedPreview is { } preview
+                bool exact = candidate.PreparedPreview is { } preview && candidate.State is { } reviewed
                     && string.Equals(preview.SelectedOption.OptionId, optionId, StringComparison.Ordinal)
                     && CreationResourcesPhoneAuthority.PreparedMatches(preview, state, original)
-                    && candidate.State is { } reviewed
-                    && CreationResourcesPhoneAuthority.PreparedMatches(preview, reviewed, original));
+                    && CreationResourcesPhoneAuthority.PreparedMatches(preview, reviewed, original);
+                return (Result: candidate, Exact: exact, AlreadyApplied: !exact &&
+                    CreationResourcesPhoneAuthority.IsAppliedCompositeChoice(candidate, state, original, optionId));
             }, lifetime.Token), lifetime.Token);
             if (lifetime.IsCancellationRequested || !ReferenceEquals(_previewLifetime, lifetime) || !Current()) return;
+            if (review.AlreadyApplied)
+            {
+                // Core has already applied this exact amount as part of the starter draft.
+                // No standalone Resources receipt exists, so never confirm or synthesize one.
+                progress.IsRunning = false;
+                _previewLifetime = null;
+                slider.UpdateProjection();
+                showApplied();
+                return;
+            }
             var result = review.Result;
             if (result.PreparedPreview is not { } prepared || !review.Exact
                 || !string.Equals(result.Outcome, CharacterCreationResourcesOutcomes.Available, StringComparison.Ordinal))
@@ -971,6 +1004,26 @@ internal static class CreationResourcesPhoneAuthority
         CharacterCreationResourcesPreparedPreview prepared,
         CharacterCreationResourcesInteractionState state,
         CharacterOverviewState overview)
+        => prepared.CanConfirm && prepared.Blockers.Count == 0 && MatchesReview(prepared, state, overview);
+
+    internal static bool IsAppliedCompositeChoice(
+        CharacterCreationResourcesInteractionPrepareResult result,
+        CharacterCreationResourcesInteractionState issued,
+        CharacterOverviewState overview, string optionId)
+        => result.Outcome == CharacterCreationResourcesOutcomes.Blocked
+           && result.Blockers is [CharacterCreationResourcesBlockers.NoChange]
+           && result.PreparedPreview is { CanConfirm: false, Blockers: [CharacterCreationResourcesBlockers.NoChange] } review
+           && review.SelectedOption.OptionId == optionId
+           && CharacterCreationResourcesRules.IsCanonicalDigest(review.CompositeReviewDigest)
+           && result.State is { } current
+           && BudgetMatchesEnabledOption(review.SelectedOption, issued.Budget)
+           && BudgetMatchesEnabledOption(review.SelectedOption, current.Budget)
+           && MatchesReview(review, issued, overview) && MatchesReview(review, current, overview);
+
+    private static bool MatchesReview(
+        CharacterCreationResourcesPreparedPreview prepared,
+        CharacterCreationResourcesInteractionState state,
+        CharacterOverviewState overview)
         => IsReady(state, overview)
            && prepared.Binding == state.Binding
            && CharacterCreationResourcesRules.DigestsEqual(
@@ -990,8 +1043,6 @@ internal static class CreationResourcesPhoneAuthority
                    option.OptionDigest,
                    prepared.SelectedOption.OptionDigest))
            && prepared.RequiresExplicitConfirmation
-           && prepared.CanConfirm
-           && prepared.Blockers.Count == 0
            && CharacterCreationResourcesRules.IsCanonicalDigest(prepared.PreviewDigest)
            && CharacterCreationResourcesRules.DigestsEqual(
                prepared.PreviewDigest,
