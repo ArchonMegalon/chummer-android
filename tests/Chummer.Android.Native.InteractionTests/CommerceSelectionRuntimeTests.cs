@@ -733,6 +733,7 @@ internal static class CommerceSelectionRuntimeTests
         using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            await VerifyCyberwareOutcomeVisibilityAsync(ui);
             await VerifyCatalogRetryAsync(ui);
             await VerifyCyberwareSearchAsync(ui);
             foreach (bool drug in new[] { false, true })
@@ -858,6 +859,231 @@ internal static class CommerceSelectionRuntimeTests
         });
     }
 
+
+    private static async Task VerifyCyberwareOutcomeVisibilityAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui)
+    {
+        foreach (string scenario in new[]
+        {
+            "results", "departure-before-layout", "departure-queued", "owner", "owner-aba",
+            "workspace", "new-render", "edit"
+        })
+        {
+            using var fixture = new Fixture();
+            typeof(RunnerSessionCoordinator).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(fixture.Coordinator, true);
+            var page = new Sr5CareerCyberwarePurchasePage(fixture.Coordinator);
+            var scroll = (ScrollView)page.Content!;
+            var body = (VerticalStackLayout)scroll.Content!;
+            var controller = (IScrollViewController)scroll;
+            var requests = new List<(double X, double Y)>();
+            controller.ScrollToRequested += (_, request) =>
+            {
+                Require(ReferenceEquals(SynchronizationContext.Current, ui), "Outcome scroll left the UI context.");
+                requests.Add((request.ScrollX, request.ScrollY));
+                controller.SendScrollFinished();
+            };
+            object? Invoke(string method, params object?[] args)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                MethodInfo member = args.Length == 0
+                    ? page.GetType().GetMethod(method, flags, null, Type.EmptyTypes, null)!
+                    : page.GetType().GetMethod(method, flags)!;
+                return member.Invoke(page, args);
+            }
+            var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            body.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(body.IsEnabled) && body.IsEnabled) rendered.TrySetResult();
+            };
+            Task appearance = ui.BeginAsyncVoid(() => Invoke("OnAppearing"));
+            try
+            {
+                await rendered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await appearance.WaitAsync(TimeSpan.FromSeconds(10));
+                var draft = fixture.Coordinator.LoadCareerCyberwarePurchase();
+                var catalog = draft.Preparation!;
+                object entry = Invoke("CaptureOutcomeContext")!;
+                Require(entry is not null, "SETUP: outcome display needs a current owner/runner entry.");
+                object generation = Invoke("CaptureAppearanceGeneration")!;
+
+                // Synthetic display results only: never approve or submit these
+                // receipts. Keep the fixture's commit/undo/write traps intact.
+                Sr5CareerCyberwarePurchaseSnapshot Saved(string notice)
+                {
+                    var receipt = new CharacterCyberwarePurchaseUndoReceipt(
+                        catalog.ContentRevision, catalog.CharacterDigest, catalog.ContentRevision - 1,
+                        catalog.CharacterDigest, 100000m, 100, null, catalog.CatalogDigest,
+                        new('c', 64), draft.Selection.SourceId, draft.Selection.GradeId, draft.Selection,
+                        new(Guid.NewGuid()), Guid.NewGuid(), DateTimeOffset.UnixEpoch, -5000m,
+                        new('c', 64), new('c', 64), new('c', 64));
+                    var checkpoint = new Sr5CareerCyberwarePurchaseCheckpoint(
+                        Sr5CareerCyberwarePurchaseSchemas.CheckpointV1, draft.WorkspaceId,
+                        catalog.ContentRevision, catalog.CharacterDigest, catalog.CatalogDigest,
+                        draft.Selection, Sr5CareerCyberwarePurchasePhase.Applied, null, receipt);
+                    return draft with { Checkpoint = checkpoint, Notice = notice };
+                }
+                void Render(Sr5CareerCyberwarePurchaseSnapshot snapshot)
+                {
+                    // Register the synthetic display frame with the same current
+                    // overview as the issued draft; no mutation action is invoked.
+                    typeof(RunnerSessionCoordinator).GetMethod("IssueCommerceSnapshot",
+                        BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .MakeGenericMethod(typeof(Sr5CareerCyberwarePurchaseSnapshot))
+                        .Invoke(fixture.Coordinator, [snapshot, fixture.Coordinator.State]);
+                    Invoke("RenderCatalog", snapshot);
+                    body.IsEnabled = true;
+                }
+                void SetNotice(Sr5CareerCyberwarePurchaseSnapshot result)
+                    => Invoke("SetOperationNotice", result, entry, generation);
+                void LayoutResult()
+                {
+                    // Managed MAUI has no Android layout pass. Supply dimensions
+                    // explicitly and observe only requests, never device motion.
+                    ((Microsoft.Maui.IView)scroll).Arrange(new Microsoft.Maui.Graphics.Rect(0, 0, 400, 600));
+                    typeof(ScrollView).GetProperty(nameof(ScrollView.ContentSize))!.SetValue(scroll,
+                        new Microsoft.Maui.Graphics.Size(400, 3000));
+                    foreach (var card in body.Children.OfType<Border>().Take(2))
+                        ((Microsoft.Maui.IView)card).Arrange(new Microsoft.Maui.Graphics.Rect(20, 18, 360, 480));
+                }
+                Entry Markup() => body.Children.OfType<VerticalStackLayout>()
+                    .SelectMany(field => field.Children.OfType<Entry>())
+                    .Single(field => field.AutomationId == "career-cyberware-purchase-markup");
+                int writes = fixture.Writes;
+                controller.SetScrolledPosition(0, 735);
+                Require(requests.Count == 0, "Initial draft requested a scroll.");
+
+                if (scenario == "results")
+                {
+                    foreach (string notice in new[]
+                    {
+                        Sr5CareerCyberwarePurchaseNotices.DraftUpdated,
+                        Sr5CareerCyberwarePurchaseNotices.DraftRestored,
+                        Sr5CareerCyberwarePurchaseNotices.ReviewReady,
+                        Sr5CareerCyberwarePurchaseNotices.Reopened
+                    })
+                    {
+                        Render(draft with { Notice = notice });
+                        LayoutResult();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(requests.Count == 0, "Draft, review or browsing feedback stole scroll: " + notice);
+                    }
+                    Markup().Text = "1";
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.Count == 0, "A price edit stole scroll.");
+
+                    var saved = Saved(Sr5CareerCyberwarePurchaseNotices.CommitApplied);
+                    SetNotice(saved);
+                    Render(saved);
+                    Require(body.Children[0] is Border { Content: Label { AutomationId: "career-cyberware-purchase-notice" } }
+                        && body.Children[1] is Border { AutomationId: "career-cyberware-purchase-receipt" },
+                        "Purchase result did not put notice before its receipt.");
+                    Require(requests.Count == 0, "Purchase scrolled before the new result was laid out.");
+                    LayoutResult();
+                    // Replace a laid-out render before its dispatcher callback.
+                    // Only the fresh result tree may request the one scroll.
+                    Render(saved with { });
+                    LayoutResult();
+                    LayoutResult();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.SequenceEqual([(0d, 0d)]), "Purchase did not request exactly one scroll to its notice.");
+
+                    // A canceled Undo and unrelated refresh load the same receipt.
+                    // The notice may become DraftRestored; its identity is unchanged.
+                    Render(saved with { Notice = Sr5CareerCyberwarePurchaseNotices.DraftRestored,
+                        Checkpoint = saved.Checkpoint! with { BoundCatalogDigest = new('d', 64) } });
+                    LayoutResult();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.Count == 1, "Unchanged receipt replayed the outcome scroll.");
+
+                    var undone = draft with { Notice = Sr5CareerCyberwarePurchaseNotices.UndoApplied };
+                    SetNotice(undone);
+                    // The follow-up load no longer carries the ephemeral Undo notice.
+                    Render(draft with { Notice = Sr5CareerCyberwarePurchaseNotices.DraftRestored });
+                    Require(body.Children[0] is Border { Content: Label { Text: var message } }
+                        && message == Sr5CareerFlowStrings.Text("Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored.")
+                        && body.Children[1] is Border { AutomationId: "career-cyberware-purchase-binding", Content: VerticalStackLayout funds }
+                        && funds.Children.OfType<Grid>().Single().Children.OfType<Label>().Select(label => label.Text)
+                            .SequenceEqual([Sr5CareerFlowStrings.Text("Available nuyen"),
+                                Sr5CareerFlowStrings.Format("{0} nuyen", catalog.AvailableNuyen.ToString("0.##", CultureInfo.CurrentCulture))]),
+                        "Undo feedback did not precede the restored available funds.");
+                    Require(requests.Count == 1, "Undo scrolled before layout.");
+                    LayoutResult();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.Count == 2 && requests[^1] == (0d, 0d), "Undo did not reveal restored funds once.");
+                    Render(draft with { Notice = Sr5CareerCyberwarePurchaseNotices.DraftRestored,
+                        Checkpoint = new(Sr5CareerCyberwarePurchaseSchemas.CheckpointV1, draft.WorkspaceId,
+                            catalog.ContentRevision, catalog.CharacterDigest, catalog.CatalogDigest,
+                            draft.Selection, Sr5CareerCyberwarePurchasePhase.Editing, null, null) });
+                    LayoutResult();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.Count == 2, "Undo scroll repeated on refresh.");
+
+                    Invoke("SelectionUpdated", draft);
+                    foreach (string notice in new[]
+                    {
+                        Sr5CareerCyberwarePurchaseNotices.CommitApplied,
+                        Sr5CareerCyberwarePurchaseNotices.CommitRecovered,
+                        Sr5CareerCyberwarePurchaseNotices.CommitNotApplied,
+                        Sr5CareerCyberwarePurchaseNotices.RecoveryUnknown
+                    })
+                    {
+                        int before = requests.Count;
+                        var result = notice is Sr5CareerCyberwarePurchaseNotices.CommitApplied
+                            or Sr5CareerCyberwarePurchaseNotices.CommitRecovered
+                            ? Saved(notice) : draft with { Notice = notice };
+                        if (notice == Sr5CareerCyberwarePurchaseNotices.RecoveryUnknown)
+                            result = result with { Checkpoint = Saved(notice).Checkpoint! with
+                                { Phase = Sr5CareerCyberwarePurchasePhase.RecoveryUnknown, Receipt = null } };
+                        Render(result);
+                        Require(requests.Count == before, "Recovery scrolled before layout.");
+                        LayoutResult();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(requests.Count == before + 1 && requests[^1] == (0d, 0d),
+                            "New purchase/recovery outcome was not revealed: " + notice);
+                        Render(result with { Notice = result.HasAppliedReceipt
+                            ? Sr5CareerCyberwarePurchaseNotices.DraftRestored : notice });
+                        LayoutResult();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(requests.Count == before + 1, "Recovery outcome scrolled twice: " + notice);
+                    }
+                }
+                else
+                {
+                    var result = scenario == "edit"
+                        ? draft with { Notice = Sr5CareerCyberwarePurchaseNotices.UndoApplied }
+                        : Saved(Sr5CareerCyberwarePurchaseNotices.CommitApplied);
+                    SetNotice(result);
+                    Render(result);
+                    if (scenario != "departure-before-layout") LayoutResult();
+                    if (scenario.StartsWith("departure", StringComparison.Ordinal)) Invoke("OnDisappearing");
+                    else if (scenario == "new-render")
+                    {
+                        Invoke("SelectionUpdated", draft);
+                        Render(draft with { });
+                    }
+                    else if (scenario == "edit") Markup().Text = "1";
+                    else fixture.Change(scenario);
+                    if (scenario == "departure-before-layout") LayoutResult();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(requests.Count == 0, "Stale result callback scrolled after " + scenario);
+                    if (scenario is "owner" or "owner-aba" or "workspace" || scenario.StartsWith("departure", StringComparison.Ordinal))
+                    {
+                        SetNotice(result); // An old async completion arrives late.
+                        var fresh = fixture.Coordinator.LoadCareerCyberwarePurchase();
+                        Invoke("RenderCatalog", fresh);
+                        Require(!body.Children.OfType<Border>().Any(card => card.Content is Label
+                            { AutomationId: "career-cyberware-purchase-notice" }),
+                            "Old operation notice survived " + scenario);
+                    }
+                }
+                Require(fixture.Writes == writes && fixture.WorkspaceWrites == 0 && fixture.RuleMutations == 0,
+                    "Outcome visibility changed a draft, runner or transaction.");
+                Require(fixture.Owners.ActiveLeases == 0, "Outcome visibility retained an owner lease.");
+                Console.WriteLine("PASS managed cyberware outcome visibility: " + scenario);
+            }
+            finally { Invoke("OnDisappearing"); }
+        }
+    }
 
     private static async Task VerifyCyberwareSearchAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui)
     {
@@ -1239,7 +1465,7 @@ internal static class CommerceSelectionRuntimeTests
     }
 }
 
-public interface ICommerceOwnerClient : IChummerClient, IOwnerBoundShellStateClient { }
+public interface ICommerceOwnerClient : IChummerClient, IOwnerBoundShellStateClient, IOwnerBoundWorkspaceMutationClient { }
 
 public class CommerceOwnerClient : DispatchProxy
 {
