@@ -223,6 +223,7 @@
   <data name="ReputationWizardPendingAdjustment" xml:space="preserve"><value>Pendiente: cambios manuales de reputación</value></data>
   <data name="ReputationWizardBurn" xml:space="preserve"><value>Revisar quema de reputación callejera</value></data>
   <data name="ReputationWizardSeparateBurn" xml:space="preserve"><value>Guarda o borra los cambios manuales antes de quemar reputación callejera.</value></data>
+  <data name="ReputationWizardCancelReview" xml:space="preserve"><value>Cancelar vista previa</value></data>
   <data name="ReputationWizardConfirm" xml:space="preserve"><value>Confirmar y guardar</value></data>
   <data name="ReputationWizardRecover" xml:space="preserve"><value>Comprobar la reputación guardada</value></data>
   <data name="ReputationWizardRetry" xml:space="preserve"><value>Reintentar el mismo cambio confirmado</value></data>

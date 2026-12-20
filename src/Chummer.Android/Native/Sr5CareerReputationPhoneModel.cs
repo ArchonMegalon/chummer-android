@@ -117,6 +117,13 @@ public sealed class Sr5CareerReputationPhoneModel
         finally { _busy = false; }
     }
 
+    public void CancelReview()
+    {
+        if (!CanConfirm) return;
+        Review = null;
+        Status = Sr5CareerReputationPhoneStatus.Editing;
+    }
+
     public async Task ConfirmAsync(CancellationToken token = default)
     {
         if (!CanConfirm || token.IsCancellationRequested) return;

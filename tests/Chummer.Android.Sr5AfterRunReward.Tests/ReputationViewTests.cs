@@ -11,6 +11,9 @@ internal static partial class ReputationTests
     internal static IEnumerable<(string Name, Func<Task> Run)> ViewCases =>
     [
         ("NativeReputationActualEditorsPreviewAndConfirm", ViewConfirmation),
+        ("NativeReputationCancelAdjustmentKeepsDraft", () => ViewCancelPreview(false)),
+        ("NativeReputationCancelBurnKeepsReason", () => ViewCancelPreview(true)),
+        ("NativeReputationCanceledQuoteRejectsQueuedConfirmation", ViewCanceledConfirmation),
         ("NativeReputationActualBurnPreviewAndConfirm", ViewBurnConfirmation),
         ("NativeReputationBurnPreservesManualDraft", ViewBurnPreservesManualDraft),
         ("NativeReputationRetryOriginalAfterUnwrittenPreparation", ViewRetryPreparation),
@@ -57,6 +60,54 @@ internal static partial class ReputationTests
         await ui.Click("done");
         Equal(1, ui.Finishes);
         Equal(1, f.Core.Commits);
+    }
+
+    private static async Task ViewCancelPreview(bool burn)
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        var cancel = ui.Find<Button>("cancel");
+        Check(!cancel.IsVisible && !cancel.IsEnabled);
+        var action = burn ? "burn" : "preview";
+        if (!burn) ui.Find<Entry>("street-cred").Text = "+01";
+        ui.Find<Editor>("reason").Text = "Quiet extraction";
+        var before = ui.Find<Label>("facts").Text;
+        var draft = ui.Model.Draft;
+        await ui.Click(action);
+        Check(cancel.IsVisible && cancel.IsEnabled && ui.Model.CanConfirm);
+        await ui.Click("cancel");
+        Check(ui.Model.Review is null && ui.Model.CanEdit && !ui.Model.HasRetainedIntent);
+        Check(!cancel.IsVisible && !ui.Find<Button>("confirm").IsVisible && !ui.Find<Label>("review").IsVisible);
+        Equal(before, ui.Find<Label>("facts").Text);
+        Equal(draft, ui.Model.Draft);
+        Equal(draft.StreetCred, ui.Find<Entry>("street-cred").Text);
+        Equal(draft.Reason, ui.Find<Editor>("reason").Text);
+        await ui.Click("confirm");
+        Equal(0, f.Backend.Writes);
+        Equal(0, f.Core.Commits);
+        await ui.Click(action);
+        Check(ui.Model.CanConfirm);
+        await ui.Click("confirm");
+        Equal(1, f.Core.Commits);
+        Check(!cancel.IsVisible && !cancel.IsEnabled);
+    }
+
+    private static async Task ViewCanceledConfirmation()
+    {
+        using var f = new Fixture();
+        var ui = await ReputationView.Create(f);
+        ui.Find<Entry>("street-cred").Text = "1";
+        await ui.Click("preview");
+        var first = ui.Model.Review;
+        ui.Defer = true;
+        ui.Send("confirm");
+        ui.Model.CancelReview();
+        await ui.Model.PreviewAsync();
+        Check(ui.Model.CanConfirm && !ReferenceEquals(first, ui.Model.Review));
+        await ui.Release();
+        Equal(0, f.Core.Commits);
+        Equal(0, f.Backend.Writes);
+        Check(ui.Model.CanConfirm);
     }
 
     private static async Task ViewBurnPreservesManualDraft()
@@ -216,6 +267,10 @@ internal static partial class ReputationTests
         f.Backend.RejectBeforeWrite = true;
         await ui.Click("confirm");
         Check(!ui.Model.CanEdit && ui.Model.CanRetry && ui.Find<Label>("review").IsVisible);
+        Check(!ui.Find<Button>("cancel").IsVisible);
+        ui.Model.CancelReview();
+        Check(ui.Model.CanRetry && ui.Model.HasRetainedIntent);
+        Equal(operation, ui.Model.OperationId);
         Equal(0, f.Core.Commits);
         await ui.Click("retry");
         Equal(0, f.Core.Commits);
@@ -343,6 +398,7 @@ internal static partial class ReputationTests
             : original with { WorkspaceId = new("different-runner") };
         ui.View.Refresh();
         CheckPrivateFieldsCleared(ui);
+        Check(!ui.Find<Button>("cancel").IsVisible);
         await ui.Release();
         f.Authority.Current = original with { ActivationGeneration = original.ActivationGeneration + 2 };
         ui.View.Refresh();
@@ -402,7 +458,8 @@ internal static partial class ReputationTests
             var keys = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!
                 .Cast<System.Collections.DictionaryEntry>().Select(pair => (string)pair.Key)
                 .Where(key => key.StartsWith("ReputationWizard", StringComparison.Ordinal)).ToArray();
-            Equal(42, keys.Length);
+            Equal(43, keys.Length);
+            Check(keys.Contains("ReputationWizardCancelReview"));
             Check(keys.Contains("ReputationWizardSeparateBurn"));
             Check(keys.Contains("ReputationWizardPendingBurn"));
             Check(keys.Contains("ReputationWizardPendingAdjustment"));
@@ -412,6 +469,7 @@ internal static partial class ReputationTests
                 foreach (string key in keys) Check(!string.IsNullOrEmpty(manager.GetString(key, CultureInfo.CurrentUICulture)));
                 var ui = await ReputationView.Create(f);
                 Equal(manager.GetString("ReputationWizardConfirm", CultureInfo.CurrentUICulture), ui.Find<Button>("confirm").Text);
+                Equal(manager.GetString("ReputationWizardCancelReview", CultureInfo.CurrentUICulture), ui.Find<Button>("cancel").Text);
                 ui.Find<Entry>("street-cred").Text = "1";
                 var guidance = ui.Find<Label>("separate-burn");
                 Check(guidance.IsVisible);
