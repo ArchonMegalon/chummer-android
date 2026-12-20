@@ -245,6 +245,11 @@ public sealed record Sr5CareerAttributeCheckpoint(
 {
     public const int CurrentSchemaVersion = 1;
 
+    // Issued only by standalone Career review. Older and Training-owned
+    // records retain their original format and remain in their own custody.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StandaloneReviewOwner { get; init; }
+
     public static Sr5CareerAttributeCheckpoint FromDraft(
         Sr5CareerAttributeDraft draft,
         Sr5CareerCheckpointPhase phase = Sr5CareerCheckpointPhase.Reviewed)

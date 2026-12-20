@@ -24,6 +24,14 @@ public sealed class CareerManualKarmaPage : NativePageBase
     private readonly ActivityIndicator _progress;
     private readonly Label _saveStatus;
     private readonly OwnerContextStamp? _ownerContext;
+    private readonly long _selectionGeneration;
+    private readonly VerticalStackLayout _draft;
+    private readonly Label _summary;
+    private readonly CareerExpenseReview _review;
+    private readonly string _reopenMessage = Text("Reopen the runner and check the balance before trying again.");
+    private bool _retired;
+    private bool _clearingDraft;
+    private bool _reviewing;
     private bool _saving;
     private bool _attempted;
     private bool _recorded;
@@ -34,6 +42,7 @@ public sealed class CareerManualKarmaPage : NativePageBase
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
         _ownerContext = coordinator.State.DisplayOwnerContext;
+        _selectionGeneration = coordinator.SaveFeedbackContext.Selection;
         Title = Text("Record Karma");
         AutomationId = "career-manual-karma-page";
 
@@ -43,29 +52,31 @@ public sealed class CareerManualKarmaPage : NativePageBase
             Spacing = 14
         };
         body.Add(NativeTheme.Title(Text("Record Karma")));
-        Label summary = NativeTheme.Body(
+        _draft = new VerticalStackLayout { Spacing = 14 };
+        body.Add(_draft);
+        _summary = NativeTheme.Body(
             Format("{0} Karma · {1} Nuyen", editor.Karma.AvailableKarma, editor.Karma.AvailableNuyen),
             NativeTheme.Muted);
-        summary.AutomationId = "career-manual-karma-summary";
-        body.Add(NativeTheme.Card(summary));
+        _summary.AutomationId = "career-manual-karma-summary";
+        _draft.Add(NativeTheme.Card(_summary));
 
         _amount = NativeTheme.TextField("career-manual-karma-amount", "1");
         _amount.Keyboard = Keyboard.Numeric;
         // Preserve the full input for validation; clipping can change a transaction.
         _amount.TextChanged += (_, _) => RefreshEnabledState();
-        AddLabeledField(body, Text("Amount"), _amount);
+        AddLabeledField(_draft, Text("Amount"), _amount);
         _amountValidation = NativeTheme.Body(string.Empty, NativeTheme.Danger);
         _amountValidation.AutomationId = "career-manual-karma-amount-validation";
         _amountValidation.IsVisible = false;
-        body.Add(_amountValidation);
+        _draft.Add(_amountValidation);
 
-        body.Add(NativeTheme.FieldLabel(Text("Reason")));
+        _draft.Add(NativeTheme.FieldLabel(Text("Reason")));
         _reason = NativeTheme.TextArea(
             "career-manual-karma-reason",
             Text("Expense"),
             Text("Reason"));
         _reason.MaxLength = CharacterCareerManualKarmaRules.MaximumReasonLength;
-        body.Add(_reason);
+        _draft.Add(_reason);
 
         _optionsBody = new VerticalStackLayout { Spacing = 10, IsVisible = false,
             AutomationId = "career-manual-karma-options" };
@@ -96,6 +107,7 @@ public sealed class CareerManualKarmaPage : NativePageBase
             "career-manual-karma-force-career-visible");
         _exchange.Toggled += (_, args) =>
         {
+            if (_clearingDraft || _reviewing || _attempted || !MatchesRunner()) return;
             if (!args.Value)
             {
                 _forceCareerVisible.IsToggled = false;
@@ -109,11 +121,11 @@ public sealed class CareerManualKarmaPage : NativePageBase
         _gain = NativeTheme.PrimaryButton(Text("Record Karma gained"));
         _gain.AutomationId = "career-manual-karma-gain";
         _gain.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualKarmaAction.Gain));
-        body.Add(_gain);
+        _draft.Add(_gain);
         _spend = NativeTheme.SecondaryButton(Text("Record Karma spent"));
         _spend.AutomationId = "career-manual-karma-spend";
         _spend.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualKarmaAction.Spend));
-        body.Add(_spend);
+        _draft.Add(_spend);
 
         _progress = NativeTheme.WithColors(new ActivityIndicator
         {
@@ -123,24 +135,87 @@ public sealed class CareerManualKarmaPage : NativePageBase
         _saveStatus = NativeTheme.Body(Text("Saving entry…"), NativeTheme.Muted);
         _saveStatus.AutomationId = "career-manual-karma-save-status";
         _saveStatus.IsVisible = false;
-        body.Add(_progress);
-        body.Add(_saveStatus);
         _options = NativeTheme.ReadingButton(Text("More options"));
         _options.AutomationId = "career-manual-karma-options-toggle";
         _options.Clicked += (_, _) =>
         {
-            if (_attempted || !MatchesRunner()) return;
+            if (_attempted || _reviewing || IsPageActionRunning || !MatchesRunner()) return;
             _optionsBody.IsVisible = !_optionsBody.IsVisible;
             _options.Text = Text(_optionsBody.IsVisible ? "Fewer options" : "More options");
         };
-        body.Add(_options);
-        body.Add(_optionsBody);
+        _draft.Add(_options);
+        _draft.Add(_optionsBody);
+
+        _review = new CareerExpenseReview("career-manual-karma");
+        body.Add(_review);
+        body.Add(_progress);
+        body.Add(_saveStatus);
 
         Content = new ScrollView { Content = body };
+        _reason.TextChanged += (_, _) => RefreshEnabledState();
         RefreshEnabledState();
     }
 
     protected override void Refresh() => RefreshEnabledState();
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    protected override void OnAppearing()
+    {
+        RefreshEnabledState();
+        Coordinator.Changed -= OnDraftContextChanged;
+        Coordinator.Changed += OnDraftContextChanged;
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        Coordinator.Changed -= OnDraftContextChanged;
+        RetireDraft();
+        base.OnDisappearing();
+    }
+
+    private void OnDraftContextChanged(object? sender, EventArgs args)
+    {
+        // The base page defers refresh while the review/save action gate is held.
+        long appearance = CaptureAppearanceGeneration();
+        if (MatchesRunner() || IsOwnSave()) return;
+        // Do not lose a real invalidation if a later notification restores the old selection.
+        void ClearStaleDraft()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) RetireDraft();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(ClearStaleDraft);
+        else ClearStaleDraft();
+    }
+
+    private void RetireDraft()
+    {
+        _retired = true;
+        _review.Dismiss();
+        _clearingDraft = true;
+        try
+        {
+            _draft.IsVisible = _draft.IsEnabled = false;
+            _summary.Text = string.Empty;
+            _amount.Text = _reason.Text = string.Empty;
+            _date.Date = null;
+            _time.Time = null;
+            _refund.IsToggled = _exchange.IsToggled = _forceCareerVisible.IsToggled = false;
+            _amount.IsEnabled = _reason.IsEnabled = false;
+            _date.IsEnabled = _time.IsEnabled = false;
+            _refund.IsEnabled = _exchange.IsEnabled = _forceCareerVisible.IsEnabled = false;
+            _amountValidation.Text = string.Empty;
+            _amountValidation.IsVisible = false;
+            _optionsBody.IsVisible = false;
+            _options.IsEnabled = _gain.IsEnabled = _spend.IsEnabled = false;
+            _progress.IsRunning = _progress.IsVisible = false;
+            _saveStatus.Text = _recorded && IsSameRunnerContext() && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                ? Text("Entry saved. Return to Career to continue.") : _reopenMessage;
+            _saveStatus.IsVisible = true;
+        }
+        finally { _clearingDraft = false; }
+    }
 
     private static Label BindFieldLabel(string text, View control)
     {
@@ -180,14 +255,37 @@ public sealed class CareerManualKarmaPage : NativePageBase
         return toggle;
     }
 
+    private bool IsSameRunnerContext()
+        => Coordinator.SaveFeedbackContext.Selection == _selectionGeneration
+           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _editor.WorkspaceId;
+
+    private bool MatchesRunnerIdentity() => !_retired && IsSameRunnerContext();
+
     private bool MatchesRunner()
-        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-           && Coordinator.State.ContentRevision == _editor.ContentRevision;
+        => MatchesRunnerIdentity() && Coordinator.State.ContentRevision == _editor.ContentRevision;
+
+    private bool CanReturn(long appearance)
+        => IsCurrentAppearanceGeneration(appearance) && MatchesRunnerIdentity()
+           && Navigation.ModalStack.Count == 0
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool IsOwnSave()
+        => (_saving || _recorded) && MatchesRunnerIdentity() && _editor.ContentRevision < long.MaxValue
+           && Coordinator.State.ContentRevision == _editor.ContentRevision + 1;
 
     private void RefreshEnabledState()
     {
-        bool revisionMatches = !_attempted && MatchesRunner();
+        if (_clearingDraft) return;
+        bool matches = MatchesRunner();
+        // A successful submission advances one revision; only its own context may retain progress.
+        if (!matches && !IsOwnSave())
+        {
+            RetireDraft();
+            return;
+        }
+        bool revisionMatches = !_attempted && matches && !IsPageActionRunning && !_reviewing;
+        _draft.IsVisible = !_review.IsPending;
         var validation = ValidateAmount();
         bool amountValid = validation.RangeError is null;
         _amountValidation.Text = validation.RangeError
@@ -198,10 +296,9 @@ public sealed class CareerManualKarmaPage : NativePageBase
         _options.IsEnabled = revisionMatches;
         _progress.IsVisible = _saving;
         _progress.IsRunning = _saving;
-        _saveStatus.IsVisible = _attempted || !MatchesRunner();
-        _saveStatus.Text = Text(_saving ? "Saving entry…"
-            : _recorded ? "Entry saved. Return to Career to continue."
-            : "Reopen the runner and check its balance before trying again.");
+        _saveStatus.IsVisible = _attempted;
+        _saveStatus.Text = _saving ? Text("Saving entry…")
+            : _recorded ? Text("Entry saved. Return to Career to continue.") : _reopenMessage;
         _amount.IsEnabled = revisionMatches;
         _reason.IsEnabled = revisionMatches;
         _date.IsEnabled = revisionMatches;
@@ -236,7 +333,10 @@ public sealed class CareerManualKarmaPage : NativePageBase
 
     private async Task ApplyAsync(CharacterCareerManualKarmaAction action)
     {
-        if (_attempted || !MatchesRunner()) return;
+        RefreshEnabledState();
+        if (_attempted || _reviewing || !MatchesRunner()) return;
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanReturn(appearance)) return;
         var validation = ValidateAmount();
         if (validation.RangeError is { } rangeError)
         {
@@ -247,11 +347,11 @@ public sealed class CareerManualKarmaPage : NativePageBase
             return;
         }
         if (action == CharacterCareerManualKarmaAction.Spend
-            && validation.SpendError is { } spendError)
+            && validation.SpendError is not null)
         {
             await DisplayAlertAsync(
                 Text("Not enough Karma"),
-                spendError,
+                Text("The runner does not have enough Karma for this expense. Reduce the amount and try again. No Karma or Nuyen has changed."),
                 Text("OK"));
             return;
         }
@@ -270,13 +370,20 @@ public sealed class CareerManualKarmaPage : NativePageBase
             _forceCareerVisible.IsToggled);
         if (!CharacterCareerManualKarmaRules.TryQuote(_editor.Karma, action, validation.Amount,
                 _exchange.IsToggled, out CharacterCareerManualKarmaQuote? quote)) return;
-        long appearance = CaptureAppearanceGeneration();
-        if (!await DisplayAlertAsync(Text("Review entry"),
+        bool confirmed;
+        _reviewing = true;
+        try
+        {
+            Task<bool> pending = _review.ShowAsync(
                 CareerExpenseReviewText.NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma,
                     quote.NuyenExpenseAmount, quote.UpdatedNuyen, request.Reason, localDate),
-                Text("Confirm"), Text("Cancel"))
-            || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
-            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+                () => !_attempted && MatchesRunner() && CanReturn(appearance), RetireDraft);
+            RefreshEnabledState();
+            confirmed = await pending;
+        }
+        finally { _reviewing = false; }
+        RefreshEnabledState();
+        if (!confirmed || !CanReturn(appearance) || !MatchesRunner()) return;
         _attempted = true;
         _saving = true;
         RefreshEnabledState();
@@ -285,17 +392,13 @@ public sealed class CareerManualKarmaPage : NativePageBase
             // Keep the original request immutable while the action is pending.
             // The existing coordinator/presenter retains owner and save admission.
             await Coordinator.ApplyCareerManualKarmaEditAsync(request);
-            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsBusy
+            _recorded = MatchesRunnerIdentity() && Coordinator.State.Error is null && !Coordinator.State.IsBusy
                 && Coordinator.State.ConflictState is null && !Coordinator.State.IsDirty
-                && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
                 && Coordinator.State.WorkspaceId == _editor.WorkspaceId
                 && _editor.ContentRevision < long.MaxValue
                 && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
                 && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
-            if (_recorded && IsCurrentAppearanceGeneration(appearance)
-                && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
-                await Navigation.PopAsync();
+            if (_recorded && CanReturn(appearance)) await Navigation.PopAsync();
         }
         finally
         {

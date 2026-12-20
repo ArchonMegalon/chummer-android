@@ -150,6 +150,7 @@
     <Compile Include="CareerQualityRuntimeTests.cs" />
     <Compile Include="CareerQualityChoiceRuntimeTests.cs" />
     <Compile Include="SpecializationReadRetryRuntimeTests.cs" />
+    <Compile Include="Sr5AttributeRecoveryPageTests.cs" />
     <Compile Include="Sr5KnowledgeRecoveryPageTests.cs" />
     <Compile Include="CareerSavedProfileRuntimeTests.cs" />
     <Compile Include="CreationPrerequisiteOwnerRuntimeTests.cs" />

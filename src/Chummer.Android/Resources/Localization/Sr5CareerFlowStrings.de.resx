@@ -5755,4 +5755,15 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Ausgaben-ID anzeigen</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Ausgaben-ID ausblenden</value></data>
   <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>Der Charakter wurde seit der Prüfung geändert. Verwirf die Prüfung, um erneut eine Fertigkeit auszuwählen.</value></data>
+  <data name="The runner changed. Discard this review to choose a skill group again." xml:space="preserve"><value>Der Charakter hat sich geändert. Verwirf die Prüfung, um erneut eine Fertigkeitsgruppe auszuwählen.</value></data>
+  <data name="This review is out of date. Reopen Attributes to review the change." xml:space="preserve"><value>Diese Prüfung ist veraltet. Öffne die Attribute erneut, um die Änderung zu prüfen.</value></data>
+  <data name="Add Career entry" xml:space="preserve"><value>Karriereeintrag hinzufügen</value></data>
+  <data name="Choose the Karma or Nuyen entry to record." xml:space="preserve"><value>Wähle die Buchung für Karma oder Nuyen.</value></data>
+  <data name="Enter the amount, description and date." xml:space="preserve"><value>Gib Betrag, Beschreibung und Datum ein.</value></data>
+  <data name="Return to Career and open a new entry for the current runner." xml:space="preserve"><value>Kehre zur Karriere zurück und öffne einen neuen Eintrag für den aktuellen Runner.</value></data>
+  <data name="Nuyen amount" xml:space="preserve"><value>Nuyen-Betrag</value></data>
+  <data name="Karma amount" xml:space="preserve"><value>Karma-Betrag</value></data>
+  <data name="Description" xml:space="preserve"><value>Beschreibung</value></data>
+  <data name="Entry date" xml:space="preserve"><value>Datum des Eintrags</value></data>
+  <data name="Show in Career Karma/Nuyen" xml:space="preserve"><value>Unter Karriere: Karma/Nuyen anzeigen</value></data>
 </root>

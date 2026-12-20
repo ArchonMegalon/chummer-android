@@ -8,6 +8,7 @@ namespace Chummer.Android.Native;
 internal interface ISr5CareerSkillGroupCheckpointAuthority :
     ISr5CareerCheckpointOwnerAuthority
 {
+    IDisposable? AcquireReviewedOwner() => null;
     bool OwnsReviewed(Sr5CareerSkillGroupCheckpoint checkpoint);
     bool OwnsCurrentRunner(Sr5CareerSkillGroupCheckpoint checkpoint);
     bool OwnsResolution(
@@ -22,7 +23,9 @@ internal interface ISr5CareerSkillGroupCheckpointAuthority :
 internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerSkillGroupAdvanceEditorState editor,
-    Func<Sr5CareerRunnerBinding> currentBinding) :
+    Func<Sr5CareerRunnerBinding> currentBinding,
+    Func<bool>? isAccountCurrent = null,
+    Func<IDisposable?>? acquireOwner = null) :
     ISr5CareerSkillGroupCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -32,7 +35,12 @@ internal sealed class Sr5CareerSkillGroupLiveCheckpointAuthority(
     private readonly Func<Sr5CareerRunnerBinding> _currentBinding =
         currentBinding ?? throw new ArgumentNullException(nameof(currentBinding));
 
-    public Guid CurrentOwnerId => _ownerAuthority.CurrentOwnerId;
+    // Keep the durable owner identity stable, but never revive a displayed review
+    // after an account transition (including A -> B -> A).
+    public Guid CurrentOwnerId => isAccountCurrent is null || isAccountCurrent()
+        ? _ownerAuthority.CurrentOwnerId : Guid.Empty;
+
+    public IDisposable? AcquireReviewedOwner() => acquireOwner?.Invoke();
 
     public bool OwnsReviewed(Sr5CareerSkillGroupCheckpoint checkpoint)
     {
@@ -486,6 +494,14 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
         out string blocker)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        // The original display stamp must still acquire the live owner. This
+        // synchronous lease ends before the caller resumes any UI or await.
+        using var owner = _authority?.AcquireReviewedOwner();
+        if (owner is null)
+        {
+            blocker = Sr5CareerFlowStrings.Text("This runner changed. Reopen advancement.");
+            return false;
+        }
         return _mutationOwners.TryRunWhenUnowned(
             () =>
             {

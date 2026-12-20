@@ -26,7 +26,6 @@
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationWizardPage.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationJournal.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerSpecializationDurableCoordinator.cs" />
-    <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Application/Chummer.Application.csproj" />
     <Compile Include="DurabilityPreferences.cs" />
     <Compile Include="KnowledgeDurabilityRegression.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerKnowledgeSkillCoordinator.cs" />
@@ -44,6 +43,7 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Application/Chummer.Application.csproj" />
     <ProjectReference Include="$(ChummerCoreRoot)/Chummer.Contracts/Chummer.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>

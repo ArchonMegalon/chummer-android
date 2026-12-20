@@ -14,7 +14,7 @@ class CareerManualKarmaSourceContractTests(unittest.TestCase):
         self.assertIn("new CareerManualKarmaPage", build)
         for marker in (
             'AutomationId = "career-manual-karma-page"',
-            'AutomationId = "career-manual-karma-amount"',
+            'NativeTheme.TextField("career-manual-karma-amount", "1")',
             '"career-manual-karma-reason"',
             'AutomationId = "career-manual-karma-date"',
             'AutomationId = "career-manual-karma-time"',
@@ -33,6 +33,26 @@ class CareerManualKarmaSourceContractTests(unittest.TestCase):
             "_presenter.SaveAsync",
         ):
             self.assertIn(marker, coordinator)
+
+    def test_manual_routes_share_the_page_owned_review_and_retire_stale_context(self) -> None:
+        shared = (REPO / "src/Chummer.Android/Native/CareerCreateExpensePage.cs").read_text(encoding="utf-8")
+        self.assertIn("internal sealed class CareerExpenseReview : VerticalStackLayout", shared)
+        self.assertIn("ReferenceEquals(_pending, pending)", shared)
+        self.assertIn("_text.Text = string.Empty", shared)
+        self.assertIn('new CareerExpenseReview("career-create-expense")', shared)
+        for currency in ("Karma", "Nuyen"):
+            page = (REPO / f"src/Chummer.Android/Native/CareerManual{currency}Page.cs").read_text(encoding="utf-8")
+            for marker in (
+                f'new CareerExpenseReview("career-manual-{currency.lower()}")',
+                "_review.ShowAsync(", "CareerExpenseReviewText.NewEntry(", "_review.Dismiss();",
+                "Coordinator.Changed += OnDraftContextChanged", "Coordinator.Changed -= OnDraftContextChanged",
+                "Coordinator.SaveFeedbackContext.Selection == _selectionGeneration", "!_retired && IsSameRunnerContext()",
+                "if (MatchesRunner() || IsOwnSave()) return;", "IsCurrentAppearanceGeneration(appearance)",
+                "_summary.Text = string.Empty", "_date.Date = null", "_time.Time = null",
+                "_attempted || _reviewing || !MatchesRunner()", "Coordinator.State.SavedRevision == Coordinator.State.ContentRevision",
+            ):
+                self.assertIn(marker, page)
+            self.assertNotIn('DisplayAlertAsync(Text("Review entry")', page)
 
 
 if __name__ == "__main__":

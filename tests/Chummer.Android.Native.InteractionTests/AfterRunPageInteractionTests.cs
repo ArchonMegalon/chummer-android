@@ -5,6 +5,7 @@ using Chummer.Android.Platform;
 using Chummer.Android.Sr5AfterRunReward.Tests;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
@@ -707,6 +708,7 @@ internal static partial class AfterRunAuthorityHarness
         await NativeEntryFactoryRejectsChangedOrCanceledObservationAsync();
         await NativeEntryFactoryPreservesPendingRewardBesideSettlementAsync();
         await NativeEntryShowsJustSavedSettlementReceiptAsync();
+        await SettlementReceiptFollowsOriginalSelectionAsync();
         await NativeEntryFactoryKeepsApplyingSettlementPriorityAsync();
         Console.WriteLine("PASS native After Run page/dialog/entry and saved expense cases");
     }
@@ -1177,6 +1179,89 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task SettlementReceiptFollowsOriginalSelectionAsync()
+    {
+        var setPreferences = typeof(Preferences).GetMethod("SetDefault",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!;
+        var prior = Preferences.Default;
+        setPreferences.Invoke(null, [new RuntimePreferences()]);
+        try { await CheckReceiptSelectionsAsync(); }
+        finally { setPreferences.Invoke(null, [prior]); }
+    }
+
+    private static async Task CheckReceiptSelectionsAsync()
+    {
+        foreach (string change in new[] { "later-save", "runner", "runner-returned", "account", "account-returned" })
+        {
+            var owners = new ControlledLinkedOwner();
+            using var fixture = new PageFixture(staleCatalog: false, receiptOwner: owners);
+            var applied = fixture.Checkpoint with
+            {
+                Version = 3,
+                Phase = Sr5CareerCheckpointPhase.Applied,
+                Receipt = Receipt(fixture.Checkpoint.Draft)
+            };
+            string original = fixture.Backend.Payload = JsonSerializer.Serialize(applied);
+            long revision = applied.Draft.ExpectedWorkspaceRevision + 1;
+            void SaveAt(long value)
+            {
+                var saved = fixture.State.ActiveWorkspace! with { ContentRevision = value, SavedRevision = value };
+                fixture.State = fixture.State with
+                {
+                    OpenWorkspaces = [saved],
+                    Session = new(WorkspaceId, [saved], [WorkspaceId]) { OwnerContext = owners.Capture() }
+                };
+            }
+            SaveAt(revision);
+            var editor = Sr5AfterRunSettlementEditorState.Unavailable(WorkspaceId, revision, "No current catalog.");
+            var page = (Sr5AfterRunSettlementReceiptPage)await fixture.EnterAsync(editor);
+            int pops = 0;
+            ((NavigationProxy)page.Navigation).Inner = ResourcesDisclosureDependencyProxy.Create<INavigation>((method, _) =>
+            {
+                if (method == "get_NavigationStack") return new Page[] { page };
+                if (method == "get_ModalStack") return Array.Empty<Page>();
+                if (method == "PopToRootAsync") { pops++; return Task.CompletedTask; }
+                throw new InvalidOperationException("Unexpected receipt navigation: " + method);
+            });
+            var summary = IssuedElements(page).OfType<Border>().Single(x => x.AutomationId == "sr5-after-run-receipt-summary");
+            var expense = IssuedElements(page).OfType<Sr5AfterRunExpenseView>().Single();
+            var injuries = IssuedElements(page).OfType<Sr5AfterRunInjuriesView>().Single();
+            var acknowledge = PageButton(page, "sr5-after-run-receipt-acknowledge");
+            var sync = IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-after-run-receipt-saved-sync");
+            Require(summary.IsVisible && expense.IsVisible && acknowledge.IsEnabled && sync.IsVisible,
+                "The saved settlement was hidden from its current owner.");
+            if (change == "later-save") SaveAt(revision + 1);
+            else if (change.StartsWith("runner", StringComparison.Ordinal))
+            {
+                var previous = fixture.State;
+                fixture.State = previous with { WorkspaceId = new("another-runner") };
+                fixture.Coordinator.CaptureAfterRunRewardBinding(OwnerId);
+                if (change == "runner-returned") fixture.State = previous;
+            }
+            else
+            {
+                owners.Set(new OwnerScope("another-account"));
+                if (change == "account-returned") owners.Set(OwnerScope.LocalSingleUser);
+                var owner = owners.Capture();
+                fixture.State = fixture.State with
+                {
+                    DisplayOwnerContext = owner, Session = fixture.State.Session with { OwnerContext = owner }
+                };
+            }
+            IssuedPageLifecycle(page, "Refresh");
+            bool current = change == "later-save";
+            Require(summary.IsVisible == current && expense.IsVisible == current && injuries.IsVisible == current
+                    && sync.IsVisible == current && acknowledge.IsVisible == current && acknowledge.IsEnabled == current,
+                $"After Run receipt exposed stale details or hid a valid later save ({change}).");
+            // A queued callback can outlive the enabled state of the button.
+            await InvokePageActionAsync(page, "AcknowledgeAsync");
+            Require((current ? fixture.Backend.Payload.Length == 0 : fixture.Backend.Payload == original)
+                    && pops == (current ? 1 : 0) && fixture.ServiceCalls == 0 && owners.ActiveLeases == 0,
+                $"Receipt acknowledgement escaped its original selection or leaked a lease ({change}).");
+        }
+        Console.WriteLine("PASS After Run receipt: later saves, runner and account changes, return and stale acknowledgement");
+    }
+
     private static async Task NativeEntryFactoryKeepsApplyingSettlementPriorityAsync()
     {
         using var fixture = new PageFixture(staleCatalog: false);
@@ -1216,7 +1301,8 @@ internal static partial class AfterRunAuthorityHarness
         public string Prompt = string.Empty;
 
         public PageFixture(bool staleCatalog = true, bool manualEntry = false,
-            IAndroidAfterRunProposalCatalog? manualAuthority = null)
+            IAndroidAfterRunProposalCatalog? manualAuthority = null, bool withShellState = false,
+            ControlledLinkedOwner? receiptOwner = null)
         {
             long revision = staleCatalog ? 42 : 41;
             var baseState = Program.NewCreationOverview(WorkspaceId, revision, revision);
@@ -1225,18 +1311,30 @@ internal static partial class AfterRunAuthorityHarness
                 Profile = baseState.Profile! with { Created = true },
                 Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, [])
             };
+            if (receiptOwner is not null)
+            {
+                var stamp = receiptOwner.Capture();
+                State = State with { DisplayOwnerContext = stamp, Session = State.Session with { OwnerContext = stamp } };
+            }
             var presenter = StrictPageProxy.Create<ICharacterOverviewPresenter>(() => State);
             RewardStore = new Sr5AfterRunRewardCheckpointStore(RewardBackend,
                 new Sr5CareerMutationOwnerStore(OwnerBackend));
             Coordinator = new RunnerSessionCoordinator(presenter,
-                null!, null!, null!, null!, null!, null!,
-                StrictPageProxy.Create<IShellPresenter>(), null!, null!, null!, null!, null!,
+                receiptOwner is null ? null! : ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>(
+                    (method, _) => method == "CaptureOwnerContext" ? receiptOwner.Capture()
+                        : throw new InvalidOperationException("Unexpected receipt client call: " + method)),
+                null!, null!, null!, null!, null!,
+                withShellState || receiptOwner is not null
+                    ? StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with
+                        { OwnerContext = State.DisplayOwnerContext, ActiveWorkspaceId = State.WorkspaceId })
+                    : StrictPageProxy.Create<IShellPresenter>(), null!, null!, null!, null!, null!,
                 StrictPageProxy.Create<IAndroidAccountLinkService>(), null!, null!,
                 afterRunProposalCatalog: manualAuthority ?? (manualEntry ? StrictPageProxy.Create<IManualEntryCatalog>(
                     unexpected: () => ServiceCalls++) : null),
                 afterRunRewardService: StrictPageProxy.Create<ICharacterAfterRunRewardService>(
                     unexpected: () => ServiceCalls++),
-                afterRunRewardCheckpoints: RewardStore);
+                afterRunRewardCheckpoints: RewardStore,
+                damageJournalOwnerAccessor: receiptOwner);
             var owner = new TestOwner(OwnerId);
             var editor = Editor(Input());
             var oldAuthority = new Sr5AfterRunSettlementLiveCheckpointAuthority(owner, editor, () => Binding(41));

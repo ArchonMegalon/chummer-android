@@ -45,6 +45,21 @@ navigation, save/reopen or physical-phone performance evidence. The exact
 Android API 36 / MAUI Essentials reference compile is a separate compile check.
 Native acceptance still needs the controller's existing candidate/device route.
 
+Active Skill, Knowledge and Skill Group fixtures now supply a typed simulated
+account matching the displayed, session and persistence owner. Journal admission
+also requires an explicitly available lease, the same workspace, and no busy,
+error or conflict state. The lease is limited to its acquiring thread and ends
+on disposal. This is a managed host seam, not Android credential or Core save
+evidence; historical saved-expense verification still grants no authority.
+New Active Skill and Knowledge reviews carry their account binding; legacy
+fixtures keep their original unbound bytes.
+
+`skill`, `knowledge` and `group` support `switch-account` and
+`review-remove-stale-account`. Skill Group also supports `review-remove-no-lease`.
+The denied deletion cases require unchanged journal bytes, no storage writes
+and no mutation dispatch. Active Skill and Knowledge use journal lease admission
+for superseded discard rather than ordinary current-review deletion.
+
 The standalone compositions were stale before this correction: attribute lacked
 current shared-model Core inputs and account-scope state signatures; active-skill
 lacked current MAUI imports/theme/navigation/appearance seams. The source checks

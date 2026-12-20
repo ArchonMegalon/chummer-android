@@ -23,9 +23,8 @@ internal static partial class Program
         }
         var owner = new MutableOwnerAuthority(OwnerId);
         var session = Session(presenter.Binding);
-        session.State.DisplayOwnerContext = new object();
-        session.State.Session = (new object(), false);
-        var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => presenter.Binding, session);
+        var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => presenter.Binding, session,
+            session.State.DisplayOwnerContext, CaptureJournalOwner(session, editor.WorkspaceId));
         var store = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(authority);
         var coordinator = new Sr5CareerKnowledgeSkillCoordinator(presenter, authority);
         string key = "sr5.career.knowledge-language.draft.v1";
@@ -38,7 +37,7 @@ internal static partial class Program
         else if (!disk.Disk.ContainsKey(key)) key += ".workspace." + authority.Scope.Key;
         Sr5CareerKnowledgeSkillCheckpoint reviewed;
         if (mode == "legacy" || mode.StartsWith("reopen")) Require(store.TryRead(out reviewed, out _), "Missing persisted knowledge checkpoint.");
-        else Require(store.TryCreate(Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft), out reviewed, out _), "Knowledge review creation failed.");
+        else Require(store.TryCreate(authority.BindStandaloneReview(Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft)), out reviewed, out _), "Knowledge review creation failed.");
         presenter.Apply = request =>
         {
             Require(request == draft.ToRequest(), "Dispatched knowledge action changed.");
@@ -65,8 +64,8 @@ internal static partial class Program
             () => owner.CurrentOwnerId = Guid.NewGuid(),
             kind =>
             {
-                if (kind == "account") session.State.DisplayOwnerContext = new object();
-                else { presenter.Binding = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding); }
+                if (ChangeOwnerAdmission(session, kind)) return;
+                presenter.Binding = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding);
             });
     }
 
@@ -90,9 +89,8 @@ internal static partial class Program
         var presenter = new KnowledgePresenter { Editor = editor, Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
         var owner = new MutableOwnerAuthority(OwnerId);
         var session = Session(presenter.Binding);
-        session.State.DisplayOwnerContext = new object();
-        session.State.Session = (new object(), false);
-        var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => presenter.Binding, session);
+        var authority = new Sr5CareerKnowledgeSkillLiveCheckpointAuthority(owner, editor, () => presenter.Binding, session,
+            session.State.DisplayOwnerContext, CaptureJournalOwner(session, editor.WorkspaceId));
         var coordinator = new Sr5CareerKnowledgeSkillCoordinator(presenter, authority);
         var reviewed = Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft);
         if (mode.StartsWith("scope-legacy-"))
@@ -108,7 +106,8 @@ internal static partial class Program
                 editor = editor with { WorkspaceId = new("another-runner") };
                 presenter.Binding = presenter.Binding with { WorkspaceId = editor.WorkspaceId };
                 SetBinding(session, presenter.Binding);
-                authority = new(owner, editor, () => presenter.Binding, session);
+                authority = new(owner, editor, () => presenter.Binding, session,
+                    session.State.DisplayOwnerContext, CaptureJournalOwner(session, editor.WorkspaceId));
                 Require(Sr5CareerKnowledgeSkillDraft.TryCreate(editor, quote, OwnerId, Guid.NewGuid(), ExpenseDate, out var other, out _), "Invalid second runner draft.");
                 var otherStore = Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(authority);
                 Require(!otherStore.TryRead(out _, out var blocker) && string.IsNullOrEmpty(blocker), "Foreign legacy slot retargeted the second runner.");
@@ -134,8 +133,8 @@ internal static partial class Program
             Task<CareerKnowledgeSkillAdvanceEditorState?>? prepared = prepare ? coordinator.PrepareAsync() : null;
             Task<Sr5CareerKnowledgeSkillRecoveryResolution>? resolved = prepare ? null : coordinator.ResolveAsync(applying);
             if (mode.EndsWith("owner")) owner.CurrentOwnerId = Guid.NewGuid();
-            else if (mode.EndsWith("account")) session.State.DisplayOwnerContext = new object();
-            else if (mode.EndsWith("session")) session.State.Session = (new object(), false);
+            else if (mode.EndsWith("account")) session.State.DisplayOwnerContext = OtherCareerAccount;
+            else if (mode.EndsWith("session")) session.State.Session = (OtherCareerAccount, false);
             else if (mode.EndsWith("conflict")) session.State.ConflictState = new object();
             else presenter.Binding = Changed(presenter.Binding, "revision");
             pending.SetResult(editor);

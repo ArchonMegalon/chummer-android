@@ -1,4 +1,5 @@
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Microsoft.Maui.Controls;
@@ -122,9 +123,10 @@ namespace Chummer.Android.Native
         public long ContentRevision { get; set; }
         public long SavedRevision { get; set; }
         public bool IsDirty { get; set; }
+        public bool IsBusy { get; set; }
         public string? Error { get; set; }
-        public object? DisplayOwnerContext { get; set; }
-        public (object? OwnerContext, bool TestOnly) Session { get; set; }
+        public OwnerContextStamp? DisplayOwnerContext { get; set; }
+        public (OwnerContextStamp? OwnerContext, bool TestOnly) Session { get; set; }
         public object? ConflictState { get; set; }
     }
 
@@ -146,7 +148,42 @@ namespace Chummer.Android.Native
     {
         internal CharacterOverviewState State { get; } = new();
 
-        public bool IsCareerNavigationOwnerCurrent(object? owner) => State.DisplayOwnerContext == owner;
+        // Explicit managed host seams, denied until a fixture supplies both.
+        // They do not model Android credential custody or Core persistence.
+        internal OwnerContextStamp? PersistenceOwnerContext { get; set; }
+        internal bool DamageJournalOwnerLeaseAvailable { get; set; }
+
+        internal bool IsCareerNavigationOwnerCurrent(OwnerContextStamp? owner)
+            => owner is { IsValid: true }
+                && State.DisplayOwnerContext == owner && State.Session.OwnerContext == owner
+                && PersistenceOwnerContext == owner;
+
+        internal bool TryAcquireDamageJournalOwner(OwnerContextStamp? expected,
+            CharacterWorkspaceId workspaceId, out IOwnerContextLease? lease)
+        {
+            lease = null;
+            if (expected is not { IsValid: true } stamp
+                || !DamageJournalOwnerLeaseAvailable || !IsCareerNavigationOwnerCurrent(expected)
+                || State.WorkspaceId != workspaceId || State.IsBusy
+                || State.Error is not null || State.ConflictState is not null) return false;
+            lease = new SimulatedOwnerLease(stamp);
+            return true;
+        }
+
+        private sealed class SimulatedOwnerLease(OwnerContextStamp stamp) : IOwnerContextLease
+        {
+            private readonly int _thread = Environment.CurrentManagedThreadId;
+            private bool _disposed;
+            public OwnerContextStamp Stamp => !_disposed && _thread == Environment.CurrentManagedThreadId
+                ? stamp : throw new InvalidOperationException("The simulated owner lease is inactive on this thread.");
+            public void Dispose()
+            {
+                if (_disposed) return;
+                if (_thread != Environment.CurrentManagedThreadId)
+                    throw new InvalidOperationException("Release the simulated owner lease on its acquiring thread.");
+                _disposed = true;
+            }
+        }
 
         // This fixture has no Core store. It cannot grant historical authority.
         internal Task<Func<bool>?> VerifySavedActiveSkillAsync(CharacterWorkspaceId workspace,
@@ -214,7 +251,25 @@ namespace Chummer.Android.Native
         protected bool IsCurrentAppearanceGeneration(long appearance) => appearance == _appearance;
         public Task LastAction { get; private set; } = Task.CompletedTask;
         public int Alerts { get; private set; }
-        protected Task RunAsync(Func<Task> action) => LastAction = action();
+        protected bool IsPageActionRunning { get; private set; }
+        protected virtual void OnPageActionAvailabilityChanged() { }
+        protected Task RunAsync(Func<Task> action)
+            => IsPageActionRunning ? LastAction : LastAction = RunOnceAsync(action);
+
+        private async Task RunOnceAsync(Func<Task> action)
+        {
+            IsPageActionRunning = true;
+            try
+            {
+                OnPageActionAvailabilityChanged();
+                await action();
+            }
+            finally
+            {
+                IsPageActionRunning = false;
+                OnPageActionAvailabilityChanged();
+            }
+        }
 
         protected new Task DisplayAlertAsync(string title, string message, string cancel)
             { Alerts++; return Task.CompletedTask; }
