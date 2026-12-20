@@ -33,8 +33,12 @@ internal static partial class AfterRunAuthorityHarness
                 if (path.EndsWith("/open", StringComparison.Ordinal))
                     Require(received == request, "An explicit preference changed on the signed Android wire.");
                 else
-                    Require(received == (request with { Open = null, Round = null, ExpectedVersion = null }),
+                {
+                    Require(path == CompletionOperationPath(request)
+                        && received == (request with { Open = null, Round = null, ExpectedVersion = null }),
                         "Status changed the original uncertain operation identity.");
+                    return CompletedOperationReply(request, CompletionObservation(request));
+                }
                 return CompletionReply(CompletionObservation(request));
             };
             Require((await fixture.Account.OpenCompletionRoundAsync(owner, request, true)).Outcome
