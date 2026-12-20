@@ -16,8 +16,34 @@ using Chummer.Presentation.Overview;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void CheckStarterLanguageHint()
+    {
+        static CharacterCreationSkillCatalogEntry Language(string name, bool enabled = true)
+            => new("key-" + name, "knowledge", name, "Language", "INT", null, false, "digest", [], [])
+                { CanBeNativeLanguage = enabled };
+        CharacterCreationSkillCatalogEntry[] catalog = [Language("English"), Language("German"), Language("French")];
+        string? Pick(string? hint, string device) => CreationCompletionPage.SuggestStarterLanguage(catalog, hint, device);
+        Require(Pick("de", "en") == "key-German" && Pick("de fr it", "fr") == "key-French"
+            && Pick(null, "fr") == "key-French" && Pick("pt", "es") == "key-English",
+            "Local or fallback starter language was not resolved against the catalog.");
+        Require(CreationCompletionPage.SuggestStarterLanguage([Language("German", false)], "de", "de") is null
+            && CreationCompletionPage.SuggestStarterLanguage([Language("German"), Language("German")], "de", "de") is null,
+            "An unavailable or ambiguous native language was suggested.");
+        using var reply = new HttpResponseMessage();
+        var headers = reply.Headers;
+        headers.TryAddWithoutValidation("Chummer-Starter-Languages", "de fr it");
+        Require(AndroidAccountLinkHttpTransport.ReadStarterLanguages(headers) == "de fr it", "Valid hint lost.");
+        headers.TryAddWithoutValidation("Chummer-Starter-Languages", "de");
+        Require(AndroidAccountLinkHttpTransport.ReadStarterLanguages(headers) is null, "Duplicate hint accepted.");
+        headers.Clear();
+        headers.TryAddWithoutValidation("Chummer-Starter-Languages", "192.0.2.1");
+        Require(AndroidAccountLinkHttpTransport.ReadStarterLanguages(headers) is null, "Malformed hint accepted.");
+        Console.WriteLine("PASS editable starter language hint, catalog admission and fallback");
+    }
+
     internal static async Task RunCompletionSourceRecoveryAsync(string contentRoot)
     {
+        CheckStarterLanguageHint();
         RunCompletionRoundRetirementCases();
         WithRoundJournal((path, journal) =>
         {
@@ -159,7 +185,6 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.Shell.InitializeAsync(default);
                 await runtime.Presenter.InitializeAsync(default);
                 await runtime.Presenter.LoadAsync(runtime.Id, default);
-                runtime.Settings.Set(CreationCompletionPage.HostedRequestQualificationPreference, true);
                 Console.WriteLine("TRACE source recovery: real fixture loaded");
                 var root = new BuildPage(runtime.Coordinator);
                 var scroll = (IScrollViewController)(ScrollView)root.Content!;
@@ -283,7 +308,8 @@ internal static partial class AfterRunAuthorityHarness
                 requests += 3;
                 Require(account.CompletionRequests == requests && runtime.CompletionCustody.ReadRounds().Single().Retirement?.Canceled == true
                     && !await runtime.Coordinator.HasCreationCompletionAiCustodyAsync(), "Explicit discard lost original history or repeated a paid call.");
-                Require(CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled,
+                Require(CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled
+                    && !MinimalVisible(page).Any(x => x.AutomationId == "creation-completion-preview"),
                     "A separate new Finish request is unavailable after fresh authoritative inputs.");
                 Console.WriteLine("PASS changed authoritative fixture revision: fresh inputs, no inherited approval/draft; uncertain cancellation fenced, settled cancellation explicitly discarded, new request available");
 

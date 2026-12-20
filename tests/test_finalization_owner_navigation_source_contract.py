@@ -101,12 +101,12 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("picker.SelectedIndex >= choices.Length", handler)
         self.assertLess(handler.index("!Current(appearance, render)"), handler.index("select(choices["))
         self.assertIn("InvalidateProposal();", handler)
-        invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private Task BuildAsync()", 1)[0]
+        invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private async Task BuildAiAsync()", 1)[0]
         for retired in ("_inputVersion++;", "_proposal = null;", "_review = null;", '_roll = string.Empty;'):
             self.assertIn(retired, invalidation)
         self.assertNotIn("_preferredTradition =", invalidation)
         self.assertNotIn("_preferredStream =", invalidation)
-        build = source.split("private async Task BuildAsync(bool useAi)", 1)[1].split("private void RenderProposal()", 1)[0]
+        build = (NATIVE / "CreationCompletionPage.VehicleRequirements.cs").read_text(encoding="utf-8")
         self.assertIn("PreferredTradition = inputs.Magic.Selections.Tradition is null ? _preferredTradition : null", build)
         self.assertIn("PreferredStream = inputs.Magic.Selections.Stream is null ? _preferredStream : null", build)
         self.assertNotIn("DesiredTotalMysticAdeptPowerPoints", source)
@@ -134,24 +134,29 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
 
     def test_completion_starter_fills_only_missing_choices_and_keeps_current_core_review(self):
         source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
-        self.assertIn("new CompletionAdditivePermissions([], [])", source)
+        intent = (NATIVE / "CreationCompletionPage.VehicleRequirements.cs").read_text(encoding="utf-8")
+        self.assertIn("new CompletionAdditivePermissions([], [])", intent)
         self.assertNotIn("_allowAttributes", source)
         self.assertNotIn("_allowSkills", source)
         self.assertNotIn("creation-completion-allow-", source)
         self.assertNotIn("CheckBox", source)
         self.assertIn('"completion.remaining.attribute-choice-intent" => Copy("AttributeChoiceIntent"', source)
         coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
-        proposal = coordinator.split("BuildCreationCompletionProposalAsync(", 1)[1].split("ReviewCreationCompletionAsync(", 1)[0]
-        self.assertIn("CompletionRecommendationBuilder.BuildMissingOnly(inputs, intent, cancellationToken, status =>", proposal)
-        progress = proposal.split("cancellationToken, status =>", 1)[1].split("progress?.Invoke(status);", 1)[0]
-        for guard in ("cancellationToken.ThrowIfCancellationRequested()", "CompletionDisplayCurrent(issued.Display)",
-                      "intent.OwnerContext == issued.Display.DisplayOwnerContext",
-                      "intent.InputsSnapshotDigest == issued.SnapshotDigest", "inputs.SnapshotDigest == issued.SnapshotDigest"):
-            self.assertIn(guard, progress)
-        self.assertIn("CompletionDisplayCurrent(issued.Display)", proposal)
-        self.assertIn("intent.OwnerContext != issued.Display.DisplayOwnerContext", proposal)
-        self.assertIn("intent.InputsSnapshotDigest != issued.SnapshotDigest", proposal)
-        self.assertIn("inputs.SnapshotDigest != issued.SnapshotDigest", proposal)
+        rounds = (NATIVE / "RunnerSessionCoordinator.CompletionRounds.cs").read_text(encoding="utf-8")
+        for legacy in ("BuildCreationCompletionProposalAsync(", "RegisterCreationCompletionOodaResult(",
+                       "CompletionRecommendationBuilder.BuildMissingOnly("):
+            self.assertNotIn(legacy, source + coordinator)
+        self.assertNotIn("_completionProposals.Add(", coordinator)
+        self.assertNotIn("_completionProposals.GetValue(", coordinator)
+        for guard in ("!externalProcessingConsent", "!account.Snapshot.IsLinked", "owner.Owner.IsLocalSingleUser",
+                      "!CompletionDisplayCurrent(issued.Display)", "intent.OwnerContext != owner",
+                      "intent.InputsSnapshotDigest != issued.SnapshotDigest", "inputs.SnapshotDigest == issued.SnapshotDigest",
+                      "!ct.IsCancellationRequested", "isCurrentPage()", "CompletionRoundSettlement.Observe("):
+            self.assertIn(guard, rounds)
+        for code in (rounds, (NATIVE / "RunnerSessionCoordinator.CompletionQualities.cs").read_text(encoding="utf-8")):
+            registration = code.split("_completionProposals.Add(", 1)[1].split("});", 1)[0]
+            self.assertIn("Settlement =", registration)
+            self.assertIn("NativeExecution = new(", registration)
         self.assertIn("LoadCreationFinalizationInBackground(", source)
         self.assertNotIn("IsCreationFinalizationStateCurrent", source)
         self.assertIn('_roll = string.Empty;', source)
@@ -215,18 +220,25 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
 
     def test_completion_page_uses_current_proposal_cash_and_clears_stale_fallback_on_failure(self):
         source = (NATIVE / "CreationCompletionPage.cs").read_text(encoding="utf-8")
-        self.assertIn("private Task BuildAsync() => BuildAsync(useAi: false);", source)
+        account = (NATIVE / "CreationCompletionPage.HostedRequest.cs").read_text(encoding="utf-8")
+        self.assertNotIn("creation-completion-preview", source)
+        self.assertNotIn("HostedRequestQualification", account)
+        self.assertIn("Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }", account)
+        self.assertIn("preference.Preference is not { Enabled: true }", account)
+        self.assertIn("return accepted && Current() && preference.IsCurrent", account)
+        self.assertIn("if (CanStartHostedRequest())", source)
+        self.assertEqual(source.count('"creation-completion-ai-request"'), 1)
         ai = source.split("private async Task BuildAiAsync()", 1)[1].split("private void RetireAiRead(", 1)[0]
-        self.assertIn("if (CurrentInput(appearance, version)) await BuildAsync(useAi: true);", ai)
-        build = source.split("private async Task BuildAsync(bool useAi)", 1)[1].split("private void RenderProposal()", 1)[0]
+        self.assertIn("await RequestSuggestionsAsync();", ai)
+        build = source.split("private async Task RequestSuggestionsAsync(", 1)[1].split("private void RenderProposal()", 1)[0]
         invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken)")
-        token = build.index("CancellationToken readToken = useAi ? _aiReads!.Token : ReadToken;")
-        self.assertLess(build.index("if (useAi) _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);"), token)
-        self.assertLess(token, build.index("var result = useAi"))
+        token = build.index("CancellationToken readToken = _aiReads.Token;")
+        self.assertLess(build.index("if (!await ConfirmHostedRequestAsync("), token)
+        self.assertLess(build.index("_aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);"), token)
+        self.assertLess(token, build.index("var result = await Coordinator.BuildCreationCompletionAiProposalAsync("))
         self.assertLess(token, invocation)
-        self.assertIn("? await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,\n"
-                      "                    WorkerPageCurrent, analysis.ReportRound, readToken)", build)
-        self.assertIn(": await Coordinator.BuildCreationCompletionProposalAsync(inputs, intent, readToken,", build)
+        self.assertIn("WorkerPageCurrent, analysis.ReportRound, readToken)", build)
+        self.assertNotIn("BuildCreationCompletionProposalAsync", source)
         self.assertIn("bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;", build)
         self.assertLess(build.index("if (!CurrentInput(appearance, version)) return;"), invocation)
         self.assertLess(build.index("_proposal = result.Value;"), invocation)
@@ -288,7 +300,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
 
     def test_completion_loadout_read_keeps_owner_revision_and_snapshot_guards(self):
         source = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
-        read = source.split("LoadCreationCompletionInputsAsync(", 1)[1].split("BuildCreationCompletionProposalAsync(", 1)[0]
+        read = source.split("LoadCreationCompletionInputsAsync(", 1)[1].split("CanReturnFromCreationCompletion(", 1)[0]
         dispatch = read.index("reader.LoadCompletionInputsWithLoadout(owner,")
         self.assertIn("new(workspaceId) { IncludeKarmaPurchasePolicy = true }, cancellationToken)", read[dispatch:])
         before, after = read[:dispatch], read[dispatch:]

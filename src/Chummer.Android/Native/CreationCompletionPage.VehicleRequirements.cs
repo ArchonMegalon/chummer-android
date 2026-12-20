@@ -49,16 +49,16 @@ public sealed partial class CreationCompletionPage
         }
     }
 
-    private CompletionAssistantIntent CreateBuildIntent(bool useAi, CharacterCreationCompletionReviewInputs inputs,
+    private CompletionAssistantIntent CreateBuildIntent(CharacterCreationCompletionReviewInputs inputs,
         Chummer.Application.Owners.OwnerContextStamp owner, CharacterCreationVehicleRequirements? vehicleRequirements)
     {
         var permissions = new CompletionAdditivePermissions([], []);
         return new CompletionAssistantIntent(owner, inputs.SnapshotDigest, _archetypeId, permissions, new())
         {
-            PlayStyle = useAi ? "min-max" : null,
-            RolePriority = useAi && _primarySkillSourceId is { } primary
+            PlayStyle = "min-max",
+            RolePriority = _primarySkillSourceId is { } primary
                 ? new(CompletionRolePriorityKind.PrimarySkill, primary) : null,
-            VehicleRequirements = useAi ? vehicleRequirements : null,
+            VehicleRequirements = vehicleRequirements,
             NativeLanguageSourceId = _nativeLanguageId,
             PreferredTradition = inputs.Magic.Selections.Tradition is null ? _preferredTradition : null,
             PreferredStream = inputs.Magic.Selections.Stream is null ? _preferredStream : null,
@@ -69,7 +69,7 @@ public sealed partial class CreationCompletionPage
             MaximumAdditionalPurchaseSpend = decimal.MaxValue,
             // The wire expresses no additional power-point spend as zero.
             // Author it before scope capture; null and zero have distinct identities.
-            MaximumAdditionalPowerPointKarmaSpend = useAi ? 0 : null
+            MaximumAdditionalPowerPointKarmaSpend = 0
         };
     }
 
@@ -182,7 +182,7 @@ public sealed partial class CreationCompletionPage
             if (!ControlsCurrent()) return;
             CharacterCreationVehicleRequirements? requirements = skip ? null : review.Requirements();
             if (!skip && requirements is null) return;
-            await BuildAsync(useAi: true, review, requirements);
+            await RequestSuggestionsAsync(review, requirements);
         }
     }
 
