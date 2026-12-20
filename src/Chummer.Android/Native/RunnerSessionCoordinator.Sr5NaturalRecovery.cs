@@ -105,9 +105,25 @@ public sealed partial class RunnerSessionCoordinator
         if (command.Request.Action == Sr5RecoveryAction.Start)
             return command.WorkspaceRevision == savedRevision;
 
+        // Cancel and Complete can advance the saved runner before the reply is
+        // received. Offer only the original lookup until its readback succeeds.
+        if (command.WorkspaceRevision != savedRevision
+            && (savedRevision <= 0 || command.WorkspaceRevision != savedRevision - 1)) return false;
+        if (command.Request.Action == Sr5RecoveryAction.Cancel)
+            return (attemptedCommand is null || command == attemptedCommand)
+                && pending.OriginalReview is { Activity: { } subject, Cancellation: { } cancellation }
+                && subject.Phase is Sr5RecoveryPhase.Reserved or Sr5RecoveryPhase.Started or Sr5RecoveryPhase.Rolled
+                && Tx.ValidActivity(subject) && subject.Quote.Track == command.Request.Track
+                && command.QuoteDigest == subject.Quote.QuoteDigest
+                && command.ActivityDigest == Tx.Digest(subject)
+                && cancellation.WorkspaceId == command.Request.WorkspaceId
+                && cancellation.ExpectedWorkspaceRevision == command.WorkspaceRevision
+                && cancellation.ActivityId == command.Request.ActivityId
+                && cancellation.RequestedAtUtc == command.Request.GameTimeUtc
+                && CharacterSr5DowntimeHealingRules.IsCoherent(cancellation, subject.Quote,
+                    subject.Started is null ? subject.Reservation : null, subject.Started);
+
         return command.Request.Action == Sr5RecoveryAction.Complete
-            && (command.WorkspaceRevision == savedRevision
-                || savedRevision > 0 && command.WorkspaceRevision == savedRevision - 1)
             && pending.OriginalReview is { Activity: { Phase: Sr5RecoveryPhase.Rolled } activity,
                 Completion: { CanComplete: true } completion }
             && completion == activity.Completion
