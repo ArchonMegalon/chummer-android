@@ -313,7 +313,11 @@ internal static partial class AfterRunAuthorityHarness
                         or "sr5-career-spirit-fettering-recover" or "sr5-career-spirit-fettering-confirm"
                         or "sr5-career-spirit-fettering-cancel") && Button(reviewId).IsEnabled && !Button(stopId).IsVisible,
                         "Journal capacity failure retained confirmation, pending recovery or blocked a new review.");
-                    await Tap(confirm); // The consumed confirmation must remain inert.
+                    // A consumed button must not start another async handler.
+                    int starts = ui.AsyncVoidStarts;
+                    ((IButtonController)confirm).SendClicked();
+                    Require(ui.AsyncVoidStarts == starts && probe.Commits == 0,
+                        "Consumed confirmation started another operation after journal capacity failure.");
                     await Tap(Button(reviewId));
                     Require(Button("sr5-career-spirit-fettering-confirm").IsEnabled
                         && !IssuedElements(page).OfType<Label>().Any(label => label.AutomationId == "sr5-career-spirit-fettering-notice"),
