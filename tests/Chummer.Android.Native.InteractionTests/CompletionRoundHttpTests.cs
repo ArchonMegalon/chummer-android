@@ -80,6 +80,21 @@ internal static partial class AfterRunAuthorityHarness
     private static void CompletionNoAdvice(AndroidCompletionRoundResult result, string message)
         => Require(result.Response is null, message);
 
+    private static string CompletionOperationPath(CompletionRoundRequest original)
+        => RoundRoute + "/operations/" + (CompletionHostedIdentity.OperationId(original)
+            ?? throw new InvalidOperationException("The original command has no hosted operation identity."));
+
+    private static HttpResponseMessage CompletedOperationReply(CompletionRoundRequest original, CompletionRoundResponse result)
+    {
+        string path = CompletionOperationPath(original);
+        var operation = new CompletionHostedOperation(CompletionHostedIdentity.OperationId(original)!,
+            original.OpenId, "completed", path, 200, null, result);
+        var reply = CompletionRaw(JsonSerializer.Serialize(operation, RoundTestJson));
+        reply.Headers.Location = new Uri(path, UriKind.Relative);
+        reply.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
+        return reply;
+    }
+
     private static async Task CompletionRoutesAsync()
     {
         using var fixture = new ContinuationAccountFixture();
@@ -91,6 +106,8 @@ internal static partial class AfterRunAuthorityHarness
         fixture.CompletionResponse = (path, body) =>
         {
             sent.Add((path, (JsonObject)body.DeepClone()));
+            // The older server has no hosted operation route. Only this miss permits a status fallback.
+            if (path == CompletionOperationPath(round)) return new(HttpStatusCode.NotFound);
             return CompletionReply(path.EndsWith("/open", StringComparison.Ordinal)
                 ? CompletionObservation(open) : path.EndsWith("/cancel", StringComparison.Ordinal)
                 ? CompletionObservation(open, 4, 2) with { State = "canceled", CancellationRequested = true, CanDispatch = false }
@@ -104,8 +121,8 @@ internal static partial class AfterRunAuthorityHarness
             "The canonical signed status failed.");
         Require((await fixture.Account.CancelCompletionRoundAsync(owner, round)).Response?.CancellationRequested == true,
             "The canonical signed cancel failed.");
-        Require(sent.Select(row => row.Path).SequenceEqual(new[] { "/open", "/round", "/status", "/cancel" }
-            .Select(suffix => RoundRoute + suffix)), "The exact canonical POST routes changed.");
+        Require(sent.Select(row => row.Path).SequenceEqual(new[]
+            { RoundRoute + "/open", RoundRoute + "/round", CompletionOperationPath(round), RoundRoute + "/status", RoundRoute + "/cancel" }), "The exact canonical POST routes changed.");
         Require(JsonNode.DeepEquals(sent[0].Body, JsonSerializer.SerializeToNode(open, RoundTestJson))
             && JsonNode.DeepEquals(sent[1].Body, JsonSerializer.SerializeToNode(round, RoundTestJson)),
             "Open selection, intent, installation, original ID, round or expected version changed.");
@@ -115,8 +132,19 @@ internal static partial class AfterRunAuthorityHarness
                 "Status/cancel changed identity or sent forbidden authority fields.");
         // The shared fixture verifies RSA over the exact POST path/body, bearer
         // isolation, origin, installation header/body and active grant binding.
-        Require(fixture.CompletionRequests == 4 && fixture.Owner.Capture() == owner,
+        Require(fixture.CompletionRequests == 5 && fixture.Owner.Capture() == owner,
             "Transport retried or changed account generation.");
+
+        // A successful HTTP status with a bare round is not an operation receipt.
+        fixture.CompletionResponse = (path, _) =>
+        {
+            Require(path == CompletionOperationPath(round), "Malformed operation triggered an unexpected fallback.");
+            return CompletionReply(CompletionObservation(round, 3, 2));
+        };
+        var malformed = await fixture.Account.ReadCompletionRoundStatusAsync(owner, round);
+        Require(malformed.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && malformed.Response is null
+            && malformed.RequiresStatusReconciliation && fixture.CompletionRequests == 6 && fixture.Owner.Capture() == owner,
+            "A bare response settled a hosted operation or caused another request.");
     }
 
     private static async Task CompletionInvalidResponsesAsync()
@@ -191,9 +219,13 @@ internal static partial class AfterRunAuthorityHarness
         {
             fixture.CompletionResponse = (_, _) =>
             {
-                // A valid JSON token forces streaming reads past the limit;
-                // chunked content supplies no Content-Length shortcut.
-                byte[] bytes = Encoding.UTF8.GetBytes("\"" + new string('x', 96 * 1024) + "\"");
+                // The response is otherwise valid. Cross the hosted envelope limit by one byte
+                // even when a chunked body supplies no Content-Length shortcut.
+                const int envelopeLimit = 96 * 1024 + 4096;
+                byte[] valid = JsonSerializer.SerializeToUtf8Bytes(CompletionObservation(open), RoundTestJson);
+                byte[] bytes = new byte[envelopeLimit + 1];
+                Array.Fill(bytes, (byte)' ');
+                valid.CopyTo(bytes, bytes.Length - valid.Length);
                 return new(HttpStatusCode.OK) { Content = streaming
                     ? new StreamContent(new SceneChunkStream(bytes)) : new ByteArrayContent(bytes) };
             };
@@ -300,7 +332,8 @@ internal static partial class AfterRunAuthorityHarness
         {
             fixture.CompletionResponse = (path, _) =>
             {
-                Require(path == RoundRoute + "/" + action, "Error handling changed the signed route.");
+                Require(path == (action == "status" ? CompletionOperationPath(CompletionAttempt(open)) : RoundRoute + "/" + action),
+                    "Error handling changed the signed route.");
                 return CompletionRaw(row.Body, row.Status);
             };
             int before = fixture.CompletionRequests;
@@ -308,7 +341,7 @@ internal static partial class AfterRunAuthorityHarness
             var outcome = row.Error == AndroidCompletionRoundError.CompleteCapabilityUnavailable
                 ? AndroidCompletionRoundOutcome.CompleteAuthorityUnavailable : AndroidCompletionRoundOutcome.Rejected;
             Require(result.Outcome == outcome && result.Error == row.Error
-                && result.RequiresStatusReconciliation == (action != "status")
+                && result.RequiresStatusReconciliation
                 && fixture.CompletionRequests == before + 1 && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
                 "A supported error envelope changed classification, proof-release recovery, dispatch count or linked owner.");
             CompletionNoAdvice(result, "An error envelope exposed advice or local authority.");
@@ -371,7 +404,7 @@ internal static partial class AfterRunAuthorityHarness
             int before = fixture.CompletionRequests;
             var result = await CompletionErrorRequestAsync(fixture, owner, open, action);
             Require(result.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && result.Error == AndroidCompletionRoundError.None
-                && result.RequiresStatusReconciliation == (action != "status") && fixture.CompletionRequests == before + 1
+                && result.RequiresStatusReconciliation && fixture.CompletionRequests == before + 1
                 && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
                 "An invalid error body bypassed validation, replayed work or changed owner/recovery state.");
             CompletionNoAdvice(result, "An invalid error body exposed advice.");
@@ -391,7 +424,7 @@ internal static partial class AfterRunAuthorityHarness
             int before = fixture.CompletionRequests;
             var result = await CompletionErrorRequestAsync(fixture, owner, open, action);
             Require(result.Outcome == AndroidCompletionRoundOutcome.InvalidResponse
-                && result.RequiresStatusReconciliation == (action != "status") && fixture.CompletionRequests == before + 1
+                && result.RequiresStatusReconciliation && fixture.CompletionRequests == before + 1
                 && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
                 "An oversized error bypassed the shared materializer or changed recovery/owner state.");
             CompletionNoAdvice(result, "An oversized error exposed advice.");
@@ -416,23 +449,23 @@ internal static partial class AfterRunAuthorityHarness
             CompletionNoAdvice(failed, "A recoverable failure exposed advice.");
             fixture.CompletionResponse = (path, body) =>
             {
-                Require(path == RoundRoute + "/status" && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(
+                Require(path == CompletionOperationPath(original) && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(
                     original with { Open = null, Round = null, ExpectedVersion = null }, RoundTestJson)),
                     "Error recovery replayed a mutation or replaced the original identity.");
                 return CompletionRaw(row.Body, row.Status);
             };
             var unavailable = await fixture.Account.ReadCompletionRoundStatusAsync(owner, original);
-            Require(unavailable.Outcome == AndroidCompletionRoundOutcome.Rejected && !unavailable.RequiresStatusReconciliation
+            Require(unavailable.Outcome == AndroidCompletionRoundOutcome.Rejected && unavailable.RequiresStatusReconciliation
                 && failed.RequiresStatusReconciliation && fixture.CompletionRequests == before + 2
                 && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
                 "A failed status became a mutation, cleared the prior result's fence or changed linked owner.");
             CompletionNoAdvice(unavailable, "A status error exposed advice.");
             fixture.CompletionResponse = (path, body) =>
             {
-                Require(path == RoundRoute + "/status" && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(
+                Require(path == CompletionOperationPath(original) && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(
                     original with { Open = null, Round = null, ExpectedVersion = null }, RoundTestJson)),
                     "Follow-up status replayed work or changed identity.");
-                return CompletionReply(action == "open"
+                return CompletedOperationReply(original, action == "open"
                     ? CompletionObservation(original) with { State = "opening", CanDispatch = false }
                     : CompletionObservation(original, 2, 2) with
                     {
@@ -569,11 +602,11 @@ internal static partial class AfterRunAuthorityHarness
             CompletionNoAdvice(unknown, "Unknown execution was treated as advice.");
             fixture.CompletionResponse = (path, body) =>
             {
-                Require(path == RoundRoute + "/status" && body["openId"]!.GetValue<string>() == original.OpenId
+                Require(path == CompletionOperationPath(original) && body["openId"]!.GetValue<string>() == original.OpenId
                     && body["installationId"]!.GetValue<string>() == original.InstallationId
                     && body["round"] is null && body["expectedVersion"] is null && body["open"] is null,
                     "Reconciliation fabricated a new identity or replayed paid work.");
-                return CompletionReply(opening ? CompletionObservation(original) : CompletionObservation(original, 2, 2) with
+                return CompletedOperationReply(original, opening ? CompletionObservation(original) : CompletionObservation(original, 2, 2) with
                 {
                     State = "execution-unknown", PendingRound = 1, CanDispatch = false,
                     Progress = "observing-retained-round", PollAfterMilliseconds = 1000, PaidStatus = "OutcomeUnknown"
