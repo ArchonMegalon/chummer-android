@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
