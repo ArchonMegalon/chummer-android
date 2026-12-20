@@ -9,7 +9,7 @@ internal sealed record CareerSpiritFetteringScreen(CareerSocialEntry Entry, Care
 internal sealed record CareerSpiritFetteringReview(CareerSpiritFetteringScreen Screen, CharacterCareerSpiritFetteringPreview Preview);
 internal sealed record CareerSpiritFetteringPreviewState(CharacterCareerSpiritFetteringOutcome Outcome,
     CareerSpiritFetteringReview? Review = null, string? Blocker = null);
-internal enum CareerSpiritFetteringStatus { Pending, Saved, NotApplied }
+internal enum CareerSpiritFetteringStatus { Pending, Saved, NotApplied, NotStarted }
 internal sealed record CareerSpiritFetteringResolution(CareerSpiritFetteringStatus Status, CareerSocialEntry Entry,
     CareerSpiritFetteringPending? Pending, CharacterCareerSpiritFetteringReceipt? Receipt = null);
 internal static class CareerSpiritFetteringModel

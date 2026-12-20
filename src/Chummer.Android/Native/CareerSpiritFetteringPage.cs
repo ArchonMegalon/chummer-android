@@ -31,6 +31,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         } };
     }
     private static string Text(string text) => Sr5CareerFlowStrings.Text(text);
+    internal static string NotStartedNotice => Text("Couldn't start this change. Check free space and unfinished spirit or sprite changes.");
     private Func<bool> CurrentPage()
     {
         long appearance = CaptureAppearanceGeneration(), render = _render;
@@ -249,11 +250,14 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         _entry = result.Entry;
         if (rebound || result.Status is CareerSpiritFetteringStatus.Saved or CareerSpiritFetteringStatus.NotApplied)
             _reloadRequired = true;
-        _notice = result.Status == CareerSpiritFetteringStatus.NotApplied
-            ? Text("The original operation was not applied. A new review is required.")
-            : result.Status == CareerSpiritFetteringStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
-                ? string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter)
-                : Text("A fettering result is pending. Check the original operation before making another change.");
+        _notice = result.Status switch
+        {
+            CareerSpiritFetteringStatus.NotStarted => NotStartedNotice,
+            CareerSpiritFetteringStatus.NotApplied => Text("The original operation was not applied. A new review is required."),
+            CareerSpiritFetteringStatus.Saved when result.Receipt is { NeverApplied: false, Quote: { } quote }
+                => string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter),
+            _ => Text("A fettering result is pending. Check the original operation before making another change.")
+        };
         // A post-load entry needs a newly admitted pending screen even when
         // Stop waiting canceled the operation. This read never resolves it.
         if (_reloadRequired && current() && (rebound || !token.IsCancellationRequested))

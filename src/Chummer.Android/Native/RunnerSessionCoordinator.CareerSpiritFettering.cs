@@ -85,13 +85,22 @@ public sealed partial class RunnerSessionCoordinator
             // Core owns its owner lease. Never nest a native owner lease around these calls.
             CharacterCareerSpiritFetteringResult? dispatch = null;
             bool dispatchStarted = false;
+            bool journalAbsent = false;
             try
             {
                 await Task.Run(() =>
                 {
                     token.ThrowIfCancellationRequested();
                     if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) throw new OperationCanceledException();
-                    _careerSpiritFetteringJournal!.Create(pending);
+                    try { _careerSpiritFetteringJournal!.Create(pending); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        // A write can throw after publishing. Only a successful read showing
+                        // no record before Commit rules out an outstanding operation.
+                        journalAbsent = _careerSpiritFetteringJournal!.Read(entry.Owner, entry.Runner.WorkspaceId) is null;
+                        if (!journalAbsent) throw;
+                        return;
+                    }
                     // Cancellation or navigation after persistence still retires this exact operation below.
                     token.ThrowIfCancellationRequested();
                     if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) throw new OperationCanceledException();
@@ -101,6 +110,10 @@ public sealed partial class RunnerSessionCoordinator
                 });
             }
             catch (Exception error) when (error is not OutOfMemoryException) { }
+            if (journalAbsent)
+                return currentPage() && IsCareerSocialEntryCurrent(entry) && !token.IsCancellationRequested
+                    ? new CareerSpiritFetteringResolution(CareerSpiritFetteringStatus.NotStarted, entry, null)
+                    : null;
             // Only a known non-dispatch/non-application may be retired here. A missing
             // response is reconciled by read-only lookup of the original operation.
             if ((!dispatchStarted || dispatch?.Outcome is CharacterCareerSpiritFetteringOutcome.Conflict

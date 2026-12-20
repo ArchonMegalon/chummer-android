@@ -1304,6 +1304,7 @@ Nombre del grupo: {8}</value></data>
   <data name="Review converting this Sprite to a Free Sprite." xml:space="preserve"><value>Revisa la conversión de este sprite en un sprite libre.</value></data>
   <data name="Review Fetter, Sprite Pet, or Unfetter for an owned entity." xml:space="preserve"><value>Revisa Atar, Sprite mascota o Desatar para una entidad propia.</value></data>
   <data name="Fettering is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>Atar no está disponible. Vuelve a abrir este runner guardado para comprobar su estado.</value></data>
+  <data name="Couldn't start this change. Check free space and unfinished spirit or sprite changes." xml:space="preserve"><value>No se pudo iniciar el cambio. Revisa el espacio libre y los cambios pendientes de espíritus o sprites.</value></data>
   <data name="A fettering result is pending. Check the original operation before making another change." xml:space="preserve"><value>Hay un resultado de atadura pendiente. Comprueba la operación original antes de otro cambio.</value></data>
   <data name="Make Sprite Pet" xml:space="preserve"><value>Convertir en Sprite mascota</value></data>
   <data name="Fetter Spirit" xml:space="preserve"><value>Atar espíritu</value></data>
