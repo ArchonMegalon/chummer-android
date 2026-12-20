@@ -13,6 +13,7 @@ using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Networking;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -120,6 +121,10 @@ internal static partial class AfterRunAuthorityHarness
         await RunNativeCatalogUiLoadingAsync(contentRoot);
         await RunNativeCatalogEmptyUiAsync(contentRoot);
         await RunNativeRosterRetryUiAsync(contentRoot);
+        await RunNativeRosterReconnectUiAsync(contentRoot);
+        await RunNativeRosterReconnectManualUiAsync(contentRoot);
+        await RunNativeRosterReconnectLifetimeUiAsync(contentRoot);
+        await RunNativeRosterConnectivityUnavailableUiAsync(contentRoot);
         await RunNativeUnlinkOffUiAsync(contentRoot);
         await RunNativeCatalogDeadlineAsync(contentRoot);
         await RunNativeCatalogCredentialQueueCancellationAsync(contentRoot);
@@ -286,6 +291,248 @@ internal static partial class AfterRunAuthorityHarness
             }
         });
         Console.WriteLine("PASS Home online roster retry follows failure only.");
+    }
+
+    private static async Task RunNativeRosterReconnectUiAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        foreach (bool succeeds in new[] { false, true })
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            var connectivity = new NativeRosterConnectivity { Access = NetworkAccess.Internet };
+            var page = new HomePage(fixture.Runtime.Coordinator, connectivity);
+            fixture.Account.ListStatus = HttpStatusCode.ServiceUnavailable;
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                connectivity.Raise(NetworkAccess.Internet);
+                connectivity.Raise(NetworkAccess.Unknown);
+                connectivity.Raise(NetworkAccess.Internet);
+                IssuedPageLifecycle(page, "Refresh");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(fixture.Account.SignedLists == 1 && connectivity.Subscribers == 1 && connectivity.Adds == 1,
+                    "Rendering, repeated Internet or unknown connectivity retried or subscribed again.");
+
+                fixture.Account.ListStatus = succeeds ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable;
+                fixture.Account.Rows = new JsonArray();
+                connectivity.Raise(NetworkAccess.None);
+                connectivity.Raise(NetworkAccess.Internet);
+                connectivity.Raise(NetworkAccess.Internet);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Button refresh = IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "home-load-online-runners");
+                Require(fixture.Account.SignedLists == 2 && fixture.Runtime.Coordinator.OnlineRunnersLoaded == succeeds
+                    && refresh.Text == (succeeds ? PhoneStrings.Get("Refresh", "Refresh")
+                        : PhoneStrings.Get("HomeOnlineRetry", "Retry online runners")),
+                    "Restored Internet did not make exactly one bounded roster retry with the correct result.");
+                connectivity.Raise(NetworkAccess.Local);
+                connectivity.Raise(NetworkAccess.Internet);
+                connectivity.Raise(NetworkAccess.ConstrainedInternet);
+                connectivity.Raise(NetworkAccess.Internet);
+                IssuedPageLifecycle(page, "Refresh");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(fixture.Account.SignedLists == 2 && fixture.Account.SignedGroupLists == 0
+                    && connectivity.Subscribers == 1 && connectivity.Adds == 1,
+                    "A connectivity flap, failed retry or render repeated the roster read or read campaigns.");
+                fixture.AssertNoTarget();
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Require(connectivity.Subscribers == 0, "Home retained its connectivity subscription after departure.");
+            }
+        });
+        Console.WriteLine("PASS Home reconnect retries a failed roster once, with no render/event/flap duplicates.");
+    }
+
+    private static async Task RunNativeRosterReconnectManualUiAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        foreach (bool initiallyLoading in new[] { false, true })
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            var connectivity = new NativeRosterConnectivity();
+            var page = new HomePage(fixture.Runtime.Coordinator, connectivity);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.Account.ListEntered = entered;
+            fixture.Account.ReleaseList = release;
+            fixture.Account.ListStatus = initiallyLoading ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable;
+            Task manual = Task.CompletedTask;
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                if (initiallyLoading)
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    connectivity.Raise(NetworkAccess.Internet);
+                    await Task.Yield();
+                    Require(fixture.Account.SignedLists == 1, "Restoration duplicated an unfinished initial roster read.");
+                    connectivity.Raise(NetworkAccess.None);
+                }
+                else await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                fixture.Account.ListStatus = HttpStatusCode.OK;
+                // Queue restoration before the user's tap; the manual refresh or
+                // cancellation must own recovery even when the callback runs later.
+                connectivity.Raise(NetworkAccess.Internet);
+                Button refresh = IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "home-load-online-runners");
+                manual = ui.BeginAsyncVoid(((IButtonController)refresh).SendClicked);
+                if (!initiallyLoading) await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                connectivity.Raise(NetworkAccess.None);
+                connectivity.Raise(NetworkAccess.Internet);
+                await Task.Yield();
+                release.TrySetResult();
+                await manual.WaitAsync(TimeSpan.FromSeconds(5));
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                connectivity.Raise(NetworkAccess.None);
+                connectivity.Raise(NetworkAccess.Internet);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(fixture.Account.SignedLists == (initiallyLoading ? 1 : 2)
+                    && fixture.Runtime.Coordinator.OnlineRunnersLoaded == !initiallyLoading,
+                    "Restoration duplicated a manual retry or restarted an explicitly canceled read.");
+            }
+            finally
+            {
+                release.TrySetResult();
+                await manual.WaitAsync(TimeSpan.FromSeconds(5));
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+        });
+        Console.WriteLine("PASS queued reconnect yields to manual roster refresh and cancellation.");
+    }
+
+    private static async Task RunNativeRosterReconnectLifetimeUiAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        foreach (bool changeOwner in new[] { false, true })
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            var connectivity = new NativeRosterConnectivity();
+            var page = new HomePage(fixture.Runtime.Coordinator, connectivity);
+            fixture.Account.ListStatus = HttpStatusCode.ServiceUnavailable;
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                Action stale = connectivity.Capture(NetworkAccess.Internet);
+                if (changeOwner)
+                {
+                    foreach (string subject in new[] { "native-reconnect-B", "subject" })
+                    {
+                        await fixture.Account.LinkAsync(subject, "native-reconnect-" + subject);
+                        await fixture.Runtime.Coordinator.InitializeAsync();
+                        IssuedPageLifecycle(page, "Refresh");
+                        await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        int lists = fixture.Account.SignedLists;
+                        stale();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(fixture.Account.SignedLists == lists && connectivity.Subscribers == 1,
+                            "A departed owner's connectivity callback retried after an owner switch or ABA return.");
+                    }
+                    Require(connectivity.Removes == connectivity.Adds - 1,
+                        "Switching roster owner retained an earlier connectivity subscription.");
+                }
+                else
+                {
+                    connectivity.Raise(NetworkAccess.Internet);
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    stale();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(fixture.Account.SignedLists == 1 && connectivity.Subscribers == 0,
+                        "A queued or detached callback retried after Home departed.");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                    await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                    stale();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(fixture.Account.SignedLists == 2 && connectivity.Subscribers == 1 && connectivity.Adds == 2,
+                        "A new appearance duplicated subscriptions or revived an old callback.");
+                }
+                int before = fixture.Account.SignedLists;
+                connectivity.Raise(NetworkAccess.None);
+                connectivity.Raise(NetworkAccess.Internet);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(fixture.Account.SignedLists == before + 1,
+                    "A new owner/appearance did not receive its own bounded reconnect recovery.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Require(connectivity.Subscribers == 0 && connectivity.Adds == connectivity.Removes,
+                    "Home leaked a connectivity subscription across lifetimes.");
+            }
+        });
+        Console.WriteLine("PASS reconnect callbacks are fenced and detached across departure, return and owner ABA.");
+    }
+
+    private static async Task RunNativeRosterConnectivityUnavailableUiAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        foreach (bool unavailableOnSubscribe in new[] { false, true })
+        await ui.RunAsync(async () =>
+        {
+            await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot, preloadRoster: false);
+            var connectivity = new NativeRosterConnectivity
+            {
+                UnavailableOnRead = !unavailableOnSubscribe, UnavailableOnSubscribe = unavailableOnSubscribe
+            };
+            var page = new HomePage(fixture.Runtime.Coordinator, connectivity);
+            fixture.Account.ListStatus = HttpStatusCode.ServiceUnavailable;
+            try
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await page.AutomaticRosterLoad.WaitAsync(TimeSpan.FromSeconds(5));
+                fixture.Account.ListStatus = HttpStatusCode.OK;
+                Button refresh = IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "home-load-online-runners");
+                await ui.BeginAsyncVoid(((IButtonController)refresh).SendClicked).WaitAsync(TimeSpan.FromSeconds(5));
+                Require(fixture.Account.SignedLists == 2 && fixture.Runtime.Coordinator.OnlineRunnersLoaded
+                    && connectivity.Subscribers == 0, "Unavailable MAUI connectivity broke initial loading or manual retry.");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        });
+        Console.WriteLine("PASS unavailable managed-host connectivity preserves initial roster load and manual retry.");
+    }
+
+    private sealed class NativeRosterConnectivity : IConnectivity
+    {
+        private EventHandler<ConnectivityChangedEventArgs>? _changed;
+        internal NetworkAccess Access = NetworkAccess.None;
+        internal bool UnavailableOnRead;
+        internal bool UnavailableOnSubscribe;
+        internal int Adds;
+        internal int Removes;
+        internal int Subscribers => _changed?.GetInvocationList().Length ?? 0;
+        public NetworkAccess NetworkAccess => UnavailableOnRead
+            ? throw new Microsoft.Maui.ApplicationModel.NotImplementedInReferenceAssemblyException() : Access;
+        public IEnumerable<ConnectionProfile> ConnectionProfiles => [];
+        public event EventHandler<ConnectivityChangedEventArgs> ConnectivityChanged
+        {
+            add
+            {
+                _changed += value;
+                Adds++;
+                if (UnavailableOnSubscribe) throw new PlatformNotSupportedException();
+            }
+            remove { _changed -= value; Removes++; }
+        }
+        internal Action Capture(NetworkAccess access)
+        {
+            var handlers = _changed;
+            return () => handlers?.Invoke(this, new ConnectivityChangedEventArgs(access, []));
+        }
+        internal void Raise(NetworkAccess access)
+        {
+            Access = access;
+            Capture(access)();
+        }
     }
 
     private static async Task RunNativeCatalogEmptyUiAsync(string contentRoot)
