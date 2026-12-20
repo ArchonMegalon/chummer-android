@@ -1,3 +1,4 @@
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 
 namespace Chummer.Android.Native;
@@ -180,6 +181,21 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         {
             _mountedSelection = (options[0].Mount.VehicleId, options[0].Mount.MountId, options[0].Weapon.Id);
             _inventorySelection = inventoryWeapons[0].Id;
+            // Core projects mounted-side blockers and rejects owned ID aliases.
+            // Check one movable record on the first mount with one inventory pass
+            // through Core's allowed lists. Later refreshes retain explicit choices.
+            var firstMount = options[0].Mount;
+            var firstMovable = firstMount.Weapons.FirstOrDefault(weapon => weapon.Blocker is null);
+            if (firstMount.Blocker is null && firstMovable is not null)
+            {
+                var eligible = inventoryWeapons.FirstOrDefault(weapon =>
+                    CharacterOwnedWeaponSwapTransaction.Blocker(firstMount, firstMovable, weapon) is null);
+                if (eligible is not null)
+                {
+                    _mountedSelection = (firstMount.VehicleId, firstMount.MountId, firstMovable.Id);
+                    _inventorySelection = eligible.Id;
+                }
+            }
             _hasShownChoices = true;
         }
         int mountedIndex = Array.FindIndex(options, item =>
@@ -193,7 +209,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
             return;
         }
         var mounted = new Picker { Title = "Mounted weapon to return", AutomationId = "weapon-swap-mounted" };
-        foreach (var option in options) mounted.Items.Add(option.Mount.DisplayName + " / " + option.Weapon.Name);
+        AddChoices(mounted, options.Select(option => option.Mount.DisplayName + " / " + option.Weapon.Name));
         mounted.SelectedIndex = mountedIndex;
         mounted.IsEnabled = !_working;
         mounted.SelectedIndexChanged += (_, _) =>
@@ -207,7 +223,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         };
         _body.Add(mounted);
         var inventory = new Picker { Title = "Inventory weapon to install", AutomationId = "weapon-swap-inventory" };
-        foreach (var weapon in inventoryWeapons) inventory.Items.Add(weapon.Name + " · " + weapon.Category);
+        AddChoices(inventory, inventoryWeapons.Select(weapon => weapon.Name + " · " + weapon.Category));
         inventory.SelectedIndex = inventoryIndex;
         inventory.IsEnabled = !_working;
         inventory.SelectedIndexChanged += (_, _) =>
@@ -228,8 +244,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         var selected = options[mountedIndex];
         var incoming = inventoryWeapons[inventoryIndex];
         AddMountLimits(selected.Mount);
-        _body.Add(NativeTheme.Body("Unload both weapons first. Included or generated weapons, separate dependent records, and mounts with extra modifications or filters need Windows authoring."));
-        string? blocker = Chummer.Application.Characters.CharacterOwnedWeaponSwapTransaction.Blocker(selected.Mount, selected.Weapon, incoming);
+        string? blocker = CharacterOwnedWeaponSwapTransaction.Blocker(selected.Mount, selected.Weapon, incoming);
         if (blocker is not null) _body.Add(NativeTheme.Body(blocker));
         AddButton("Review swap", "weapon-swap-review", async () =>
         {
@@ -239,6 +254,16 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
                 new(selected.Mount.VehicleId, selected.Mount.MountId, selected.Weapon.Id, incoming.Id), PageToken);
             if (version == _callbackVersion && CanUsePage() && Coordinator.IsBeforeRunGearCurrent(_frame)) _review = command;
         }, enabled: blocker is null);
+    }
+
+    private static void AddChoices(Picker picker, IEnumerable<string> choices)
+    {
+        // MAUI can resolve a selected string back to the first identical row.
+        // Number the list only when needed. The chosen IDs still survive a reorder.
+        string[] labels = choices.ToArray();
+        bool numberRows = labels.Distinct(StringComparer.Ordinal).Count() != labels.Length;
+        for (int i = 0; i < labels.Length; ++i)
+            picker.Items.Add(numberRows ? $"{i + 1}. {labels[i]}" : labels[i]);
     }
 
     private void AddMountLimits(CharacterOwnedWeaponSwapMount mount)
