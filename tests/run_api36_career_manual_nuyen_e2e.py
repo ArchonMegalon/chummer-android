@@ -104,6 +104,31 @@ def assert_summary(device: shared.Device, karma: str, nuyen: str) -> None:
         raise RuntimeError(f"Expected {expected!r}; observed {text!r}")
 
 
+def review_entry(
+    device: shared.Device, change: str, balance: str, reason: str, *,
+    confirm: bool, expected: str | None = None,
+) -> str:
+    shared.reset_scroll_to_top(device, swipes=6)
+    title = device.wait("career-manual-nuyen-review-title", timeout=45)
+    review = device.wait("career-manual-nuyen-review-text", timeout=45)
+    text = review.attributes.get("text", "")
+    lines = text.splitlines()
+    if (
+        title.attributes.get("text", "") != "Review entry"
+        or len(lines) != 4
+        or lines[:3] != [change, "New balance · " + balance, reason]
+        or not lines[3].strip()
+        or (expected is not None and text != expected)
+    ):
+        device.capture("career-manual-nuyen-review-mismatch")
+        raise RuntimeError("The inline review lost its signed amounts, balances, reason or date")
+    device.tap(
+        "career-manual-nuyen-review-confirm" if confirm else "career-manual-nuyen-review-cancel",
+        scroll=True, timeout=90, max_scrolls=20,
+    )
+    return text
+
+
 def prove(device: shared.Device, fixture: Path) -> None:
     device.shell("pm", "clear", shared.PACKAGE)
     prepare_runner(device, fixture.name)
@@ -116,6 +141,13 @@ def prove(device: shared.Device, fixture: Path) -> None:
     device.tap("career-manual-nuyen-refund", scroll=True, timeout=90, max_scrolls=20)
     shared.reset_scroll_to_top(device, swipes=6)
     device.tap("career-manual-nuyen-gain", scroll=True, timeout=120, max_scrolls=20)
+    before_review = ET.tostring(matching_root(device, "5", "10000"))
+    reviewed = review_entry(device, "0 Karma · +150 Nuyen", "5 Karma · 10150 Nuyen", "Run payment", confirm=False)
+    device.wait("career-manual-nuyen-amount", timeout=45)
+    if ET.tostring(matching_root(device, "5", "10000")) != before_review:
+        raise RuntimeError("Canceling the inline review wrote workspace state")
+    device.tap("career-manual-nuyen-gain", scroll=True, timeout=120, max_scrolls=20)
+    review_entry(device, "0 Karma · +150 Nuyen", "5 Karma · 10150 Nuyen", "Run payment", confirm=True, expected=reviewed)
     device.wait("build-career-manual-nuyen", timeout=180, scroll=True, max_scrolls=30)
     gained = matching_root(device, "5", "10150")
     gained_expenses = expense_rows(gained)
@@ -145,6 +177,7 @@ def prove(device: shared.Device, fixture: Path) -> None:
     shared.reset_scroll_to_top(device, swipes=6)
     device.set_text("career-manual-nuyen-amount", "Amount", "3000")
     device.tap("career-manual-nuyen-spend", scroll=True, timeout=120, max_scrolls=20)
+    review_entry(device, "+2 Karma · -3000 Nuyen", "7 Karma · 7150 Nuyen", "Conversion", confirm=True)
     device.wait("build-career-manual-nuyen", timeout=180, scroll=True, max_scrolls=30)
     spent = matching_root(device, "7", "7150")
     spent_expenses = expense_rows(spent)

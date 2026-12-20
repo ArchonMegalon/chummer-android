@@ -4,7 +4,9 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
@@ -21,6 +23,10 @@ internal static partial class Program
     {
         var disk = global::Android.Preferences.PreferenceManager.Store;
         disk.Open(path);
+        if (mode == "review-remove-no-lease" && feature != "group")
+            throw new ArgumentException("Only Skill Group ordinary review removal requires owner-lease admission; Active Skill and Knowledge use it for superseded discard.");
+        if (mode == "review-remove-stale-account" && feature is not ("skill" or "knowledge" or "group"))
+            throw new ArgumentException("Stale-account review removal is modeled for Active Skill, Knowledge and Skill Group.");
         if (feature == "knowledge" && mode.StartsWith("scope-"))
         {
             await CheckKnowledgeScopeAsync(mode);
@@ -78,6 +84,18 @@ internal static partial class Program
             Require((feature == "attribute" && fixture.Key == "sr5.career.attribute.draft.v1")
                 || (feature == "knowledge" && fixture.Key == "sr5.career.knowledge-language.draft.v1"), "Legacy key changed.");
             Require(!disk.Disk.Keys.Any(k => k.StartsWith(fixture.Key + ".workspace.")), "Legacy review migrated on navigation.");
+        }
+        if (mode is "review-remove-no-lease" or "review-remove-stale-account")
+        {
+            fixture.ChangeBinding(mode == "review-remove-no-lease" ? "lease" : "account");
+            string original = disk.Disk[fixture.Key];
+            int commits = disk.CommitCount, applies = disk.ApplyCount;
+            Require(!await Task.Run(fixture.DeleteReviewed), "Review deletion accepted denied owner admission.");
+            Require(disk.Disk[fixture.Key] == original && disk.CommitCount == commits && disk.ApplyCount == applies,
+                "Denied review deletion changed persisted evidence.");
+            Require(fixture.Dispatches() == 0, "Denied review deletion dispatched mutation.");
+            Console.WriteLine($"PASS {feature} {mode}");
+            return;
         }
         if (mode is "review-remove" or "review-remove-false")
         {
@@ -197,10 +215,42 @@ internal static partial class Program
         public Button Apply => (Button)Page.GetType().GetField("_apply", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Page)!;
     }
 
+    private static readonly OwnerContextStamp CareerAccount = new(OwnerScope.LocalSingleUser, "career-authority-fixture", 1);
+    private static readonly OwnerContextStamp OtherCareerAccount = new(new OwnerScope("career-authority-other"), "career-authority-fixture", 2);
+
     private static RunnerSessionCoordinator Session(Sr5CareerRunnerBinding binding)
     {
         var session = new RunnerSessionCoordinator();
+        session.State.DisplayOwnerContext = CareerAccount;
+        session.State.Session = (CareerAccount, false);
+        session.PersistenceOwnerContext = CareerAccount;
+        session.DamageJournalOwnerLeaseAvailable = true;
         SetBinding(session, binding); return session;
+    }
+
+    private static Func<bool> CaptureAccountCurrent(RunnerSessionCoordinator session)
+    {
+        var account = session.State.DisplayOwnerContext;
+        return () => session.IsCareerNavigationOwnerCurrent(account) && session.State.ConflictState is null;
+    }
+
+    private static Func<IDisposable?> CaptureJournalOwner(RunnerSessionCoordinator session, CharacterWorkspaceId workspace)
+    {
+        var account = session.State.DisplayOwnerContext;
+        return () => session.TryAcquireDamageJournalOwner(account, workspace, out var lease) ? lease : null;
+    }
+
+    private static bool ChangeOwnerAdmission(RunnerSessionCoordinator session, string kind)
+    {
+        if (kind == "account")
+        {
+            session.State.DisplayOwnerContext = OtherCareerAccount;
+            session.State.Session = (OtherCareerAccount, false);
+            session.PersistenceOwnerContext = OtherCareerAccount;
+        }
+        else if (kind == "lease") session.DamageJournalOwnerLeaseAvailable = false;
+        else return false;
+        return true;
     }
     private static void SetBinding(RunnerSessionCoordinator session, Sr5CareerRunnerBinding binding)
     {
@@ -217,12 +267,13 @@ internal static partial class Program
     {
         var draft = Draft(); var presenter = FakePresenter.BeforeApply(); var owner = new MutableOwnerAuthority(OwnerId);
         var session = Session(presenter.Binding);
-        var authority = new Sr5CareerLiveReviewedCheckpointAuthority(owner, presenter.Skills!, () => presenter.Binding);
+        var authority = new Sr5CareerLiveReviewedCheckpointAuthority(owner, presenter.Skills!, () => presenter.Binding,
+            CaptureAccountCurrent(session), session.State.DisplayOwnerContext, CaptureJournalOwner(session, WorkspaceId));
         var store = Sr5CareerDraftCheckpointStore.CreateDefault(authority);
         var coordinator = new Sr5CareerActiveSkillCoordinator(presenter, owner);
         Sr5CareerDraftCheckpoint reviewed;
         if (mode == "reopen") Require(store.TryRead(out reviewed, out _), "Missing recovered skill checkpoint.");
-        else Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out reviewed, out _), "Review creation failed.");
+        else Require(store.TryCreate(authority.BindStandaloneReview(Sr5CareerDraftCheckpoint.FromDraft(draft)), out reviewed, out _), "Review creation failed.");
         const string key = "sr5.career.active-skill.draft.v1";
         presenter.ApplyHandler = request =>
         {
@@ -238,7 +289,11 @@ internal static partial class Program
             () => store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(reviewed), out _),
             async () => { presenter.Skills = null; await coordinator.ResolveAsync(reviewed); },
             () => owner.CurrentOwnerId = Guid.NewGuid(),
-            kind => { presenter.BindingValue = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding); });
+            kind =>
+            {
+                if (ChangeOwnerAdmission(session, kind)) return;
+                presenter.BindingValue = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding);
+            });
     }
 
     private static Fixture AttributeFixture(string mode)

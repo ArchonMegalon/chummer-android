@@ -808,7 +808,9 @@ internal static class Program
         MemoryBackend backend = new(JsonSerializer.Serialize(checkpoint));
         MemoryBackend mutationBackend = new(checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
             ? JsonSerializer.Serialize(MutationOwner(checkpoint)) : string.Empty);
-        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, presenter.Editor, () => presenter.Binding);
+        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(
+            owner, presenter.Editor, () => presenter.Binding,
+            acquireOwner: () => owner.CurrentOwnerId == OwnerId ? new MemoryStream() : null);
         return (new Sr5CareerSkillGroupCheckpointStore(backend, authority, new(mutationBackend)), backend, mutationBackend);
     }
 

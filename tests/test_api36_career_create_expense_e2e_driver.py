@@ -3,8 +3,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from tests.test_api36_roster_sort_e2e_driver import _resolve_repository_sibling
 
@@ -30,6 +31,28 @@ CONTROLS = {
 
 
 class Api36CareerCreateExpenseDriverTests(unittest.TestCase):
+    def test_inline_review_requires_visible_description_and_explicit_choice(self) -> None:
+        module = ast.parse(DRIVER.read_text(encoding="utf-8"))
+        review = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "review_entry")
+        namespace = {"shared": SimpleNamespace(Device=object)}
+        exec(compile(ast.Module(body=[review], type_ignores=[]), str(DRIVER), "exec"), namespace)
+        for confirm in (False, True):
+            device = Mock()
+            device.wait.return_value.attributes = {"text": "+150 Nuyen\nRun payment\n12/12/2026"}
+            namespace["review_entry"](device, "Run payment", confirm=confirm)
+            device.wait.assert_called_once_with("career-create-expense-review-text", timeout=45)
+            self.assertEqual(device.tap.call_args_list, [
+                call("career-create-expense-ok", scroll=True, timeout=120, max_scrolls=20),
+                call("career-create-expense-review-confirm" if confirm else "career-create-expense-review-cancel",
+                     scroll=True, timeout=90, max_scrolls=20),
+            ])
+        device = Mock()
+        device.wait.return_value.attributes = {"text": "A different entry"}
+        with self.assertRaisesRegex(RuntimeError, "intended entry description"):
+            namespace["review_entry"](device, "Run payment", confirm=True)
+        device.tap.assert_called_once_with("career-create-expense-ok", scroll=True, timeout=120, max_scrolls=20)
+        device.capture.assert_called_once_with("career-create-expense-review-mismatch")
+
     def test_driver_is_phone_only_api36_digest_bound_and_not_a_receipt(self) -> None:
         source = DRIVER.read_text(encoding="utf-8")
         ast.parse(source)

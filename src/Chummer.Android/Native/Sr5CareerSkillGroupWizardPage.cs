@@ -67,10 +67,14 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(editor);
         ISr5CareerCheckpointOwnerAuthority ownerAuthority = coordinator.CreateSkillGroupCheckpointOwnerAuthority();
+        var account = coordinator.State.DisplayOwnerContext;
         Sr5CareerSkillGroupLiveCheckpointAuthority checkpointAuthority = new(
             ownerAuthority,
             editor,
-            () => new RunnerSessionSr5CareerSkillGroupPresenter(coordinator).Binding);
+            () => new RunnerSessionSr5CareerSkillGroupPresenter(coordinator).Binding,
+            () => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
+                && coordinator.State.ConflictState is null,
+            () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
         return new(
             Sr5CareerSkillGroupCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);
@@ -240,7 +244,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         bool sr5 = Sr5CareerWizardCatalog.IsSr5CareerRunner(
             Coordinator.State.Profile?.Created == true,
             Coordinator.State.Rules?.GameEdition);
-        bool revisionMatches = sr5
+        bool revisionMatches = sr5 && _checkpointAuthority.CurrentOwnerId != Guid.Empty
             && Coordinator.State.WorkspaceId == _editor.WorkspaceId
             && Coordinator.State.ContentRevision == _editor.ContentRevision;
         bool hasGroups = _editor.SkillGroups.Count > 0;
@@ -257,7 +261,8 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
             or Sr5CareerCheckpointPhase.Applied;
         bool canCheck = _checkpointLoaded && checkingPrior && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
-        _choices.IsVisible = _checkpointLoaded && !checkingPrior;
+        _choices.IsVisible = _checkpointLoaded && !checkingPrior && !_checkpointBlocked
+            && revisionMatches && (_checkpoint is null || reviewedOwned);
         _review.IsVisible = _choices.IsVisible && hasGroups;
         _pendingSummary.Text = canCheck ? SkillGroupLabel(_checkpoint!.Draft.Quote) : string.Empty;
         _pendingSummary.IsVisible = canCheck;
@@ -316,11 +321,27 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         _abandon.IsVisible = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed;
         _abandon.IsEnabled = _checkpointLoaded && _abandon.IsVisible && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        if (_checkpointLoaded && _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed && !reviewedOwned)
+        {
+            _recovery.Text = !_abandon.IsEnabled
+                ? Text("A saved reviewed action is not authorized for this current SR5 owner and runner revision.")
+                : Coordinator.State.ContentRevision > _checkpoint.Draft.ExpectedContentRevision
+                    ? Text("The runner changed. Discard this review to choose a skill group again.")
+                    : Text("This review uses an earlier version. Discard it, then review the advancement again before spending Karma.");
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty,
+                _abandon.IsEnabled ? NativeTheme.Muted : NativeTheme.Danger);
+        }
+        else if (_checkpointLoaded && _checkpoint is null && !_checkpointBlocked && !revisionMatches)
+        {
+            _recovery.Text = Text("This runner changed. Reopen skill-group advancement.");
+            NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+        }
     }
 
     private async Task OpenReviewAsync()
     {
-        if (!_checkpointLoaded || _checkpointBlocked) return;
+        RefreshEnabledState();
+        if (!_review.IsEnabled) return;
         long appearance = CaptureAppearanceGeneration();
         Sr5CareerRunnerGuard.RequireCreated(
             new RunnerSessionSr5CareerSkillGroupPresenter(Coordinator).Binding);
@@ -512,7 +533,8 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
     private async Task AbandonReviewedAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (_checkpoint is null || _checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+        var review = _checkpoint;
+        if (review is null || review.Phase != Sr5CareerCheckpointPhase.Reviewed || !_checkpointAuthority.OwnsCurrentRunner(review))
         {
             await DisplayAlertAsync(
                 Text("Cannot abandon"),
@@ -520,13 +542,13 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
+        var expected = Sr5CareerSkillGroupCheckpointCas.From(review);
         bool confirmed = await DisplayAlertAsync(
             Text("Abandon reviewed skill group?"),
             Text("This removes only the durable review checkpoint and does not change the runner."),
             Text("Abandon"),
             Text("Keep"));
-        if (!confirmed || !IsCurrentAppearanceGeneration(appearance)) return;
-        var expected = Sr5CareerSkillGroupCheckpointCas.From(_checkpoint);
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || _checkpoint != review) return;
         var removed = await Task.Run(() =>
         {
             bool success = _store.TryDeleteReviewed(expected, out var failure);
@@ -575,6 +597,13 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         _checkpoint = checkpoint;
         if (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
         {
+            if (Coordinator.State.ContentRevision > checkpoint.Draft.ExpectedContentRevision
+                && _checkpointAuthority.OwnsCurrentRunner(checkpoint))
+            {
+                _recovery.Text = Text("The runner changed. Discard this review to choose a skill group again.");
+                NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
+                return;
+            }
             if (!checkpoint.Draft.IsExact() && _checkpointAuthority.OwnsCurrentRunner(checkpoint))
             {
                 _recovery.Text = Text("This review uses an earlier version. Discard it, then review the advancement again before spending Karma.");
@@ -587,7 +616,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                     out _)
                 || !_checkpointAuthority.OwnsReviewed(checkpoint))
             {
-                _recovery.Text = Text("Open the original runner and account to review this advancement. If the runner changed, discard the old review first.");
+                _recovery.Text = Text("A saved reviewed action is not authorized for this current SR5 owner and runner revision.");
                 NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
                 return;
             }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
@@ -8,31 +9,68 @@ namespace Chummer.Android.Native;
 public sealed class CareerCreateExpenseMenuPage : NativePageBase
 {
     private readonly OwnerContextStamp? _ownerContext;
+    private readonly CharacterWorkspaceId? _workspaceId;
+    private readonly long _selectionGeneration;
+    private readonly VerticalStackLayout _operations;
+    private readonly Label _unavailable;
+    private bool _retired;
     public CareerCreateExpenseMenuPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
         _ownerContext = coordinator.State.DisplayOwnerContext;
-        Title = "Create expense";
+        _workspaceId = coordinator.State.WorkspaceId;
+        _selectionGeneration = coordinator.SaveFeedbackContext.Selection;
+        Title = Sr5CareerFlowStrings.Text("Add Career entry");
         AutomationId = "career-create-expense-menu-page";
         VerticalStackLayout body = new()
         {
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Career runner"));
-        body.Add(NativeTheme.Title("Create expense"));
-        AddOperation(body, "Karma gained", "career-create-expense-karma-gained",
+        body.Add(NativeTheme.Eyebrow(Sr5CareerFlowStrings.Text("Career")));
+        body.Add(NativeTheme.Title(Title));
+        _operations = new VerticalStackLayout { Spacing = 14 };
+        _operations.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Choose the Karma or Nuyen entry to record.")));
+        AddOperation(_operations, "Record Karma gained", "career-create-expense-karma-gained",
             CharacterCareerCreateExpenseOperation.KarmaGained);
-        AddOperation(body, "Karma spent", "career-create-expense-karma-spent",
+        AddOperation(_operations, "Record Karma spent", "career-create-expense-karma-spent",
             CharacterCareerCreateExpenseOperation.KarmaSpent);
-        AddOperation(body, "Nuyen gained", "career-create-expense-nuyen-gained",
+        AddOperation(_operations, "Record Nuyen gained", "career-create-expense-nuyen-gained",
             CharacterCareerCreateExpenseOperation.NuyenGained);
-        AddOperation(body, "Nuyen spent", "career-create-expense-nuyen-spent",
+        AddOperation(_operations, "Record Nuyen spent", "career-create-expense-nuyen-spent",
             CharacterCareerCreateExpenseOperation.NuyenSpent);
+        body.Add(_operations);
+        _unavailable = NativeTheme.Body(Sr5CareerFlowStrings.Text(
+            "Return to Career and open a new entry for the current runner."), NativeTheme.Muted);
+        _unavailable.AutomationId = "career-create-expense-menu-status";
+        body.Add(_unavailable);
         Content = new ScrollView { Content = body };
+        Refresh();
     }
 
     protected override void Refresh()
     {
+        bool current = MatchesRunner();
+        _operations.IsVisible = current;
+        _operations.IsEnabled = current && !IsPageActionRunning;
+        _unavailable.IsVisible = !current;
+    }
+
+    protected override void OnAppearing()
+    {
+        Refresh(); // Retire a hidden menu before appearance initialization can await.
+        base.OnAppearing();
+    }
+
+    protected override void OnPageActionAvailabilityChanged() => Refresh();
+
+    private bool MatchesRunner()
+    {
+        // Selection changes fence away-and-back navigation; ordinary saves do not.
+        _retired |= _workspaceId is null
+            || Coordinator.SaveFeedbackContext.Selection != _selectionGeneration
+            || !Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+            || Coordinator.State.WorkspaceId != _workspaceId;
+        return !_retired;
     }
 
     private void AddOperation(
@@ -42,19 +80,22 @@ public sealed class CareerCreateExpenseMenuPage : NativePageBase
         CharacterCareerCreateExpenseOperation operation)
     {
         body.Add(NativeTheme.NavigationRow(
-            label,
-            "Open the revision-bound CreateExpense editor",
+            Sr5CareerFlowStrings.Text(label),
+            Sr5CareerFlowStrings.Text("Enter the amount, description and date."),
             async () => await RunAsync(async () =>
             {
-                if (!Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)) return;
                 long appearance = CaptureAppearanceGeneration();
+                if (!MatchesRunner() || !IsCurrentAppearanceGeneration(appearance)
+                    || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
                 CareerCreateExpenseEditorState? editor =
                     await Coordinator.PrepareCareerCreateExpenseEditAsync(operation);
                 if (editor is not null && IsCurrentAppearanceGeneration(appearance)
-                    && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+                    && MatchesRunner() && editor.WorkspaceId == _workspaceId
+                    && editor.ContentRevision == Coordinator.State.ContentRevision
                     && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
                 {
-                    await Navigation.PushAsync(new CareerCreateExpensePage(Coordinator, editor));
+                    await Navigation.PushAsync(new CareerCreateExpensePage(
+                        Coordinator, editor, _ownerContext, _selectionGeneration));
                 }
             }),
             automationId: automationId));
@@ -78,17 +119,37 @@ public sealed class CareerCreateExpensePage : NativePageBase
     private readonly Button _ok;
     private readonly ActivityIndicator _progress;
     private readonly Label _saveStatus;
+    // A coordinator notification may arrive under a background culture. Match the rest of this page.
+    private readonly string _reopenMessage = Sr5CareerFlowStrings.Text("Reopen the runner and check the balance before trying again.");
     private readonly OwnerContextStamp? _ownerContext;
+    private readonly long _selectionGeneration;
+    private readonly VerticalStackLayout _draft;
+    private readonly Label _summary;
+    private readonly CareerExpenseReview _review;
+    private bool _reviewing;
+    private bool _retired;
+    private bool _clearingDraft;
     private bool _attempted;
     private bool _saving;
     private bool _recorded;
 
     public CareerCreateExpensePage(
         RunnerSessionCoordinator coordinator,
-        CareerCreateExpenseEditorState editor) : base(coordinator)
+        CareerCreateExpenseEditorState editor)
+        : this(coordinator, editor, coordinator.State.DisplayOwnerContext,
+            coordinator.SaveFeedbackContext.Selection)
+    {
+    }
+
+    internal CareerCreateExpensePage(
+        RunnerSessionCoordinator coordinator,
+        CareerCreateExpenseEditorState editor,
+        OwnerContextStamp? expectedOwner,
+        long selectionGeneration) : base(coordinator)
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
-        _ownerContext = coordinator.State.DisplayOwnerContext;
+        _ownerContext = expectedOwner;
+        _selectionGeneration = selectionGeneration;
         bool nuyen = CharacterCareerCreateExpenseRules.IsNuyen(editor.Operation);
         string operationLabel = OperationLabel(editor.Operation);
         Title = operationLabel;
@@ -99,16 +160,19 @@ public sealed class CareerCreateExpensePage : NativePageBase
             Padding = new Thickness(20, 18, 20, 40),
             Spacing = 14
         };
-        body.Add(NativeTheme.Eyebrow("Career runner · CreateExpense"));
+        body.Add(NativeTheme.Eyebrow(Sr5CareerFlowStrings.Text("Career")));
         body.Add(NativeTheme.Title(operationLabel));
-        Label summary = NativeTheme.Body(
-            $"{editor.Expense.AvailableKarma.ToString(CultureInfo.InvariantCulture)} Karma · "
-            + $"{editor.Expense.AvailableNuyen.ToString(CultureInfo.InvariantCulture)} Nuyen",
+        _draft = new VerticalStackLayout { Spacing = 14 };
+        body.Add(_draft);
+        _draft.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Enter the amount, description and date.")));
+        _summary = NativeTheme.Body(
+            Sr5CareerFlowStrings.Format("{0} Karma · {1} Nuyen",
+                editor.Expense.AvailableKarma, editor.Expense.AvailableNuyen),
             NativeTheme.Muted);
-        summary.AutomationId = "career-create-expense-summary";
-        body.Add(NativeTheme.Card(summary));
+        _summary.AutomationId = "career-create-expense-summary";
+        _draft.Add(NativeTheme.Card(_summary));
 
-        body.Add(NativeTheme.FieldLabel(nuyen ? "Nuyen amount" : "Karma amount"));
+        _draft.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text(nuyen ? "Nuyen amount" : "Karma amount")));
         _amount = NativeTheme.WithColors(new Entry
         {
             Text = CharacterCareerCreateExpenseRules.MinimumAmount.ToString(CultureInfo.InvariantCulture),
@@ -119,14 +183,14 @@ public sealed class CareerCreateExpensePage : NativePageBase
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _amount.TextChanged += (_, _) => RefreshEnabledState();
         // Preserve the full input for validation; clipping can change a transaction.
-        body.Add(_amount);
+        _draft.Add(_amount);
         _amountValidation = NativeTheme.Body(
             Sr5CareerFlowStrings.Format("Enter a whole amount from {0} to {1}.",
                 CharacterCareerCreateExpenseRules.MinimumAmount, CharacterCareerCreateExpenseRules.MaximumAmount),
             NativeTheme.Danger);
         _amountValidation.AutomationId = "career-create-expense-amount-validation";
         _amountValidation.IsVisible = false;
-        body.Add(_amountValidation);
+        _draft.Add(_amountValidation);
 
         _percent = NativeTheme.WithColors(new Entry
         {
@@ -145,22 +209,22 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _percentValidation.IsVisible = false;
         if (nuyen)
         {
-            body.Add(NativeTheme.FieldLabel("Percent"));
-            body.Add(_percent);
-            body.Add(_percentValidation);
+            _draft.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Percent")));
+            _draft.Add(_percent);
+            _draft.Add(_percentValidation);
         }
 
-        body.Add(NativeTheme.FieldLabel("Description"));
+        _draft.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Description")));
         _reason = NativeTheme.TextArea(
             "career-create-expense-description",
             CharacterCareerCreateExpenseRules.DefaultReason,
-            "Description");
+            Sr5CareerFlowStrings.Text("Description"));
         _reason.Text = CharacterCareerCreateExpenseRules.DefaultReason;
         _reason.MaxLength = CharacterCareerCreateExpenseRules.MaximumReasonLength;
-        body.Add(_reason);
+        _draft.Add(_reason);
 
         DateTime opened = DateTime.Now;
-        body.Add(NativeTheme.FieldLabel("Local expense date"));
+        _draft.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text("Entry date")));
         _date = NativeTheme.WithColors(new DatePicker
         {
             AutomationId = "career-create-expense-date",
@@ -170,7 +234,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.DatePicker.TextColorProperty);
-        body.Add(_date);
+        _draft.Add(_date);
         _time = NativeTheme.WithColors(new TimePicker
         {
             AutomationId = "career-create-expense-time",
@@ -178,16 +242,22 @@ public sealed class CareerCreateExpensePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.TimePicker.TextColorProperty);
-        body.Add(_time);
+        _draft.Add(_time);
 
-        _refund = ToggleRow(body, "Refund", "career-create-expense-refund");
-        _exchange = ToggleRow(body, Sr5CareerFlowStrings.Text("Karma/Nuyen exchange"), "career-create-expense-exchange");
+        _refund = ToggleRow(_draft, Sr5CareerFlowStrings.Text("Refund"), "career-create-expense-refund");
+        _exchange = ToggleRow(_draft, Sr5CareerFlowStrings.Text("Karma/Nuyen exchange"), "career-create-expense-exchange");
         _forceCareerVisible = ToggleRow(
-            body,
-            "Show in Career Karma/Nuyen",
+            _draft,
+            Sr5CareerFlowStrings.Text("Show in Career Karma/Nuyen"),
             "career-create-expense-force-career-visible");
         _exchange.Toggled += (_, args) =>
         {
+            if (_clearingDraft) return;
+            if (_attempted || !MatchesRunner())
+            {
+                RefreshEnabledState();
+                return;
+            }
             if (args.Value)
             {
                 _reason.Text = CharacterCareerCreateExpenseRules.ExchangeReason(_editor.Operation);
@@ -208,6 +278,9 @@ public sealed class CareerCreateExpensePage : NativePageBase
             }
             RefreshEnabledState();
         };
+
+        _review = new CareerExpenseReview("career-create-expense");
+        body.Add(_review);
 
         _entryFeedback = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _entryFeedback.AutomationId = "career-create-expense-feedback";
@@ -233,18 +306,51 @@ public sealed class CareerCreateExpensePage : NativePageBase
             NativeTheme.Muted));
 
         Content = new ScrollView { Content = body };
+        _reason.TextChanged += (_, _) => RefreshEnabledState();
         RefreshEnabledState();
     }
 
     protected override void Refresh() => RefreshEnabledState();
 
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    protected override void OnAppearing()
+    {
+        RefreshEnabledState();
+        Coordinator.Changed -= OnDraftContextChanged;
+        Coordinator.Changed += OnDraftContextChanged;
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        Coordinator.Changed -= OnDraftContextChanged;
+        RetireDraft();
+        base.OnDisappearing();
+    }
+
+    private void OnDraftContextChanged(object? sender, EventArgs args)
+    {
+        // The base page defers refresh while a review/save holds the action gate.
+        // Privacy still needs a UI pass, including revisions changed by another action.
+        long appearance = CaptureAppearanceGeneration();
+        if (MatchesRunner() || IsOwnSave()) return;
+        // Remember an actual invalidation even if the state changes back before dispatch.
+        void ClearStaleDraft()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) RetireDraft();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(ClearStaleDraft);
+        else ClearStaleDraft();
+    }
+
     private static string OperationLabel(CharacterCareerCreateExpenseOperation operation)
         => operation switch
         {
-            CharacterCareerCreateExpenseOperation.KarmaGained => "Karma gained",
-            CharacterCareerCreateExpenseOperation.KarmaSpent => "Karma spent",
-            CharacterCareerCreateExpenseOperation.NuyenGained => "Nuyen gained",
-            CharacterCareerCreateExpenseOperation.NuyenSpent => "Nuyen spent",
+            CharacterCareerCreateExpenseOperation.KarmaGained => Sr5CareerFlowStrings.Text("Record Karma gained"),
+            CharacterCareerCreateExpenseOperation.KarmaSpent => Sr5CareerFlowStrings.Text("Record Karma spent"),
+            CharacterCareerCreateExpenseOperation.NuyenGained => Sr5CareerFlowStrings.Text("Record Nuyen gained"),
+            CharacterCareerCreateExpenseOperation.NuyenSpent => Sr5CareerFlowStrings.Text("Record Nuyen spent"),
             _ => throw new ArgumentOutOfRangeException(nameof(operation))
         };
 
@@ -269,26 +375,49 @@ public sealed class CareerCreateExpensePage : NativePageBase
         return toggle;
     }
 
+    private bool IsSameRunnerContext()
+        => Coordinator.SaveFeedbackContext.Selection == _selectionGeneration
+           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _editor.WorkspaceId;
+
+    private bool MatchesRunnerIdentity() => !_retired && IsSameRunnerContext();
+
     private bool MatchesRunner()
-        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
+        => MatchesRunnerIdentity()
            && Coordinator.State.ContentRevision == _editor.ContentRevision;
 
     private bool CanReturn(long appearance)
         => IsCurrentAppearanceGeneration(appearance)
-           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && MatchesRunnerIdentity()
+           && Navigation.ModalStack.Count == 0
            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool IsOwnSave()
+        => (_saving || _recorded) && MatchesRunnerIdentity()
+           && _editor.ContentRevision < long.MaxValue
+           && Coordinator.State.ContentRevision == _editor.ContentRevision + 1;
 
     private void RefreshEnabledState()
     {
-        bool revisionMatches = !_attempted && MatchesRunner();
+        if (_clearingDraft) return;
+        bool matches = MatchesRunner();
+        // A successful submission advances this runner by one revision. Keep its
+        // progress/result visible, but never let that exception cross a selection.
+        if (!matches && !IsOwnSave())
+        {
+            RetireDraft();
+            return;
+        }
+        bool revisionMatches = !_attempted && matches && !IsPageActionRunning && !_reviewing;
+        _draft.IsVisible = !_review.IsPending;
+        _ok.IsVisible = !_review.IsPending;
         _amountValidation.IsVisible = revisionMatches && !TryReadAmount(out _);
         _progress.IsVisible = _saving;
         _progress.IsRunning = _saving;
-        _saveStatus.IsVisible = _attempted || !MatchesRunner();
-        _saveStatus.Text = Sr5CareerFlowStrings.Text(_saving ? "Saving entry…"
-            : _recorded ? "Entry saved. Return to Career to continue."
-            : "Reopen the runner and check the balance before trying again.");
+        _saveStatus.IsVisible = _attempted;
+        _saveStatus.Text = _saving ? Sr5CareerFlowStrings.Text("Saving entry…")
+            : _recorded ? Sr5CareerFlowStrings.Text("Entry saved. Return to Career to continue.")
+            : _reopenMessage;
         _ok.Text = Sr5CareerFlowStrings.Text(_saving ? "Saving entry…" : "OK");
         CharacterCareerCreateExpenseDialogOutcome outcome = default;
         bool valid = TryReadInputs(out int amount, out decimal percent)
@@ -312,6 +441,47 @@ public sealed class CareerCreateExpensePage : NativePageBase
         _exchange.IsEnabled = revisionMatches;
         _forceCareerVisible.IsEnabled = revisionMatches && _exchange.IsToggled;
         _ok.IsEnabled = revisionMatches && valid;
+    }
+
+    private void RetireDraft()
+    {
+        _retired = true;
+        _review.Dismiss();
+        _clearingDraft = true;
+        try
+        {
+            _draft.IsVisible = false;
+            _draft.IsEnabled = false;
+            _summary.Text = string.Empty;
+            _amount.Text = _percent.Text = _reason.Text = string.Empty;
+            _date.Date = null;
+            _time.Time = null;
+            _refund.IsToggled = _exchange.IsToggled = _forceCareerVisible.IsToggled = false;
+            _amount.IsEnabled = _percent.IsEnabled = _reason.IsEnabled = false;
+            _date.IsEnabled = _time.IsEnabled = false;
+            _refund.IsEnabled = _exchange.IsEnabled = _forceCareerVisible.IsEnabled = false;
+            _amountValidation.IsVisible = _percentValidation.IsVisible = false;
+            _entryFeedback.Text = string.Empty;
+            _entryFeedback.IsVisible = false;
+            _progress.IsRunning = _progress.IsVisible = false;
+            _ok.IsEnabled = false;
+            _ok.IsVisible = true;
+            _ok.Text = Sr5CareerFlowStrings.Text("OK");
+            _saveStatus.Text = _recorded && IsSameRunnerContext()
+                && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                ? Sr5CareerFlowStrings.Text("Entry saved. Return to Career to continue.") : _reopenMessage;
+            _saveStatus.IsVisible = true;
+        }
+        finally { _clearingDraft = false; }
+    }
+
+    private Task<bool> ReviewAsync(string text, long appearance)
+    {
+        Task<bool> pending = _review.ShowAsync(text,
+            () => !_attempted && MatchesRunner() && CanReturn(appearance), RetireDraft);
+        RefreshEnabledState();
+        return pending;
     }
 
     private string? OutcomeFeedback(CharacterCareerCreateExpenseDialogOutcome outcome)
@@ -357,8 +527,10 @@ public sealed class CareerCreateExpensePage : NativePageBase
 
     private async Task ApplyAsync()
     {
-        if (_attempted || !MatchesRunner()) return;
+        RefreshEnabledState();
+        if (_attempted || _reviewing || !MatchesRunner()) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!CanReturn(appearance)) return;
         if (!TryReadInputs(out int amount, out decimal percent)
             || !CharacterCareerCreateExpenseRules.TryEvaluateDialog(
                 _editor.Expense,
@@ -415,9 +587,13 @@ public sealed class CareerCreateExpensePage : NativePageBase
             _forceCareerVisible.IsToggled);
         string? review = CareerExpenseReviewText.Create(_editor.Expense, _editor.Operation,
             amount, percent, _exchange.IsToggled, request.Reason, localDate);
-        if (review is null || !await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Review entry"), review,
-                Sr5CareerFlowStrings.Text("Confirm"), Sr5CareerFlowStrings.Text("Cancel"))
-            || !CanReturn(appearance) || !MatchesRunner()) return;
+        if (review is null) return;
+        bool confirmed;
+        _reviewing = true;
+        try { confirmed = await ReviewAsync(review, appearance); }
+        finally { _reviewing = false; }
+        RefreshEnabledState();
+        if (!confirmed || !CanReturn(appearance) || !MatchesRunner()) return;
         // Freeze the admitted request before any await. An uncertain result requires
         // reopening the runner; this retained page must never replay the mutation.
         _attempted = true;
@@ -426,7 +602,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
         try
         {
             await Coordinator.ApplyCareerCreateExpenseEditAsync(request);
-            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsDirty
+            _recorded = MatchesRunnerIdentity() && Coordinator.State.Error is null && !Coordinator.State.IsDirty
                 && Coordinator.State.WorkspaceId == _editor.WorkspaceId
                 && _editor.ContentRevision < long.MaxValue
                 && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
@@ -438,6 +614,76 @@ public sealed class CareerCreateExpensePage : NativePageBase
             _saving = false;
             RefreshEnabledState();
         }
+    }
+}
+
+// The review belongs to the page tree, so departure or a context change can erase it.
+// Each button pair belongs to one pending review; retained callbacks cannot accept another.
+internal sealed class CareerExpenseReview : VerticalStackLayout
+{
+    private readonly string _prefix;
+    private readonly string _confirmText = Sr5CareerFlowStrings.Text("Confirm");
+    private readonly string _cancelText = Sr5CareerFlowStrings.Text("Cancel");
+    private readonly Label _text;
+    private readonly VerticalStackLayout _actions = new() { Spacing = 14 };
+    private TaskCompletionSource<bool>? _pending;
+
+    internal CareerExpenseReview(string prefix)
+    {
+        _prefix = prefix;
+        AutomationId = prefix + "-review";
+        Spacing = 14;
+        IsVisible = false;
+        Label title = NativeTheme.Title(Sr5CareerFlowStrings.Text("Review entry"));
+        title.AutomationId = prefix + "-review-title";
+        Add(title);
+        _text = NativeTheme.Body(string.Empty);
+        _text.AutomationId = prefix + "-review-text";
+        Add(_text);
+        Add(_actions);
+    }
+
+    internal bool IsPending => _pending is not null;
+
+    internal Task<bool> ShowAsync(string text, Func<bool> isCurrent, Action retire)
+    {
+        if (IsPending) return Task.FromResult(false);
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending = pending;
+        _text.Text = text;
+        _actions.Clear();
+        Button confirm = NativeTheme.PrimaryButton(_confirmText);
+        confirm.AutomationId = _prefix + "-review-confirm";
+        Button cancel = NativeTheme.SecondaryButton(_cancelText);
+        cancel.AutomationId = _prefix + "-review-cancel";
+        // Review controls remain reachable while the page action gate is held.
+        confirm.Clicked += (_, _) => Complete(true);
+        cancel.Clicked += (_, _) => Complete(false);
+        _actions.Add(confirm);
+        _actions.Add(cancel);
+        IsVisible = true;
+        return pending.Task;
+
+        void Complete(bool confirmed)
+        {
+            if (!ReferenceEquals(_pending, pending)) return;
+            if (!isCurrent())
+            {
+                retire();
+                return;
+            }
+            Dismiss(confirmed);
+        }
+    }
+
+    internal void Dismiss(bool confirmed = false)
+    {
+        TaskCompletionSource<bool>? pending = _pending;
+        _pending = null;
+        IsVisible = false;
+        _text.Text = string.Empty;
+        foreach (Button button in _actions.Children.OfType<Button>()) button.IsEnabled = false;
+        pending?.TrySetResult(confirmed);
     }
 }
 

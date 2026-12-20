@@ -30,7 +30,8 @@ internal static partial class Program
         var draft = GroupDraft();
         var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
         var session = Session(presenter.Binding); var owner = new MutableOwnerAuthority(OwnerId);
-        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding);
+        var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner, new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding,
+            CaptureAccountCurrent(session), CaptureJournalOwner(session, WorkspaceId));
         var store = Sr5CareerSkillGroupCheckpointStore.CreateDefault(authority);
         var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, authority);
         Sr5CareerSkillGroupCheckpoint reviewed;
@@ -49,7 +50,11 @@ internal static partial class Program
             () => store.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _),
             async () => { await coordinator.ResolveAsync(reviewed, store); Require(presenter.Lookups == 1, "Group recovery did not use Lookup."); },
             () => owner.CurrentOwnerId = Guid.NewGuid(),
-            kind => { presenter.Binding = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding); }, () => presenter.Failure);
+            kind =>
+            {
+                if (ChangeOwnerAdmission(session, kind)) return;
+                presenter.Binding = Changed(presenter.Binding, kind); SetBinding(session, presenter.Binding);
+            }, () => presenter.Failure);
     }
 
     private sealed class GroupPresenter : ISr5CareerSkillGroupPresenter
@@ -77,17 +82,20 @@ internal static partial class Program
         var draft = GroupDraft();
         var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
         var owner = new MutableOwnerAuthority(OwnerId);
+        var session = Session(presenter.Binding);
         var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(owner,
-            new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding);
+            new(WorkspaceId, 41, [draft.Quote], 0), () => presenter.Binding,
+            CaptureAccountCurrent(session), CaptureJournalOwner(session, WorkspaceId));
         var store = Sr5CareerSkillGroupCheckpointStore.CreateDefault(authority);
         Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out var review, out var error), error);
         Require(store.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(review), out var applying, out error), error);
         presenter.Binding = Changed(presenter.Binding, "revision");
+        SetBinding(session, presenter.Binding);
         var coordinator = new Sr5CareerSkillGroupCoordinator(presenter, authority);
         var next = GroupSuccessor(draft);
         var editor = new CareerSkillGroupAdvanceEditorState(WorkspaceId, 42,
             mode == "concurrent-save" ? [] : [next], 0);
-        var page = new Sr5CareerSkillGroupWizardPage(Session(presenter.Binding), editor, coordinator, store, authority);
+        var page = new Sr5CareerSkillGroupWizardPage(session, editor, coordinator, store, authority);
         var check = Field<Button>(page, "_resolve");
         if (mode == "concurrent-save")
         {
@@ -550,11 +558,13 @@ internal static partial class Program
         {
             var draft = GroupDraft(); var editor = new CareerSkillGroupAdvanceEditorState(WorkspaceId, 41, [draft.Quote], 0);
             var presenter = new GroupPresenter { Binding = new(true, "SR5", WorkspaceId, 41, 41, false, null) };
-            var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(new MutableOwnerAuthority(OwnerId), editor, () => presenter.Binding);
+            var session = Session(presenter.Binding);
+            var authority = new Sr5CareerSkillGroupLiveCheckpointAuthority(new MutableOwnerAuthority(OwnerId), editor, () => presenter.Binding,
+                CaptureAccountCurrent(session), CaptureJournalOwner(session, WorkspaceId));
             var store = new Sr5CareerSkillGroupCheckpointStore(new ReadProbe(new PreferencesSr5CareerSkillGroupCheckpointBackend(), BlockRead), authority, Sr5CareerMutationOwnerStore.CreateDefault());
             key = "sr5.career.skill-group.draft.v1"; payload = JsonSerializer.Serialize(Sr5CareerSkillGroupCheckpoint.FromDraft(draft));
             disk.Memory[key] = payload; disk.PersistSetup();
-            page = new Sr5CareerSkillGroupWizardPage(Session(presenter.Binding), editor,
+            page = new Sr5CareerSkillGroupWizardPage(session, editor,
                 new Sr5CareerSkillGroupCoordinator(presenter, authority), store, authority);
             Require(!Field<Button>(page, "_review").IsEnabled, "New review enabled before legacy read.");
         }

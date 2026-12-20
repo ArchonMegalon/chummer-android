@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
     <Compile Include="AuthorityCompileStubs.cs" />
     <Compile Include="AmendedSettingsRouteTests.cs" />
     <Compile Include="../Chummer.Android.Sr5CareerSkillGroupAtomicWorkspace.Tests/AtomicWorkspaceCompileStubs.cs" Link="Host/AtomicWorkspaceCompileStubs.cs" />

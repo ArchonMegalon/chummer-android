@@ -191,6 +191,348 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    internal static async Task RunCareerSkillGroupDiscardAsync(string contentRoot, string fixture)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            // Group quoting borrows a synchronous lease from the enclosing coordinator
+            // operation. Exercise the actual Android accessor and credential gate.
+            var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+            var owners = new AndroidAccountOwnerContextAccessor(account);
+            var credentials = (SemaphoreSlim)account.GetType()
+                .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account)!;
+            void SwitchAccount(bool local)
+            {
+                Require(credentials.Wait(0), "Cannot publish a different identity while a group operation holds its lease.");
+                try
+                {
+                    if (local) account.OwnerAuthority.PublishLocal();
+                    else account.OwnerAuthority.PublishLinked("fixture", "group-grant", "skill-group-discard-other",
+                        DateTimeOffset.UtcNow.AddHours(1));
+                }
+                finally { credentials.Release(); }
+            }
+            SwitchAccount(local: true);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, careerSkillGroups: true);
+            var c = runtime.Coordinator;
+            await c.InitializeAsync();
+            await AccountStartupTask(c).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync(await File.ReadAllTextAsync(fixture));
+            // Establish a saved baseline and fund the synthetic review without changing group ratings.
+            await AwardAsync(100);
+            var documents = new FileWorkspaceStore(runtime.StateDirectory);
+            var before = documents.Get(runtime.Id).Value!;
+            var editor = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+            var group = editor.SkillGroups.First(row => row.CanAdvance);
+            var backend = new PreferencesSr5CareerSkillGroupCheckpointBackend();
+            Require(backend.Read() == "", "SETUP: an unrelated group checkpoint already exists.");
+            var navigation = new NavigationPage(new ContentPage());
+            var choose = new Sr5CareerSkillGroupWizardPage(c, editor);
+            await navigation.PushAsync(choose, false);
+            var window = new Window(navigation);
+            using (var alerts = new IssuedPageAlerts(choose, window))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                MinimalVisible(choose).OfType<Picker>().Single().SelectedIndex = editor.SkillGroups.ToList().IndexOf(group);
+                var review = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-review");
+                Require(review.IsEnabled, "SETUP: the saved skill group cannot be reviewed.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked()));
+                Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerSkillGroupReviewPage,
+                    "SETUP: the real chooser did not checkpoint the review.");
+            }
+            IssuedPageLifecycle(choose, "OnDisappearing");
+            string reviewed = backend.Read();
+            Require(reviewed.Length > 0, "SETUP: the unsubmitted review is not durable.");
+            var reviewPage = (Sr5CareerSkillGroupReviewPage)navigation.CurrentPage;
+            using (var alerts = new IssuedPageAlerts(reviewPage, window))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+                var apply = MinimalVisible(reviewPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-apply");
+                Require(apply.IsEnabled, "SETUP: the actual unsubmitted review cannot be confirmed.");
+                RequireSameRewardDocument(before, documents.Get(runtime.Id).Value!);
+                await AwardAsync(1);
+                var savedAfterAward = documents.Get(runtime.Id).Value!;
+                await MinimalPrepareAsync(reviewPage);
+                Require(!apply.IsEnabled, "A displayed review survived a later saved runner revision.");
+                // Force the retained callback even though the displayed button is disabled.
+                await DeliverStaleClickAsync(apply);
+                Require(alerts.Titles.Count == 1 && backend.Read() == reviewed,
+                    "A stale apply callback changed the durable review or replayed the advancement.");
+                RequireSameRewardDocument(savedAfterAward, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(reviewPage, "OnDisappearing");
+            await navigation.PopAsync(false);
+            await navigation.PopAsync(false);
+            var saved = documents.Get(runtime.Id).Value!;
+            var fresh = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+            var freshGroup = fresh.SkillGroups.Single(row => row.Identity == group.Identity);
+            Require(fresh.ContentRevision > editor.ContentRevision && freshGroup.GroupRating == group.GroupRating,
+                "An unrelated award submitted the group review.");
+            CheckSkillGroupDiscardGuards(editor, fresh, group);
+
+            foreach (bool abaDuringConfirmation in new[] { false, true })
+            {
+                var current = new Sr5CareerSkillGroupWizardPage(c, fresh);
+                await navigation.PushAsync(current, false);
+                var originalOwner = owners.Current;
+                using (var alerts = new IssuedPageAlerts(current, window, confirm: args =>
+                {
+                    Require(credentials.CurrentCount == 1, "An owner lease crossed the confirmation UI.");
+                    SwitchAccount(local: false);
+                    Require(owners.Current != originalOwner, "The review owner did not change.");
+                    if (abaDuringConfirmation) SwitchAccount(local: true);
+                    args.SetResult(true);
+                }))
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(current, "OnAppearing")));
+                    var discard = RequireDiscardOnly(current);
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+                    Require(alerts.Titles.Count == 2 && alerts.Titles[1] == Sr5CareerFlowStrings.Text("Checkpoint not deleted")
+                        && backend.Read() == reviewed && credentials.CurrentCount == 1,
+                        "An account transition during confirmation removed the original review.");
+                    SwitchAccount(local: true);
+                    Require(owners.Current == originalOwner, "The original review owner did not return.");
+                    // Reload both projections under the new account generation. The old
+                    // chooser must stay retired even once the runner is current again.
+                    await runtime.Shell.InitializeAsync(CancellationToken.None);
+                    await runtime.Presenter.LoadAsync(runtime.Id, CancellationToken.None);
+                    Require(runtime.Shell.State.OwnerContext == owners.Capture()
+                        && c.State.DisplayOwnerContext == owners.Capture() && c.State.Session.OwnerContext == owners.Capture(),
+                        "The shell and runner did not rejoin the returning account.");
+                    await MinimalPrepareAsync(current);
+                    Require(!discard.IsEnabled && !MinimalVisible(current).OfType<Picker>().Any(),
+                        "Owner ABA revived the retained chooser's controls.");
+                    await DeliverStaleClickAsync(discard);
+                    Require(alerts.Titles.Count == 3 && alerts.Titles[2] == Sr5CareerFlowStrings.Text("Cannot abandon")
+                        && backend.Read() == reviewed, "Owner ABA revived a retained discard callback.");
+                    RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+                }
+                IssuedPageLifecycle(current, "OnDisappearing");
+                await navigation.PopAsync(false);
+            }
+
+            fresh = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+            freshGroup = fresh.SkillGroups.Single(row => row.Identity == group.Identity);
+            Require(fresh.ContentRevision == saved.ContentRevision && freshGroup.GroupRating == group.GroupRating,
+                "Switching accounts changed the reviewed runner.");
+            foreach (bool confirm in new[] { false, true })
+            {
+                var current = new Sr5CareerSkillGroupWizardPage(c, fresh);
+                await navigation.PushAsync(current, false);
+                using (var alerts = new IssuedPageAlerts(current, window, confirm: args =>
+                {
+                    Require(args.Accept == Sr5CareerFlowStrings.Text("Abandon")
+                        && args.Cancel == Sr5CareerFlowStrings.Text("Keep") && credentials.CurrentCount == 1,
+                        "Discard must ask for Abandon/Keep without retaining an owner lease.");
+                    args.SetResult(confirm);
+                }))
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(current, "OnAppearing")));
+                    Require(alerts.Titles.Count == 0 && backend.Read() == reviewed,
+                        "Reopening an unsubmitted review attempted recovery or changed its original IDs.");
+                    var discard = RequireDiscardOnly(current);
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+                    Require(alerts.Titles.Count == 1,
+                        $"Expected one discard decision for {confirm}, received {alerts.Titles.Count}: "
+                        + string.Join(" / ", alerts.Titles) + " — " + string.Join(" / ", alerts.Messages));
+                    Require(ReferenceEquals(navigation.CurrentPage, current),
+                        $"Discard ({confirm}) left the chooser for {navigation.CurrentPage?.GetType().Name}.");
+                    if (!confirm)
+                    {
+                        RequireDiscardOnly(current);
+                        Require(backend.Read() == reviewed, "Keep changed the durable review.");
+                    }
+                    else
+                    {
+                        Require(backend.Read() == "", "Abandon did not remove the durable review.");
+                        MinimalVisible(current).OfType<Picker>().Single().SelectedIndex = fresh.SkillGroups.ToList().IndexOf(freshGroup);
+                        var visible = MinimalVisible(current).ToArray();
+                        Require(visible.OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-review").IsEnabled
+                            && !visible.Any(x => x.AutomationId is "sr5-career-skill-group-abandon-reviewed"
+                                or "sr5-career-skill-group-resume" or "sr5-career-skill-group-pending")
+                            && visible.OfType<Label>().Single(x => x.AutomationId == "sr5-career-skill-group-cost").Text
+                                == Sr5CareerFlowStrings.Format("Cost {0} Karma · available {1} · after {2}",
+                                    Number(freshGroup.KarmaCost), Number(freshGroup.AvailableKarma),
+                                    Number(freshGroup.AvailableKarma - freshGroup.KarmaCost)),
+                            "Confirmed removal did not reveal the current saved choices and costs.");
+                        await MinimalPrepareAsync(current);
+                        Require(backend.Read() == "", "Reopening after discard recreated or replayed the old review.");
+                    }
+                    RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+                    Require(credentials.CurrentCount == 1, "Discard leaked an owner lease.");
+                }
+                IssuedPageLifecycle(current, "OnDisappearing");
+                await navigation.PopAsync(false);
+            }
+            ui.AssertHealthy();
+            Console.WriteLine("PASS skill-group review: stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
+
+            async Task AwardAsync(int amount)
+            {
+                var income = (await c.PrepareCareerManualKarmaEditAsync())!;
+                await c.ApplyCareerManualKarmaEditAsync(new CareerManualKarmaEditRequest(
+                    income.WorkspaceId, income.ContentRevision, income.Karma, CharacterCareerManualKarmaAction.Gain,
+                    amount, "Unrelated synthetic award", new DateTime(2081, 6, 1, 12, 0, 0), false, false, false));
+                Require(c.State.Error is null && !c.State.IsDirty, "The unrelated award did not save.");
+            }
+
+            async Task DeliverStaleClickAsync(Button button)
+            {
+                int started = ui.AsyncVoidStarts;
+                ((IButtonController)button).SendClicked();
+                Require(!button.IsEnabled && ui.AsyncVoidStarts == started,
+                    "Ordinary disabled-button delivery must not enter the action.");
+                // Invoke the registered MAUI handler without enabling the stale control.
+                // This models a queued callback, not an Android disabled tap.
+                var element = typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", true)!;
+                var propagate = element.GetMethod("PropagateUpClicked")!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => propagate.Invoke(button, null)));
+                Require(ui.AsyncVoidStarts > started, "The retained callback was not exercised.");
+            }
+
+            Button RequireDiscardOnly(Sr5CareerSkillGroupWizardPage page)
+            {
+                var visible = MinimalVisible(page).ToArray();
+                var buttons = visible.OfType<Button>().ToArray();
+                Require(ReferenceEquals(navigation.CurrentPage, page) && !visible.OfType<Picker>().Any()
+                    && !visible.Any(x => x.AutomationId is "sr5-career-skill-group-rating" or "sr5-career-skill-group-cost"
+                        or "sr5-career-skill-group-pending" or "sr5-career-skill-group-blocker")
+                    && buttons.Length == 1 && buttons[0].AutomationId == "sr5-career-skill-group-abandon-reviewed"
+                    && buttons[0].IsEnabled
+                    && visible.OfType<Label>().Single(x => x.AutomationId == "sr5-career-skill-group-recovery").Text
+                        == Sr5CareerFlowStrings.Text("The runner changed. Discard this review to choose a skill group again."),
+                    "An obsolete unsubmitted review must show only explicit discard and accurate guidance.");
+                return buttons[0];
+            }
+            string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+    }
+
+    private static void CheckSkillGroupDiscardGuards(CareerSkillGroupAdvanceEditorState editor,
+        CareerSkillGroupAdvanceEditorState fresh, CharacterCareerSkillGroupAdvanceQuote group)
+    {
+        var local = new RewardDoneOwner(Guid.NewGuid());
+        var owners = new ControlledLinkedOwner();
+        owners.Set(new OwnerScope("skill-group-review-owner"));
+        var original = owners.Capture();
+        var stable = new Sr5CareerSkillGroupOwnerAuthority(owners, local);
+        Require(Sr5CareerSkillGroupDraft.TryCreate(editor, group, stable.CurrentOwnerId, Guid.NewGuid(),
+            new DateTime(2026, 12, 1, 12, 0, 0), out var draft, out var blocker), blocker);
+        var review = Sr5CareerSkillGroupCheckpoint.FromDraft(draft);
+        var expected = Sr5CareerSkillGroupCheckpointCas.From(review);
+        var clean = new Sr5CareerRunnerBinding(true, "SR5", fresh.WorkspaceId,
+            fresh.ContentRevision, fresh.ContentRevision, false, null);
+        var current = clean;
+        var backend = new MemoryBackend();
+        var mutations = new MemoryBackend();
+        var gate = new Sr5CareerMutationOwnerStore(mutations);
+        bool deny = false;
+        Sr5CareerSkillGroupLiveCheckpointAuthority Authority()
+        {
+            var stamp = owners.Capture();
+            return new(new Sr5CareerSkillGroupOwnerAuthority(owners, local), fresh, () => current,
+                () => owners.Capture() == stamp,
+                () => !deny && owners.TryAcquire(stamp, out var lease) ? lease : null);
+        }
+        var authority = Authority();
+        var store = new Sr5CareerSkillGroupCheckpointStore(backend, authority, gate);
+        string saved = JsonSerializer.Serialize(review);
+        backend.Write(saved);
+        Require(authority.OwnsCurrentRunner(review) && !authority.OwnsReviewed(review)
+            && !store.TryBeginApply(expected, out _, out _) && backend.Read() == saved,
+            "An obsolete review must never enter Applying.");
+
+        void Refuse(Sr5CareerSkillGroupCheckpointCas cas, Sr5CareerSkillGroupCheckpointStore journal)
+        {
+            string prior = backend.Read();
+            Require(!journal.TryDeleteReviewed(cas, out _) && prior.Length > 0 && backend.Read() == prior
+                && owners.ActiveLeases == 0, "Rejected discard changed the durable record or leaked a lease.");
+        }
+        foreach (var other in new[]
+        {
+            review with { Version = 2 }, review with { SchemaVersion = review.SchemaVersion + 1 },
+            review with { Phase = Sr5CareerCheckpointPhase.Applying, Version = 2 },
+            review with { Phase = Sr5CareerCheckpointPhase.Applied, Version = 3 },
+            review with { Phase = (Sr5CareerCheckpointPhase)99 }, review with { IdempotencyKey = new string('0', 64) }
+        })
+        {
+            backend.Write(JsonSerializer.Serialize(other));
+            Refuse(expected, store);
+            if (other.Phase != Sr5CareerCheckpointPhase.Reviewed) Refuse(Sr5CareerSkillGroupCheckpointCas.From(other), store);
+        }
+        backend.Write("unreadable pending outcome");
+        Refuse(expected, store);
+        backend.Write(saved);
+        foreach (var stale in new[]
+        {
+            expected with { OwnerId = Guid.NewGuid() }, expected with { ActionId = Guid.NewGuid() },
+            expected with { WorkspaceId = "other-runner" }, expected with { IdempotencyKey = new string('0', 64) }
+        }) Refuse(stale, store);
+        Refuse(expected, new(backend, new Sr5CareerSkillGroupLiveCheckpointAuthority(stable, fresh, () => current), gate));
+        foreach (var wrong in new[]
+        {
+            clean with { WorkspaceId = new Chummer.Contracts.Workspaces.CharacterWorkspaceId("different-runner") },
+            clean with { ContentRevision = editor.ContentRevision - 1, SavedRevision = editor.ContentRevision - 1 },
+            clean with { SavedRevision = editor.ContentRevision }, clean with { IsDirty = true },
+            clean with { GameEdition = "SR6" }, clean with { Error = "Save failed" }, clean with { Created = false }
+        })
+        {
+            current = wrong;
+            Refuse(expected, store);
+        }
+        current = clean;
+        deny = true;
+        Refuse(expected, store);
+        deny = false;
+        owners.AfterAcquire = () => current = clean with { IsDirty = true };
+        Refuse(expected, store);
+        owners.AfterAcquire = null;
+        current = clean;
+        mutations.Write(JsonSerializer.Serialize(new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+            Sr5CareerMutationDomains.ActiveSkillAdvance, review.Draft.WorkspaceId.Value, review.Draft.OwnerId,
+            Guid.NewGuid(), 2, review.Draft.ExpectedContentRevision, review.IdempotencyKey)));
+        Refuse(expected, store);
+        mutations.Remove();
+        backend.FailRemove = true;
+        Refuse(expected, store);
+        backend.FailRemove = false;
+        owners.Set(new OwnerScope("other-group-owner"));
+        Refuse(expected, store);
+        Refuse(expected, new(backend, Authority(), gate));
+        owners.Set(original.Owner);
+        Require(stable.CurrentOwnerId == review.Draft.OwnerId && authority.CurrentOwnerId == Guid.Empty,
+            "Stable checkpoint identity must survive ABA without reviving the original display authority.");
+        Refuse(expected, store);
+        var reopened = new Sr5CareerSkillGroupCheckpointStore(backend, Authority(), gate);
+        backend.BeforeRemove = () => Require(owners.ActiveLeases == 1, "Removal must hold the original display owner's live lease.");
+        Require(reopened.TryDeleteReviewed(expected, out _) && backend.Read() == "" && owners.ActiveLeases == 0,
+            "A newly opened original account could not discard the unchanged checkpoint IDs.");
+
+        // A new accessor/session must recover the same durable account identity, not a persisted epoch.
+        var restarted = new ControlledLinkedOwner();
+        restarted.Set(original.Owner);
+        Require(new Sr5CareerSkillGroupOwnerAuthority(restarted, local).CurrentOwnerId == review.Draft.OwnerId,
+            "A restart rekeyed legitimate account checkpoints.");
+        var restartedStamp = restarted.Capture();
+        var restartedAuthority = new Sr5CareerSkillGroupLiveCheckpointAuthority(
+            new Sr5CareerSkillGroupOwnerAuthority(restarted, local), editor,
+            () => clean with { ContentRevision = editor.ContentRevision, SavedRevision = editor.ContentRevision },
+            () => restarted.Capture() == restartedStamp,
+            () => restarted.TryAcquire(restartedStamp, out var lease) ? lease : null);
+        backend.Write(saved);
+        backend.BeforeRemove = () => Require(restarted.ActiveLeases == 1, "Restart removal must acquire its own live lease.");
+        var restartedStore = new Sr5CareerSkillGroupCheckpointStore(backend, restartedAuthority, gate);
+        Require(restartedStore.TryRead(out var recovered, out _) && expected.Matches(recovered)
+            && backend.Read() == saved && restartedAuthority.OwnsReviewed(recovered)
+            && restartedStore.TryDeleteReviewed(expected, out _) && backend.Read() == "" && restarted.ActiveLeases == 0,
+            "Restart could not resume/remove a legitimate original checkpoint without rekeying it.");
+        restarted.Set(OwnerScope.LocalSingleUser);
+        Require(new Sr5CareerSkillGroupOwnerAuthority(restarted, local).CurrentOwnerId == local.CurrentOwnerId,
+            "Local checkpoints lost their original mobile owner identity.");
+        Console.WriteLine("PASS skill-group discard guards: exact CAS, lease denial/recheck, mutation owner, pending/unknown bytes retained, restart identity, owner switch and ABA.");
+    }
+
     private static void CheckSkillDiscardGuards(CareerActiveSkillAdvanceEditorState editor,
         CareerActiveSkillAdvanceEditorState fresh, CharacterCareerActiveSkillAdvanceQuote skill)
     {

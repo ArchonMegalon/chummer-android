@@ -36,6 +36,24 @@ class Api36CareerManualNuyenDriverTests(unittest.TestCase):
         self.assertIn('karma_row.findtext("amount") != "2"', source)
         self.assertNotIn('"tablet"', source)
 
+    def test_inline_review_checks_facts_cancel_and_explicit_confirmation(self) -> None:
+        source = DRIVER.read_text(encoding="utf-8")
+        for marker in (
+            '"career-manual-nuyen-review-title"', '"career-manual-nuyen-review-text"',
+            '"career-manual-nuyen-review-confirm"', '"career-manual-nuyen-review-cancel"',
+            'lines[:3] != [change, "New balance · " + balance, reason]',
+            'len(lines) != 4', 'not lines[3].strip()', 'text != expected',
+            '!= before_review', 'confirm=False', 'confirm=True, expected=reviewed',
+            '"0 Karma · +150 Nuyen"', '"+2 Karma · -3000 Nuyen"',
+        ):
+            self.assertIn(marker, source)
+        tree = ast.parse(source)
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "review_entry"]
+        self.assertEqual(3, len(calls), "Gain Cancel/review and spend must all use the inline review")
+        decisions = [next(arg.value.value for arg in call.keywords if arg.arg == "confirm") for call in calls]
+        self.assertEqual([False, True, True], decisions)
+
     def test_fixture_has_exact_career_balances_expense_and_unrelated_xml(self) -> None:
         root = ET.parse(FIXTURE).getroot()
         self.assertEqual("True", root.findtext("created"))

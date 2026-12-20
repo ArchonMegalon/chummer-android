@@ -5753,4 +5753,15 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Show expense ID</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Hide expense ID</value></data>
   <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>The runner changed since this review. Discard it to choose a skill again.</value></data>
+  <data name="The runner changed. Discard this review to choose a skill group again." xml:space="preserve"><value>The runner changed. Discard this review to choose a skill group again.</value></data>
+  <data name="This review is out of date. Reopen Attributes to review the change." xml:space="preserve"><value>This review is out of date. Reopen Attributes to review the change.</value></data>
+  <data name="Add Career entry" xml:space="preserve"><value>Add Career entry</value></data>
+  <data name="Choose the Karma or Nuyen entry to record." xml:space="preserve"><value>Choose the Karma or Nuyen entry to record.</value></data>
+  <data name="Enter the amount, description and date." xml:space="preserve"><value>Enter the amount, description and date.</value></data>
+  <data name="Return to Career and open a new entry for the current runner." xml:space="preserve"><value>Return to Career and open a new entry for the current runner.</value></data>
+  <data name="Nuyen amount" xml:space="preserve"><value>Nuyen amount</value></data>
+  <data name="Karma amount" xml:space="preserve"><value>Karma amount</value></data>
+  <data name="Description" xml:space="preserve"><value>Description</value></data>
+  <data name="Entry date" xml:space="preserve"><value>Entry date</value></data>
+  <data name="Show in Career Karma/Nuyen" xml:space="preserve"><value>Show in Career Karma/Nuyen</value></data>
 </root>

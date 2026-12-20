@@ -25,6 +25,14 @@ public sealed class CareerManualNuyenPage : NativePageBase
     private readonly ActivityIndicator _progress;
     private readonly Label _saveStatus;
     private readonly OwnerContextStamp? _ownerContext;
+    private readonly long _selectionGeneration;
+    private readonly VerticalStackLayout _draft;
+    private readonly Label _summary;
+    private readonly CareerExpenseReview _review;
+    private readonly string _reopenMessage = Text("Reopen the runner and check the balance before trying again.");
+    private bool _retired;
+    private bool _clearingDraft;
+    private bool _reviewing;
     private bool _saving;
     private bool _attempted;
     private bool _recorded;
@@ -35,6 +43,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
         _ownerContext = coordinator.State.DisplayOwnerContext;
+        _selectionGeneration = coordinator.SaveFeedbackContext.Selection;
         Title = Text("Record Nuyen");
         AutomationId = "career-manual-nuyen-page";
 
@@ -44,13 +53,15 @@ public sealed class CareerManualNuyenPage : NativePageBase
             Spacing = 14
         };
         body.Add(NativeTheme.Title(Text("Record Nuyen")));
-        Label summary = NativeTheme.Body(
+        _draft = new VerticalStackLayout { Spacing = 14 };
+        body.Add(_draft);
+        _summary = NativeTheme.Body(
             Format("{0} Karma · {1} Nuyen", editor.Nuyen.AvailableKarma, editor.Nuyen.AvailableNuyen),
             NativeTheme.Muted);
-        summary.AutomationId = "career-manual-nuyen-summary";
-        body.Add(NativeTheme.Card(summary));
+        _summary.AutomationId = "career-manual-nuyen-summary";
+        _draft.Add(NativeTheme.Card(_summary));
 
-        body.Add(NativeTheme.FieldLabel(Text("Amount")));
+        _draft.Add(NativeTheme.FieldLabel(Text("Amount")));
         _amount = NativeTheme.WithColors(new Entry
         {
             Text = "1",
@@ -61,22 +72,22 @@ public sealed class CareerManualNuyenPage : NativePageBase
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _amount.TextChanged += (_, _) => RefreshEnabledState();
         // Preserve the full input for validation; clipping can change a transaction.
-        body.Add(_amount);
+        _draft.Add(_amount);
         _amountValidation = NativeTheme.Body(
             Format("Enter a whole amount from {0} to {1}.",
                 CharacterCareerManualNuyenRules.MinimumAmount, CharacterCareerManualNuyenRules.MaximumAmount),
             NativeTheme.Danger);
         _amountValidation.AutomationId = "career-manual-nuyen-amount-validation";
         _amountValidation.IsVisible = false;
-        body.Add(_amountValidation);
+        _draft.Add(_amountValidation);
 
-        body.Add(NativeTheme.FieldLabel(Text("Reason")));
+        _draft.Add(NativeTheme.FieldLabel(Text("Reason")));
         _reason = NativeTheme.TextArea(
             "career-manual-nuyen-reason",
             Text("Expense"),
             Text("Reason"));
         _reason.MaxLength = CharacterCareerManualNuyenRules.MaximumReasonLength;
-        body.Add(_reason);
+        _draft.Add(_reason);
 
         _optionsBody = new VerticalStackLayout { Spacing = 10, IsVisible = false,
             AutomationId = "career-manual-nuyen-options" };
@@ -87,8 +98,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
             Keyboard = Keyboard.Numeric,
             AutomationId = "career-manual-nuyen-percent",
             BackgroundColor = NativeTheme.Surface,
-            TextColor = NativeTheme.Text,
-            MaxLength = 7
+            TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
         _percent.TextChanged += (_, _) => RefreshEnabledState();
         _optionsBody.Add(_percent);
@@ -121,6 +131,7 @@ public sealed class CareerManualNuyenPage : NativePageBase
             "career-manual-nuyen-force-career-visible");
         _exchange.Toggled += (_, args) =>
         {
+            if (_clearingDraft || _reviewing || _attempted || !MatchesRunner()) return;
             if (args.Value
                 && editor.Nuyen.NuyenPerKarmaWorkingForPeople == decimal.Truncate(
                     editor.Nuyen.NuyenPerKarmaWorkingForPeople)
@@ -143,11 +154,11 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _gain = NativeTheme.PrimaryButton(Text("Record Nuyen gained"));
         _gain.AutomationId = "career-manual-nuyen-gain";
         _gain.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualNuyenAction.Gain));
-        body.Add(_gain);
+        _draft.Add(_gain);
         _spend = NativeTheme.SecondaryButton(Text("Record Nuyen spent"));
         _spend.AutomationId = "career-manual-nuyen-spend";
         _spend.Clicked += async (_, _) => await RunAsync(() => ApplyAsync(CharacterCareerManualNuyenAction.Spend));
-        body.Add(_spend);
+        _draft.Add(_spend);
 
         _progress = NativeTheme.WithColors(new ActivityIndicator
         {
@@ -157,24 +168,89 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _saveStatus = NativeTheme.Body(Text("Saving entry…"), NativeTheme.Muted);
         _saveStatus.AutomationId = "career-manual-nuyen-save-status";
         _saveStatus.IsVisible = false;
-        body.Add(_progress);
-        body.Add(_saveStatus);
         _options = NativeTheme.ReadingButton(Text("More options"));
         _options.AutomationId = "career-manual-nuyen-options-toggle";
         _options.Clicked += (_, _) =>
         {
-            if (_attempted || !MatchesRunner()) return;
+            if (_attempted || _reviewing || IsPageActionRunning || !MatchesRunner()) return;
             _optionsBody.IsVisible = !_optionsBody.IsVisible;
             _options.Text = Text(_optionsBody.IsVisible ? "Fewer options" : "More options");
         };
-        body.Add(_options);
-        body.Add(_optionsBody);
+        _draft.Add(_options);
+        _draft.Add(_optionsBody);
+
+        _review = new CareerExpenseReview("career-manual-nuyen");
+        body.Add(_review);
+        body.Add(_progress);
+        body.Add(_saveStatus);
 
         Content = new ScrollView { Content = body };
+        _reason.TextChanged += (_, _) => RefreshEnabledState();
         RefreshEnabledState();
     }
 
     protected override void Refresh() => RefreshEnabledState();
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    protected override void OnAppearing()
+    {
+        RefreshEnabledState();
+        Coordinator.Changed -= OnDraftContextChanged;
+        Coordinator.Changed += OnDraftContextChanged;
+        base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        Coordinator.Changed -= OnDraftContextChanged;
+        RetireDraft();
+        base.OnDisappearing();
+    }
+
+    private void OnDraftContextChanged(object? sender, EventArgs args)
+    {
+        // The base page defers refresh while the review/save action gate is held.
+        long appearance = CaptureAppearanceGeneration();
+        if (MatchesRunner() || IsOwnSave()) return;
+        // Do not lose a real invalidation if a later notification restores the old selection.
+        void ClearStaleDraft()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) RetireDraft();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(ClearStaleDraft);
+        else ClearStaleDraft();
+    }
+
+    private void RetireDraft()
+    {
+        _retired = true;
+        _review.Dismiss();
+        _clearingDraft = true;
+        try
+        {
+            _draft.IsVisible = _draft.IsEnabled = false;
+            _summary.Text = string.Empty;
+            _amount.Text = _reason.Text = string.Empty;
+            _percent.Text = string.Empty;
+            _date.Date = null;
+            _time.Time = null;
+            _refund.IsToggled = _exchange.IsToggled = _forceCareerVisible.IsToggled = false;
+            _amount.IsEnabled = _reason.IsEnabled = false;
+            _percent.IsEnabled = false;
+            _date.IsEnabled = _time.IsEnabled = false;
+            _refund.IsEnabled = _exchange.IsEnabled = _forceCareerVisible.IsEnabled = false;
+            _amountValidation.Text = string.Empty;
+            _amountValidation.IsVisible = false;
+            _optionsBody.IsVisible = false;
+            _options.IsEnabled = _gain.IsEnabled = _spend.IsEnabled = false;
+            _progress.IsRunning = _progress.IsVisible = false;
+            _saveStatus.Text = _recorded && IsSameRunnerContext() && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                ? Text("Entry saved. Return to Career to continue.") : _reopenMessage;
+            _saveStatus.IsVisible = true;
+        }
+        finally { _clearingDraft = false; }
+    }
 
     private static Switch ToggleRow(VerticalStackLayout body, string label, string automationId)
     {
@@ -197,14 +273,37 @@ public sealed class CareerManualNuyenPage : NativePageBase
         return toggle;
     }
 
+    private bool IsSameRunnerContext()
+        => Coordinator.SaveFeedbackContext.Selection == _selectionGeneration
+           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _editor.WorkspaceId;
+
+    private bool MatchesRunnerIdentity() => !_retired && IsSameRunnerContext();
+
     private bool MatchesRunner()
-        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-           && Coordinator.State.ContentRevision == _editor.ContentRevision;
+        => MatchesRunnerIdentity() && Coordinator.State.ContentRevision == _editor.ContentRevision;
+
+    private bool CanReturn(long appearance)
+        => IsCurrentAppearanceGeneration(appearance) && MatchesRunnerIdentity()
+           && Navigation.ModalStack.Count == 0
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool IsOwnSave()
+        => (_saving || _recorded) && MatchesRunnerIdentity() && _editor.ContentRevision < long.MaxValue
+           && Coordinator.State.ContentRevision == _editor.ContentRevision + 1;
 
     private void RefreshEnabledState()
     {
-        bool revisionMatches = !_attempted && MatchesRunner();
+        if (_clearingDraft) return;
+        bool matches = MatchesRunner();
+        // A successful submission advances one revision; only its own context may retain progress.
+        if (!matches && !IsOwnSave())
+        {
+            RetireDraft();
+            return;
+        }
+        bool revisionMatches = !_attempted && matches && !IsPageActionRunning && !_reviewing;
+        _draft.IsVisible = !_review.IsPending;
         _amountValidation.IsVisible = revisionMatches && !TryReadAmount(out _);
         bool inputsValid = TryReadInputs(out int amount, out decimal percent);
         bool gainValid = inputsValid
@@ -227,10 +326,9 @@ public sealed class CareerManualNuyenPage : NativePageBase
         _options.IsEnabled = revisionMatches;
         _progress.IsVisible = _saving;
         _progress.IsRunning = _saving;
-        _saveStatus.IsVisible = _attempted || !MatchesRunner();
-        _saveStatus.Text = Text(_saving ? "Saving entry…"
-            : _recorded ? "Entry saved. Return to Career to continue."
-            : "Reopen the runner and check its balance before trying again.");
+        _saveStatus.IsVisible = _attempted;
+        _saveStatus.Text = _saving ? Text("Saving entry…")
+            : _recorded ? Text("Entry saved. Return to Career to continue.") : _reopenMessage;
         _amount.IsEnabled = revisionMatches;
         _percent.IsEnabled = revisionMatches && !_exchange.IsToggled;
         _reason.IsEnabled = revisionMatches;
@@ -266,7 +364,10 @@ public sealed class CareerManualNuyenPage : NativePageBase
 
     private async Task ApplyAsync(CharacterCareerManualNuyenAction action)
     {
-        if (_attempted || !MatchesRunner()) return;
+        RefreshEnabledState();
+        if (_attempted || _reviewing || !MatchesRunner()) return;
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanReturn(appearance)) return;
         if (!TryReadInputs(out int amount, out decimal percent)
             || !CharacterCareerManualNuyenRules.TryQuote(
                 _editor.Nuyen,
@@ -305,13 +406,20 @@ public sealed class CareerManualNuyenPage : NativePageBase
             _refund.IsToggled,
             _exchange.IsToggled,
             _forceCareerVisible.IsToggled);
-        long appearance = CaptureAppearanceGeneration();
-        if (!await DisplayAlertAsync(Text("Review entry"),
+        bool confirmed;
+        _reviewing = true;
+        try
+        {
+            Task<bool> pending = _review.ShowAsync(
                 CareerExpenseReviewText.NewEntry(quote!.KarmaExpenseAmount, quote.UpdatedKarma,
                     quote.NuyenExpenseAmount, quote.UpdatedNuyen, request.Reason, localDate),
-                Text("Confirm"), Text("Cancel"))
-            || !IsCurrentAppearanceGeneration(appearance) || !MatchesRunner()
-            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+                () => !_attempted && MatchesRunner() && CanReturn(appearance), RetireDraft);
+            RefreshEnabledState();
+            confirmed = await pending;
+        }
+        finally { _reviewing = false; }
+        RefreshEnabledState();
+        if (!confirmed || !CanReturn(appearance) || !MatchesRunner()) return;
         _attempted = true;
         _saving = true;
         RefreshEnabledState();
@@ -320,13 +428,13 @@ public sealed class CareerManualNuyenPage : NativePageBase
             // Keep the original request immutable while the action is pending.
             // The existing coordinator/presenter retains owner and save admission.
             await Coordinator.ApplyCareerManualNuyenEditAsync(request);
-            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsDirty
+            _recorded = MatchesRunnerIdentity() && Coordinator.State.Error is null && !Coordinator.State.IsBusy
+                && Coordinator.State.ConflictState is null && !Coordinator.State.IsDirty
                 && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-                && Coordinator.State.ContentRevision > _editor.ContentRevision;
-            if (_recorded && IsCurrentAppearanceGeneration(appearance)
-                && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
-                await Navigation.PopAsync();
+                && _editor.ContentRevision < long.MaxValue
+                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
+                && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
+            if (_recorded && CanReturn(appearance)) await Navigation.PopAsync();
         }
         finally
         {

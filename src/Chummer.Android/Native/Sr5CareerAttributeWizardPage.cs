@@ -71,10 +71,13 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(editor);
         PreferencesSr5CareerCheckpointOwnerAuthority ownerAuthority = new();
+        var account = coordinator.State.DisplayOwnerContext;
         Sr5CareerAttributeLiveCheckpointAuthority checkpointAuthority = new(
             ownerAuthority,
             editor,
-            () => new RunnerSessionSr5CareerAttributePresenter(coordinator).Binding, coordinator);
+            () => new RunnerSessionSr5CareerAttributePresenter(coordinator).Binding, coordinator,
+            account, () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null,
+            standaloneReview: true);
         return new(
             Sr5CareerAttributeCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);
@@ -271,6 +274,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
     private void RefreshEnabledState()
     {
         var view = RecoveryView();
+        bool discard = CanDiscardSuperseded();
         bool showChoices = view.CanChoose || view.CanResume;
         _choices.IsVisible = showChoices;
         _attributes.IsVisible = showChoices;
@@ -292,11 +296,12 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
                 _selected.KarmaCost.ToString(CultureInfo.InvariantCulture),
                 _selected.AvailableKarma.ToString(CultureInfo.InvariantCulture),
                 (_selected.AvailableKarma - Math.Max(0, _selected.KarmaCost)).ToString(CultureInfo.InvariantCulture));
-        _pending.IsVisible = view.CanCheck;
-        _pendingSummary.Text = view.ReviewedQuote is { } reviewed ? AttributeLabel(reviewed) : string.Empty;
-        _pendingBurnedEdge.IsVisible = view.ReviewedQuote is { RepairsBurnedEdge: true };
+        var pendingQuote = discard ? _checkpoint!.Draft.Quote : view.ReviewedQuote;
+        _pending.IsVisible = view.CanCheck || discard;
+        _pendingSummary.Text = pendingQuote is { } reviewed ? AttributeLabel(reviewed) : string.Empty;
+        _pendingBurnedEdge.IsVisible = pendingQuote is { RepairsBurnedEdge: true };
         _pendingBurnedEdge.Text = _pendingBurnedEdge.IsVisible
-            ? $"{Text("Burned Edge")}: {view.ReviewedQuote!.BurnedEdgePoints} → {_checkpoint!.Draft.Plan.SavedBurnedEdgePoints}"
+            ? $"{Text("Burned Edge")}: {pendingQuote!.BurnedEdgePoints} → {_checkpoint!.Draft.Plan.SavedBurnedEdgePoints}"
             : string.Empty;
         _liveBalance.IsVisible = view.AvailableKarma.HasValue;
         _liveBalance.Text = view.AvailableKarma is { } available
@@ -306,14 +311,18 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
             ? _selected is null ? Text("No exact attribute projection is available.")
                 : Sr5CareerAttributeDraft.BlockerText(_selected.Blocker)
             : string.Empty;
-        if (_checkpointLoaded && !_checkpointBlocked && !showChoices && !view.CanCheck)
+        if (discard)
+            _recovery.Text = Text("Open the original runner and account to review this advancement. If the runner changed, discard the old review first.");
+        else if (_checkpointLoaded && !_checkpointBlocked && !showChoices && !view.CanCheck)
             _recovery.Text = Text("Reopen the original runner with the same account to check the saved advancement.");
         _review.IsVisible = view.CanChoose;
         _review.IsEnabled = view.CanChoose && !IsPageActionRunning
             && _selected is { CanAdvance: true }
             && CharacterCareerAttributeAdvanceRules.IsCoherent(_selected);
-        _resume.IsVisible = _abandon.IsVisible = view.CanResume;
-        _resume.IsEnabled = _abandon.IsEnabled = view.CanResume && !IsPageActionRunning;
+        _resume.IsVisible = view.CanResume;
+        _resume.IsEnabled = view.CanResume && !IsPageActionRunning;
+        _abandon.IsVisible = view.CanResume || discard;
+        _abandon.IsEnabled = _abandon.IsVisible && !IsPageActionRunning;
         _resolve.IsVisible = view.CanCheck;
         _resolve.IsEnabled = view.CanCheck && !_checkingAdvancement && !IsPageActionRunning;
         _resolve.Text = _checkingAdvancement ? Text("Checking saved advancement…") : Text("Check saved result");
@@ -321,7 +330,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task OpenReviewAsync()
     {
-        if (!RecoveryView().CanChoose) return;
+        if (!RecoveryView().CanChoose || _selected is null) return;
         long appearance = CaptureAppearanceGeneration();
         Sr5CareerRunnerGuard.RequireCreated(
             new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding);
@@ -347,6 +356,8 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         }
 
         Sr5CareerAttributeCheckpoint candidate = Sr5CareerAttributeCheckpoint.FromDraft(draft);
+        if (_checkpointAuthority is Sr5CareerAttributeLiveCheckpointAuthority live)
+            candidate = live.BindStandaloneReview(candidate);
         var created = await Task.Run(() =>
         {
             bool success = _store.TryCreate(candidate, out var saved, out var failure);
@@ -474,11 +485,27 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         }
     }
 
+    private bool CanDiscardSuperseded()
+        => _checkpointLoaded && !_checkpointBlocked && _checkpoint is not null
+            && _checkpointAuthority is Sr5CareerAttributeLiveCheckpointAuthority live
+            && live.CanDiscardSuperseded(_checkpoint);
+
+    private bool IsCurrentReviewRequest(long appearance, long read, Sr5CareerRunnerBinding binding)
+        => IsCurrentAppearanceGeneration(appearance) && read == _checkpointReadGeneration
+            && _checkpointAuthority.CurrentOwnerId != Guid.Empty
+            && new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding == binding
+            && Navigation.ModalStack.Count == 0
+            && (Navigation.NavigationStack.Count == 0 || Navigation.NavigationStack.Last() == this);
+
     private async Task AbandonReviewedAsync()
     {
-        if (!RecoveryView().CanResume) return;
+        bool superseded = CanDiscardSuperseded();
+        if (!superseded && !RecoveryView().CanResume) return;
         long appearance = CaptureAppearanceGeneration();
-        if (_checkpoint is null || !_checkpointAuthority.OwnsReviewed(_checkpoint))
+        long read = _checkpointReadGeneration;
+        var binding = new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding;
+        if (!IsCurrentReviewRequest(appearance, read, binding)) return;
+        if (_checkpoint is null || (!superseded && !_checkpointAuthority.OwnsReviewed(_checkpoint)))
         {
             await DisplayAlertAsync(
                 Text("Cannot abandon"),
@@ -486,32 +513,41 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
-        var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
+        var original = _checkpoint;
+        var expected = Sr5CareerAttributeCheckpointCas.From(original);
         bool confirmed = await DisplayAlertAsync(
             Text("Abandon reviewed attribute?"),
             Text("This removes only the durable review checkpoint and does not change the runner."),
             Text("Abandon"),
             Text("Keep"));
-        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || !RecoveryView().CanResume)
+        if (!confirmed || !IsCurrentReviewRequest(appearance, read, binding)
+            || !ReferenceEquals(_checkpoint, original)
+            || !(superseded ? CanDiscardSuperseded() : RecoveryView().CanResume))
         {
             return;
         }
         var removed = await Task.Run(() =>
         {
-            bool success = _store.TryDeleteReviewed(expected, out var failure);
+            string failure;
+            bool success = superseded
+                ? _store.TryDiscardSuperseded(original, out failure)
+                : _store.TryDeleteReviewed(expected, out failure);
             return (Success: success, Blocker: failure);
         });
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        if (!IsCurrentReviewRequest(appearance, read, binding) || !ReferenceEquals(_checkpoint, original)) return;
         string blocker = removed.Blocker;
         if (!removed.Success)
         {
             await LoadRecoveryCheckpointAsync();
             if (!IsCurrentAppearanceGeneration(appearance)) return;
-            await DisplayAlertAsync(Text("Checkpoint not deleted"), blocker, Text("OK"));
+            await DisplayAlertAsync(Text("Checkpoint not deleted"), Text(blocker), Text("OK"));
             return;
         }
         _checkpoint = null;
         _recoveryDraft = null;
+        // A stale review's quote is never a substitute for the current editor.
+        _selected = _editor.Attributes.FirstOrDefault();
+        _attributes.SelectedIndex = _selected is null ? -1 : 0;
         _recovery.Text = string.Empty;
         RefreshEnabledState();
     }
@@ -553,6 +589,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
                 _recovery.Text = string.Empty;
                 return;
             }
+            if (CanDiscardSuperseded()) return;
             if (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
             {
                 if (!checkpoint.TryResume(_editor, out Sr5CareerAttributeDraft draft, out _)
@@ -604,6 +641,9 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
     private readonly ISr5CareerAttributeCheckpointAuthority _checkpointAuthority;
     private readonly Button _apply;
     private readonly Label _blocker;
+    private readonly View _privateSummary;
+    private readonly View _privateDetails;
+    private readonly bool _hasPrivateDetails;
     private int _attempted;
 
     internal Sr5CareerAttributeReviewPage(
@@ -650,7 +690,9 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
             diff.Add(NativeTheme.Metric(Text("Burned Edge"),
                 $"{_draft.Quote.BurnedEdgePoints} → {_draft.Plan.SavedBurnedEdgePoints}"));
         }
-        body.Add(NativeTheme.Card(diff));
+        _privateSummary = NativeTheme.Card(diff);
+        _privateSummary.AutomationId = "sr5-career-attribute-review-summary";
+        body.Add(_privateSummary);
         VerticalStackLayout technical = new() { Spacing = 8 };
         technical.Add(NativeTheme.Metric(Text("Attribute Karma points"),
             $"{_draft.Quote.KarmaPoints} → {_draft.Plan.SavedAttributeKarmaPoints}"));
@@ -663,6 +705,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         technical.Add(NativeTheme.Metric(Text("Date"), _draft.Plan.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
         technical.Add(NativeTheme.Metric(Text("Undo"), $"{_draft.Plan.KarmaUndoType} · {_draft.Plan.UndoObjectId}"));
         _blocker = NativeTheme.Body(string.Empty, NativeTheme.Danger);
+        _blocker.AutomationId = "sr5-career-attribute-apply-status";
         body.Add(_blocker);
         _apply = NativeTheme.PrimaryButton(Text("Confirm advancement"));
         _apply.AutomationId = "sr5-career-attribute-apply";
@@ -678,12 +721,50 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         technical.Add(NativeTheme.Body(
             Text("The exact checkpoint moves to Applying before mutation. Success is shown only after atomic save and a fresh recoverable receipt projection match the reviewed identity, costs and digests."),
             NativeTheme.Muted));
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-review-details"));
+        _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-review-details");
+        _hasPrivateDetails = _privateDetails.IsVisible;
+        body.Add(_privateDetails);
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
     }
 
     protected override void Refresh() => RefreshEnabledState();
+
+    protected override void OnPageActionAvailabilityChanged() => RefreshEnabledState();
+
+    protected override void OnAppearing()
+    {
+        _privateSummary.IsVisible = _privateDetails.IsVisible = false;
+        base.OnAppearing();
+    }
+
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Coordinator.Changed -= OnPrivacyContextChanged;
+        Coordinator.Changed += OnPrivacyContextChanged;
+        RefreshEnabledState();
+        return Task.CompletedTask;
+    }
+
+    protected override void OnDisappearing()
+    {
+        Coordinator.Changed -= OnPrivacyContextChanged;
+        _privateSummary.IsVisible = _privateDetails.IsVisible = _apply.IsEnabled = false;
+        base.OnDisappearing();
+    }
+
+    private void OnPrivacyContextChanged(object? sender, EventArgs args)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        void RefreshCurrent()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+        }
+        // Privacy cannot wait for the base page's pending-action refresh guard.
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(RefreshCurrent);
+        else RefreshCurrent();
+    }
 
     private void RefreshEnabledState()
     {
@@ -693,14 +774,24 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
             && _checkpoint.MatchesActionDraft(_draft)
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
         bool attempted = Volatile.Read(ref _attempted) != 0;
-        _apply.IsEnabled = current && !attempted;
-        _blocker.Text = attempted
-            ? _checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
-                ? Text("Saving attribute advancement and Karma expense. Please wait for the saved result.")
-                : Text("The one-shot apply is running or awaiting authoritative recovery.")
-            : !current
-                ? Text("The runner revision, owner, quote, or durable checkpoint changed. This preview cannot apply.")
-                : string.Empty;
+        _privateSummary.IsVisible = current;
+        _privateDetails.IsVisible = current && _hasPrivateDetails;
+        _apply.IsEnabled = current && !attempted && !IsPageActionRunning;
+        // A confirmed action cannot still be Reviewed once its save begins.
+        // Progress never makes the preview actionable or restores private data.
+        bool submitted = attempted
+            && _checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            && _checkpoint.MatchesActionDraft(_draft)
+            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        bool saving = attempted && IsPageActionRunning && (current || submitted);
+        NativeTheme.BindColor(_blocker, global::Microsoft.Maui.Controls.Label.TextColorProperty,
+            saving ? NativeTheme.Muted : NativeTheme.Danger);
+        if (saving)
+            _blocker.Text = Text("Saving attribute advancement and Karma expense. Please wait for the saved result.");
+        else if (submitted || attempted && current)
+            _blocker.Text = Text("Reopen the original runner with the same account to check the saved advancement.");
+        else
+            _blocker.Text = current ? string.Empty : Text("This review is out of date. Reopen Attributes to review the change.");
     }
 
     private async Task ApplyAsync()
@@ -727,7 +818,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         string blocker = transition.Blocker;
         if (!transition.Began)
         {
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsAccount(_checkpoint)) return;
             await DisplayAlertAsync(
                 Text("Apply blocked"),
                 blocker,
@@ -748,7 +839,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
             _store);
         if (result.Status == Sr5CareerAttributeApplyStatus.OutcomeUnknown)
         {
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsAccount(_checkpoint)) return;
             await DisplayAlertAsync(
                 Text("Outcome unresolved"),
                 Format("{0} The Applying checkpoint cannot be cleared or replayed.", result.Message),
@@ -761,7 +852,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
                 Sr5CareerAttributeCheckpointCas.From(applying), result.Resolution, out var saved, out var failure);
             return (Recorded: recorded, Saved: saved, Blocker: failure);
         });
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsAccount(_checkpoint)) return;
         Sr5CareerAttributeCheckpoint resolved = outcome.Saved;
         blocker = outcome.Blocker;
         if (!outcome.Recorded)
@@ -796,6 +887,10 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
     private readonly Sr5CareerAttributeCheckpointStore _store;
     private readonly ISr5CareerAttributeCheckpointAuthority _checkpointAuthority;
     private readonly Label _durability;
+    private readonly View _privateSummary;
+    private readonly View _privateDetails;
+    private readonly bool _hasPrivateDetails;
+    private readonly Button _acknowledge;
 
     internal Sr5CareerAttributeReceiptPage(
         RunnerSessionCoordinator coordinator,
@@ -833,7 +928,9 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
         if (receipt.BurnedEdgePointsBefore != receipt.BurnedEdgePointsAfter)
             details.Add(NativeTheme.Metric(Text("Burned Edge"), $"{receipt.BurnedEdgePointsBefore} → {receipt.BurnedEdgePointsAfter}"));
         details.Add(NativeTheme.Metric(Text("Expense"), receipt.ExpenseAmount.ToString(CultureInfo.InvariantCulture)));
-        body.Add(NativeTheme.Card(details));
+        _privateSummary = NativeTheme.Card(details);
+        _privateSummary.AutomationId = "sr5-career-attribute-receipt-summary";
+        body.Add(_privateSummary);
         VerticalStackLayout technical = new() { Spacing = 8 };
         technical.Add(NativeTheme.Metric(Text("Attribute Karma"), $"{receipt.AttributeKarmaBefore} → {receipt.AttributeKarmaAfter}"));
         technical.Add(NativeTheme.Metric(Text("Transaction"), receipt.TransactionId.ToString("D")));
@@ -850,12 +947,13 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
                 receipt.RuleDigest,
                 checkpoint.Draft.OwnerId.ToString("D")),
             NativeTheme.Muted));
-        Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
+        _acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
-        acknowledge.AutomationId = "sr5-career-attribute-receipt-acknowledge";
-        acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        _acknowledge.AutomationId = "sr5-career-attribute-receipt-acknowledge";
+        _acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
+            if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
             long appearance = CaptureAppearanceGeneration();
             var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
@@ -863,7 +961,7 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
                 bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
                 return (Success: success, Blocker: failure);
             });
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
             string blocker = removed.Blocker;
             if (!removed.Success)
             {
@@ -872,14 +970,61 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
             }
             await Navigation.PopToRootAsync();
         });
-        body.Add(acknowledge);
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-receipt-details"));
+        body.Add(_acknowledge);
+        _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-receipt-details");
+        _hasPrivateDetails = _privateDetails.IsVisible;
+        body.Add(_privateDetails);
         Content = new ScrollView { Content = body };
         Refresh();
     }
 
+    protected override void OnPageActionAvailabilityChanged() => Refresh();
+
+    protected override void OnAppearing()
+    {
+        _privateSummary.IsVisible = _privateDetails.IsVisible = false;
+        base.OnAppearing();
+    }
+
+    protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Coordinator.Changed -= OnPrivacyContextChanged;
+        Coordinator.Changed += OnPrivacyContextChanged;
+        Refresh();
+        return Task.CompletedTask;
+    }
+
+    protected override void OnDisappearing()
+    {
+        Coordinator.Changed -= OnPrivacyContextChanged;
+        _privateSummary.IsVisible = _privateDetails.IsVisible = _acknowledge.IsEnabled = false;
+        base.OnDisappearing();
+    }
+
+    private void OnPrivacyContextChanged(object? sender, EventArgs args)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        void RefreshCurrent()
+        {
+            if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(RefreshCurrent);
+        else RefreshCurrent();
+    }
+
     protected override void Refresh()
     {
+        bool owned = _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        _privateSummary.IsVisible = owned;
+        _privateDetails.IsVisible = owned && _hasPrivateDetails;
+        _acknowledge.IsEnabled = owned && !IsPageActionRunning;
+        if (!owned)
+        {
+            _durability.Text = Text("Reopen the original runner with the same account to check the saved advancement.");
+            NativeTheme.BindColor(_durability, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+            return;
+        }
         long savedRevision = checked(_checkpoint.Draft.ExpectedContentRevision + 1);
         bool stillExact = Coordinator.State.WorkspaceId == _checkpoint.Draft.WorkspaceId
             && Coordinator.State.ContentRevision == savedRevision

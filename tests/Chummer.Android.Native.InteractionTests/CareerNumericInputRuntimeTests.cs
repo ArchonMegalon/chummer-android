@@ -64,10 +64,10 @@ internal static partial class AfterRunAuthorityHarness
             var navigation = new NavigationPage(new ContentPage());
             await navigation.PushAsync(page, false);
             var window = new Window(navigation);
-            bool confirmBooking = false;
-            using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(confirmBooking));
+            using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(false));
             await alerts.PreflightAsync();
             await ui.BeginAsyncVoid(() => NumericLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(15));
+            Task? pendingReview = null;
             try
             {
                 T Find<T>(string suffix) where T : Element => NumericElements(page).OfType<T>()
@@ -111,31 +111,28 @@ internal static partial class AfterRunAuthorityHarness
                         : !Find<Label>("amount-validation").IsVisible, "A Core amount boundary was rejected.");
                 }
                 amount.Text = "5";
-                if (createExpense && currency == "nuyen")
+                if (currency == "nuyen")
                 {
                     Entry percentage = Find<Entry>("percent");
-                    Label hint = Find<Label>("percent-validation");
+                    Label? hint = createExpense ? Find<Label>("percent-validation") : null;
                     foreach (string invalidRate in new[] { "1000.001", "100.0099", "1000.0000000000000000000000000000001" })
                     {
                         Require(percentage.MaxLength >= invalidRate.Length,
                             "The native percentage editor would silently shorten the pasted rate.");
                         percentage.Text = invalidRate;
-                        Require(percentage.Text == invalidRate && hint.IsVisible && !action.IsEnabled,
+                        Require(percentage.Text == invalidRate && (hint is null || hint.IsVisible) && !action.IsEnabled,
                             "An invalid percentage must stay editable and visibly block the transaction.");
                         var current = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                         Require(current.Document.Content == before.Document.Content && current.SavedRevision == before.SavedRevision
                             && current.ContentRevision == before.ContentRevision, "An invalid percentage mutated the saved entry.");
                     }
                     percentage.Text = "99.25";
-                    Require(!hint.IsVisible && action.IsEnabled, "A valid two-place percentage did not restore the action.");
+                    Require((hint is null || !hint.IsVisible) && action.IsEnabled, "A valid two-place percentage did not restore the action.");
                     percentage.Text = "100.00000";
-                    Require(!hint.IsVisible && action.IsEnabled, "Harmless trailing zeros changed the accepted percentage.");
+                    Require((hint is null || !hint.IsVisible) && action.IsEnabled, "Harmless trailing zeros changed the accepted percentage.");
                 }
                 Require(action.IsEnabled && !Find<Label>("amount-validation").IsVisible,
                     "Correcting the amount did not restore the ordinary action.");
-                await ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()).WaitAsync(TimeSpan.FromSeconds(15));
-                var afterCancel = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
-                RequireSameRewardDocument(before, afterCancel);
                 var balances = XElement.Parse(before.Document.Content);
                 int initialKarma = (int)balances.Element("karma")!;
                 decimal initialNuyen = (decimal)balances.Element("nuyen")!;
@@ -146,12 +143,38 @@ internal static partial class AfterRunAuthorityHarness
                 string expectedBalance = Sr5CareerFlowStrings.Format("New balance · {0} Karma · {1} Nuyen",
                     initialKarma + (currency == "karma" ? delta : 0),
                     initialNuyen + (currency == "nuyen" ? delta : 0));
-                Require(alerts.Titles.Last() == Sr5CareerFlowStrings.Text("Review entry")
-                    && alerts.Messages.Last().Contains(expectedChange)
-                    && alerts.Messages.Last().Contains(expectedBalance) && action.IsEnabled,
-                    $"Expected {expectedChange} and {expectedBalance} in the review. Displayed {alerts.Messages.Last()}; editable={action.IsEnabled}.");
-                confirmBooking = true;
-                await ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()).WaitAsync(TimeSpan.FromSeconds(15));
+                int previousReviewAlerts = alerts.Titles.Count;
+                string actionSuffix = createExpense ? "ok" : spend ? "spend" : "gain";
+                pendingReview = BeginCareerExpenseReview(ui, page, prefix, actionSuffix);
+                string displayedReview = Find<Label>("review-text").Text ?? string.Empty;
+                RequireCareerExpenseReview(page, prefix, displayedReview);
+                Require(alerts.Titles.Count == previousReviewAlerts, "An expense review exposed private text in a platform alert.");
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Button canceledConfirm = Find<Button>("review-confirm");
+                Button canceledCancel = Find<Button>("review-cancel");
+                PropagateExpenseClick(canceledCancel);
+                await pendingReview;
+                pendingReview = null;
+                RequireCareerExpenseReviewCleared(page, prefix);
+                Require(amount.Text == "5" && amount.IsEnabled, "Cancel lost the corrected editable amount.");
+                var afterCancel = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                RequireSameRewardDocument(before, afterCancel);
+                Require(displayedReview.Contains(expectedChange) && displayedReview.Contains(expectedBalance) && action.IsEnabled,
+                    $"Expected {expectedChange} and {expectedBalance} in the review. Displayed {displayedReview}; editable={action.IsEnabled}.");
+                pendingReview = BeginCareerExpenseReview(ui, page, prefix, actionSuffix);
+                RequireCareerExpenseReview(page, prefix, displayedReview);
+                PropagateExpenseClick(canceledConfirm);
+                PropagateExpenseClick(canceledCancel);
+                Require(!pendingReview.IsCompleted, "A canceled review callback completed a different review.");
+                RequireCareerExpenseReview(page, prefix, displayedReview);
+                RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Button confirmed = Find<Button>("review-confirm");
+                PropagateExpenseClick(confirmed);
+                PropagateExpenseClick(confirmed);
+                await pendingReview;
+                pendingReview = null;
+                RequireCareerExpenseReviewCleared(page, prefix);
+                Require(alerts.Titles.Count == previousReviewAlerts, "Confirm escaped into a native review alert.");
                 var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 var oldXml = XElement.Parse(before.Document.Content);
                 var savedXml = XElement.Parse(saved.Document.Content);
@@ -174,6 +197,7 @@ internal static partial class AfterRunAuthorityHarness
             finally
             {
                 NumericLifecycle(page, "OnDisappearing");
+                if (pendingReview is not null) await pendingReview;
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
         }

@@ -45,6 +45,7 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             OwnerScope original = owners.Current;
                             owners.Set(new OwnerScope("career-save-other"));
+                            RequireManualExpenseDraftCleared(page!, currency);
                             owners.Set(original);
                         }
                     }
@@ -130,11 +131,11 @@ internal static partial class AfterRunAuthorityHarness
                 using var alerts = new IssuedPageAlerts(page, window, args => args.SetResult(true));
                 await alerts.PreflightAsync();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                var body = (VerticalStackLayout)FindCareerExpense<Entry>(page, prefix, "amount").Parent!;
                 var options = body.Children.OfType<VerticalStackLayout>().Single(x => x.AutomationId == prefix + "-options");
                 var toggle = body.Children.OfType<Button>().Single(x => x.AutomationId == prefix + "-options-toggle");
                 gain = body.Children.OfType<Button>().Single(x => x.AutomationId == prefix + "-gain");
-                progress = body.Children.OfType<ActivityIndicator>().Single(x => x.AutomationId == prefix + "-save-progress");
+                progress = FindCareerExpense<ActivityIndicator>(page, prefix, "save-progress");
                 Require(!options.IsVisible && body.Children.IndexOf(gain) < body.Children.IndexOf(toggle),
                     "Optional bookkeeping fields hide the main Career action.");
                 ((IButtonController)toggle).SendClicked();
@@ -151,7 +152,7 @@ internal static partial class AfterRunAuthorityHarness
                     owners.Set(original);
                     page.GetType().GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
                     Require(!gain.IsEnabled && !toggle.IsEnabled
-                        && body.Children.OfType<Label>().Single(x => x.AutomationId == prefix + "-save-status").IsVisible,
+                        && FindCareerExpense<Label>(page, prefix, "save-status").IsVisible,
                         "Owner ABA revived a stale manual booking or left it silently disabled.");
                     ((IButtonController)gain).SendClicked();
                     await ui.DrainDispatchedAsyncVoidAsync();
@@ -162,9 +163,28 @@ internal static partial class AfterRunAuthorityHarness
                     Console.WriteLine($"PASS Career {currency}/owner-aba-before: stale action rejected, guidance visible, saved bytes unchanged.");
                     continue;
                 }
-                observing = true;
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)gain).SendClicked()));
-                observing = false;
+                Task booking = BeginCareerExpenseReview(ui, page, prefix, "gain");
+                try
+                {
+                    string review = FindCareerExpense<Label>(page, prefix, "review-text").Text!;
+                    RequireCareerExpenseReview(page, prefix, review);
+                    Require(alerts.Titles.Count == 0, "Manual entry used a private native review alert.");
+                    RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                    observing = true;
+                    PropagateExpenseClick(FindCareerExpense<Button>(page, prefix, "review-confirm"));
+                    await JoinIssuedPageAsync(booking);
+                }
+                finally
+                {
+                    observing = false;
+                    if (!booking.IsCompleted)
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await booking;
+                    }
+                }
+                RequireCareerExpenseReviewCleared(page, prefix);
+                if (scenario == "owner-aba-during") RequireManualExpenseDraftCleared(page, currency);
                 if (scenario is "saved" or "departure")
                     Require(shellListsAfterSave == 0,
                         "An exact durable economy save unnecessarily repeated shell roster/inbound synchronization.");

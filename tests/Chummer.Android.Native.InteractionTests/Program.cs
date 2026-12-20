@@ -793,6 +793,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunCareerQualityAsync(args[1]);
             return;
         }
+        if (args.Length == 1 && args[0] == "--career-attribute-recovery")
+        {
+            await AfterRunAuthorityHarness.RunSr5AttributeRecoveryPageAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--career-knowledge-recovery")
         {
             await AfterRunAuthorityHarness.RunSr5KnowledgeRecoveryPageAsync();
@@ -801,6 +806,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 3 && args[0] == "--career-skill-discard-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerSkillDiscardAsync(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--career-group-discard-content-root")
+        {
+            await AfterRunAuthorityHarness.RunCareerSkillGroupDiscardAsync(args[1], args[2]);
             return;
         }
         if (args.Length == 3 && args[0] == "--career-saved-profile-content-root")

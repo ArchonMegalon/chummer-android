@@ -1105,6 +1105,9 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
     private readonly Label _revision;
     private readonly Label _savedSync;
     private readonly Chummer.Application.Owners.OwnerContextStamp? _savedOwner;
+    private readonly Sr5AfterRunRewardRunnerBinding _selection;
+    private readonly Border _summary;
+    private bool _acknowledged;
     private readonly Sr5AfterRunInjuriesView _injuries;
     private readonly Sr5AfterRunExpenseView _expense;
     private CancellationTokenSource? _lifetime;
@@ -1127,8 +1130,9 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _checkpoint = checkpoint;
         _store = store;
         _savedOwner = coordinator.State.DisplayOwnerContext;
+        _selection = coordinator.CaptureAfterRunRewardBinding(checkpoint.Draft.OwnerId);
         _injuries = new(coordinator,
-            () => _store.IsRecordedReceiptForCurrentRunner(_checkpoint)
+            () => IsCurrentReceipt()
                 && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
             RunAsync, page => Navigation.PushAsync(page), pageLifetime: InjuryLifetime);
         Title = Text("Settlement receipt");
@@ -1146,7 +1150,7 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _savedSync = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _savedSync.AutomationId = "sr5-after-run-receipt-saved-sync";
         body.Add(_savedSync);
-        body.Add(NativeTheme.Card(new VerticalStackLayout
+        _summary = NativeTheme.Card(new VerticalStackLayout
         {
             Spacing = 7,
             Children =
@@ -1162,11 +1166,10 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
                 ReceiptIdentity(Text("Receipt"), receipt.ReceiptDigest,
                     "sr5-after-run-receipt-digest")
             }
-        }));
-        _expense = new Sr5AfterRunExpenseView(receipt)
-        {
-            IsVisible = _store.IsRecordedReceiptForCurrentRunner(_checkpoint)
-        };
+        });
+        _summary.AutomationId = "sr5-after-run-receipt-summary";
+        body.Add(_summary);
+        _expense = new Sr5AfterRunExpenseView(receipt);
         body.Add(_expense);
         body.Add(_injuries);
         _status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
@@ -1177,6 +1180,7 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _acknowledge.Clicked += async (_, _) => await RunAsync(AcknowledgeAsync);
         body.Add(_acknowledge);
         Content = new ScrollView { Content = body };
+        RefreshReceipt();
     }
 
     private static View ReceiptIdentity(string title, string value, string automationId)
@@ -1202,30 +1206,61 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = new();
+        RefreshReceipt();
+        Coordinator.Changed -= OnReceiptContextChanged;
+        Coordinator.Changed += OnReceiptContextChanged;
         base.OnAppearing();
     }
 
     protected override void OnDisappearing()
     {
+        Coordinator.Changed -= OnReceiptContextChanged;
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = null;
         base.OnDisappearing();
     }
 
+    private void OnReceiptContextChanged(object? sender, EventArgs args)
+    {
+        // The normal refresh waits for injury reads. Hide a stale receipt immediately.
+        long appearance = CaptureAppearanceGeneration();
+        Dispatcher.Dispatch(() =>
+        {
+            if (IsCurrentAppearanceGeneration(appearance) && _summary.IsVisible && !IsCurrentReceipt())
+                RefreshReceipt();
+        });
+    }
+
     protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
-        => _injuries.LoadAsync(InjuryLifetime());
+        => IsCurrentReceipt() ? _injuries.LoadAsync(InjuryLifetime()) : Task.CompletedTask;
 
     protected override void Refresh()
     {
+        RefreshReceipt();
         _injuries.Refresh();
-        bool owned = _store.IsRecordedReceiptForCurrentRunner(_checkpoint);
+    }
+
+    // A later save may retain this receipt, but a new selection must reopen it.
+    private bool IsCurrentReceipt()
+        => !_acknowledged && Coordinator.State.ConflictState is null
+            && Coordinator.IsCareerNavigationOwnerCurrent(_savedOwner)
+            && _selection.SameSelection(Coordinator.CaptureAfterRunRewardBinding(_checkpoint.Draft.OwnerId))
+            && _store.IsRecordedReceiptForCurrentRunner(_checkpoint);
+
+    private void RefreshReceipt()
+    {
+        bool owned = IsCurrentReceipt();
+        _summary.IsVisible = owned;
+        _injuries.IsVisible = owned;
         _expense.IsVisible = owned;
+        if (!owned) _status.Text = string.Empty;
         _savedSync.Text = owned
             ? Coordinator.AfterRunSavedSyncHint(_checkpoint.Draft.WorkspaceId, _savedOwner) ?? string.Empty
             : string.Empty;
         _savedSync.IsVisible = !string.IsNullOrEmpty(_savedSync.Text);
-        _acknowledge.IsEnabled = owned && !Coordinator.State.IsBusy;
+        _acknowledge.IsVisible = owned;
+        _acknowledge.IsEnabled = owned && _savedOwner is { IsValid: true } && !Coordinator.State.IsBusy;
         _revision.Text = owned
             ? Format(
                 "Recorded revision: {0}. Current saved runner revision: {1}.",
@@ -1237,9 +1272,22 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
 
     private async Task AcknowledgeAsync()
     {
-        if (!_store.TryDeleteApplied(
-                Sr5AfterRunSettlementCheckpointCas.From(_checkpoint),
-                out string blocker))
+        if (Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            || !IsCurrentReceipt() || Coordinator.State.IsBusy) return;
+        if (!Coordinator.TryAcquireDamageJournalOwner(_savedOwner, _checkpoint.Draft.WorkspaceId, out var lease))
+        {
+            RefreshReceipt();
+            _status.Text = Text("The selected runner changed. Reopen After Run for the current saved runner.");
+            return;
+        }
+        string blocker;
+        using (lease)
+        {
+            if (!IsCurrentReceipt()) return;
+            _acknowledged = _store.TryDeleteApplied(
+                Sr5AfterRunSettlementCheckpointCas.From(_checkpoint), out blocker);
+        }
+        if (!_acknowledged)
         {
             _status.Text = blocker;
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);

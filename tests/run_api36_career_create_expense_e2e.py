@@ -213,6 +213,18 @@ def assert_summary(device: shared.Device, karma: str, nuyen: str) -> None:
         raise RuntimeError(f"Expected summary {expected!r}")
 
 
+def review_entry(device: shared.Device, description: str, *, confirm: bool) -> None:
+    device.tap("career-create-expense-ok", scroll=True, timeout=120, max_scrolls=20)
+    review = device.wait("career-create-expense-review-text", timeout=45)
+    if description not in review.attributes.get("text", ""):
+        device.capture("career-create-expense-review-mismatch")
+        raise RuntimeError("The inline review did not show the intended entry description")
+    device.tap(
+        "career-create-expense-review-confirm" if confirm else "career-create-expense-review-cancel",
+        scroll=True, timeout=90, max_scrolls=20,
+    )
+
+
 def prove(device: shared.Device, fixture: Path) -> None:
     device.shell("pm", "clear", shared.PACKAGE)
     prepare_runner(device, fixture.name)
@@ -231,7 +243,12 @@ def prove(device: shared.Device, fixture: Path) -> None:
     device.set_text("career-create-expense-percent", "Percent", "150")
     device.set_text("career-create-expense-description", "Description", "Run payment", scroll=True)
     device.tap("career-create-expense-refund", scroll=True, timeout=90, max_scrolls=20)
-    device.tap("career-create-expense-ok", scroll=True, timeout=120, max_scrolls=20)
+    before_review = workspace_payloads(device)
+    review_entry(device, "Run payment", confirm=False)
+    device.wait("career-create-expense-amount", timeout=45)
+    if workspace_payloads(device) != before_review:
+        raise RuntimeError("Canceling the inline review wrote workspace state")
+    review_entry(device, "Run payment", confirm=True)
     device.wait("career-create-expense-menu-page", timeout=180)
     gained = matching_root(device, "5", "10150")
     gained_row = next(
@@ -253,6 +270,8 @@ def prove(device: shared.Device, fixture: Path) -> None:
     device.tap("career-create-expense-force-career-visible", scroll=True, timeout=90, max_scrolls=20)
     before_no_op = workspace_payloads(device)
     device.tap("career-create-expense-ok", scroll=True, timeout=90, max_scrolls=20)
+    device.assert_text("Entry not recorded", timeout=30)
+    device.back()
     device.wait("career-create-expense-page", timeout=45)
     if workspace_payloads(device) != before_no_op:
         raise RuntimeError("Integral canonical Nuyen exchange no-op wrote workspace state")
@@ -273,7 +292,7 @@ def prove(device: shared.Device, fixture: Path) -> None:
     device.assert_text("Working for the Man", timeout=30)
     device.tap("career-create-expense-refund", scroll=True, timeout=90, max_scrolls=20)
     device.tap("career-create-expense-force-career-visible", scroll=True, timeout=90, max_scrolls=20)
-    device.tap("career-create-expense-ok", scroll=True, timeout=120, max_scrolls=20)
+    review_entry(device, "Working for the Man", confirm=True)
     device.wait("career-create-expense-menu-page", timeout=180)
     exchanged = matching_root(device, "3", "14150")
     conversion = [

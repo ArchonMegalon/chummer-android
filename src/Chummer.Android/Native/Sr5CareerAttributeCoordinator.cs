@@ -138,6 +138,8 @@ public sealed class Sr5CareerAttributeCoordinator(
         Sr5CareerRunnerBinding before = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(before);
         if (!checkpoint.IsStructurallyValid()
+            || ownerAuthority is ISr5CareerAttributeCheckpointAuthority accountAuthority
+                && !accountAuthority.OwnsAccount(checkpoint)
             || ownerAuthority.CurrentOwnerId == Guid.Empty
             || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
             || before.WorkspaceId != checkpoint.Draft.WorkspaceId)
@@ -151,6 +153,8 @@ public sealed class Sr5CareerAttributeCoordinator(
         Sr5CareerRunnerBinding after = presenter.Binding;
         Sr5CareerRunnerGuard.RequireCreated(after);
         if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+            || ownerAuthority is ISr5CareerAttributeCheckpointAuthority accountAuthorityAfter
+                && !accountAuthorityAfter.OwnsAccount(checkpoint)
             || before.WorkspaceId != after.WorkspaceId
             || before.ContentRevision != after.ContentRevision
             || before.SavedRevision != after.SavedRevision)

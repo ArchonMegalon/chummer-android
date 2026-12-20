@@ -1,5 +1,20 @@
 using Chummer.Contracts.Characters;
 
+namespace Chummer.Contracts.Owners
+{
+    public readonly record struct OwnerScope(string NormalizedValue, bool IsLocalSingleUser = false);
+}
+
+namespace Chummer.Application.Owners
+{
+    public readonly record struct OwnerContextStamp(
+        Chummer.Contracts.Owners.OwnerScope Owner, string AuthorityInstanceId, long TransitionRevision)
+    {
+        public bool IsValid => !string.IsNullOrWhiteSpace(Owner.NormalizedValue)
+            && !string.IsNullOrWhiteSpace(AuthorityInstanceId) && TransitionRevision >= 0;
+    }
+}
+
 namespace Chummer.Contracts.Workspaces
 {
     public readonly record struct CharacterWorkspaceId(string Value);
@@ -104,7 +119,7 @@ namespace Chummer.Android.Native
         public long SavedRevision { get; init; }
         public bool IsDirty { get; init; }
         public string? Error { get; init; }
-        public object? DisplayOwnerContext { get; init; }
+        public Chummer.Application.Owners.OwnerContextStamp? DisplayOwnerContext { get; init; }
         public (object? OwnerContext, bool TestOnly) Session { get; init; }
         public object? ConflictState { get; init; }
     }
@@ -112,6 +127,10 @@ namespace Chummer.Android.Native
     public sealed class RunnerSessionCoordinator
     {
         public RunnerSessionStateStub State { get; } = new();
+
+        public bool IsCareerNavigationOwnerCurrent(Chummer.Application.Owners.OwnerContextStamp? expected)
+            => expected is { IsValid: true } && State.DisplayOwnerContext == expected
+                && Equals(State.Session.OwnerContext, expected);
 
         public Task<Chummer.Presentation.Overview.CareerAttributeAdvanceEditorState?>
             PrepareCareerAttributeAdvanceAsync(CancellationToken cancellationToken)
