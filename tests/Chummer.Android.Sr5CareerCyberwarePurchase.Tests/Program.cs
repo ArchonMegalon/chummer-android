@@ -15,10 +15,11 @@ internal static class Program
     {
         try
         {
+            DraftEditsAndRestartRestore();
             ReviewCommitRestartAndUndo();
             UnknownOutcomeNeverReplays();
             StaleReviewIsDiscarded();
-            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (3 scenarios).");
+            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (4 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -26,6 +27,57 @@ internal static class Program
             Console.Error.WriteLine(exception);
             return 1;
         }
+    }
+
+    private static void DraftEditsAndRestartRestore()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), revision: 5);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerCyberwarePurchaseService first = new(authority, workspaces, checkpoints);
+
+        Sr5CareerCyberwarePurchaseSnapshot loaded = first.Load(WorkspaceId);
+        Assert(loaded.CanReview && loaded.Checkpoint is null && loaded.Notice == string.Empty,
+            "new purchase has an exact preview and no restored progress notice");
+        Sr5CareerCyberwarePurchaseSnapshot selected = first.UpdateSelection(loaded,
+            Sr5CareerCyberwarePurchaseSelectionModel.ForSource(loaded.Preparation!.Entries.Single()));
+        Assert(selected.Notice == Sr5CareerCyberwarePurchaseNotices.DraftUpdated
+            && selected.Notice != Sr5CareerCyberwarePurchaseNotices.DraftRestored,
+            "ordinary source selection is a draft update");
+        Assert(selected.CanReview && !selected.CanConfirm,
+            "source selection previews without reviewing or purchasing");
+
+        CharacterCyberwarePurchaseSelection adjustment = selected.Selection with { MarkupPercent = 10m };
+        Sr5CareerCyberwarePurchaseSnapshot adjusted = first.UpdateSelection(selected, adjustment);
+        Assert(adjusted.Notice == Sr5CareerCyberwarePurchaseNotices.DraftUpdated,
+            "ordinary adjustment is a draft update");
+        Assert(adjusted.Selection == adjustment && adjusted.HasMatchingQuote
+            && adjusted.Quote!.ChargedCost != selected.Quote!.ChargedCost,
+            "adjustment refreshes the exact quote");
+        Assert(adjusted.Checkpoint is { Phase: Sr5CareerCyberwarePurchasePhase.Editing,
+            Command: null, Receipt: null } && !adjusted.CanConfirm,
+            "draft edits persist selection without a reviewed command or receipt");
+        Assert(checkpoints.Read(WorkspaceId) == adjusted.Checkpoint, "edited draft is checkpointed");
+
+        Sr5CareerCyberwarePurchaseService restarted = new(authority, workspaces, checkpoints);
+        Sr5CareerCyberwarePurchaseSnapshot restored = restarted.Load(WorkspaceId);
+        Assert(restored.Notice == Sr5CareerCyberwarePurchaseNotices.DraftRestored,
+            "a new service restores genuine saved progress");
+        Assert(restored.NoticeAfterEdit(adjusted.Checkpoint) == Sr5CareerCyberwarePurchaseNotices.DraftUpdated,
+            "refreshing the exact edit does not announce a restoration");
+        Assert(restored.NoticeAfterEdit(null) == restored.Notice
+            && restored.NoticeAfterEdit(selected.Checkpoint) == restored.Notice
+            && restored.NoticeAfterEdit(adjusted.Checkpoint! with { BoundContentRevision = 42 }) == restored.Notice,
+            "reentry, a different selection or another revision must not suppress restoration");
+        var stale = restored with { Notice = Sr5CareerCyberwarePurchaseNotices.ReviewStale };
+        Assert(stale.NoticeAfterEdit(adjusted.Checkpoint) == stale.Notice,
+            "an ordinary edit cannot hide a recovery notice");
+        Assert(restored.Selection == adjustment && restored.Checkpoint == adjusted.Checkpoint
+            && restored.Quote == adjusted.Quote && restored.CanReview && !restored.CanConfirm,
+            "restart preserves the exact draft without treating it as reviewed");
+        Assert(authority.CommitCalls == 0 && workspaces.Xml == CharacterXml()
+            && workspaces.Revision == 5 && workspaces.SavedRevision == 5,
+            "draft edits and restoration do not purchase or change the runner");
     }
 
     private static void ReviewCommitRestartAndUndo()

@@ -194,6 +194,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         Spacing = 14
     };
     private string? _operationNotice;
+    private Sr5CareerCyberwarePurchaseCheckpoint? _editedDraft;
     private readonly VerticalStackLayout _quoteAndActions = new() { Spacing = 12 };
     private Sr5CareerCyberwarePurchasePreview? _preview;
 
@@ -214,7 +215,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _preview = new Sr5CareerCyberwarePurchasePreview(snapshot);
         _quoteAndActions.Clear();
         _body.Clear();
-        AddNotice(_operationNotice ?? snapshot.Notice);
+        AddNotice(_operationNotice ?? snapshot.NoticeAfterEdit(_editedDraft));
+        _editedDraft = null;
         if (snapshot.IsRecoveryUnknown)
         {
             AddRecoveryUnknown();
@@ -267,6 +269,12 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _body.Add(border);
     }
 
+    private void SelectionUpdated(Sr5CareerCyberwarePurchaseSnapshot updated)
+    {
+        _operationNotice = null;
+        _editedDraft = updated.Checkpoint;
+    }
+
     private void AddSelection(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
         CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation!.Entries.SingleOrDefault(candidate =>
@@ -278,12 +286,12 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             source is null
                 ? Text("Choose cyberware")
                 : Format("{0} · {1} · {2} {3}", source.Name, source.Category, source.SourceBook, source.Page),
-            () => Navigation.PushAsync(new Sr5CareerCyberwareCatalogPage(Coordinator)),
+            () => Navigation.PushAsync(new Sr5CareerCyberwareCatalogPage(Coordinator, SelectionUpdated)),
             automationId: "career-cyberware-purchase-source-route"));
         _body.Add(NativeTheme.NavigationRow(
             Text("Grade"),
             grade is null ? Text("Choose a grade") : grade.Name,
-            () => Navigation.PushAsync(new Sr5CareerCyberwareGradePage(Coordinator)),
+            () => Navigation.PushAsync(new Sr5CareerCyberwareGradePage(Coordinator, SelectionUpdated)),
             enabled: source is not null,
             automationId: "career-cyberware-purchase-grade-route"));
     }
@@ -373,7 +381,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 throw new InvalidOperationException(Text("Enter a whole-number Essence discount.")
                     + " " + Sr5CareerPriceAdjustmentInput.Instructions);
             }
-            Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, original with
+            Sr5CareerCyberwarePurchaseSnapshot updated = Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, original with
             {
                 Rating = selectedRating,
                 EssenceDiscountPercent = discount,
@@ -381,7 +389,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 BlackMarketDiscount = blackMarket.IsToggled,
                 FreeCost = freeCost.IsToggled
             });
-            _operationNotice = null;
+            SelectionUpdated(updated);
             return Task.CompletedTask;
         });
         _body.Add(apply);
@@ -657,7 +665,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void AddNotice(string? notice)
     {
-        if (string.IsNullOrWhiteSpace(notice))
+        if (string.IsNullOrWhiteSpace(notice)
+            || notice == Sr5CareerCyberwarePurchaseNotices.DraftUpdated)
             return;
         string message = notice switch
         {
@@ -741,14 +750,17 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
 public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr5CareerCyberwarePurchaseSnapshot>
 {
+    private readonly Action<Sr5CareerCyberwarePurchaseSnapshot>? _selectionChanged;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 12
     };
 
-    public Sr5CareerCyberwareCatalogPage(RunnerSessionCoordinator coordinator) : base(coordinator)
+    public Sr5CareerCyberwareCatalogPage(RunnerSessionCoordinator coordinator,
+        Action<Sr5CareerCyberwarePurchaseSnapshot>? selectionChanged = null) : base(coordinator)
     {
+        _selectionChanged = selectionChanged;
         Title = Text("Choose cyberware");
         AutomationId = "sr5-career-cyberware-catalog-page";
         Content = new ScrollView { Content = _body };
@@ -795,8 +807,9 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
         CharacterCyberwarePurchaseCatalogEntry entry)
         => RunWithConditionalRefreshAsync(async () =>
     {
-        Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot,
+        Sr5CareerCyberwarePurchaseSnapshot updated = Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot,
             Sr5CareerCyberwarePurchaseSelectionModel.ForSource(entry));
+        _selectionChanged?.Invoke(updated);
         await Navigation.PopAsync();
         return false;
     });
@@ -814,14 +827,17 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
 
 public sealed class Sr5CareerCyberwareGradePage : CareerCommerceCatalogPage<Sr5CareerCyberwarePurchaseSnapshot>
 {
+    private readonly Action<Sr5CareerCyberwarePurchaseSnapshot>? _selectionChanged;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 12
     };
 
-    public Sr5CareerCyberwareGradePage(RunnerSessionCoordinator coordinator) : base(coordinator)
+    public Sr5CareerCyberwareGradePage(RunnerSessionCoordinator coordinator,
+        Action<Sr5CareerCyberwarePurchaseSnapshot>? selectionChanged = null) : base(coordinator)
     {
+        _selectionChanged = selectionChanged;
         Title = Text("Choose grade");
         AutomationId = "sr5-career-cyberware-grade-page";
         Content = new ScrollView { Content = _body };
@@ -865,10 +881,11 @@ public sealed class Sr5CareerCyberwareGradePage : CareerCommerceCatalogPage<Sr5C
         CharacterCyberwarePurchaseGrade grade)
         => RunWithConditionalRefreshAsync(async () =>
     {
-        Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, snapshot.Selection with
+        Sr5CareerCyberwarePurchaseSnapshot updated = Coordinator.UpdateCareerCyberwarePurchaseSelection(snapshot, snapshot.Selection with
         {
             GradeId = grade.Id
         });
+        _selectionChanged?.Invoke(updated);
         await Navigation.PopAsync();
         return false;
     });
