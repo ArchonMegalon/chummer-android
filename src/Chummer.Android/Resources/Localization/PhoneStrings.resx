@@ -4,6 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="GearAvailableNuyen" xml:space="preserve"><value>Available nuyen</value></data>
   <data name="ShellRunners" xml:space="preserve"><value>Runners</value></data>
   <data name="ShellRunner" xml:space="preserve"><value>Runner</value></data>
   <data name="ShellStories" xml:space="preserve"><value>Stories</value></data>

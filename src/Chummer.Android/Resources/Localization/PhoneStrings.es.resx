@@ -4,6 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="GearAvailableNuyen" xml:space="preserve"><value>Nuyen disponibles</value></data>
   <data name="ShellRunners" xml:space="preserve"><value>Runners</value></data>
   <data name="RunnerNoticeRestoredOne" xml:space="preserve"><value>Se ha restaurado 1 expediente de runner.</value></data>
   <data name="RunnerNoticeRestoredMany" xml:space="preserve"><value>Se han restaurado {0} expedientes de runner.</value></data>

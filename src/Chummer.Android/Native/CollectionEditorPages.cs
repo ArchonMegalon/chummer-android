@@ -7,6 +7,7 @@ namespace Chummer.Android.Native;
 public sealed class CollectionItemEditorPage : NativePageBase
 {
     private readonly WorkspaceCollectionItemTarget _target;
+    private readonly CareerGearNuyenDisplay _nuyen;
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
@@ -33,6 +34,7 @@ public sealed class CollectionItemEditorPage : NativePageBase
         Func<string, string, string, string, Task<bool>>? confirmLink) : base(coordinator)
     {
         _target = target;
+        _nuyen = new(coordinator);
         _confirmLink = confirmLink ?? ((title, message, accept, cancel) => DisplayAlertAsync(title, message, accept, cancel));
         Title = RunnerSessionCoordinator.HumanizeId(target.NestedKind?.ToString() ?? target.Kind.ToString());
         AutomationId = $"collection-editor-{Token(target.Kind.ToString())}-{Token(target.NestedItemId ?? target.ItemId)}";
@@ -67,6 +69,8 @@ public sealed class CollectionItemEditorPage : NativePageBase
         }
 
         _body.Add(NativeTheme.Title(item.Label));
+        if (_target.Kind == WorkspaceCollectionKind.Gear)
+            _nuyen.AddTo(_body, Coordinator);
         foreach (WorkspaceCollectionTextValueState value in item.TextValues)
         {
             AddTextField(value);
