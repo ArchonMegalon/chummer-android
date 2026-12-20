@@ -81,6 +81,7 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
     };
 
     private readonly AndroidAccountLinkHttpTransport _httpTransport;
+    internal string? StarterLanguages => _httpTransport.StarterLanguages;
     private readonly IAndroidSystemService _systemService;
     private readonly AndroidAccountLinkKeyAuthority _keyAuthority;
     private readonly IAndroidAccountLinkKeyMetadataStore _metadataStore;

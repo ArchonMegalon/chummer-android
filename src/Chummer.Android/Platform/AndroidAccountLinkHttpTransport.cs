@@ -11,6 +11,21 @@ namespace Chummer.Android.Platform;
 
 internal sealed class AndroidAccountLinkHttpTransport : IDisposable
 {
+    private sealed record StarterHint(string Languages, long ObservedAt);
+    private StarterHint? _starterHint;
+    internal string? StarterLanguages => Volatile.Read(ref _starterHint) is { } hint
+        && Stopwatch.GetElapsedTime(hint.ObservedAt) < TimeSpan.FromHours(1) ? hint.Languages : null;
+
+    internal static string? ReadStarterLanguages(HttpResponseHeaders headers)
+    {
+        if (!headers.TryGetValues("Chummer-Starter-Languages", out var values)) return null;
+        using var e = values.GetEnumerator();
+        if (!e.MoveNext() || e.Current is not { Length: > 0 and <= 24 } value || e.MoveNext()) return null;
+        string[] codes = value.Split(' ');
+        return codes.Length <= 6 && codes.All(code => code.Length is 2 or 3 && code.All(c => c is >= 'a' and <= 'z'))
+            ? value : null;
+    }
+
     // Preserve a typed, credential-free interruption after redacting the handler
     // exception. Callers still decide whether an operation was read-only; this
     // marker never authorizes replay of a possibly committed request.
@@ -209,6 +224,10 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         {
             _requestStarts.Add(response, new RequestStart(startedAt, budget));
             CaptureResponseAuthorization(response);
+            // Advisory only, scoped to this transport. Never persist or forward location data.
+            if (authority is not null && response.IsSuccessStatusCode)
+                Volatile.Write(ref _starterHint, ReadStarterLanguages(response.Headers) is { } languages
+                    ? new StarterHint(languages, Stopwatch.GetTimestamp()) : null);
             return response;
         }
 

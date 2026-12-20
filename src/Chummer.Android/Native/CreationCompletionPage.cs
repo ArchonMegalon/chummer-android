@@ -484,10 +484,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         RenderChoices(appearance, render);
         if (_proposal is null)
         {
-            AddAction(_footer, Copy("Preview", "Preview suggestions"), "creation-completion-preview",
-                BuildAsync, appearance, render, !_busy && CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is not null);
             if (CanStartHostedRequest())
-                AddAction(_footer, Copy("Ai.Request", "Finish with account AI"), "creation-completion-ai-request",
+                AddAction(_footer, Copy("Preview", "Preview suggestions"), "creation-completion-ai-request",
                     BuildAiAsync, appearance, render);
         }
         else
@@ -642,6 +640,36 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _ => "Checking your choices…"
         });
 
+    internal static string? SuggestStarterLanguage(IReadOnlyList<CharacterCreationSkillCatalogEntry> catalog,
+        string? hint, string deviceLanguage)
+    {
+        var local = hint?.Split(' ') ?? [];
+        // For multilingual regions prefer the device language when it fits. The server
+        // does not pick a skill or grant a native-language slot.
+        var candidates = local.Contains(deviceLanguage, StringComparer.Ordinal)
+            ? local.Prepend(deviceLanguage) : local.AsEnumerable();
+        foreach (var tag in candidates.Append(deviceLanguage).Append("en").Distinct(StringComparer.Ordinal))
+        {
+            string? name = tag switch
+            {
+                "de" => "German", "en" => "English", "fr" => "French", "es" => "Spanish",
+                "it" => "Italian", "pt" => "Portuguese", "pl" => "Polish", "da" => "Danish",
+                "hr" => "Croatian", "bg" => "Bulgarian", "ja" => "Japanese", "ko" => "Korean",
+                "th" => "Thai", "id" => "Indonesian", "ru" => "Russian", "tr" => "Turkish",
+                "he" => "Hebrew", "fa" => "Persian", "zh" => "Mandarin", "yue" => "Cantonese",
+                "hi" or "ur" => "Hindi-Urdu", "bn" => "Bengali", "pa" => "Punjabi", "ar" => "Arabic",
+                "nl" => "Dutch", "lb" => "Luxembourgish", "sv" => "Swedish", "fi" => "Finnish",
+                "nb" or "no" => "Norwegian", "el" => "Greek", "hu" => "Hungarian", "cs" => "Czech",
+                _ => null
+            };
+            if (name is null) continue;
+            var offered = catalog.Where(row => row.CanBeNativeLanguage
+                && row.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (offered.Length == 1) return offered[0].SourceSkillId;
+        }
+        return null;
+    }
+
     private void RenderChoices(long appearance, long render)
     {
         // The inferred identity belongs to the original inputs, not the current
@@ -671,14 +699,21 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null)
             _body.Add(NativeTheme.Body(Copy("NoPack", "This archetype has no starter suggestions yet. Keep your talent and continue manually, or choose another suggestion style."), NativeTheme.Danger));
         _body.Add(NativeTheme.Body(Copy("KeepChoices", "Your existing choices stay unchanged. Suggestions only fill choices you have not made yet."), NativeTheme.Muted));
-        if (!_inputs!.Skills.Allocations.Any(row => row.IsNativeLanguage))
+        if (!(_inputs!.CompositeBaseline?.Selections.SkillAllocations ?? _inputs.Skills.Allocations)
+            .Any(row => row.IsNativeLanguage))
         {
             var languages = _inputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage).ToArray();
+            // A saved language is handled by the outer guard. Never revise an issued proposal
+            // or replace the player's choice when a subsequent response carries a different hint.
+            if (_proposal is null && !languages.Any(row => row.SourceSkillId == _nativeLanguageId))
+                _nativeLanguageId = SuggestStarterLanguage(languages, Coordinator.StarterLanguages,
+                    CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+            _body.Add(NativeTheme.FieldLabel(CreationKarmaCopy.NativeLanguage));
             var language = NativeTheme.WithColors(new Picker
             {
-                Title = CreationAllocationStrings.Get("Skills.ChooseNativeLanguage", "Choose native language"),
+                Title = CreationKarmaCopy.NativeLanguage,
                 AutomationId = "creation-completion-native-language", TextColor = NativeTheme.Text,
-                TitleColor = NativeTheme.Danger, BackgroundColor = NativeTheme.Surface,
+                TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface,
                 ItemsSource = languages.Select(row => SkillCatalogStrings.SkillName(row.Kind, row.SourceSkillId, row.Name)).ToArray(),
                 SelectedIndex = Array.FindIndex(languages, row => row.SourceSkillId ==
                     (_nativeLanguageId ?? _proposal?.Request.Skills.NativeLanguageSourceId))
@@ -756,8 +791,6 @@ public sealed partial class CreationCompletionPage : NativePageBase
         Refresh();
     }
 
-    private Task BuildAsync() => BuildAsync(useAi: false);
-
     private async Task BuildAiAsync()
     {
         if (!CanStartHostedRequest() || _vehiclePreferenceReview is not null || _aiRecoveryAvailable || _aiRunning
@@ -805,7 +838,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             Refresh();
             return;
         }
-        await BuildAsync(useAi: true);
+        await RequestSuggestionsAsync();
     }
 
     private void RetireAiRead(bool requestRemoteCancel)
@@ -876,13 +909,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
     }
 
-    private async Task BuildAsync(bool useAi, VehiclePreferenceReview? vehicleReview = null,
+    private async Task RequestSuggestionsAsync(VehiclePreferenceReview? vehicleReview = null,
         CharacterCreationVehicleRequirements? vehicleRequirements = null)
     {
-        if (_busy || _confirming || !Coordinator.Account.IsLinked || useAi && !CanStartHostedRequest() || !InputsCurrent() || _inputs is not { } inputs
-            || _display?.DisplayOwnerContext is not { } owner
-            || !useAi && CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null) return;
-        if (useAi && !PrimarySkillPreferenceCurrent(inputs))
+        if (!CanStartHostedRequest() || _inputs is not { } inputs
+            || _display?.DisplayOwnerContext is not { } owner) return;
+        if (!PrimarySkillPreferenceCurrent(inputs))
         {
             _blockers = ["completion.ooda.stale"];
             Refresh();
@@ -890,7 +922,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         // Only the current, explicitly accepted review (including Skip/null) can
         // authorize a new Rigger request. Consume it before any asynchronous work.
-        if (useAi && _archetypeId == CompletionAssistantRules.Rigger)
+        if (_archetypeId == CompletionAssistantRules.Rigger)
         {
             if (vehicleReview is null || !ReferenceEquals(_vehiclePreferenceReview, vehicleReview)
                 || !VehiclePreferenceCurrent(vehicleReview) || vehicleRequirements is not null && !vehicleRequirements.IsValid()) return;
@@ -898,21 +930,17 @@ public sealed partial class CreationCompletionPage : NativePageBase
         else if (vehicleReview is not null || vehicleRequirements is not null) return;
         _vehiclePreferenceReview = null;
         long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
-        var intent = CreateBuildIntent(useAi, inputs, owner, vehicleRequirements);
-        if (useAi && !await ConfirmHostedRequestAsync(inputs, intent, appearance, version)) return;
+        var intent = CreateBuildIntent(inputs, owner, vehicleRequirements);
+        if (!await ConfirmHostedRequestAsync(inputs, intent, appearance, version)) return;
         _busy = true;
-        _aiRunning = useAi;
-        if (useAi) _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
-        CancellationToken readToken = useAi ? _aiReads!.Token : ReadToken;
+        _aiRunning = true;
+        _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
+        CancellationToken readToken = _aiReads.Token;
         // Worker guard reads only a token and an atomic generation. UI dispatch
         // separately checks appearance/controls before publishing any result.
         bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
-        var analysis = useAi
-            ? BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0),
-                () => CurrentInput(appearance, version), readToken)
-            : BeginReadAnalysis(new(CompletionAnalysisStage.PreparingChoices, 0,
-                CompletionAnalysisProgress.MissingOnlyStageCount + 1),
-                () => CurrentInput(appearance, version), readToken);
+        var analysis = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0),
+            () => CurrentInput(appearance, version), readToken);
         Refresh();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var observations = new List<PreviewObservation>();
@@ -920,14 +948,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
         try
         {
             Observe("proposal-start");
-            var result = useAi
-                ? await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,
-                    WorkerPageCurrent, analysis.ReportRound, readToken)
-                : await Coordinator.BuildCreationCompletionProposalAsync(inputs, intent, readToken,
-                    status => analysis.Report(status with { TotalStages = status.TotalStages + 1 }));
+            var result = await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,
+                WorkerPageCurrent, analysis.ReportRound, readToken);
             Observe("proposal-returned", result.Outcome);
             if (!CurrentInput(appearance, version)) return;
-            if (useAi) _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(readToken);
+            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(readToken);
             if (!CurrentInput(appearance, version)) return;
             _proposal = result.Value;
             _blockers = RequiredProposalBlockers(_proposal, result.Blockers);
@@ -980,17 +1005,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
         finally
         {
             EndReadAnalysis(analysis);
+            _aiRunning = false;
+            _aiReads?.Dispose();
+            _aiReads = null;
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 if (!_aiRecovering) _busy = false;
-                if (CurrentInput(appearance, version)) Refresh();
-            }
-            if (useAi)
-            {
-                _aiRunning = false;
-                _aiReads?.Dispose();
-                _aiReads = null;
-                if (IsCurrentAppearanceGeneration(appearance)) Refresh();
+                Refresh();
             }
             Observe("callback-finished");
         }

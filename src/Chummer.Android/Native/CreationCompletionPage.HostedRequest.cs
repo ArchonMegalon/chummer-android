@@ -5,25 +5,10 @@ namespace Chummer.Android.Native;
 
 public sealed partial class CreationCompletionPage
 {
-    // Operator qualification only. The existing Internal distribution symbol and
-    // preference store are used; no settings screen, default opt-in or public route.
-    internal const string HostedRequestQualificationPreference = "chummer.android.finish-character.qualification";
-    internal static bool HostedRequestQualificationEnabled
-    {
-        get
-        {
-#if CHUMMER_INTERNAL_TEST
-            try { return Preferences.Default.Get(HostedRequestQualificationPreference, false); }
-            catch (Exception error) when (error is not OutOfMemoryException) { return false; }
-#else
-            return false;
-#endif
-        }
-    }
-
+    // Linkage permits displaying the request. The signed account, AI preference,
+    // reviewed input and explicit consent are checked again before dispatch.
     private bool HostedRequestContextCurrent()
-        => HostedRequestQualificationEnabled
-           && Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }
+        => Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }
            && _display?.DisplayOwnerContext is { IsValid: true, Owner.IsLocalSingleUser: false } owner
            && Coordinator.State.DisplayOwnerContext == owner && Coordinator.State.Session.OwnerContext == owner
            && ReferenceEquals(Coordinator.State.Session, _display.Session)

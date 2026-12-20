@@ -9,6 +9,9 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal string? StarterLanguages => _account is AndroidAccountLinkService service && Account.IsLinked
+        ? service.StarterLanguages : null;
+
     internal static CompletionRoundIntent CreateHostedCompletionWireIntent(CompletionAssistantIntent intent)
         => new CompletionRoundIntent(intent.ArchetypeId, intent.Concept, intent.SecondaryRole,
             intent.PlayStyle, intent.Reserves.Karma, intent.Reserves.Nuyen,

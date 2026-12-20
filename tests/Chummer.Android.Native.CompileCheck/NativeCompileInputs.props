@@ -58,6 +58,7 @@
     <Compile Include="../../src/Chummer.Android/Platform/AccountStartupWorkScheduler.cs" Link="Platform/AccountStartupWorkScheduler.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/ChummerWebRoutes.cs" Link="Platform/ChummerWebRoutes.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CompileStubs.cs" Link="CompileStubs.cs" />
+    <Compile Include="../Chummer.Android.Native.CompileCheck/CompletionReviewFixtures.cs" Link="CompletionReviewFixtures.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MauiGlobalUsings.cs" Link="MauiGlobalUsings.cs" />
   </ItemGroup>
   <!-- Test-only opt-in: compile the actual publisher and contract, never substitutes. -->
