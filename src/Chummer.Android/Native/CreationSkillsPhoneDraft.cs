@@ -118,6 +118,20 @@ internal sealed class CreationSkillsPhoneDraft
     public CharacterCreationSkillAllocation? PointSelection(CharacterCreationSkillCatalogEntry skill) =>
         _skills.GetValueOrDefault((skill.Kind, skill.SourceSkillId));
 
+    // A suggestion is an unsaved draft value. Only a normal edit or Continue
+    // starts persistence. Never re-seed after the player changes or removes it.
+    public void SuggestNativeLanguage(CharacterCreationSkillsState state, string? hint, string uiLanguage)
+    {
+        if (!HasPreparedState(state) || state.IsAugmentationContextLocked || state.PendingDraft is not null
+            || state.CompositeInputs is not null || Preview is not null || Skills.Any(row => row.IsNativeLanguage)) return;
+        var available = state.Authority.KnowledgeSkills.Where(row =>
+            row.CanBeNativeLanguage && PointSelection(row) is null).ToArray();
+        var id = CreationCompletionPage.SuggestStarterLanguage(available, hint, uiLanguage);
+        if (id is null || available.Count(row => row.SourceSkillId == id) != 1) return;
+        var suggestion = available.Single(row => row.SourceSkillId == id);
+        TryPreviewPrepared(state, WithSkill(suggestion, 0, native: true), Groups, out _);
+    }
+
     public int MinimumRating(CharacterCreationSkillCatalogEntry source) =>
         _skillMinimums.GetValueOrDefault((source.Kind, source.SourceSkillId));
     public int MinimumRating(CharacterCreationSkillGroupCatalogEntry source) =>

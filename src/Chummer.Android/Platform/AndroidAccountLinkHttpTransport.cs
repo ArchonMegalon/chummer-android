@@ -225,9 +225,9 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
             _requestStarts.Add(response, new RequestStart(startedAt, budget));
             CaptureResponseAuthorization(response);
             // Advisory only, scoped to this transport. Never persist or forward location data.
-            if (authority is not null && response.IsSuccessStatusCode)
-                Volatile.Write(ref _starterHint, ReadStarterLanguages(response.Headers) is { } languages
-                    ? new StarterHint(languages, Stopwatch.GetTimestamp()) : null);
+            if (authority is not null && response.IsSuccessStatusCode
+                && ReadStarterLanguages(response.Headers) is { } languages)
+                Volatile.Write(ref _starterHint, new StarterHint(languages, Stopwatch.GetTimestamp()));
             return response;
         }
 

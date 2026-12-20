@@ -35,7 +35,8 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("if (!Current()) return;", cancel[custody:assignment])
         self.assertIn("catch (OperationCanceledException) { return; }", cancel)
         self.assertLess(cancel.index("_inputVersion++;"), navigation)
-        self.assertIn("=> _applyStarted || _leaving || base.OnBackButtonPressed()", source)
+        self.assertIn("return _applyStarted || _leaving || base.OnBackButtonPressed();", source)
+        self.assertIn("CancelVehiclePreference(review);", source)
         coordinator = (NATIVE / "RunnerSessionCoordinator.CreationCompletion.cs").read_text(encoding="utf-8")
         owner = coordinator.split("internal bool CanReturnFromCreationCompletion(", 1)[1].split(";", 1)[0]
         for guard in ("IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)",
@@ -233,7 +234,14 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         build = source.split("private async Task RequestSuggestionsAsync(", 1)[1].split("private void RenderProposal()", 1)[0]
         invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken)")
         token = build.index("CancellationToken readToken = _aiReads.Token;")
-        self.assertLess(build.index("if (!await ConfirmHostedRequestAsync("), token)
+        self.assertLess(build.index("await ConfirmHostedRequestAsync("), build.index("if (intent is null) return;"))
+        self.assertLess(build.index("if (intent is null) return;"), token)
+        self.assertLess(account.index("await preference.ReadAsync()"), account.index("RefreshSuggestedLanguage(inputs);"))
+        self.assertLess(account.index("RefreshSuggestedLanguage(inputs);"), account.index("var intent = capture();"))
+        self.assertLess(account.index("intent.NativeLanguageSourceId"), account.index("await DisplayAlertAsync("))
+        self.assertIn("_languagePickedByPlayer && catalog.Any", source)
+        self.assertIn("selected.Any(row => row.IsNativeLanguage)", source)
+        self.assertIn("Current() && preference.IsCurrent && Bound()", account)
         self.assertLess(build.index("_aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);"), token)
         self.assertLess(token, build.index("var result = await Coordinator.BuildCreationCompletionAiProposalAsync("))
         self.assertLess(token, invocation)
@@ -361,10 +369,18 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertNotIn("new CharacterCreationCompletionReviewRequest", review)
         draft_source = (NATIVE / "RunnerSessionCoordinator.CreationCompletionDraft.cs").read_text(encoding="utf-8")
         draft = draft_source.split("ReviewCreationCompletionDraftAsync(", 1)[1].split("ApplyCreationCompletionDraftAsync(", 1)[0]
-        dispatch = draft.index("service.ReviewDraft(owner, workspace, request, cancellationToken)")
+        dispatch = draft.index("await ReviewNativeDraftProposalAsync(issued, request, owner, workspace, service,")
+        helper = draft.split(">> ReviewNativeDraftProposalAsync(", 1)[1]
+        for operation in ("service.ReviewDraft(owner, workspace, request, cancellationToken)",
+                          "service.PrepareDraftReviewWithCampaign(owner, workspace, request, live, cancellationToken)",
+                          "service.CompleteDraftReviewWithCampaign(owner, workspace, request, computation, live, cancellationToken)",
+                          "ReadCreationAuthority(issued.Display", "live => isCurrent()"):
+            self.assertIn(operation, helper)
+        self.assertIn("issued.Baseline?.Select(request, excluded)", draft[:dispatch])
+        self.assertIn("issued.Baseline?.Select(parent, excluded)", draft[dispatch:])
         for guard in ("!TryCaptureCompletionRequest(proposal, cancellationToken, out var issued, out var request, out var reviewDigest)",
                       "WithWorkspaceActivationGateAsync", "cancellationToken.ThrowIfCancellationRequested();",
-                      "!CompletionProposalCurrent(proposal, issued)", "ReadCreationAuthority(issued.Display"):
+                      "!CompletionProposalCurrent(proposal, issued)"):
             self.assertIn(guard, draft[:dispatch])
         for guard in ("!CompletionProposalCurrent(proposal, issued)",
                       "frozen.OwnerScopeDigest != CharacterCreationFinalizationDigest.Compute(owner.Owner)",
@@ -400,11 +416,16 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         dashboard = (NATIVE / "BuildPage.cs").read_text(encoding="utf-8")
         keys = {"Completion." + key for key in re.findall(r'\bCopy\("([^"]+)"', source + dashboard)}
         keys.update({"Completion.Rating", "Completion.ContactAddition", "Completion.LoadoutLine"})
+        recovery = (NATIVE / "CreationCompletionSourceRecoveryPage.cs").read_text(encoding="utf-8")
+        groups = (NATIVE / "CreationCompletionPage.DraftGroups.cs").read_text(encoding="utf-8")
+        keys.update("Completion.SourceRecovery." + key for key in re.findall(r'\bCopy\("([^"]+)"', recovery))
+        keys.update("Completion." + key for key in re.findall(r'\bCopy\("([^"]+)"', groups))
         # Include direct formatted lookups, not only the page's Copy shorthand.
         for path in NATIVE.glob("*.cs"):
             lookups = re.findall(r'CreationFlowStrings\.(?:Get|Format)\(([^)]*)', path.read_text(encoding="utf-8"))
             for arguments in lookups:
-                keys.update(re.findall(r'"(Completion\.[^"]+)"', arguments))
+                keys.update(key for key in re.findall(r'"(Completion\.[^"]+)"', arguments)
+                            if key != "Completion.SourceRecovery.")
         # BuildPage contains other copy helpers; only this page and its named entry use this prefix.
         keys = {key for key in keys if key != "Completion.Receipt"}
         resources = NATIVE.parent / "Resources" / "Localization"
