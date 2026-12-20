@@ -8,6 +8,12 @@ namespace Chummer.Android.Native
         internal readonly List<string> GearCalls = [];
         internal readonly Queue<Func<Task<CareerGearSaleScreen?>>> GearReads = [];
         internal int GearMutationAttempts;
+        // Optional page-interaction fixture only; it does not simulate Core validation or storage.
+        internal Func<CareerGearSaleScreen, CharacterCareerGearSaleNode, decimal, CharacterCareerGearSaleCommand>? GearPreview;
+        internal readonly List<Guid?> GearSelections = [];
+        internal readonly List<CharacterCareerGearSaleCommand> GearPrepared = [];
+        internal readonly List<CareerGearSaleReview> GearCanceled = [];
+        internal readonly List<CareerGearSaleReview> GearConfirmed = [];
         private bool _gearResolved;
 
         // Only presence is consumed by the page. No command is dispatched or journal validated.
@@ -49,16 +55,36 @@ namespace Chummer.Android.Native
         }
 
         internal bool SaveCareerGearSaleDraft(CareerGearSaleScreen screen, Guid? instance, string percent,
-            Func<bool> currentPage) => throw UnexpectedGearMutation();
+            Func<bool> currentPage)
+        {
+            if (GearPreview is null) throw UnexpectedGearMutation();
+            GearSelections.Add(instance);
+            return true;
+        }
         internal Task<CareerGearSalePreviewState?> PreviewCareerGearSaleAsync(CareerGearSaleScreen screen,
-            CharacterCareerGearSaleNode row, decimal percent, Func<bool> currentPage, CancellationToken token) =>
-            throw UnexpectedGearMutation();
+            CharacterCareerGearSaleNode row, decimal percent, Func<bool> currentPage, CancellationToken token)
+        {
+            if (GearPreview is null) throw UnexpectedGearMutation();
+            var command = GearPreview(screen, row, percent);
+            GearPrepared.Add(command);
+            return Task.FromResult<CareerGearSalePreviewState?>(new(CharacterCareerGearSaleOutcome.Available, new(screen, command)));
+        }
         internal Task<CareerGearSalePreviewState?> PreviewCareerGearRemovalAsync(CareerGearSaleScreen screen,
             CharacterCareerGearSaleNode row, Func<bool> currentPage, CancellationToken token) =>
-            throw UnexpectedGearMutation();
+            PreviewCareerGearSaleAsync(screen, row, 0m, currentPage, token);
         internal Task<CareerGearSaleResolution?> ConfirmCareerGearSaleAsync(CareerGearSaleReview review,
-            Func<bool> currentPage, CancellationToken token) => throw UnexpectedGearMutation();
-        internal void CancelCareerGearSale(CareerGearSaleReview review) => throw UnexpectedGearMutation();
+            Func<bool> currentPage, CancellationToken token)
+        {
+            if (GearPreview is null) throw UnexpectedGearMutation();
+            GearConfirmed.Add(review);
+            return Task.FromResult<CareerGearSaleResolution?>(new(CareerGearSaleStatus.NotApplied, Current, null,
+                OperationKind: review.Screen.OperationKind));
+        }
+        internal void CancelCareerGearSale(CareerGearSaleReview review)
+        {
+            if (GearPreview is null) throw UnexpectedGearMutation();
+            GearCanceled.Add(review);
+        }
     }
 }
 

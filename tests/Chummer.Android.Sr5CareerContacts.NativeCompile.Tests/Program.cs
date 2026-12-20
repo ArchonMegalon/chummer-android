@@ -65,6 +65,8 @@ internal static partial class Program
             await Case($"{culture}: unknown payment state clears after read-only reload", PaymentInitialReadFailureAsync);
             foreach (var kind in GearKinds)
             {
+                await Case($"{culture}: gear {kind} duplicate labels, reordered chooser and retired review",
+                    () => OnContactsUiThreadAsync(() => GearDuplicateItemsAsync(kind)));
                 foreach (string refresh in new[] { "throw", "missing", "success" })
                     await Case($"{culture}: gear {kind} saved / {refresh} catalog / read-only retry",
                         () => GearSavedAsync(kind, refresh));
@@ -72,6 +74,7 @@ internal static partial class Program
                     await Case($"{culture}: gear {kind} {status} never displays success",
                         () => GearUnsuccessfulAsync(kind, status));
             }
+            await Case($"{culture}: gear descriptors use only available saved evidence", GearDisplayEvidenceAsync);
         }
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");

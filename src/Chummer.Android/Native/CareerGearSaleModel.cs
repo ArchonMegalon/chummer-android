@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml;
+using System.Xml.Linq;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
@@ -20,6 +22,7 @@ internal enum CareerGearSaleStatus { Pending, Saved, NotApplied, HistoricalSaved
 internal sealed record CareerGearSaleResolution(CareerGearSaleStatus Status, CareerSocialEntry Entry,
     CareerGearSalePending? Pending, CharacterCareerGearSaleReceipt? Receipt = null,
     CharacterCareerGearOperationKind OperationKind = CharacterCareerGearOperationKind.Sale);
+internal sealed record CareerGearSaleItemDisplay(CharacterCareerGearSaleNode Item, string Label, decimal? Quantity);
 
 public sealed record CareerGearSaleDraft(string OwnerId, bool TrustedLocalOwner, CharacterWorkspaceId WorkspaceId,
     string IncarnationId, string SlotGeneration, Guid? InstanceId, string PercentText)
@@ -40,6 +43,78 @@ public sealed record CareerGearSaleDraft(string OwnerId, bool TrustedLocalOwner,
 
 internal static class CareerGearSaleModel
 {
+    // Display evidence only. Neither labels nor XML descriptors select an item or grant eligibility.
+    internal static IReadOnlyList<CareerGearSaleItemDisplay> DisplayItems(IReadOnlyList<CharacterCareerGearSaleNode> nodes)
+    {
+        var saved = nodes.Select(node => DisplayGear(node.InstalledXml)).ToArray();
+        var names = nodes.Select(node => node.Name).ToArray();
+        foreach (var group in nodes.Select((node, index) => (node, index))
+            .GroupBy(item => item.node.Name, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1))
+        {
+            // Catalog order can change. Ordinals belong to saved identities in this captured catalog,
+            // which is also used by its review, never to the current visual row position.
+            var identities = group.Where(item => item.node.InstanceId is { } id && id != Guid.Empty)
+                .Select(item => item.node.InstanceId!.Value).Distinct().OrderBy(id => id).ToArray();
+            foreach (var item in group)
+                if (item.node.InstanceId is { } id && id != Guid.Empty)
+                    names[item.index] += " · " + Sr5CareerFlowStrings.Format("Copy {0}", Array.IndexOf(identities, id) + 1);
+        }
+
+        var parents = new Dictionary<Guid, List<int>>();
+        for (int i = 0; i < saved.Length; ++i)
+        {
+            if (saved[i]?.Elements("children").ToArray() is not [var children] || children.HasAttributes) continue;
+            foreach (var child in children.Elements("gear"))
+                if (Guid.TryParse(Scalar(child, "guid"), out var id) && id != Guid.Empty)
+                {
+                    if (!parents.TryGetValue(id, out var matches)) parents[id] = matches = [];
+                    matches.Add(i);
+                }
+        }
+
+        var result = new List<CareerGearSaleItemDisplay>();
+        for (int i = 0; i < nodes.Count; ++i)
+        {
+            var node = nodes[i];
+            var parts = new List<string> { names[i] };
+            string? location = Scalar(saved[i], "location");
+            if (!string.IsNullOrWhiteSpace(location) && !Guid.TryParse(location, out _))
+                parts.Add(Sr5CareerFlowStrings.Format("Location: {0}", location));
+            else if (node.InstanceId is { } id && parents.TryGetValue(id, out var matches)
+                && matches.Count == 1 && matches[0] != i)
+                parts.Add(Sr5CareerFlowStrings.Format("Stored in: {0}", names[matches[0]]));
+
+            int? rating = node.Cost?.Rating;
+            if (rating is null && int.TryParse(Scalar(saved[i], "rating"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out int savedRating)) rating = savedRating;
+            if (rating is > 0) parts.Add(Sr5CareerFlowStrings.Format("Rating: {0}", rating));
+            decimal? quantity = node.Cost?.Quantity;
+            if (quantity is null && decimal.TryParse(Scalar(saved[i], "qty"), NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out decimal savedQuantity) && savedQuantity > 0m) quantity = savedQuantity;
+            result.Add(new(node, string.Join(" · ", parts), quantity));
+        }
+        return result;
+    }
+
+    private static XElement? DisplayGear(string xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml) || xml.Length > 1_048_576) return null;
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings
+            { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 1_048_576 });
+            var gear = XElement.Load(reader);
+            return gear.Name == "gear" ? gear : null;
+        }
+        catch (XmlException) { return null; }
+    }
+
+    private static string? Scalar(XElement? gear, string name)
+    {
+        var fields = gear?.Elements(name).ToArray();
+        return fields is [var field] && !field.HasAttributes && !field.HasElements ? field.Value : null;
+    }
+
     internal static bool IsSupported(CharacterCareerGearOperationKind kind)
         => kind is CharacterCareerGearOperationKind.Sale or CharacterCareerGearOperationKind.Remove;
     internal static string ScreenIdentity(CareerGearSaleScreen screen)

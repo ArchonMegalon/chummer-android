@@ -210,7 +210,7 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         else if (_review is { } review)
         {
-            AddQuote(review.Preview);
+            AddQuote(review.Preview, catalog: review.Screen.Catalog);
             AddAction(IsRemoval ? "Confirm removal" : "Confirm sale", Id("confirm"),
                 IsRemoval ? "Saving confirmed removal…" : "Saving confirmed sale…", currentPage, async token =>
                 {
@@ -253,7 +253,8 @@ public sealed class CareerGearSalePage : NativePageBase
             }
             if (catalog.Nodes.Count == 0)
                 AddNotice(Sr5CareerFlowStrings.Text("No saved gear is available."), Id("empty"));
-            foreach (var row in catalog.Nodes) AddInstalled(ready, row, percent, currentPage);
+            foreach (var display in CareerGearSaleModel.DisplayItems(catalog.Nodes))
+                AddInstalled(ready, display, percent, currentPage);
             AddAction("Refresh saved gear", Id("reload"),
                 "Checking saved gear…", currentPage, _ => Task.CompletedTask);
         }
@@ -304,14 +305,18 @@ public sealed class CareerGearSalePage : NativePageBase
         return false;
     }
 
-    private void AddInstalled(CareerGearSaleScreen screen, CharacterCareerGearSaleNode row,
+    private void AddInstalled(CareerGearSaleScreen screen, CareerGearSaleItemDisplay display,
         Entry? percent, Func<bool> currentPage)
     {
+        var row = display.Item;
         string identity = row.InstanceId?.ToString("D") ?? "missing";
-        _body.Add(NativeTheme.FieldLabel(row.Name));
-        AddNotice(Sr5CareerFlowStrings.Format("Saved item: {0}", identity), Id("item-") + identity);
-        if (!IsRemoval && row.Cost is { } cost)
-            AddNotice(Sr5CareerFlowStrings.Format("Whole stack: {0}", cost.Quantity), Id("quantity-") + identity);
+        AddItemLabel(display.Label, Id("item-label-") + identity);
+        if (row.InstanceId is { } id && id != Guid.Empty)
+            AddIdentityDetails(Sr5CareerFlowStrings.Format("Saved item: {0}", identity), Id("item-") + identity,
+                "Show saved item ID", "Hide saved item ID");
+        else AddNotice(Sr5CareerFlowStrings.Text("This item has no usable saved identity."), Id("item-") + identity);
+        if (display.Quantity is { } quantity)
+            AddNotice(Sr5CareerFlowStrings.Format("Whole stack: {0}", quantity), Id("quantity-") + identity);
         if (_selectedId == row.InstanceId && _selectedId is not null)
             AddNotice(Sr5CareerFlowStrings.Text("Selected in your saved draft"), Id("selected"));
         foreach (string blocker in CareerGearSaleModel.Blockers(row, screen.OperationKind))
@@ -350,23 +355,34 @@ public sealed class CareerGearSalePage : NativePageBase
         _body.Add(button);
     }
 
-    private void AddQuote(CharacterCareerGearSaleCommand command, bool saved = false)
+    private void AddQuote(CharacterCareerGearSaleCommand command, bool saved = false,
+        CharacterCareerGearSaleCatalog? catalog = null)
     {
         var quote = command.Quote;
         string prefix = Id(saved ? "receipt-" : "");
+        var displays = CareerGearSaleModel.DisplayItems(catalog?.Nodes ?? [quote.Item]);
+        string ItemLabel(Guid? instanceId, string revision, string fallback)
+            => displays.Where(display => display.Item.InstanceId == instanceId && display.Item.NodeRevision == revision)
+                .ToArray() is [var match] ? match.Label : fallback;
         if (command.Request.OperationKind == CharacterCareerGearOperationKind.Remove)
         {
             // This is Core's issued preorder tree witness; Android derives no deletion authority from XML.
             AddNotice(Sr5CareerFlowStrings.Text(saved ? "Removed items" : "Items to remove"), prefix + "items");
             foreach (var item in quote.RemovedItems!)
-                AddNotice(Sr5CareerFlowStrings.Format("{0} · entire stack: {1}", item.Name, item.Quantity),
+            {
+                AddNotice(Sr5CareerFlowStrings.Format("{0} · entire stack: {1}",
+                    ItemLabel(item.InstanceId, item.NodeRevision, item.Name), item.Quantity),
                     prefix + "item-" + item.InstanceId.ToString("D"));
+                AddIdentityDetails(Sr5CareerFlowStrings.Format("Saved item: {0}", item.InstanceId),
+                    prefix + "identity-" + item.InstanceId.ToString("D"), "Show saved item ID", "Hide saved item ID");
+            }
             AddNotice(Sr5CareerFlowStrings.Text("The listed whole stacks leave inventory. Nuyen and existing purchase and expense history stay unchanged."),
                 prefix + "consequences");
             return;
         }
-        _body.Add(NativeTheme.FieldLabel(quote.Item.Name));
-        AddNotice(Sr5CareerFlowStrings.Format("Saved item: {0}", quote.Item.InstanceId), prefix + "identity");
+        AddItemLabel(ItemLabel(quote.Item.InstanceId, quote.Item.NodeRevision, quote.Item.Name), prefix + "item-label");
+        AddIdentityDetails(Sr5CareerFlowStrings.Format("Saved item: {0}", quote.Item.InstanceId), prefix + "identity",
+            "Show saved item ID", "Hide saved item ID");
         AddNotice(Sr5CareerFlowStrings.Format("Entire stack: {0} · resale: {1}%", quote.Item.Cost!.Quantity,
             command.Request.ResalePercent), prefix + "terms");
         AddNotice(Sr5CareerFlowStrings.Format("Stack cost: {0} · sale proceeds: {1}", quote.TotalCost, quote.Proceeds), prefix + "proceeds");
@@ -376,9 +392,37 @@ public sealed class CareerGearSalePage : NativePageBase
         AddNotice(Sr5CareerFlowStrings.Format("Sale expense: {0} · {1} nuyen · {2}",
             (string?)expense.Element("reason") ?? "", (string?)expense.Element("amount") ?? "",
             command.Request.ExpenseDate.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)), prefix + "expense");
-        AddNotice(Sr5CareerFlowStrings.Format("Expense identity: {0}", command.Request.ExpenseId), prefix + "expense-id");
+        AddIdentityDetails(Sr5CareerFlowStrings.Format("Expense identity: {0}", command.Request.ExpenseId), prefix + "expense-id",
+            "Show expense ID", "Hide expense ID");
         AddNotice(Sr5CareerFlowStrings.Text("The entire stack leaves inventory. A sale expense is recorded even when the percentage is zero."),
             prefix + "consequences");
+    }
+
+    private void AddItemLabel(string text, string id)
+    {
+        var label = NativeTheme.FieldLabel(text);
+        label.AutomationId = id;
+        _body.Add(label);
+    }
+
+    private void AddIdentityDetails(string text, string id, string show, string hide)
+    {
+        // Item/expense identity is useful for an informed choice in release builds too.
+        // NativeTheme.TechnicalDetails is reserved for debug diagnostics and may be unavailable.
+        var currentPage = CaptureCurrentPage();
+        var details = NativeTheme.Body(text, NativeTheme.Muted);
+        details.AutomationId = id;
+        details.IsVisible = false;
+        var toggle = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text(show));
+        toggle.AutomationId = id + "-toggle";
+        toggle.Clicked += (_, _) =>
+        {
+            if (!currentPage()) return;
+            details.IsVisible = !details.IsVisible;
+            toggle.Text = Sr5CareerFlowStrings.Text(details.IsVisible ? hide : show);
+        };
+        _body.Add(toggle);
+        _body.Add(details);
     }
 
     private void AddTechnicalDetails(string reason, string id)
