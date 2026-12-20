@@ -24,10 +24,11 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             int passed = 0;
-            foreach (var (name, initiation) in new[]
+            foreach (var (name, initiation, beforeDispatch) in new[]
             {
-                ("CareerMagic.Core.PowerPurchase.Persistence", false),
-                ("CareerMagic.Core.Initiation.Persistence", true)
+                ("CareerMagic.Core.PowerPurchase.Persistence", false, false),
+                ("CareerMagic.Core.Initiation.Persistence", true, false),
+                ("CareerMagic.Core.Initiation.IntentBeforeDispatch.Persistence", true, true)
             })
             {
                 // Retain evidence on success/failure; neither graph owns deletion of this directory.
@@ -35,7 +36,10 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine($"RUN {name} state={directory}");
                 try
                 {
-                    await RunMagicCorePersistenceCaseAsync(contentRoot, directory, ui, initiation);
+                    if (beforeDispatch)
+                        await RunMagicCoreInitiationBeforeDispatchAsync(contentRoot, directory, ui);
+                    else
+                        await RunMagicCorePersistenceCaseAsync(contentRoot, directory, ui, initiation);
                     passed++;
                     Console.WriteLine("PASS " + name);
                 }
@@ -45,8 +49,8 @@ internal static partial class AfterRunAuthorityHarness
                     throw;
                 }
             }
-            Require(passed == 2, "Career Magic Core persistence did not execute both cases.");
-            Console.WriteLine("PASS CareerMagic.Core.Persistence 2/2");
+            Require(passed == 3, "Career Magic Core persistence did not execute all three cases.");
+            Console.WriteLine("PASS CareerMagic.Core.Persistence 3/3");
             foreach (var (adjustment, drift) in new[]
             {
                 ("group", "none"), ("ordeal", "none"), ("schooling", "none"),
@@ -296,7 +300,12 @@ internal static partial class AfterRunAuthorityHarness
             const string profileId = "223a11ff-80e0-428b-89a9-6ef1c243b8b6";
             string data = Directory.CreateDirectory(Path.Combine(sources, "data")).FullName;
             foreach (string file in Directory.GetFiles(Path.Combine(contentRoot, "data"), "*.xml"))
-                File.Copy(file, Path.Combine(data, Path.GetFileName(file)));
+            {
+                // The packaged source can be read-only. Create writable copies only in this test's private directory.
+                using var input = File.OpenRead(file);
+                using var output = new FileStream(Path.Combine(data, Path.GetFileName(file)), FileMode.CreateNew, FileAccess.Write);
+                input.CopyTo(output);
+            }
             string settingsPath = Path.Combine(data, "settings.xml");
             void Policy(bool enabled)
             {
@@ -501,6 +510,141 @@ internal static partial class AfterRunAuthorityHarness
     {
         public Guid Operation => Power?.Command.TransactionId ?? Initiation!.TransactionId;
         public long Revision => Power?.TargetWorkspaceRevision ?? Initiation!.TargetWorkspaceRevision;
+    }
+
+    private static async Task RunMagicCoreInitiationBeforeDispatchAsync(string contentRoot, string directory,
+        IssuedPageUiContext ui)
+    {
+        CharacterWorkspaceId id;
+        OwnerContextStamp originalOwner;
+        WorkspaceStoredDocument before;
+        CareerMagicPending pending;
+        string journalPath;
+        byte[] journalBytes;
+        var firstOwners = new ControlledLinkedOwner();
+        firstOwners.Set(new Chummer.Contracts.Owners.OwnerScope("career-magic-pending-owner"));
+        await using (var first = new NativeRewardRuntime(contentRoot, linkedOwners: firstOwners,
+            retainedStateDirectory: directory))
+        {
+            await first.Coordinator.InitializeAsync();
+            await AccountStartupTask(first.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await first.LoadRunnerAsync(MagicCoreRunner(contentRoot));
+            id = first.Id;
+            originalOwner = firstOwners.Capture();
+            before = MagicCoreSaved(first, firstOwners);
+            using var services = MagicCoreServices(first, firstOwners);
+            var adapter = services.GetRequiredService<ICareerMagicTransactions>();
+            var journal = services.GetRequiredService<CareerMagicPendingStore>();
+            var navigation = new NavigationPage(new ContentPage());
+            var page = new CareerMagicPage(first.Coordinator);
+            await navigation.PushAsync(page, animated: false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await MagicCoreChooseInitiationAsync(first, before, page, ui);
+                var review = MagicCoreField<CareerMagicReview>(page, "_review");
+                Require(review.Power is null && review.Initiation is not null && MagicCoreHas(page, "career-magic-confirm"),
+                    "SETUP: real initiation preview did not issue a confirmable plan.");
+                // Stop at ConfirmCareerMagicAsync's durable-intent boundary, before any dispatch.
+                // Recreate the graph below instead of confirming or manufacturing a commit failure.
+                pending = new(originalOwner, review.Power, review.Initiation);
+                journal.Create(pending);
+                journalPath = Path.Combine(directory, "career-magic",
+                    CharacterCareerInitiationRules.Hash(originalOwner.Owner.NormalizedValue + "\0" + id.Value) + ".json");
+                journalBytes = File.ReadAllBytes(journalPath);
+                Require(CharacterCareerInitiationRules.Same(pending, journal.Read(originalOwner, id)),
+                    "Durable intent lost the exact reviewed initiation plan before dispatch.");
+                MagicCoreAssertUnsentInitiation(before, MagicCoreSaved(first, firstOwners), adapter, originalOwner, pending);
+                Require(firstOwners.ActiveLeases == 0, "Pre-dispatch graph retained an owner lease.");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+        }
+
+        var freshOwners = new ControlledLinkedOwner();
+        freshOwners.Set(originalOwner.Owner);
+        var freshOwner = freshOwners.Capture();
+        Require(freshOwner.Owner == originalOwner.Owner && !freshOwner.Owner.IsLocalSingleUser
+            && freshOwner.AuthorityInstanceId != originalOwner.AuthorityInstanceId,
+            "SETUP: reopen must retain the linked owner with a new authority.");
+        await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners,
+            retainedStateDirectory: directory);
+        await fresh.Coordinator.InitializeAsync();
+        await AccountStartupTask(fresh.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        fresh.Id = id;
+        await fresh.Presenter.LoadAsync(id, default);
+        using var reopenedServices = MagicCoreServices(fresh, freshOwners);
+        var reopenedAdapter = reopenedServices.GetRequiredService<ICareerMagicTransactions>();
+        var reopenedJournal = reopenedServices.GetRequiredService<CareerMagicPendingStore>();
+        Require(fresh.Coordinator.State.WorkspaceId == id && fresh.Coordinator.State.Profile?.Created == true
+            && fresh.Coordinator.State.ContentRevision == before.ContentRevision
+            && fresh.Coordinator.State.SavedRevision == before.SavedRevision
+            && fresh.Coordinator.State.DisplayOwnerContext == freshOwner && fresh.Coordinator.State.Error is null,
+            "Fresh graph did not reopen the unchanged saved Career runner.");
+        Require(CharacterCareerInitiationRules.Same(pending, reopenedJournal.Read(freshOwner, id))
+            && journalBytes.SequenceEqual(File.ReadAllBytes(journalPath)),
+            "Fresh graph changed the original unsent initiation intent.");
+        MagicCoreAssertUnsentInitiation(before, MagicCoreSaved(fresh, freshOwners), reopenedAdapter, freshOwner, pending);
+
+        var freshNavigation = new NavigationPage(new ContentPage());
+        var freshPage = new CareerMagicPage(fresh.Coordinator);
+        await freshNavigation.PushAsync(freshPage, animated: false);
+        var freshWindow = new Window(freshNavigation);
+        using var freshAlerts = new IssuedPageAlerts(freshPage, freshWindow);
+        await freshAlerts.PreflightAsync();
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(freshPage, "OnAppearing")));
+            Require(MagicCoreHas(freshPage, "career-magic-recover") && !MagicCoreHas(freshPage, "career-magic-forward")
+                && !MagicCoreHas(freshPage, "career-magic-power") && !MagicCoreHas(freshPage, "career-magic-initiation")
+                && !MagicCoreHas(freshPage, "career-magic-confirm"),
+                "Unsent initiation did not require explicit Check result before offering new choices.");
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-recover");
+            var resolution = MagicCoreField<CareerMagicResolution>(freshPage, "_resolution");
+            Require(resolution.Status == CareerMagicStatus.NotApplied
+                && CharacterCareerInitiationRules.Same(resolution.Pending, pending)
+                && MagicCoreHas(freshPage, "career-magic-forward") && !MagicCoreHas(freshPage, "career-magic-confirm"),
+                "Check result did not resolve the matching unsent operation as NotApplied: " + MinimalVisibleText(freshPage));
+            Require(CharacterCareerInitiationRules.Same(pending, reopenedJournal.Read(freshOwner, id))
+                && journalBytes.SequenceEqual(File.ReadAllBytes(journalPath)),
+                "Check result cleared or rewrote the intent before the required refresh.");
+            MagicCoreAssertUnsentInitiation(before, MagicCoreSaved(fresh, freshOwners), reopenedAdapter, freshOwner, pending);
+
+            // NotApplied follows Reload choices on this page; only a saved result advances to BuildPage.
+            await MagicCoreClickAsync(freshPage, ui, "career-magic-forward");
+            Require(freshNavigation.Navigation.NavigationStack.Last() == freshPage
+                && MagicCoreHas(freshPage, "career-magic-power") && MagicCoreHas(freshPage, "career-magic-initiation")
+                && !MagicCoreHas(freshPage, "career-magic-recover") && !MagicCoreHas(freshPage, "career-magic-confirm")
+                && !MagicCoreHas(freshPage, "career-magic-forward")
+                && fresh.Coordinator.State.ContentRevision == before.ContentRevision
+                && fresh.Coordinator.State.SavedRevision == before.SavedRevision
+                && reopenedJournal.Read(freshOwner, id) is null && !File.Exists(journalPath),
+                "Reload choices did not refresh in place and release the canonically resolved unsent intent.");
+            MagicCoreAssertUnsentInitiation(before, MagicCoreSaved(fresh, freshOwners), reopenedAdapter, freshOwner, pending);
+            Require(freshOwners.ActiveLeases == 0, "Unsent recovery graph retained an owner lease.");
+        }
+        finally { IssuedPageLifecycle(freshPage, "OnDisappearing"); }
+    }
+
+    private static void MagicCoreAssertUnsentInitiation(WorkspaceStoredDocument before, WorkspaceStoredDocument saved,
+        ICareerMagicTransactions adapter, OwnerContextStamp owner, CareerMagicPending pending)
+    {
+        MagicCoreSameSaved(before, saved, "Unsent initiation changed the saved runner, revisions or auxiliary state");
+        var lookup = adapter.LookupInitiation(owner, pending.Initiation!);
+        Require(lookup.Outcome == CharacterCareerInitiationOutcome.NotFound && lookup.Entry is null,
+            "Matching canonical lookup found a commitment for an initiation that was never dispatched: " + lookup.Outcome);
+        Require(saved.ContentRevision == 1 && saved.SavedRevision == 1
+            && MagicCoreNumber(saved, "initiategrade") == 0m && MagicCoreNumber(saved, "karma") == 100m
+            && MagicCoreNumber(saved, "nuyen") == 20000m
+            && !XElement.Parse(saved.Document.Content).Element("expenses")!.HasElements
+            && (saved.Document.AuxiliaryState.CharacterCareerInitiationTransactions?.Count ?? 0) == 0
+            && (saved.Document.AuxiliaryState.CharacterCareerPowerTransactions?.Count ?? 0) == 0,
+            "Unsent initiation advanced a revision/grade, charged resources or saved a transaction/expense.");
+        var catalog = adapter.Read(owner, saved.Id);
+        Require(catalog is { Applicable: true, IsAdept: true } && catalog.RemainingPowerPoints == 6m,
+            "Unsent initiation changed the canonical remaining power points.");
     }
 
     private static async Task RunMagicCorePersistenceCaseAsync(string contentRoot, string directory,
