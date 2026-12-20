@@ -1,5 +1,7 @@
 using System.Globalization;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Workspaces;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
@@ -188,12 +190,19 @@ public sealed class Sr5CareerCommerceHubPage : NativePageBase
 /// </summary>
 public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<Sr5CareerCyberwarePurchaseSnapshot>
 {
+    private readonly ScrollView _scroll = new();
     private readonly VerticalStackLayout _body = new()
     {
         Padding = new Thickness(20, 18, 20, 40),
         Spacing = 14
     };
-    private string? _operationNotice;
+    private Sr5CareerCyberwarePurchaseSnapshot? _operationResult;
+    private OutcomeContext? _operationEntry;
+    private long _operationAppearance;
+    private long _outcomeRender;
+    private Action? _cancelOutcomeReveal;
+    private (OutcomeContext Context, string Kind, CharacterCyberwarePurchaseUndoReceipt? Receipt,
+        Sr5CareerCyberwarePurchaseCheckpoint? Checkpoint)? _revealedOutcome;
     private Sr5CareerCyberwarePurchaseCheckpoint? _editedDraft;
     private readonly VerticalStackLayout _quoteAndActions = new() { Spacing = 12 };
     private Sr5CareerCyberwarePurchasePreview? _preview;
@@ -202,7 +211,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
     {
         Title = Text("Purchase cyberware");
         AutomationId = "sr5-career-cyberware-purchase-page";
-        Content = new ScrollView { Content = _body };
+        _scroll.Content = _body;
+        Content = _scroll;
     }
 
     protected override VerticalStackLayout CatalogBody => _body;
@@ -211,20 +221,27 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     protected override void RenderCatalog(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
+        CancelOutcomeReveal();
+        if (!IsCurrentOutcomeContext(_operationEntry, _operationAppearance)
+            || _operationEntry!.WorkspaceId != snapshot.WorkspaceId)
+            _operationResult = null;
         _preview?.Invalidate();
         _preview = new Sr5CareerCyberwarePurchasePreview(snapshot);
         _quoteAndActions.Clear();
         _body.Clear();
-        AddNotice(_operationNotice ?? snapshot.NoticeAfterEdit(_editedDraft));
+        string notice = _operationResult?.Notice ?? snapshot.NoticeAfterEdit(_editedDraft);
+        AddNotice(notice);
         _editedDraft = null;
         if (snapshot.IsRecoveryUnknown)
         {
             AddRecoveryUnknown();
+            RevealOutcomeAfterLayout(snapshot, notice);
             return;
         }
         if (snapshot.HasAppliedReceipt)
         {
             AddReceipt(snapshot);
+            RevealOutcomeAfterLayout(snapshot, notice);
             return;
         }
 
@@ -234,6 +251,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             return;
         }
         AddBinding(preparation);
+        RevealOutcomeAfterLayout(snapshot, notice);
 
         if (Coordinator.CareerCyberwarePurchaseBlocker(snapshot) is { } blocker)
         {
@@ -249,8 +267,101 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     protected override void OnDisappearing()
     {
+        CancelOutcomeReveal();
+        _operationResult = null;
+        _operationEntry = null;
+        _editedDraft = null;
         _preview?.Invalidate();
         base.OnDisappearing();
+    }
+
+    private sealed record OutcomeContext(OwnerContextStamp Owner, CharacterWorkspaceId WorkspaceId,
+        long Activation);
+
+    // Observing a result only needs the active UI selection. Never create or
+    // read a checkpoint owner in preferences to lay out the catalog.
+    private OutcomeContext? CaptureOutcomeContext()
+    {
+        var state = Coordinator.State;
+        if (state.DisplayOwnerContext is not { IsValid: true } owner
+            || state.WorkspaceId is not { } workspaceId
+            || !Coordinator.IsCareerNavigationOwnerCurrent(owner)) return null;
+        var runner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        return runner.WorkspaceId == workspaceId && runner.ActivationGeneration > 0
+            ? new(owner, workspaceId, runner.ActivationGeneration) : null;
+    }
+
+    private bool IsCurrentOutcomeContext(OutcomeContext? entry, long appearance)
+        => entry is not null && IsCurrentAppearanceGeneration(appearance)
+            && entry == CaptureOutcomeContext();
+
+    private void SetOperationNotice(Sr5CareerCyberwarePurchaseSnapshot result,
+        OutcomeContext? entry, long appearance)
+    {
+        // A save can finish after navigation or a runner/owner switch. It must
+        // not repopulate feedback cleared by that transition.
+        if (!IsCurrentOutcomeContext(entry, appearance) || entry!.WorkspaceId != result.WorkspaceId) return;
+        _operationResult = result;
+        _operationEntry = entry;
+        _operationAppearance = appearance;
+    }
+
+    private void CancelOutcomeReveal()
+    {
+        ++_outcomeRender;
+        _cancelOutcomeReveal?.Invoke();
+        _cancelOutcomeReveal = null;
+    }
+
+    private void RevealOutcomeAfterLayout(Sr5CareerCyberwarePurchaseSnapshot snapshot, string notice)
+    {
+        string? kind = snapshot.HasAppliedReceipt ? "receipt" : notice switch
+        {
+            Sr5CareerCyberwarePurchaseNotices.UndoApplied
+                or Sr5CareerCyberwarePurchaseNotices.CommitNotApplied
+                or Sr5CareerCyberwarePurchaseNotices.RecoveryUnknown => notice,
+            _ => null
+        };
+        // Catalog rebinding or an unrelated refresh is not a new transaction.
+        if (kind is null) return;
+        OutcomeContext? entry = CaptureOutcomeContext();
+        if (entry is null || entry.WorkspaceId != snapshot.WorkspaceId) return;
+        var outcome = (Context: entry, Kind: kind, Receipt: snapshot.HasAppliedReceipt ? snapshot.Checkpoint!.Receipt : null,
+            Checkpoint: snapshot.HasAppliedReceipt ? null : (_operationResult ?? snapshot).Checkpoint);
+        if (_revealedOutcome == outcome) return;
+        long appearance = CaptureAppearanceGeneration();
+        long render = _outcomeRender;
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+
+        // This fresh card follows the notice and contains the receipt, restored
+        // funds or recovery warning. Its size, unlike the reused body size,
+        // changes even when successive results have identical dimensions.
+        View target = (View)_body.Children[^1];
+        bool queued = false;
+        bool LaidOut() => ReferenceEquals(target.Parent, _body) && _body.IsEnabled
+            && target.Width > 0 && target.Height > 0 && _scroll.Width > 0 && _scroll.Height > 0;
+        void OnSizeChanged(object? sender, EventArgs args)
+        {
+            if (queued || !LaidOut()) return;
+            queued = true;
+            queued = Dispatcher.Dispatch(() =>
+            {
+                if (render != _outcomeRender || !IsCurrentOutcomeContext(entry, appearance)) return;
+                if (!LaidOut()) { queued = false; return; }
+                _revealedOutcome = outcome;
+                CancelOutcomeReveal();
+                // Dispatch after layout, once per result. Avoid an animation
+                // that could continue moving after the user leaves this page.
+                _ = _scroll.ScrollToAsync(0, 0, animated: false);
+            });
+        }
+        target.SizeChanged += OnSizeChanged;
+        _scroll.SizeChanged += OnSizeChanged;
+        _cancelOutcomeReveal = () =>
+        {
+            target.SizeChanged -= OnSizeChanged;
+            _scroll.SizeChanged -= OnSizeChanged;
+        };
     }
 
     private void RequireCurrentConfiguration(Sr5CareerCyberwarePurchasePreview preview, long appearance)
@@ -271,7 +382,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void SelectionUpdated(Sr5CareerCyberwarePurchaseSnapshot updated)
     {
-        _operationNotice = null;
+        CancelOutcomeReveal();
+        _operationResult = null;
+        _operationEntry = null;
         _editedDraft = updated.Checkpoint;
     }
 
@@ -348,6 +461,9 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         {
             if (!ReferenceEquals(_preview, preview) || !IsCurrentAppearanceGeneration(appearance))
                 return;
+            CancelOutcomeReveal();
+            _operationResult = null;
+            _operationEntry = null;
             preview.Invalidate();
             _quoteAndActions.Clear();
             Label changed = NativeTheme.Body(
@@ -454,6 +570,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
     {
         Sr5CareerCyberwarePurchasePreview preview = _preview!;
         long appearance = CaptureAppearanceGeneration();
+        OutcomeContext? entry = CaptureOutcomeContext();
         if (preview.CanReview)
         {
             Button review = NativeTheme.PrimaryButton(Text("Review purchase"));
@@ -464,7 +581,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 if (!preview.CanReview)
                     throw new InvalidOperationException(Text("Your choices changed. Update the price and Essence before reviewing or confirming."));
                 Sr5CareerCyberwarePurchaseSnapshot reviewed = Coordinator.ReviewCareerCyberwarePurchase(snapshot);
-                _operationNotice = reviewed.Notice;
+                SetOperationNotice(reviewed, entry, appearance);
                 return Task.CompletedTask;
             });
             _quoteAndActions.Add(review);
@@ -496,7 +613,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 throw new InvalidOperationException(Text("Your choices changed. Update the price and Essence before reviewing or confirming."));
             Sr5CareerCyberwarePurchaseSnapshot result =
                 await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot);
-            _operationNotice = result.Notice;
+            SetOperationNotice(result, entry, appearance);
         });
         _quoteAndActions.Add(confirm);
     }
@@ -540,6 +657,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
 
     private void AddReceipt(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
+        long appearance = CaptureAppearanceGeneration();
+        OutcomeContext? entry = CaptureOutcomeContext();
         CharacterCyberwarePurchaseUndoReceipt receipt = snapshot.Checkpoint!.Receipt!;
         string purchase = ReceiptPurchaseDescription(snapshot);
         VerticalStackLayout card = new() { Spacing = 7 };
@@ -585,7 +704,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 return;
             Sr5CareerCyberwarePurchaseSnapshot result =
                 await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot, undo: true);
-            _operationNotice = result.Notice;
+            SetOperationNotice(result, entry, appearance);
         });
         card.Add(undo);
 
@@ -602,7 +721,7 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             if (!accepted)
                 return;
             Sr5CareerCyberwarePurchaseSnapshot result = await Coordinator.RunOrdinaryCyberwarePurchaseAsync(snapshot, reopen: true);
-            _operationNotice = result.Notice;
+            SetOperationNotice(result, entry, appearance);
         });
         card.Add(next);
         if (blocker is not null) card.Add(NativeTheme.Body(PurchaseBlockerNotice(blocker), NativeTheme.Muted));
