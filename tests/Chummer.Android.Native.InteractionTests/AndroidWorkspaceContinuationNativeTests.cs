@@ -511,7 +511,7 @@ internal static partial class AfterRunAuthorityHarness
         internal int Removes;
         internal int Subscribers => _changed?.GetInvocationList().Length ?? 0;
         public NetworkAccess NetworkAccess => UnavailableOnRead
-            ? throw new Microsoft.Maui.ApplicationModel.NotImplementedInReferenceAssemblyException() : Access;
+            ? throw new NotImplementedException() : Access;
         public IEnumerable<ConnectionProfile> ConnectionProfiles => [];
         public event EventHandler<ConnectivityChangedEventArgs> ConnectivityChanged
         {
