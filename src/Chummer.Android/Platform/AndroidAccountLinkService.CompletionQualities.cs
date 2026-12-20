@@ -128,6 +128,15 @@ public sealed partial class AndroidAccountLinkService
             || !CompletionDigest(operation.CommandDigest) || operation.Revision != status.Revision
             || operation.Action is not ("quality-review" or "quality-confirm")
             || (operation.Action == "quality-confirm") != confirmed)) return false;
+        if (original.Quality is { } pendingCommand)
+        {
+            // A read may observe the predecessor or exact successor, including
+            // an initial quote-less predecessor only when revision zero is expected.
+            if (status.Revision < pendingCommand.ExpectedRevision || status.Revision > pendingCommand.ExpectedRevision + 1)
+                return false;
+            if (action is "quality-review" or "quality-confirm" && status.Revision != pendingCommand.ExpectedRevision + 1)
+                return false;
+        }
         if (status.Quote is not { } quote)
             return status.State == "awaiting-review" && status.Revision == 0 && status.Selection is null
                 && advice is null && action is not ("quality-review" or "quality-confirm");
@@ -149,12 +158,6 @@ public sealed partial class AndroidAccountLinkService
             return false;
         if (original.Quality is { } command)
         {
-            // A read may observe the revision before an uncertain command or
-            // its exact acknowledged successor. Other decisions need recovery.
-            if (status.Revision < command.ExpectedRevision || status.Revision > command.ExpectedRevision + 1)
-                return false;
-            if (action is "quality-review" or "quality-confirm" && status.Revision != command.ExpectedRevision + 1)
-                return false;
             if (status.Revision == command.ExpectedRevision + 1
                 && (CharacterCreationFinalizationDigest.Compute(command.Selection) != quote.SelectionDigest
                     || command.ExplicitlyConfirmed != confirmed

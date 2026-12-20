@@ -74,7 +74,9 @@ internal static partial class AfterRunAuthorityHarness
             return CompletionReply(QualityReply8532(key, selection,
                 confirmed ? 2 : path.EndsWith("/quality-review", StringComparison.Ordinal) ? 1 : 0, confirmed));
         };
-        Require((await fixture.Account.ReadCompletionQualityBundleAsync(owner, open)).Response?.QualityBundle?.Revision == 0,
+        var initial = await fixture.Account.ReadCompletionQualityBundleAsync(owner, open);
+        Require(initial.Outcome == AndroidCompletionRoundOutcome.Response && !initial.RequiresStatusReconciliation
+            && initial.Response?.QualityBundle?.Revision == 0,
             "Initial signed Quality quote was not admitted.");
         Require((await fixture.Account.ReviewCompletionQualityBundleAsync(owner, review, true)).Response?.CandidateAdvice is null,
             "Quality review exposed final advice.");
@@ -99,10 +101,16 @@ internal static partial class AfterRunAuthorityHarness
             confirm with { Quality = confirm.Quality! with { OperationId = new string('0', 32) } },
             confirm with { Quality = confirm.Quality! with { ExpectedRevision = 64 } },
             confirm with { Quality = confirm.Quality! with { Selection = selection with { SelectedOptionIds = new[] { "A", "A" } } } },
-            confirm with { Round = 2, ExpectedVersion = 3 }
+            confirm with { Round = 2, ExpectedVersion = 3 },
+            confirm with { Open = open.Open }
         })
+        {
             Require((await fixture.Account.ConfirmCompletionQualityBundleAsync(owner, invalid, true)).Outcome == AndroidCompletionRoundOutcome.InvalidRequest,
                 "Invalid Quality command reached signing.");
+            var invalidStatus = await fixture.Account.ReadCompletionQualityBundleAsync(owner, invalid);
+            Require(invalidStatus.Outcome == AndroidCompletionRoundOutcome.InvalidRequest && invalidStatus.RequiresStatusReconciliation,
+                "Quality status discarded original command validation or pending reconciliation.");
+        }
         Require(fixture.CompletionRequests == before, "Invalid Quality commands dispatched HTTP.");
 
         var blockedQuote = quote with { CanConfirm = false,
@@ -149,6 +157,10 @@ internal static partial class AfterRunAuthorityHarness
             Require(response.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && response.RequiresStatusReconciliation
                 && fixture.CompletionRequests == count + 1 && response.Response is null,
                 "Malformed Quality confirmation granted advice or caused replay.");
+            var status = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+            Require(status.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && status.RequiresStatusReconciliation
+                && fixture.CompletionRequests == count + 2 && status.Response is null,
+                "Malformed Quality status acknowledged the retained command or caused replay.");
         }
 
         // Snapshot mutable UI lists before any asynchronous grant/signing work.
@@ -171,9 +183,64 @@ internal static partial class AfterRunAuthorityHarness
         var lost = await fixture.Account.ConfirmCompletionQualityBundleAsync(owner, confirm, true);
         Require(lost.Outcome == AndroidCompletionRoundOutcome.Uncertain && lost.RequiresStatusReconciliation
             && fixture.CompletionRequests == before + 1, "Unknown Quality confirmation was replayed or treated as settled.");
-        fixture.CompletionResponse = (_, _) => CompletionReply(valid);
-        Require((await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm)).Outcome == AndroidCompletionRoundOutcome.Response
-            && fixture.CompletionRequests == before + 2, "Original Quality status did not reconcile without another write.");
+        void RequireQualityRead(string path, JsonNode body)
+            => Require(path == RoundRoute + "/quality-status"
+                && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(key, RoundTestJson)),
+                "Quality reconciliation sent a mutation or changed the read identity.");
+        fixture.CompletionResponse = (path, body) =>
+        {
+            RequireQualityRead(path, body);
+            throw new HttpRequestException("synthetic-failed-status");
+        };
+        var failedStatus = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+        Require(failedStatus.Outcome == AndroidCompletionRoundOutcome.Unavailable && failedStatus.Response is null
+            && failedStatus.RequiresStatusReconciliation && fixture.CompletionRequests == before + 2,
+            "Failed Quality status dropped pending reconciliation or replayed the command.");
+        var ordinaryFailure = await fixture.Account.ReadCompletionQualityBundleAsync(owner, key);
+        Require(ordinaryFailure.Outcome == AndroidCompletionRoundOutcome.Unavailable && !ordinaryFailure.RequiresStatusReconciliation
+            && fixture.CompletionRequests == before + 3, "Ordinary Quality status invented a pending command.");
+
+        var statusObservation = QualityReply8532(key, selection, 1);
+        fixture.CompletionResponse = (path, body) =>
+        {
+            RequireQualityRead(path, body);
+            return CompletionReply(statusObservation);
+        };
+        var prior = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+        Require(prior.Outcome == AndroidCompletionRoundOutcome.Response && prior.RequiresStatusReconciliation
+            && prior.Response?.QualityBundle?.Revision == 1 && prior.Response.CandidateAdvice is null
+            && fixture.CompletionRequests == before + 4, "Valid predecessor settled the pending Quality confirmation.");
+        statusObservation = statusObservation with { QualityBundle = statusObservation.QualityBundle! with
+            { Revision = 0, State = "awaiting-review", Selection = null, Quote = null, LastOperation = null } };
+        var staleZero = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+        Require(staleZero.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && staleZero.Response is null
+            && staleZero.RequiresStatusReconciliation && fixture.CompletionRequests == before + 5,
+            "Quote-less revision zero erased a later pending Quality command.");
+        var initialPending = await fixture.Account.ReadCompletionQualityBundleAsync(owner, review);
+        Require(initialPending.Outcome == AndroidCompletionRoundOutcome.Response && initialPending.RequiresStatusReconciliation
+            && initialPending.Response?.QualityBundle is { Revision: 0, Quote: null }
+            && fixture.CompletionRequests == before + 6, "Initial predecessor was rejected or acknowledged the pending review.");
+        var ordinaryInitial = await fixture.Account.ReadCompletionQualityBundleAsync(owner, key);
+        Require(ordinaryInitial.Outcome == AndroidCompletionRoundOutcome.Response && !ordinaryInitial.RequiresStatusReconciliation
+            && ordinaryInitial.Response?.QualityBundle is { Revision: 0, Quote: null }
+            && fixture.CompletionRequests == before + 7, "Ordinary initial Quality status required command reconciliation.");
+        statusObservation = valid;
+        var acknowledged = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+        Require(acknowledged.Outcome == AndroidCompletionRoundOutcome.Response && !acknowledged.RequiresStatusReconciliation
+            && acknowledged.Response?.QualityBundle is { Revision: 2, State: "confirmed" }
+            && fixture.CompletionRequests == before + 8, "Exact Quality successor did not settle without another write.");
+
+        var mutableStatusIds = new[] { "quality-A" };
+        var mutableStatus = confirm with { Quality = confirm.Quality! with { Selection = QualityChoice8532(mutableStatusIds) } };
+        fixture.Keys.BeforeRelease = () =>
+        {
+            mutableStatusIds[0] = "changed-after-capture";
+            fixture.Keys.BeforeRelease = null;
+            return Task.CompletedTask;
+        };
+        var capturedStatus = await fixture.Account.ReadCompletionQualityBundleAsync(owner, mutableStatus);
+        Require(capturedStatus.Outcome == AndroidCompletionRoundOutcome.Response && !capturedStatus.RequiresStatusReconciliation
+            && fixture.CompletionRequests == before + 9, "Quality status validated mutable caller choices instead of its snapshot.");
         fixture.CompletionResponse = (_, _) => CompletionReply(valid with
         {
             QualityBundle = valid.QualityBundle! with { LastOperation = valid.QualityBundle.LastOperation! with
@@ -182,24 +249,31 @@ internal static partial class AfterRunAuthorityHarness
         before = fixture.CompletionRequests;
         var foreignDecision = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
         Require(foreignDecision.Outcome == AndroidCompletionRoundOutcome.InvalidResponse
-            && foreignDecision.Response is null && fixture.CompletionRequests == before + 1,
+            && foreignDecision.Response is null && foreignDecision.RequiresStatusReconciliation && fixture.CompletionRequests == before + 1,
             "Matching revision and choices from a different command settled the retained confirmation.");
 
         fixture.CompletionResponse = (_, _) => CompletionReply(new(key.Schema, key.OpenId, 0, "not-found", 1, null,
             false, false, "original-identity-not-found", "not-queued", 0, null, null, [], null));
-        Require((await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm)).Outcome == AndroidCompletionRoundOutcome.InvalidResponse,
+        var missing = await fixture.Account.ReadCompletionQualityBundleAsync(owner, confirm);
+        Require(missing.Outcome == AndroidCompletionRoundOutcome.InvalidResponse && missing.RequiresStatusReconciliation,
             "A missing paid identity was accepted as an erased Quality command.");
         fixture.CompletionResponse = (_, _) => CompletionReply(valid);
 
-        fixture.BeforeHttpResponse = async () =>
+        foreach (bool readOnly in new[] { false, true })
         {
-            fixture.BeforeHttpResponse = null;
-            await fixture.LinkAsync("other-subject", "quality8532-other-owner");
-        };
-        before = fixture.CompletionRequests;
-        var changedOwner = await fixture.Account.ConfirmCompletionQualityBundleAsync(owner, confirm, true);
-        Require(changedOwner.Outcome == AndroidCompletionRoundOutcome.OwnerChanged && changedOwner.Response is null
-            && changedOwner.RequiresStatusReconciliation && fixture.CompletionRequests == before + 1,
-            "Quality reply escaped an owner change or was automatically replayed.");
+            var currentOwner = fixture.Owner.Capture();
+            fixture.BeforeHttpResponse = async () =>
+            {
+                fixture.BeforeHttpResponse = null;
+                await fixture.LinkAsync("other-subject-" + readOnly, "quality8532-other-owner-" + readOnly);
+            };
+            before = fixture.CompletionRequests;
+            var changedOwner = readOnly
+                ? await fixture.Account.ReadCompletionQualityBundleAsync(currentOwner, confirm)
+                : await fixture.Account.ConfirmCompletionQualityBundleAsync(currentOwner, confirm, true);
+            Require(changedOwner.Outcome == AndroidCompletionRoundOutcome.OwnerChanged && changedOwner.Response is null
+                && changedOwner.RequiresStatusReconciliation && fixture.CompletionRequests == before + 1,
+                "Quality reply escaped an owner change or was automatically replayed.");
+        }
     }
 }
