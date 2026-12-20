@@ -36,10 +36,20 @@ internal static partial class AfterRunAuthorityHarness
                     var authority = coordinator.LoadCreationSkills().Value!;
                     Require(coordinator.ReloadCreationSkillsForPage(authority with { }, default).Value is null,
                         "Skills re-entry accepted an unissued copy of a snapshot.");
-                    var native = authority.Authority.KnowledgeSkills.First(x => x.CanBeNativeLanguage);
+                    var draft = new CreationSkillsPhoneDraft();
+                    draft.Bind(authority, coordinator.State);
+                    var hint = scenario == "sum" ? "fr de it" : "de";
+                    const string expectedName = "German";
+                    draft.SuggestNativeLanguage(authority, hint, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+                    var native = authority.Authority.KnowledgeSkills.Single(x => x.CanBeNativeLanguage && x.Name == expectedName);
+                    Require(draft.Skills.Single(x => x.IsNativeLanguage).SourceSkillId == native.SourceSkillId
+                        && skills!.ConfirmCalls == 0, "Default language did not pass Core preview without a write.");
+                    draft.SuggestNativeLanguage(authority, "en", "en");
+                    Require(draft.Skills.Single(x => x.IsNativeLanguage).SourceSkillId == native.SourceSkillId,
+                        "A new hint replaced an existing language choice.");
                     var running = CreationSkillsPhoneAuthority.AvailableActiveSkills(authority).Single(x => x.Name == "Running");
                     CharacterCreationSkillAllocation[] allocations =
-                    [new(native.SourceSkillId, CharacterCreationSkillKinds.Knowledge, null, null, true),
+                    [draft.Skills.Single(x => x.IsNativeLanguage),
                      new(running.SourceSkillId, CharacterCreationSkillKinds.Active, 1, null, false)];
                     var preview = coordinator.PreviewCreationSkills(authority.Binding, allocations, []).Value!;
                     Require(preview.CanConfirm, "SETUP: actual Core rejected legal Skills.");
@@ -166,6 +176,10 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         await HydrateFinalizationOwnerAsync(runtime, owners, saved);
                         var reopened = coordinator.LoadCreationSkills().Value!;
+                        draft.Bind(reopened, coordinator.State);
+                        draft.SuggestNativeLanguage(reopened, "en", "en");
+                        Require(draft.Skills.Single(x => x.IsNativeLanguage).SourceSkillId == native.SourceSkillId,
+                            "A locale change replaced a saved native language.");
                         Require(reopened.Skills.Single(x => x.SourceSkillId == running.SourceSkillId).Rating == 1
                             && reopened.Skills.Single(x => x.SourceSkillId == native.SourceSkillId).IsNativeLanguage,
                             "Cold-store reopen lost actual saved Skills.");

@@ -208,8 +208,8 @@ public sealed class CreationSkillsPage : CreationAutosavePage
 
     private void AddNativeLanguage(CharacterCreationSkillsState state)
     {
-        // The required first language must not be buried inside many pages of
-        // knowledge skills. This is only another entrance to the same Core preview.
+        _draft.SuggestNativeLanguage(state, Coordinator.StarterLanguages,
+            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
         CharacterCreationSkillCatalogEntry[] options = state.Authority.KnowledgeSkills
             .Where(item => item.CanBeNativeLanguage).ToArray();
         if (options.Length == 0) return;
@@ -219,7 +219,46 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         string[] chosen = options.Where(option => _draft.Skills.Any(item =>
                 item.Kind == option.Kind && item.SourceSkillId == option.SourceSkillId && item.IsNativeLanguage))
             .Select(option => SkillCatalogStrings.SkillName(option.Kind, option.SourceSkillId, option.Name)).ToArray();
-        if (chosen.Length > 0)
+        var native = _draft.Skills.Where(item => item.IsNativeLanguage).ToArray();
+        if (chosen.Length == 1 && native.Length == 1 && state.PendingDraft is null
+            && state.CompositeInputs is null && !state.IsAugmentationContextLocked
+            && !state.Skills.Any(row => row.IsNativeLanguage))
+        {
+            // A new runner can continue with the suggested choice or change it in place.
+            // Switching does not remove a learned language or consume another native slot.
+            var current = native[0];
+            var choices = options.Where(row => _draft.PointSelection(row) is null or { IsNativeLanguage: true }).ToArray();
+            int initial = Array.FindIndex(choices, row => row.SourceSkillId == current.SourceSkillId);
+            Picker picker = NativeTheme.WithColors(new Picker
+            {
+                Title = CreationAllocationStrings.Get("Skills.NativeLanguage", "Native language"),
+                ItemsSource = choices.Select(row => SkillCatalogStrings.SkillName(row.Kind, row.SourceSkillId, row.Name)).ToArray(),
+                SelectedIndex = initial, TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted,
+                BackgroundColor = NativeTheme.Surface, FontSize = 16,
+                AutomationId = "creation-skills-native-language-picker"
+            }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+            long render = _renderGeneration;
+            long appearance = CaptureAppearanceGeneration();
+            picker.SelectedIndexChanged += async (_, _) =>
+            {
+                int index = picker.SelectedIndex;
+                if (index == initial || index < 0 || index >= choices.Length || render != _renderGeneration
+                    || !IsCurrentAppearanceGeneration(appearance)) return;
+                if (!CanEditAllocation || !_draft.Matches(state, Coordinator.State)
+                    || !_draft.Skills.Contains(current) || _draft.PointSelection(choices[index]) is not null)
+                {
+                    picker.SelectedIndex = initial;
+                    return;
+                }
+                var replacement = _draft.WithSkill(choices[index], 0, native: true)
+                    .Where(item => item != current).ToArray();
+                await PreviewAsync(state, replacement, _draft.Groups);
+                if (render == _renderGeneration && IsCurrentAppearanceGeneration(appearance))
+                    picker.SelectedIndex = initial;
+            };
+            card.Add(picker);
+        }
+        else if (chosen.Length > 0)
         {
             card.Add(NativeTheme.Title(string.Join(", ", chosen), 18));
         }

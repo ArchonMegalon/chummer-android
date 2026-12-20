@@ -19,8 +19,8 @@ public sealed partial class CreationCompletionPage
            && !_aiRecoveryAvailable && _proposal is null && Navigation.ModalStack.Count == 0
            && CurrentInput(CaptureAppearanceGeneration(), _inputVersion) && HostedRequestContextCurrent();
 
-    private async Task<bool> ConfirmHostedRequestAsync(CharacterCreationCompletionReviewInputs inputs,
-        CompletionAssistantIntent intent, long appearance, long version)
+    private async Task<CompletionAssistantIntent?> ConfirmHostedRequestAsync(CharacterCreationCompletionReviewInputs inputs,
+        Func<CompletionAssistantIntent> capture, long appearance, long version)
     {
         var stack = Navigation.NavigationStack.ToArray();
         var token = ReadToken;
@@ -29,10 +29,9 @@ public sealed partial class CreationCompletionPage
         // checked here before/after the await, never from that worker callback.
         bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
         bool Current() => CurrentInput(appearance, version) && HostedRequestContextCurrent()
-            && ReferenceEquals(_inputs, inputs) && intent.OwnerContext == _display?.DisplayOwnerContext
-            && intent.InputsSnapshotDigest == inputs.SnapshotDigest
+            && ReferenceEquals(_inputs, inputs)
             && Navigation.NavigationStack.SequenceEqual(stack) && Navigation.ModalStack.Count == 0;
-        if (!Current()) return false;
+        if (!Current()) return null;
         _busy = _confirming = true;
         Refresh();
         try
@@ -43,25 +42,37 @@ public sealed partial class CreationCompletionPage
             if (preference is null)
             {
                 _blockers = ["completion.android.link-required"];
-                return false;
+                return null;
             }
             var read = await preference.ReadAsync();
-            if (!Current()) return false;
+            if (!Current()) return null;
             if (read.Status != "ready")
             {
                 _blockers = ["completion-ui-load-failed"];
-                return false;
+                return null;
             }
             if (preference.Preference is not { Enabled: true })
             {
                 _blockers = ["completion.ai-disabled"];
-                return false;
+                return null;
             }
-            // Capture the exact intent before the dialog. After consent it is
-            // passed unchanged to the existing owner/source-bound hosted lane.
+            // This signed read may have supplied the first regional suggestion.
+            // Show the exact language before consent, then keep the intent frozen.
+            RefreshSuggestedLanguage(inputs);
+            var intent = capture();
+            bool Bound() => intent.OwnerContext == _display?.DisplayOwnerContext
+                && intent.InputsSnapshotDigest == inputs.SnapshotDigest;
+            if (!Bound()) return null;
             string choices = Copy("Archetype", "Archetype") + ": " + ArchetypeLabel(intent.ArchetypeId);
             choices += "\n" + PrimarySkillCopy("Title", "Primary skill") + ": "
                 + PrimarySkillPreferenceLabel(inputs, intent.RolePriority);
+            if (intent.NativeLanguageSourceId is { } id)
+            {
+                var language = inputs.Skills.Authority.KnowledgeSkills.Single(row =>
+                    row.CanBeNativeLanguage && row.SourceSkillId == id);
+                choices += "\n" + CreationKarmaCopy.NativeLanguage + ": "
+                    + SkillCatalogStrings.SkillName(language.Kind, language.SourceSkillId, language.Name);
+            }
             if (intent.VehicleRequirements is { } vehicles)
                 choices += "\n" + VehicleCopy("Title", "Vehicles and drones (optional)") + ": "
                     + (vehicles.Mobility == CharacterCreationMobilityRequirement.OwnedTransport
@@ -76,13 +87,14 @@ public sealed partial class CreationCompletionPage
                 Copy("Ai.HostedConsent", "Send this runner’s saved character, enabled rules and amends, and the choices you reviewed to chummer.run. Its configured AI provider receives the bounded character and rules context needed for suggestions. AI may suggest spending the remaining creation budget; Core checks legality and costs. You will review optional qualities and the full preview before anything is saved.")
                     + "\n\n" + choices,
                 Copy("Ai.ConsentSend", "Send this request"), Copy("Ai.ConsentCancel", "Cancel"));
-            return accepted && Current() && preference.IsCurrent && preference.Preference is { Enabled: true };
+            return accepted && Current() && preference.IsCurrent && Bound()
+                && preference.Preference is { Enabled: true } ? intent : null;
         }
-        catch (OperationCanceledException) { return false; }
+        catch (OperationCanceledException) { return null; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             if (Current()) _blockers = ["completion-ui-load-failed"];
-            return false;
+            return null;
         }
         finally
         {

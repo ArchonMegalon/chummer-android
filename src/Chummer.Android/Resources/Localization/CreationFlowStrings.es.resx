@@ -2592,4 +2592,20 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Augmentation.Prerequisites" xml:space="preserve"><value>Guarda primero tus decisiones de creación y los recursos. Puedes dejar las armas y la armadura en blanco.</value></data>
   <data name="Augmentation.Existing" xml:space="preserve"><value>Este personaje ya tiene implantes importados. Puedes conservarlos, pero no añadir más aquí.</value></data>
   <data name="Augmentation.Empty" xml:space="preserve"><value>Sin resultados. Prueba otro tipo de implante u otro término de búsqueda.</value></data>
+  <data name="Completion.Draft.Groups" xml:space="preserve"><value>Elige qué aplicar</value></data>
+  <data name="Completion.Draft.Spells" xml:space="preserve"><value>Hechizos</value></data>
+  <data name="Completion.Draft.KeepOriginal" xml:space="preserve"><value>Las opciones sin marcar se conservarán. Se aplicarán los demás cambios que se muestran abajo.</value></data>
+  <data name="Completion.Draft.ReviewSelected" xml:space="preserve"><value>Revisar los cambios seleccionados</value></data>
+  <data name="Completion.Ai.QualityAuthorityExpired" xml:space="preserve"><value>Tus elecciones se han guardado. Vuelve a abrir la revisión para comprobar el acceso a la cuenta.</value></data>
+  <data name="Completion.Ai.TimeBudgetUnsupported" xml:space="preserve"><value>Este límite de tiempo no está disponible. No se han solicitado sugerencias.</value></data>
+  <data name="Completion.Karma.KeptQualities" xml:space="preserve"><value>Cualidades conservadas</value></data>
+  <data name="Completion.Karma.QualityBaseCost" xml:space="preserve"><value>Coste base en karma: {0}</value></data>
+  <data name="Completion.Karma.QualityCostUnavailable" xml:space="preserve"><value>Coste en karma no disponible</value></data>
+  <data name="Completion.Karma.QualityTotalUnavailable" xml:space="preserve"><value>Revisa tus elecciones para ver el coste total en karma.</value></data>
+  <data name="Completion.UnknownQuality" xml:space="preserve"><value>Cualidad no disponible</value></data>
+  <data name="Completion.Draft.Adjust" xml:space="preserve"><value>Ajustar las opciones iniciales</value></data>
+  <data name="Completion.Draft.AdjustHelp" xml:space="preserve"><value>No se puede guardar esta combinación. Ajusta las opciones iniciales y vuelve a revisarlas.</value></data>
+  <data name="Completion.Draft.NeedsReview" xml:space="preserve"><value>Vuelve a revisar las sugerencias para ver cuáles puedes aplicar.</value></data>
+  <data name="Completion.Draft.ReviewAgain" xml:space="preserve"><value>Volver a revisar las sugerencias</value></data>
+  <data name="Completion.Draft.SkillPolicy" xml:space="preserve"><value>Los puntos de habilidades activas se destinan primero a puntuaciones completas. Un solo rango puede desbloquear una habilidad que requiere entrenamiento.</value></data>
 </root>

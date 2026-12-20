@@ -35,6 +35,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private bool _confirmedQualityRecoveryAvailable;
     private string _archetypeId = string.Empty, _roll = string.Empty;
     private string? _cashDigest, _nativeLanguageId, _idempotencyKey;
+    private bool _languagePickedByPlayer;
     private CharacterCreationMagicResonanceOptionIdentity? _preferredTradition, _preferredStream;
     private IReadOnlyList<string> _blockers = [];
     private bool _checkingSaveStatus;
@@ -275,6 +276,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!keepLinkChoices)
             {
                 _nativeLanguageId = null;
+                _languagePickedByPlayer = false;
                 _preferredTradition = null;
                 _preferredStream = null;
             }
@@ -673,6 +675,27 @@ public sealed partial class CreationCompletionPage : NativePageBase
         return null;
     }
 
+    private void RefreshSuggestedLanguage(CharacterCreationCompletionReviewInputs inputs)
+    {
+        if (_proposal is not null) return;
+        var selected = inputs.CompositeBaseline?.Selections.SkillAllocations ?? inputs.Skills.Allocations;
+        if (selected.Any(row => row.IsNativeLanguage))
+        {
+            _nativeLanguageId = null;
+            _languagePickedByPlayer = false;
+            return;
+        }
+        var catalog = inputs.Skills.Authority.KnowledgeSkills;
+        if (_languagePickedByPlayer && catalog.Any(row => row.CanBeNativeLanguage && row.SourceSkillId == _nativeLanguageId))
+            return;
+        _languagePickedByPlayer = false;
+        // Never suggest converting a paid skill into a native slot.
+        var available = catalog.Where(row => !selected.Any(skill =>
+            skill.Kind == row.Kind && skill.SourceSkillId == row.SourceSkillId)).ToArray();
+        _nativeLanguageId = SuggestStarterLanguage(available, Coordinator.StarterLanguages,
+            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+    }
+
     private void RenderChoices(long appearance, long render)
     {
         // The inferred identity belongs to the original inputs, not the current
@@ -706,11 +729,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             .Any(row => row.IsNativeLanguage))
         {
             var languages = _inputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage).ToArray();
-            // A saved language is handled by the outer guard. Never revise an issued proposal
-            // or replace the player's choice when a subsequent response carries a different hint.
-            if (_proposal is null && !languages.Any(row => row.SourceSkillId == _nativeLanguageId))
-                _nativeLanguageId = SuggestStarterLanguage(languages, Coordinator.StarterLanguages,
-                    CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+            RefreshSuggestedLanguage(_inputs);
             _body.Add(NativeTheme.FieldLabel(CreationKarmaCopy.NativeLanguage));
             var language = NativeTheme.WithColors(new Picker
             {
@@ -719,12 +738,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface,
                 ItemsSource = languages.Select(row => SkillCatalogStrings.SkillName(row.Kind, row.SourceSkillId, row.Name)).ToArray(),
                 SelectedIndex = Array.FindIndex(languages, row => row.SourceSkillId ==
-                    (_nativeLanguageId ?? _proposal?.Request.Skills.NativeLanguageSourceId))
+                    (_proposal?.Request.Skills.NativeLanguageSourceId ?? _nativeLanguageId))
             }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
             language.SelectedIndexChanged += (_, _) =>
             {
-                if (!Current(appearance, render) || _busy || language.SelectedIndex < 0) return;
+                if (!Current(appearance, render) || _busy || language.SelectedIndex < 0
+                    || language.SelectedIndex >= languages.Length || !ReferenceEquals(language.Parent, _body)) return;
                 _nativeLanguageId = languages[language.SelectedIndex].SourceSkillId;
+                _languagePickedByPlayer = true;
                 InvalidateProposal();
             };
             _body.Add(language);
@@ -937,8 +958,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
         else if (vehicleReview is not null || vehicleRequirements is not null) return;
         _vehiclePreferenceReview = null;
         long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
-        var intent = CreateBuildIntent(inputs, owner, vehicleRequirements);
-        if (!await ConfirmHostedRequestAsync(inputs, intent, appearance, version)) return;
+        var intent = await ConfirmHostedRequestAsync(inputs, () => CreateBuildIntent(inputs, owner, vehicleRequirements),
+            appearance, version);
+        if (intent is null) return;
         _busy = true;
         _aiRunning = true;
         _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);

@@ -3924,4 +3924,15 @@ Shared funds after purchase: {1}</value></data>
   <data name="Augmentation.Prerequisites" xml:space="preserve"><value>Save your creation choices and Resources first. You can leave weapons and armor empty.</value></data>
   <data name="Augmentation.Existing" xml:space="preserve"><value>This runner already has imported implants. You can keep them, but cannot add more here.</value></data>
   <data name="Augmentation.Empty" xml:space="preserve"><value>No matches. Try another implant type or search term.</value></data>
+  <data name="Completion.Draft.Groups" xml:space="preserve"><value>Choose what to apply</value></data>
+  <data name="Completion.Draft.Spells" xml:space="preserve"><value>Spells</value></data>
+  <data name="Completion.Draft.KeepOriginal" xml:space="preserve"><value>Unchecked choices stay as they are. Other changes shown below still apply.</value></data>
+  <data name="Completion.Draft.ReviewSelected" xml:space="preserve"><value>Review selected changes</value></data>
+  <data name="Completion.Ai.QualityAuthorityExpired" xml:space="preserve"><value>Your choices are saved. Open the review again to check account access.</value></data>
+  <data name="Completion.Ai.TimeBudgetUnsupported" xml:space="preserve"><value>This time limit isn’t available. No request was sent for suggestions.</value></data>
+  <data name="Completion.Karma.KeptQualities" xml:space="preserve"><value>Kept qualities</value></data>
+  <data name="Completion.Karma.QualityBaseCost" xml:space="preserve"><value>Base cost in Karma: {0}</value></data>
+  <data name="Completion.Karma.QualityCostUnavailable" xml:space="preserve"><value>Karma cost unavailable</value></data>
+  <data name="Completion.Karma.QualityTotalUnavailable" xml:space="preserve"><value>Review your choices to see the total Karma cost.</value></data>
+  <data name="Completion.UnknownQuality" xml:space="preserve"><value>Unavailable quality</value></data>
 </root>

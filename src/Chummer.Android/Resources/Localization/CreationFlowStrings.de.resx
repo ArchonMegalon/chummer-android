@@ -2700,4 +2700,15 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Augmentation.Prerequisites" xml:space="preserve"><value>Speichere zuerst deine bisherigen Entscheidungen und Ressourcen. Waffen und Rüstung kannst du leer lassen.</value></data>
   <data name="Augmentation.Existing" xml:space="preserve"><value>Dieser Runner hat bereits importierte Implantate. Du kannst sie behalten, hier aber keine weiteren hinzufügen.</value></data>
   <data name="Augmentation.Empty" xml:space="preserve"><value>Keine Treffer. Versuche es mit einem anderen Implantattyp oder Suchbegriff.</value></data>
+  <data name="Completion.Draft.Groups" xml:space="preserve"><value>Änderungen auswählen</value></data>
+  <data name="Completion.Draft.Spells" xml:space="preserve"><value>Zauber</value></data>
+  <data name="Completion.Draft.KeepOriginal" xml:space="preserve"><value>Nicht ausgewählte Bereiche bleiben unverändert. Die übrigen angezeigten Änderungen werden übernommen.</value></data>
+  <data name="Completion.Draft.ReviewSelected" xml:space="preserve"><value>Auswahl prüfen</value></data>
+  <data name="Completion.Ai.QualityAuthorityExpired" xml:space="preserve"><value>Deine Auswahl ist gespeichert. Öffne die Übersicht erneut, um den Kontozugriff zu prüfen.</value></data>
+  <data name="Completion.Ai.TimeBudgetUnsupported" xml:space="preserve"><value>Dieses Zeitlimit ist nicht verfügbar. Es wurden keine Vorschläge angefordert.</value></data>
+  <data name="Completion.Karma.KeptQualities" xml:space="preserve"><value>Beibehaltene Vor- und Nachteile</value></data>
+  <data name="Completion.Karma.QualityBaseCost" xml:space="preserve"><value>Grundkosten in Karma: {0}</value></data>
+  <data name="Completion.Karma.QualityCostUnavailable" xml:space="preserve"><value>Karmakosten nicht verfügbar</value></data>
+  <data name="Completion.Karma.QualityTotalUnavailable" xml:space="preserve"><value>Prüfe deine Auswahl, um die gesamten Karmakosten zu sehen.</value></data>
+  <data name="Completion.UnknownQuality" xml:space="preserve"><value>Vor- oder Nachteil nicht verfügbar</value></data>
 </root>
