@@ -1,4 +1,5 @@
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 
 namespace Chummer.Android.Native;
@@ -7,6 +8,8 @@ namespace Chummer.Android.Native;
 public sealed record Sr5CareerReputationReview(Sr5AfterRunRewardRunnerBinding Runner,
     CharacterCareerReputationSnapshot Snapshot, CharacterCareerReputationPreview Preview)
 {
+    // Transient selection provenance only; it is never part of a durable command.
+    internal OwnerContextStamp? SelectionOwner { get; init; }
     public bool IsExact()
         => Runner is not null && Runner.IsCleanSavedSr5() && Snapshot is not null && Preview is not null
             && Snapshot.WorkspaceId == Runner.WorkspaceId && Snapshot.ContentRevision == Runner.ContentRevision
@@ -45,6 +48,7 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         return Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
+            if (!OwnsExact(before)) return new(CharacterCareerReputationOutcome.Unavailable, Error: "The reputation owner changed.");
             var result = _core.Read(before.WorkspaceId);
             if (!OwnsExact(before))
                 return new(CharacterCareerReputationOutcome.Unavailable, Error: "The exact saved runner changed while reputation was read.");
@@ -75,14 +79,17 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
             token.ThrowIfCancellationRequested();
             if (!CharacterCareerReputationTransaction.IsValidRequest(request) || request.WorkspaceId != before.WorkspaceId)
                 return new Sr5CareerReputationPreparation(null, "The reputation request does not identify this runner.");
-            if (!_journal.TryInspect(before.OwnerId, before.WorkspaceId, out var entry, out string error)
+            if (!_journal.TryInspect(before.OwnerId, before.WorkspaceId, out var entry, out string error, includeHistory: false)
                 || entry!.RecoveryRequired is not null)
                 return new(null, string.IsNullOrEmpty(error) ? "Recover the original reputation intent first." : error);
+            if (!OwnsExact(before)) return new(null, "The reputation owner changed.");
             var read = _core.Read(before.WorkspaceId);
             if (!OwnsExact(before) || read.Outcome != CharacterCareerReputationOutcome.Available || read.Snapshot is null)
                 return new(null, read.Error ?? "The saved reputation context is unavailable.");
+            token.ThrowIfCancellationRequested();
             var result = _core.Preview(request);
-            var review = result.Preview is null ? null : new Sr5CareerReputationReview(before, read.Snapshot, result.Preview);
+            var review = result.Preview is null ? null : new Sr5CareerReputationReview(before, read.Snapshot, result.Preview)
+            { SelectionOwner = (_authority as ISr5CareerReputationOwnerFrame)?.Owner };
             if (!OwnsExact(before) || result.Outcome != CharacterCareerReputationOutcome.Available
                 || result.CurrentWorkspaceRevision != before.ContentRevision || review is null || !review.IsExact()
                 || review.Preview.Command.Request != request)
@@ -98,7 +105,9 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         var before = Capture();
         return Task.Run(async () =>
         {
-            if (!review.IsExact() || !before.SameSelection(review.Runner)) return Blocked("The reputation review belongs to an earlier runner selection.");
+            if (!review.IsExact() || !before.SameSelection(review.Runner)
+                || review.SelectionOwner != (_authority as ISr5CareerReputationOwnerFrame)?.Owner)
+                return Blocked("The reputation review belongs to an earlier runner selection.");
             var command = review.Preview.Command with { ExplicitlyConfirmed = true };
             if (!_journal.TryGet(before.OwnerId, before.WorkspaceId, command.Request.OperationId, out var existing, out string error))
                 return Blocked(error);
@@ -114,7 +123,8 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
                 || fresh.Outcome != CharacterCareerReputationOutcome.Available || fresh.Preview != review.Preview)
                 return Blocked(fresh.Error ?? "The saved source changed. Review the current runner again.");
             var confirmed = new Sr5CareerReputationCheckpoint(1, 1, before.OwnerId, Sr5CareerReputationPhase.Confirmed,
-                command, CharacterCareerReputationTransaction.CommandDigest(command));
+                command, CharacterCareerReputationTransaction.CommandDigest(command), AccountScope: _journal.AccountScope,
+                ReviewOrigin: _journal.ReviewOrigin);
             if (!_journal.TryPrepare(confirmed, () => OwnsExact(review.Runner), out error, out bool unknown))
                 return unknown
                     ? Unknown(confirmed, "No Core commit started, but journal durability is uncertain. " + error)
@@ -168,6 +178,8 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         }, CancellationToken.None);
     }
 
+    internal bool Expired(Sr5CareerReputationCheckpoint entry) => _journal.Expired(entry);
+
     private async Task<Sr5CareerReputationResolution> ExecuteAsync(Sr5CareerReputationCheckpoint entry,
         Sr5AfterRunRewardRunnerBinding before, bool mayCommit, CancellationToken token)
     {
@@ -178,13 +190,16 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
             if (entry.Phase == Sr5CareerReputationPhase.Superseded)
                 return _journal.TrySupersede(entry, Owns, out var closed, out string closeError)
                     ? Superseded(closed!) : Unknown(entry, closeError);
-            if (entry.Phase != Sr5CareerReputationPhase.Applied)
+            if (entry.Phase != Sr5CareerReputationPhase.Applied && !_journal.RequiresReceiptProof(entry))
             {
+                // A former epoch can still have a receipt. It cannot authorize a new dispatch.
+                if (Expired(entry)) mayCommit = false;
                 if (!_journal.TryBegin(entry, Owns, out var applying, out string error)) return ReconcileAdvanced(entry, before, error);
                 entry = applying!;
                 using (await _journal.AcquireAsync(entry, Owns, mayCommit, token).ConfigureAwait(false))
                 {
                     token.ThrowIfCancellationRequested();
+                    if (!Owns()) return Unknown(entry, "The reputation owner changed before lookup.");
                     var result = _core.Lookup(before.WorkspaceId, entry.Command.Request.OperationId, entry.CommandDigest);
                     if (result.Outcome == CharacterCareerReputationOutcome.NotFound && mayCommit)
                     {
@@ -240,5 +255,5 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         => new(Sr5CareerReputationResolutionStatus.OutcomeUnknown, entry, message);
     private static Sr5CareerReputationResolution Superseded(Sr5CareerReputationCheckpoint entry)
         => new(Sr5CareerReputationResolutionStatus.Superseded, entry,
-            "Not applied: the saved runner revision superseded this original command. Review new choices separately.", entry.SupersededAtRevision);
+            "This review has expired. Review new choices separately.", entry.SupersededAtRevision);
 }

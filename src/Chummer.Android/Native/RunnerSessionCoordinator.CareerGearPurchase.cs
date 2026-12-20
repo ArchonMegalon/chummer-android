@@ -72,7 +72,7 @@ public sealed partial class RunnerSessionCoordinator
             var pending = _careerGearPurchaseJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
             // Recovery must not depend on the source catalog being available after restart.
             var queryResult = pending is not null ? null : purchases.QueryCatalog(entry.Owner.Owner,
-                new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision));
+                new(entry.Runner.WorkspaceId, entry.Runner.SavedRevision), token);
             return new CareerGearPurchaseScreen(entry, pending, queryResult);
         }), token);
         if (!currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;

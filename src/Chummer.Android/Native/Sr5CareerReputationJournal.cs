@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
@@ -9,12 +10,25 @@ namespace Chummer.Android.Native;
 
 public enum Sr5CareerReputationPhase { Confirmed, Applying, Applied, Superseded }
 
+// Only historical input to Core's continuity check. Never a credential or a live lease.
+public sealed record ReputationReviewOrigin(string AuthorityId, long TransitionRevision,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ModuleDigest = null)
+{
+    internal bool IsValid => Guid.TryParseExact(AuthorityId, "N", out var id) && id != Guid.Empty
+        && AuthorityId == id.ToString("N") && TransitionRevision >= 0
+        && (ModuleDigest is null || CharacterCareerReputationTransaction.IsDigest(ModuleDigest));
+}
+
 public sealed record Sr5CareerReputationCheckpoint(int SchemaVersion, long Version, Guid OwnerId,
     Sr5CareerReputationPhase Phase, CharacterCareerReputationCommand Command, string CommandDigest,
-    CharacterCareerReputationReceipt? Receipt = null, long? SupersededAtRevision = null)
+    CharacterCareerReputationReceipt? Receipt = null, long? SupersededAtRevision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccountScope = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReputationReviewOrigin? ReviewOrigin = null)
 {
     public bool IsExact()
         => SchemaVersion == 1 && OwnerId != Guid.Empty
+            && (AccountScope is null || AccountScope.Length == 64 && AccountScope.All(Uri.IsHexDigit))
+            && (ReviewOrigin is null || AccountScope is not null && ReviewOrigin.IsValid)
             && CharacterCareerReputationTransaction.IsConfirmedCommand(Command)
             && CommandDigest == CharacterCareerReputationTransaction.CommandDigest(Command)
             && Phase switch
@@ -23,7 +37,8 @@ public sealed record Sr5CareerReputationCheckpoint(int SchemaVersion, long Versi
                 Sr5CareerReputationPhase.Applying => Version == 2 && Receipt is null && SupersededAtRevision is null,
                 Sr5CareerReputationPhase.Applied => Version == 3 && Matches(Receipt) && SupersededAtRevision is null,
                 Sr5CareerReputationPhase.Superseded => Version == 3 && Receipt is null
-                    && SupersededAtRevision > Command.Binding.WorkspaceRevision,
+                    && (SupersededAtRevision > Command.Binding.WorkspaceRevision
+                        || ReviewOrigin is not null && SupersededAtRevision == Command.Binding.WorkspaceRevision),
                 _ => false
             };
 
@@ -51,6 +66,10 @@ public sealed class Sr5CareerReputationJournal
     private readonly ISr5CareerCommandJournalBackend _backend;
     private readonly Sr5CareerMutationOwnerStore _owners;
     private readonly ICharacterCareerReputationService _core;
+    // Older Android versions wrote no account scope for either linked or local
+    // users. The checkpoint owner GUID alone identifies only the installation.
+    internal string? AccountScope { get; private init; }
+    internal ReputationReviewOrigin? ReviewOrigin { get; private init; }
 
     internal Sr5CareerReputationJournal(ISr5CareerCommandJournalBackend backend,
         Sr5CareerMutationOwnerStore owners, ICharacterCareerReputationService core)
@@ -61,7 +80,47 @@ public sealed class Sr5CareerReputationJournal
         => new(new FileSr5CareerCommandJournalBackend(directory, Sr5CareerCommandJournalDomain.Reputation),
             Sr5CareerMutationOwnerStore.CreateDefault(), core);
 
-    internal bool TryInspect(Guid owner, CharacterWorkspaceId workspace, out Sr5CareerReputationEntryState? state, out string error)
+    internal Sr5CareerReputationJournal ForOwner(OwnerContextStamp owner,
+        Func<ICharacterCareerReputationService, ICharacterCareerReputationService> bind)
+    {
+        if (!owner.IsValid) throw new InvalidOperationException("The reputation owner is unavailable.");
+        var origin = new ReputationReviewOrigin(owner.AuthorityInstanceId, owner.TransitionRevision, _core.ReviewModuleDigest);
+        return new(_backend, _owners, bind(_core))
+        {
+            ReviewOrigin = origin.IsValid ? origin : null,
+            AccountScope = CharacterCareerReputationTransaction.Hash(owner.Owner.IsLocalSingleUser
+                ? "android-career-reputation-local-v1"
+                : "android-career-reputation-owner-v1:" + owner.Owner.NormalizedValue)
+        };
+    }
+
+    private bool MatchesScope(Sr5CareerReputationCheckpoint entry) => entry.AccountScope == AccountScope;
+
+    internal bool Expired(Sr5CareerReputationCheckpoint entry)
+        => entry.ReviewOrigin is not null && entry.ReviewOrigin != ReviewOrigin;
+
+    // Legacy operations are lookup-only. Neither an unscoped GUID nor a missing
+    // receipt can authorize a write to the current account.
+    internal bool RequiresReceiptProof(Sr5CareerReputationCheckpoint entry)
+        => AccountScope is not null && entry.AccountScope is null
+            && entry.Phase is Sr5CareerReputationPhase.Applied or Sr5CareerReputationPhase.Applying;
+
+    private bool CanRead(Sr5CareerReputationCheckpoint entry)
+    {
+        if (MatchesScope(entry)) return true;
+        if (!RequiresReceiptProof(entry)) return false;
+        var request = entry.Command.Request;
+        var result = _core.Lookup(request.WorkspaceId, request.OperationId, entry.CommandDigest);
+        return ProvesReceipt(entry, result);
+    }
+
+    private static bool ProvesReceipt(Sr5CareerReputationCheckpoint entry, CharacterCareerReputationResult result)
+        => result.Outcome == CharacterCareerReputationOutcome.Replayed
+            && entry.Matches(result.Receipt) && (entry.Receipt is null || entry.Receipt == result.Receipt)
+            && result.CurrentWorkspaceRevision is { } current && current >= result.Receipt!.CommittedWorkspaceRevision;
+
+    internal bool TryInspect(Guid owner, CharacterWorkspaceId workspace, out Sr5CareerReputationEntryState? state, out string error,
+        bool includeHistory = true)
     {
         Sr5CareerReputationEntryState? observed = null;
         bool success = _owners.TryInspectCurrent(active =>
@@ -69,7 +128,8 @@ public sealed class Sr5CareerReputationJournal
             lock (Gate)
             {
                 if (!TryRead(out var ledger, out string readError)) return (false, readError);
-                bool Selected(Sr5CareerReputationCheckpoint entry) => entry.OwnerId == owner && entry.Command.Request.WorkspaceId == workspace;
+                bool Selected(Sr5CareerReputationCheckpoint entry) => (MatchesScope(entry) || RequiresReceiptProof(entry))
+                    && entry.OwnerId == owner && entry.Command.Request.WorkspaceId == workspace;
                 var pending = ledger.Entries.SingleOrDefault(entry => !entry.IsTerminal);
                 if (pending is not null && !Selected(pending)) return (false, "Another runner has an unresolved reputation change.");
                 if (active is not null)
@@ -79,30 +139,42 @@ public sealed class Sr5CareerReputationJournal
                         return (false, "Another Career operation owns recovery. Resolve its original journal first.");
                     pending = owning;
                 }
-                observed = new(Array.AsReadOnly(ledger.Entries.Where(entry => Selected(entry)
+                observed = !includeHistory ? new([], pending, [])
+                    : new(Array.AsReadOnly(ledger.Entries.Where(entry => Selected(entry)
                     && entry.Phase == Sr5CareerReputationPhase.Applied).ToArray()), pending,
                     Array.AsReadOnly(ledger.Entries.Where(entry => Selected(entry)
                         && entry.Phase == Sr5CareerReputationPhase.Superseded).ToArray()));
                 return (true, string.Empty);
             }
         }, out error);
-        state = observed;
-        return success;
+        // Do Core reads only after releasing the shared mutation and journal locks.
+        state = null;
+        if (!success || observed is null) return false;
+        if (observed.RecoveryRequired is { } recovery && !CanRead(recovery))
+        {
+            error = "An unresolved reputation change requires its original saved runner.";
+            return false;
+        }
+        state = observed.History.Any(RequiresReceiptProof)
+            ? observed with { History = Array.AsReadOnly(observed.History.Where(CanRead).ToArray()) }
+            : observed;
+        return true;
     }
 
     internal bool TryGet(Guid owner, CharacterWorkspaceId workspace, Guid operation,
         out Sr5CareerReputationCheckpoint? entry, out string error)
     {
         entry = null;
+        Sr5CareerReputationCheckpoint? found;
         lock (Gate)
         {
             if (!TryRead(out var ledger, out error)) return false;
-            var found = ledger.Entries.SingleOrDefault(row => row.Command.Request.OperationId == operation);
-            if (found is not null && (found.OwnerId != owner || found.Command.Request.WorkspaceId != workspace))
-            { error = "The retained reputation operation belongs to another runner or owner."; return false; }
-            entry = found;
-            return true;
+            found = ledger.Entries.SingleOrDefault(row => row.Command.Request.OperationId == operation);
         }
+        if (found is not null && (found.OwnerId != owner || found.Command.Request.WorkspaceId != workspace || !CanRead(found)))
+        { error = "The retained reputation operation belongs to another runner or owner."; return false; }
+        entry = found;
+        return true;
     }
 
     internal bool TryPrepare(Sr5CareerReputationCheckpoint entry, Func<bool> owns, out string error, out bool unknown)
@@ -112,7 +184,8 @@ public sealed class Sr5CareerReputationJournal
         {
             lock (Gate)
             {
-                if (!owns() || !entry.IsExact() || entry.Phase != Sr5CareerReputationPhase.Confirmed)
+                if (!owns() || !MatchesScope(entry) || entry.ReviewOrigin != ReviewOrigin
+                    || !entry.IsExact() || entry.Phase != Sr5CareerReputationPhase.Confirmed)
                     return (false, "The exact reviewed runner changed before confirmation.");
                 if (!TryRead(out var ledger, out string blocker)) return (false, blocker);
                 if (ledger.Entries.Count >= CharacterCareerReputationTransaction.MaximumReceipts
@@ -178,21 +251,22 @@ public sealed class Sr5CareerReputationJournal
     {
         applied = null;
         revision = null;
+        lock (Gate)
+            if (!owns() || !TryRequire(entry, out _, receiptLookup: true))
+            { error = "The original reputation owner or journal changed."; return false; }
         // This service is a constructor-owned Core dependency, not a caller's
         // receipt or a rehashed JSON assertion of success.
         var observed = _core.Lookup(entry.Command.Request.WorkspaceId, entry.Command.Request.OperationId, entry.CommandDigest);
-        if (!owns() || observed.Outcome != CharacterCareerReputationOutcome.Replayed
-            || !entry.Matches(observed.Receipt) || observed.CurrentWorkspaceRevision is not { } current
-            || current < observed.Receipt!.CommittedWorkspaceRevision)
+        if (!owns() || !ProvesReceipt(entry, observed))
         { error = observed.Error ?? "Core cannot verify the original durable reputation receipt."; return false; }
-        revision = current;
+        revision = observed.CurrentWorkspaceRevision;
         if (entry.Phase == Sr5CareerReputationPhase.Applied)
         {
             lock (Gate)
-                if (!TryRequire(entry, out _) || entry.Receipt != observed.Receipt)
+                if (!TryRequire(entry, out _, receiptLookup: true) || entry.Receipt != observed.Receipt)
                 { error = "Historical reputation journal changed."; return false; }
             bool reconciled = _owners.TryReconcileResolved(entry.MutationOwner(), () =>
-            { lock (Gate) return owns() && TryRequire(entry, out _); }, out error);
+            { lock (Gate) return owns() && TryRequire(entry, out _, receiptLookup: true); }, out error);
             if (reconciled && owns()) applied = entry;
             return applied is not null;
         }
@@ -201,9 +275,9 @@ public sealed class Sr5CareerReputationJournal
         {
             lock (Gate)
             {
-                if (!owns() || entry.Phase != Sr5CareerReputationPhase.Applying || !TryRequire(entry, out var ledger))
+                if (!owns() || entry.Phase != Sr5CareerReputationPhase.Applying || !TryRequire(entry, out var ledger, receiptLookup: true))
                     return (false, "The exact reputation journal changed before receipt persistence.");
-                var next = entry with { Version = 3, Phase = Sr5CareerReputationPhase.Applied, Receipt = observed.Receipt };
+                var next = entry with { Version = 3, Phase = Sr5CareerReputationPhase.Applied, Receipt = observed.Receipt, AccountScope = AccountScope };
                 bool written = TryWrite(Replace(ledger, next), out string blocker);
                 if (written) durable = next;
                 return (written, blocker);
@@ -214,9 +288,9 @@ public sealed class Sr5CareerReputationJournal
     }
 
     /// <summary>
-    /// An explicit close may retire only a command that Core proves did not
-    /// commit and can no longer pass its revision CAS. Missing/unavailable data
-    /// or NotFound at the original revision cannot release an unknown outcome.
+    /// An explicit close requires a superseding revision or a retired owner epoch
+    /// with Core proof of the unchanged original record. A missing receipt alone
+    /// cannot release a pending command at its original revision.
     /// The shared transition gate excludes in-flight native execution while
     /// Core is queried and the original command is durably retained as superseded.
     /// </summary>
@@ -227,10 +301,15 @@ public sealed class Sr5CareerReputationJournal
         bool ProvesNotApplied(out long revision)
         {
             revision = 0;
+            if (!owns() || !MatchesScope(entry)) return false;
             var observed = _core.Lookup(entry.Command.Request.WorkspaceId, entry.Command.Request.OperationId, entry.CommandDigest);
             if (observed.Outcome != CharacterCareerReputationOutcome.NotFound || observed.Receipt is not null
-                || observed.CurrentWorkspaceRevision is not { } current || current <= entry.Command.Binding.WorkspaceRevision
+                || observed.CurrentWorkspaceRevision is not { } current || current < entry.Command.Binding.WorkspaceRevision
                 || entry.SupersededAtRevision is { } prior && current < prior) return false;
+            if (current == entry.Command.Binding.WorkspaceRevision
+                && (entry.ReviewOrigin is not { } original || !Expired(entry) || ReviewOrigin is null
+                    || !_core.CanRetireExpiredReview(entry.Command, original.AuthorityId, original.TransitionRevision, original.ModuleDigest)
+                    || !owns())) return false;
             revision = current;
             return true;
         }
@@ -267,10 +346,11 @@ public sealed class Sr5CareerReputationJournal
         return closed is not null;
     }
 
-    private bool TryRequire(Sr5CareerReputationCheckpoint entry, out Journal ledger)
+    private bool TryRequire(Sr5CareerReputationCheckpoint entry, out Journal ledger, bool receiptLookup = false)
     {
         ledger = null!;
-        return entry.IsExact() && TryRead(out ledger, out _) && ledger.Entries.Contains(entry);
+        return (MatchesScope(entry) || receiptLookup && RequiresReceiptProof(entry))
+            && entry.IsExact() && TryRead(out ledger, out _) && ledger.Entries.Contains(entry);
     }
 
     private bool TryRead(out Journal ledger, out string error)
