@@ -43,7 +43,20 @@ internal static partial class AfterRunAuthorityHarness
                 Task? pending = null;
                 try
                 {
-                    if (!initialAppearance) await BeginAppearance();
+                    if (!initialAppearance)
+                    {
+                        await BeginAppearance();
+                        int beforeFailure = core.Reads;
+                        core.FailNextRead();
+                        await ui.BeginAsyncVoid(() => ((IButtonController)Button("sustained5111-reload")).SendClicked())
+                            .WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(core.Reads == beforeFailure + 1 && core.Mutations == 0,
+                            "A failed Reload started a second read or changed the runner.");
+                        Require(Button("sustained5111-reload").IsEnabled
+                            && !IssuedElements(page).OfType<Button>().Any(x => x.AutomationId is
+                                "sustained5111-cancel-work" or "sustained5111-confirm" or "sustained5111-preview"),
+                            "A failed Reload must release the wait and require an explicit read.");
+                    }
                     core.BlockNextRead();
                     pending = initialAppearance ? BeginAppearance()
                         : ui.BeginAsyncVoid(() => ((IButtonController)Button("sustained5111-reload")).SendClicked());
@@ -89,8 +102,11 @@ internal static partial class AfterRunAuthorityHarness
                 finally
                 {
                     core.Release();
-                    if (pending is not null) await pending;
-                    await core.Returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (pending is not null)
+                    {
+                        await pending;
+                        await core.Returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
                     await Task.Yield(); await Task.Yield();
                     page.GetType().GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
                     GC.KeepAlive(navigation);
@@ -230,6 +246,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         private readonly ManualResetEventSlim _release = new(true);
         private bool _block;
+        private int _failNextRead;
+        public void FailNextRead() => Interlocked.Exchange(ref _failNextRead, 1);
         public int Reads;
         public int Mutations;
         public TaskCompletionSource Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -239,6 +257,8 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterSustainedSpellResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
             Interlocked.Increment(ref Reads);
+            if (Interlocked.Exchange(ref _failNextRead, 0) != 0)
+                throw new InvalidOperationException("Simulated spell read failure.");
             if (_block)
             {
                 _block = false; Entered.TrySetResult();

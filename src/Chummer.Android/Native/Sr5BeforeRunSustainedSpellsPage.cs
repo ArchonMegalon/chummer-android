@@ -477,6 +477,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
     private void FailRead()
     {
         _review = null;
+        _qualityRecovery = null;
         _mechanicsBoundary = null;
         _frame = _frame with { Catalog = null, Blocker = Get("Sr5SustainedReadFailed", "Saved spell details could not be loaded. Reopen or reload before reviewing or saving.") };
     }
@@ -514,11 +515,9 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
             {
                 if (CanDisplayOutcome(version))
                 {
-                    _review = null;
                     _message = Get("Sr5SustainedActionFailed", "The spell could not be reviewed, saved or checked. Reload and check any original action before reviewing again.");
-                    try { await ReloadAsync(PageToken); }
-                    catch (Exception failure) when (failure is not OutOfMemoryException)
-                    { if (CanDisplayOutcome(version)) FailRead(); }
+                    // An explicit reload gets its own cancellable wait and checks the journal first.
+                    FailRead();
                 }
             }
             finally
