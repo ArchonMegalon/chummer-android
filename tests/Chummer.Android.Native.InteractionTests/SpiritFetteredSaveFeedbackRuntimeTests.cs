@@ -192,20 +192,25 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunCareerSpiritFeedbackAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        foreach (string scenario in new[] { "saved", "lost-reply", "owner-aba", "stop" })
+        foreach (bool sprite in new[] { false, true })
+        foreach (string scenario in new[] { "saved", "lost-reply", "owner-aba", "stop", "stop-preview", "preview-error", "stop-recovery" })
         {
             var owners = new ControlledLinkedOwner();
             owners.Set(ContactsOwnerA);
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-            var xml = XElement.Parse(MagicCoreRunner(contentRoot));
-            xml.SetElementValue("magician", "True");
+            var xml = XElement.Parse(sprite ? MagicCoreTechnomancerRunner(contentRoot) : MagicCoreRunner(contentRoot));
+            xml.SetElementValue("magician", sprite ? "False" : "True");
             xml.SetElementValue("adept", "False");
-            xml.Add(XElement.Parse("""
-                <spirits><spirit><guid>94152f07-a615-480f-bf10-c83c0c1077fd</guid><name>Air</name>
-                <type>Spirit</type><force>3</force><services>2</services><bound>True</bound>
+            string entity = sprite ? "Sprite" : "Spirit";
+            xml.Add(XElement.Parse($"""
+                <spirits><spirit><guid>94152f07-a615-480f-bf10-c83c0c1077fd</guid><name>{(sprite ? "Machine Sprite" : "Air")}</name>
+                <type>{entity}</type><force>3</force><services>2</services><bound>True</bound>
                 <fettered>False</fettered></spirit></spirits>
+                """));
+            if (sprite) xml.Element("improvements")!.Add(XElement.Parse("""
+                <improvement><improvementttype>AllowSpriteFettering</improvementttype><enabled>True</enabled></improvement>
                 """));
             await runtime.LoadRunnerAsync(xml.ToString(SaveOptions.DisableFormatting));
             var service = DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerFeedbackProbe>();
@@ -228,9 +233,60 @@ internal static partial class AfterRunAuthorityHarness
             Button Button(string id) => IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id);
             Task Tap(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
             const string reviewId = "spirit-fettering-review-94152f07a615480fbf10c83c0c1077fd";
+            const string stopId = "sr5-career-spirit-fettering-stop";
+            Require(!Button(stopId).IsVisible, "Stop waiting should be hidden before a request.");
             var review = IssuedElements(page).OfType<Button>().SingleOrDefault(button => button.AutomationId == reviewId);
             Require(review is not null, "SETUP: real Career reader unavailable: "
                 + string.Join(" | ", IssuedElements(page).OfType<Label>().Select(label => label.Text)));
+            void RequireClearedProgress()
+            {
+                var activity = IssuedElements(page).OfType<ActivityIndicator>().Single();
+                var status = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-career-spirit-fettering-saving-status");
+                Require(!activity.IsRunning && !activity.IsVisible && string.IsNullOrEmpty(status.Text)
+                    && string.IsNullOrEmpty(SemanticProperties.GetDescription(activity))
+                    && string.IsNullOrEmpty(SemanticProperties.GetDescription(status)), "Career cancellation retained progress.");
+            }
+            if (scenario is "stop-preview" or "preview-error")
+            {
+                probe.PendingRead = "Preview";
+                int lists = probe.Lists;
+                Task preview = ui.BeginAsyncVoid(() => ((IButtonController)review!).SendClicked());
+                try
+                {
+                    await probe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    var activity = IssuedElements(page).OfType<ActivityIndicator>().Single();
+                    Require(activity.IsRunning && activity.IsVisible && !review!.IsEnabled && Button(stopId).IsVisible, "Career preview feedback was unavailable.");
+                    if (scenario == "stop-preview") ((IButtonController)Button("sr5-career-spirit-fettering-stop")).SendClicked();
+                    probe.Release.Set();
+                    await JoinIssuedPageAsync(preview);
+                    RequireClearedProgress();
+                    Require(probe.Lists == lists && probe.Commits == 0
+                        && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                        && runtime.Coordinator.State.ContentRevision == 1, "A stopped or failed preview reloaded or wrote state.");
+                    string? notice = IssuedElements(page).OfType<Label>().SingleOrDefault(label => label.AutomationId == "sr5-career-spirit-fettering-notice")?.Text;
+                    Require(notice == (scenario == "stop-preview" ? null : Sr5CareerFlowStrings.Text(
+                        "The saved entity, selected settings, or effect authority could not be verified. No change was submitted.")),
+                        "A read-only preview reported save recovery.");
+                    Require(Button(reviewId).IsEnabled && alerts.Titles.Count == 0, "Preview cancellation left the screen unusable.");
+                    probe.PendingRead = null;
+                    await Tap(Button(reviewId));
+                    Require(!Button(stopId).IsVisible && !IssuedElements(page).OfType<Label>().Any(label =>
+                        label.AutomationId == "sr5-career-spirit-fettering-notice"), "Successful review retained a previous error or idle stop control.");
+                    Require(Button("sr5-career-spirit-fettering-confirm").IsEnabled && probe.Commits == 0,
+                        "A new preview skipped confirmation or remained blocked after cancellation.");
+                    ((IButtonController)Button("sr5-career-spirit-fettering-cancel")).SendClicked();
+                    Console.WriteLine($"PASS SpiritFettered Career/{entity}/{scenario}");
+                }
+                finally
+                {
+                    probe.Release.Set();
+                    await JoinIssuedPageAsync(preview);
+                    SpiritFeedbackLifecycle(page, "OnDisappearing");
+                    RequireClearedProgress();
+                    probe.Release.Dispose();
+                }
+                continue;
+            }
             await Tap(review!);
             ((IButtonController)Button("sr5-career-spirit-fettering-cancel")).SendClicked();
             Require(probe.Commits == 0 && runtime.Coordinator.State.ContentRevision == 1, "Cancel submitted a Career mutation.");
@@ -263,9 +319,39 @@ internal static partial class AfterRunAuthorityHarness
                         "Old Career receipt published after owner switch.");
                 else
                 {
-                    if (scenario is "lost-reply" or "stop")
+                    if (scenario is "lost-reply" or "stop" or "stop-recovery")
                     {
-                        Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is not null, "Uncertain Career operation lost recovery identity.");
+                        var pending = journal.Read(entry.Owner, entry.Runner.WorkspaceId);
+                        Require(pending is not null, "Uncertain Career operation lost recovery identity.");
+                        RequireClearedProgress();
+                        Require(!IssuedElements(page).OfType<Button>().Any(button => button.AutomationId == reviewId
+                            || button.AutomationId == "sr5-career-spirit-fettering-confirm"), "An uncertain save exposed a new review or confirmation.");
+                        if (scenario == "stop-recovery")
+                        {
+                            probe.PendingRead = "Lookup";
+                            probe.Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                            probe.Release.Reset();
+                            Task recovery = ui.BeginAsyncVoid(() => ((IButtonController)Button("sr5-career-spirit-fettering-recover")).SendClicked());
+                            try
+                            {
+                                await probe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                                ((IButtonController)Button("sr5-career-spirit-fettering-stop")).SendClicked();
+                                probe.Release.Set();
+                                await JoinIssuedPageAsync(recovery);
+                                RequireClearedProgress();
+                                Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending && probe.Commits == 1
+                                    && Button("sr5-career-spirit-fettering-recover").IsEnabled,
+                                    "Stopped recovery lost or replayed the original operation, or disabled its next check.");
+                                Require(!IssuedElements(page).OfType<Label>().Any(label => label.Text?.StartsWith("Saved.", StringComparison.Ordinal) == true),
+                                    "Stopped recovery published unverified success.");
+                            }
+                            finally
+                            {
+                                probe.Release.Set();
+                                await JoinIssuedPageAsync(recovery);
+                                probe.PendingRead = null;
+                            }
+                        }
                         await Tap(Button("sr5-career-spirit-fettering-recover"));
                     }
                     Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
@@ -274,7 +360,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(IssuedElements(page).OfType<Label>().Any(label => label.Text?.StartsWith("Saved.", StringComparison.Ordinal) == true),
                         "Verified Career save lacked visible completion feedback.");
                 }
-                Console.WriteLine("PASS SpiritFettered Career/" + scenario);
+                Console.WriteLine($"PASS SpiritFettered Career/{entity}/{scenario}");
             }
             finally
             {
@@ -284,19 +370,27 @@ internal static partial class AfterRunAuthorityHarness
                 probe.Release.Dispose();
             }
         }
-        Console.WriteLine("PASS SpiritFettered 4 real Core Career page cases");
+        Console.WriteLine("PASS SpiritFettered 14 real Core Career page cases");
     }
 
     public class SpiritCareerFeedbackProbe : DispatchProxy
     {
         public ICharacterCareerSpiritFetteringService Inner = null!;
         public string Scenario = "";
-        public int Commits, Lookups;
+        public string? PendingRead;
+        public int Commits, Lookups, Lists;
         public TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release = new();
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method!.Name == "Commit")
+            if (method!.Name == "List") Lists++;
+            if (method.Name == PendingRead)
+            {
+                Entered.TrySetResult();
+                Require(Release.Wait(TimeSpan.FromSeconds(15)), "Career read was not released.");
+                if (Scenario == "preview-error") throw new IOException("Simulated missing Career preview reply.");
+            }
+            if (method.Name == "Commit")
             {
                 Commits++;
                 var result = method.Invoke(Inner, args);
@@ -305,7 +399,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (Scenario == "lost-reply") throw new IOException("Simulated missing Career commit reply.");
                 return result;
             }
-            if (method.Name == "Lookup" && ++Lookups == 1 && Scenario == "lost-reply")
+            if (method.Name == "Lookup" && ++Lookups == 1 && Scenario is "lost-reply" or "stop-recovery")
                 throw new IOException("Simulated first receipt lookup failure.");
             return method.Invoke(Inner, args);
         }
