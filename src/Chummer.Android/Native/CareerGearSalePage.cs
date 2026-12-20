@@ -21,6 +21,7 @@ public sealed class CareerGearSalePage : NativePageBase
     private CareerGearSaleScreen? _screen;
     private CareerGearSaleReview? _review;
     private CharacterCareerGearSaleReceipt? _receipt;
+    private IReadOnlyDictionary<(Guid, string), string>? _receiptLabels;
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _operation;
     private Label? _progress;
@@ -60,6 +61,7 @@ public sealed class CareerGearSalePage : NativePageBase
         _review = null;
         _screen = null;
         _receipt = null;
+        _receiptLabels = null;
         _resolvedStatus = null;
         _notice = null;
         _readAppearance = CaptureAppearanceGeneration();
@@ -153,6 +155,7 @@ public sealed class CareerGearSalePage : NativePageBase
         _review = null;
         _screen = null;
         _receipt = null;
+        _receiptLabels = null;
         _resolvedStatus = null;
         _notice = null;
         base.OnDisappearing();
@@ -181,6 +184,7 @@ public sealed class CareerGearSalePage : NativePageBase
             _screen = null;
             _review = null;
             _receipt = null;
+            _receiptLabels = null;
             _resolvedStatus = null;
             _notice = null;
         }
@@ -210,17 +214,22 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         else if (_review is { } review)
         {
-            AddQuote(review.Preview, catalog: review.Screen.Catalog);
+            // Keep the labels actually rendered before the inventory can be reordered or refreshed.
+            var labels = new Dictionary<(Guid, string), string>();
+            AddQuote(review.Preview, catalog: review.Screen.Catalog, reviewedLabels: labels);
             AddAction(IsRemoval ? "Confirm removal" : "Confirm sale", Id("confirm"),
                 IsRemoval ? "Saving confirmed removal…" : "Saving confirmed sale…", currentPage, async token =>
                 {
+                    _receiptLabels = null;
                     _review = null;
-                    await CompleteAsync(await Coordinator.ConfirmCareerGearSaleAsync(review, currentPage, token), currentPage, token);
+                    await CompleteAsync(await Coordinator.ConfirmCareerGearSaleAsync(review, currentPage, token),
+                        currentPage, token, review, labels);
                 });
             AddAction("Cancel", Id("cancel-review"), "Canceling review…", currentPage, _ =>
             {
                 Coordinator.CancelCareerGearSale(review);
                 _review = null;
+                _receiptLabels = null;
                 return Task.CompletedTask;
             });
         }
@@ -346,6 +355,7 @@ public sealed class CareerGearSalePage : NativePageBase
             if (_review is { } previous) Coordinator.CancelCareerGearSale(previous);
             _review = result?.Review;
             _receipt = null;
+            _receiptLabels = null;
             _resolvedStatus = null;
             _notice = result?.Review is not null ? null
                 : Sr5CareerFlowStrings.Text(IsRemoval ? "This removal is unavailable. Refresh saved gear and review again."
@@ -356,14 +366,21 @@ public sealed class CareerGearSalePage : NativePageBase
     }
 
     private void AddQuote(CharacterCareerGearSaleCommand command, bool saved = false,
-        CharacterCareerGearSaleCatalog? catalog = null)
+        CharacterCareerGearSaleCatalog? catalog = null, Dictionary<(Guid, string), string>? reviewedLabels = null)
     {
         var quote = command.Quote;
         string prefix = Id(saved ? "receipt-" : "");
         var displays = CareerGearSaleModel.DisplayItems(catalog?.Nodes ?? [quote.Item]);
         string ItemLabel(Guid? instanceId, string revision, string fallback)
-            => displays.Where(display => display.Item.InstanceId == instanceId && display.Item.NodeRevision == revision)
-                .ToArray() is [var match] ? match.Label : fallback;
+        {
+            if (saved && instanceId is { } id && _receiptLabels?.TryGetValue((id, revision), out var label) == true)
+                return label;
+            if (displays.Where(display => display.Item.InstanceId == instanceId && display.Item.NodeRevision == revision)
+                .ToArray() is not [var match]) return fallback;
+            if (reviewedLabels is not null && instanceId is { } reviewedId && reviewedId != Guid.Empty)
+                reviewedLabels[(reviewedId, revision)] = match.Label;
+            return match.Label;
+        }
         if (command.Request.OperationKind == CharacterCareerGearOperationKind.Remove)
         {
             // This is Core's issued preorder tree witness; Android derives no deletion authority from XML.
@@ -480,12 +497,25 @@ public sealed class CareerGearSalePage : NativePageBase
         });
     }
 
-    private Task CompleteAsync(CareerGearSaleResolution? result, Func<bool> currentPage, CancellationToken token)
+    private Task CompleteAsync(CareerGearSaleResolution? result, Func<bool> currentPage, CancellationToken token,
+        CareerGearSaleReview? confirmedReview = null, IReadOnlyDictionary<(Guid, string), string>? reviewedLabels = null)
     {
         // Consume the review even on a null/unknown response; only the persisted intent can recover.
         if (!currentPage()) return Task.CompletedTask;
         _review = null;
+        _receiptLabels = null;
         if (result is null) return Task.CompletedTask;
+        // Labels describe this immediate review only. Core still owns receipt validation and settlement.
+        if (!token.IsCancellationRequested && result.Status == CareerGearSaleStatus.Saved
+            && confirmedReview is { } review && result.Receipt is { } receipt
+            && result.OperationKind == review.Screen.OperationKind
+            && result.OperationKind == review.Preview.Request.OperationKind
+            && review.Screen.AdmittedOwner == review.Screen.Entry.Owner
+            && result.Entry.Owner == review.Screen.AdmittedOwner
+            && Coordinator.IsCareerGearSaleIdentityCurrent(review.Screen.Entry)
+            && Coordinator.IsCareerSocialEntryCurrent(result.Entry)
+            && CharacterCareerGearSaleTransaction.Same(receipt.Command, review.Preview with { ExplicitlyConfirmed = true }))
+            _receiptLabels = reviewedLabels;
         _entry = result.Entry;
         SetOperationKind(result.OperationKind);
         _receipt = result.Receipt;

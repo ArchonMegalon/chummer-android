@@ -10,6 +10,7 @@ namespace Chummer.Android.Native
         internal int GearMutationAttempts;
         // Optional page-interaction fixture only; it does not simulate Core validation or storage.
         internal Func<CareerGearSaleScreen, CharacterCareerGearSaleNode, decimal, CharacterCareerGearSaleCommand>? GearPreview;
+        internal Func<CareerGearSaleReview, CareerGearSaleResolution?>? GearConfirmation;
         internal readonly List<Guid?> GearSelections = [];
         internal readonly List<CharacterCareerGearSaleCommand> GearPrepared = [];
         internal readonly List<CareerGearSaleReview> GearCanceled = [];
@@ -77,6 +78,7 @@ namespace Chummer.Android.Native
         {
             if (GearPreview is null) throw UnexpectedGearMutation();
             GearConfirmed.Add(review);
+            if (GearConfirmation is { } confirm) return Task.FromResult(confirm(review));
             return Task.FromResult<CareerGearSaleResolution?>(new(CareerGearSaleStatus.NotApplied, Current, null,
                 OperationKind: review.Screen.OperationKind));
         }
