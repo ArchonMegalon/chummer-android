@@ -487,6 +487,40 @@ public sealed class Sr5CareerDraftCheckpointStore
         return false;
     }
 
+    // Distinct from exact-revision cancellation. Never relax Resume, Apply or
+    // resolution, and never infer "not applied" from a later revision.
+    internal bool TryDiscardSuperseded(Sr5CareerDraftCheckpoint expected, out string blocker)
+    {
+        const string changed = "This runner changed. Reopen advancement.";
+        blocker = changed;
+        if (_reviewedAuthority is not Sr5CareerLiveReviewedCheckpointAuthority live
+            || !live.CanDiscardSuperseded(expected)) return false;
+        using var owner = live.AcquireDiscardOwner();
+        if (owner is null) return false;
+        return _mutationOwners.TryRunWhenUnowned(
+            () =>
+            {
+                lock (Gate)
+                {
+                    // Initial reviews are stored as a single flat JSON record.
+                    // Require the exact original bytes including the account binding.
+                    try
+                    {
+                        if (_backend.Read() != JsonSerializer.Serialize(expected)
+                            || !live.CanDiscardSuperseded(expected))
+                            return (false, changed);
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        return (false, changed);
+                    }
+                    bool deleted = TryDeleteAndReadBackLocked(out string deleteBlocker);
+                    return (deleted, deleteBlocker);
+                }
+            },
+            out blocker);
+    }
+
     internal bool TryDeleteReviewed(
         Sr5CareerCheckpointCas expected,
         out string blocker)

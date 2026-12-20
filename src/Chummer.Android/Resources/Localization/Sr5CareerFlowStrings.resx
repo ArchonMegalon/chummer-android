@@ -5752,4 +5752,5 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Hide saved item ID" xml:space="preserve"><value>Hide saved item ID</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Show expense ID</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Hide expense ID</value></data>
+  <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>The runner changed since this review. Discard it to choose a skill again.</value></data>
 </root>

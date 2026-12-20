@@ -95,7 +95,8 @@ public sealed partial class TabletBuildPage
         }
 
         TabletActiveSkillReview review = new(expected, generation, item.Target, editor, matches[0], ownerId, token);
-        Sr5CareerLiveReviewedCheckpointAuthority live = new(owner, editor, () => presenter.Binding);
+        Sr5CareerLiveReviewedCheckpointAuthority live = new(owner, editor, () => presenter.Binding,
+            account: expected.DisplayOwnerContext);
         review.ReviewedAuthority = new TabletActiveSkillReviewedAuthority(live,
             () => IsTabletActiveSkillContextCurrent(review, allowSuccessor: false),
             () => IsTabletActiveSkillContextCurrent(review, allowSuccessor: true));
@@ -131,7 +132,7 @@ public sealed partial class TabletBuildPage
         {
             if (!Sr5CareerActiveSkillDraft.TryCreate(editor, review.Quote, ownerId, Guid.NewGuid(), DateTime.Now,
                     out Sr5CareerActiveSkillDraft draft, out blocker)
-                || !review.Store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out Sr5CareerDraftCheckpoint stored, out blocker))
+                || !review.Store.TryCreate(live.BindStandaloneReview(Sr5CareerDraftCheckpoint.FromDraft(draft)), out Sr5CareerDraftCheckpoint stored, out blocker))
             {
                 panel.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
                 return false;

@@ -251,7 +251,7 @@ Noch nicht gespeichert.</value></data>
   <data name="ReputationWizardHistoryRow" xml:space="preserve"><value>Charakterstand {0} · {1} · {2}</value></data>
   <data name="ReputationWizardSavedReceipt" xml:space="preserve"><value>Gespeicherter Ruf (Charakterstand {0}):
 {1}</value></data>
-  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>Ein neuerer Charakterstand ({0}) hat diese Änderung überholt. Sie bleibt im Verlauf. Nichts wurde rückgängig gemacht.</value></data>
+  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>Diese Prüfung ist abgelaufen. Sie bleibt im Verlauf (Stand {0}). Es wurde nichts rückgängig gemacht.</value></data>
   <data name="ReputationWizardLoading" xml:space="preserve"><value>Gespeicherten Ruf laden…</value></data>
   <data name="ReputationWizardWorking" xml:space="preserve"><value>Bitte das Ergebnis abwarten.</value></data>
   <data name="ReputationWizardEditing" xml:space="preserve"><value>Ruf manuell ändern oder Straßenruf verbrennen.</value></data>
@@ -262,7 +262,7 @@ Noch nicht gespeichert.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>Eine bestätigte Änderung ist noch offen. Prüfe zuerst den gespeicherten Ruf.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Ergebnis unklar. Prüfe den gespeicherten Ruf. Dabei wird die Änderung nicht wiederholt. Schließe sie erst, wenn die App bestätigt, dass sie nie angewendet wurde.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Gespeichert</value></data>
-  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>Die Änderung entfällt, weil der Runner inzwischen neu gespeichert wurde.</value></data>
+  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>Die Prüfung ist abgelaufen. Prüfe die Änderung erneut.</value></data>
   <data name="ReputationWizardRefreshRequired" xml:space="preserve"><value>Das Ergebnis bleibt erhalten, aber der Runner konnte nicht neu geladen werden. Prüfe zuerst den gespeicherten Ruf. Beginne keine neue Änderung.</value></data>
   <data name="ReputationWizardRunnerChanged" xml:space="preserve"><value>Runner gewechselt. Öffne Ruf für den ausgewählten gespeicherten Runner erneut.</value></data>
   <data name="TabletDraftPending" xml:space="preserve"><value>Noch nicht übernommene Eingaben bleiben in dieser Sitzung erhalten.</value></data>

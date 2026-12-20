@@ -1,8 +1,15 @@
 using System.Globalization;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 
 namespace Chummer.Android.Native;
+
+internal interface ISr5CareerReputationOwnerFrame
+{
+    OwnerContextStamp Owner { get; }
+    bool HasCurrentOwner { get; }
+}
 
 public enum Sr5CareerReputationPhoneStatus
 { Loading, Editing, Review, InvalidInput, ReviewUnavailable, Unavailable, Pending, OutcomeUnknown, Recorded, Superseded, RefreshRequired, RunnerChanged }
@@ -36,15 +43,23 @@ public sealed class Sr5CareerReputationPhoneModel
     }
 
     public Guid OperationId { get; private set; } = Guid.NewGuid();
-    public Sr5CareerReputationPhoneDraft Draft { get; private set; } = new("", "", "", "");
-    public Sr5CareerReputationPhoneStatus Status { get; private set; } = Sr5CareerReputationPhoneStatus.Loading;
-    public Sr5CareerReputationReview? Review { get; private set; }
-    public CharacterCareerReputationSnapshot? Snapshot { get; private set; }
-    public Sr5CareerReputationCheckpoint? Checkpoint { get; private set; }
-    public IReadOnlyList<Sr5CareerReputationCheckpoint> History { get; private set; } = [];
-    public IReadOnlyList<Sr5CareerReputationCheckpoint> SupersededHistory { get; private set; } = [];
+    private Sr5CareerReputationPhoneDraft _draft = new("", "", "", "");
+    private Sr5CareerReputationReview? _review;
+    private CharacterCareerReputationSnapshot? _snapshot;
+    private Sr5CareerReputationCheckpoint? _checkpoint;
+    private IReadOnlyList<Sr5CareerReputationCheckpoint> _history = [], _supersededHistory = [];
+    private bool CanExposeOwnerData => _authority is not ISr5CareerReputationOwnerFrame owner || owner.HasCurrentOwner;
+    public Sr5CareerReputationPhoneDraft Draft { get => CanExposeOwnerData ? _draft : new("", "", "", ""); private set => _draft = value; }
+    private Sr5CareerReputationPhoneStatus _status = Sr5CareerReputationPhoneStatus.Loading;
+    public Sr5CareerReputationPhoneStatus Status
+    { get => CanExposeOwnerData ? _status : Sr5CareerReputationPhoneStatus.RunnerChanged; private set => _status = value; }
+    public Sr5CareerReputationReview? Review { get => CanExposeOwnerData ? _review : null; private set => _review = value; }
+    public CharacterCareerReputationSnapshot? Snapshot { get => CanExposeOwnerData ? _snapshot : null; private set => _snapshot = value; }
+    public Sr5CareerReputationCheckpoint? Checkpoint { get => CanExposeOwnerData ? _checkpoint : null; private set => _checkpoint = value; }
+    public IReadOnlyList<Sr5CareerReputationCheckpoint> History { get => CanExposeOwnerData ? _history : []; private set => _history = value; }
+    public IReadOnlyList<Sr5CareerReputationCheckpoint> SupersededHistory { get => CanExposeOwnerData ? _supersededHistory : []; private set => _supersededHistory = value; }
     public bool IsBusy => _busy;
-    public bool HasRetainedIntent => _intent is not null;
+    public bool HasRetainedIntent => CanExposeOwnerData && _intent is not null;
     internal bool HasManualInput => !string.IsNullOrWhiteSpace(Draft.StreetCred)
         || !string.IsNullOrWhiteSpace(Draft.Notoriety)
         || !string.IsNullOrWhiteSpace(Draft.PublicAwareness);
@@ -55,7 +70,9 @@ public sealed class Sr5CareerReputationPhoneModel
         && Status != Sr5CareerReputationPhoneStatus.Unavailable;
     public bool CanConfirm => CanEdit && Status == Sr5CareerReputationPhoneStatus.Review && Review?.Runner == _authority.Current;
     public bool CanRecover => !_busy && _intent is not null && OwnsReloadableSelection();
-    public bool CanRetry => CanRecover && OwnsSelection() && Checkpoint?.IsTerminal != true;
+    internal bool ExpiredReview => Checkpoint is { IsTerminal: false } entry && _coordinator.Expired(entry);
+    public bool CanCloseSuperseded => CanRecover && OwnsSelection() && Checkpoint?.IsTerminal != true;
+    public bool CanRetry => CanCloseSuperseded && !ExpiredReview;
     public bool CanFinish => !_busy && _freshBinding is not null && _freshBinding == _authority.Current
         && OwnsSelection() && Status is Sr5CareerReputationPhoneStatus.Recorded or Sr5CareerReputationPhoneStatus.Superseded;
 
@@ -170,7 +187,8 @@ public sealed class Sr5CareerReputationPhoneModel
 
     private async Task ResolveAsync(int mode, CancellationToken token)
     {
-        if (!CanRecover || mode != 0 && !CanRetry || token.IsCancellationRequested) return;
+        if (!CanRecover || mode == 1 && !CanRetry || mode == 2 && !CanCloseSuperseded
+            || token.IsCancellationRequested) return;
         _busy = true;
         _freshBinding = null;
         try

@@ -83,24 +83,34 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
         OwnerContextStamp Expected, CancellationToken CancellationToken);
 
     // While scheduled reads are paused, account metadata can still be writing.
-    // Permit one lease request per synchronous Core step on a background thread.
+    // Permit one lease per attribute step. A reputation commit also performs
+    // a receipt lookup before and after the write, each with its own lease.
     // Never hold a credential lease across steps, await, or retry a confirmation.
-    [ThreadStatic] private static AttributeSaveAdmission? _attributeSave;
-    private sealed record AttributeSaveAdmission(AndroidAccountOwnerContextAccessor Accessor,
-        OwnerContextStamp Expected, CancellationToken CancellationToken)
+    [ThreadStatic] private static SaveAdmission? _saveAdmission;
+    private sealed record SaveAdmission(AndroidAccountOwnerContextAccessor Accessor,
+        OwnerContextStamp Expected, CancellationToken CancellationToken, int LeaseLimit)
     {
-        internal bool Used { get; set; }
+        internal int Remaining { get; set; } = LeaseLimit;
     }
 
     internal Task<T> RunAttributeSaveStepAsync<T>(OwnerContextStamp expected, Func<T> step, CancellationToken ct)
-        => Task.Run(() =>
-        {
-            if (_attributeSave is not null || _readAdmission is not null)
-                throw new InvalidOperationException("Attribute save admission cannot be nested.");
-            _attributeSave = new(this, expected, ct);
-            try { return step(); }
-            finally { _attributeSave = null; }
-        }, ct);
+        => Task.Run(() => RunSaveStep(expected, step, ct, leaseLimit: 1), ct);
+
+    // Called on the reputation coordinator's worker thread for a single
+    // synchronous commit. A later account epoch cannot acquire any of the
+    // remaining leases, even when it belongs to the same linked account.
+    internal T RunReputationCommit<T>(OwnerContextStamp expected, Func<T> commit, CancellationToken ct)
+        => RunSaveStep(expected, commit, ct, leaseLimit: 3);
+
+    private T RunSaveStep<T>(OwnerContextStamp expected, Func<T> step, CancellationToken ct, int leaseLimit)
+    {
+        if (_saveAdmission is not null || _readAdmission is not null)
+            throw new InvalidOperationException("Save admission cannot be nested.");
+        ct.ThrowIfCancellationRequested();
+        _saveAdmission = new(this, expected, ct, leaseLimit);
+        try { return step(); }
+        finally { _saveAdmission = null; }
+    }
 
     public Task InitializeAsync(CancellationToken cancellationToken = default)
         => account.InitializeOwnerContextAsync(cancellationToken);
@@ -140,12 +150,12 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
 
     public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
     {
-        if (_attributeSave is { } save)
+        if (_saveAdmission is { } save)
         {
             lease = null;
-            if (save.Used || !ReferenceEquals(save.Accessor, this) || save.Expected != expected)
+            if (save.Remaining == 0 || !ReferenceEquals(save.Accessor, this) || save.Expected != expected)
                 return false;
-            save.Used = true;
+            save.Remaining--;
             using var admission = CancellationTokenSource.CreateLinkedTokenSource(save.CancellationToken);
             admission.CancelAfter(TimeSpan.FromSeconds(5));
             try { return TryAcquireWhenAvailable(expected, admission.Token, out lease); }
