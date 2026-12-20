@@ -302,8 +302,10 @@ public sealed partial class RunnerSessionCoordinator
             || session.CreateReviewRequest(ct).Value is null)
             return new(CharacterCreationFoundationOutcomes.Blocked, null,
                 reviewed.Blockers.Count > 0 ? reviewed.Blockers : ["completion.ooda.stale"]);
+        var originalGroups = StarterBaseline.Capture(prepared.Inputs);
         _completionProposals.Add(proposal, new(state.Display, proposal.ProposalDigest, session)
         {
+            Baseline = originalGroups, ChangedGroups = originalGroups.Changes(proposal.Evaluation.Value!.Review.Request),
             RemoteCurrent = current, RetireRemote = state.Lifetime.Retire, Settlement = settled,
             NativeExecution = new(selection, binding, CharacterCreationFinalizationDigest.Compute(observed.Response.CandidateAdvice),
                 current, semantics)

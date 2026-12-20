@@ -234,8 +234,10 @@ public sealed partial class RunnerSessionCoordinator
                         var settlement = CompletionRoundSettlement.Observe(custody, owner, result);
                         if (settlement is null)
                         { active.Retire(); return AiBlocked("completion.android.original-recovery-required"); }
+                        var originalGroups = StarterBaseline.Capture(local.Inputs);
                         _completionProposals.Add(proposal, new(display, proposal.ProposalDigest, session)
                         {
+                            Baseline = originalGroups, ChangedGroups = originalGroups.Changes(proposal.Evaluation.Value!.Review.Request),
                             RemoteCurrent = active.Current,
                             RetireRemote = active.Retire,
                             Settlement = settlement,

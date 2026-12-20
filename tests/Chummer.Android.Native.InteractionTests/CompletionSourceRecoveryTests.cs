@@ -16,6 +16,38 @@ using Chummer.Presentation.Overview;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void CheckStarterSelectionGroups()
+    {
+        StarterBaseline baseline = new([new("AGI", 1, 0)], [new("pistols", "active", 1, null, false)],
+            [new("stealth", 1)], null, ["Existing"], [new("spell", "existing")]);
+        CharacterCreationMagicResonanceSelections magic = new(Tradition: new("tradition", "hermetic"), Stream: null,
+            AdeptPowers: [], Spells: [..baseline.Spells, new("spell", "new")], ComplexForms: []);
+        CharacterCreationCompletionSelections proposed = new([new("AGI", 2, 0)],
+            [new("pistols", "active", 2, null, false)], [new("stealth", 2)], magic, ["Existing", "Guts"],
+            3, [], [], [], null);
+        CharacterCreationCompletionReviewRequest request = new("inputs", proposed);
+        var unchanged = request with { Selections = proposed with { AttributeAllocations = baseline.Attributes } };
+        Require(baseline.Changes(request) == (StarterGroup)15
+            && (baseline.Changes(unchanged) & StarterGroup.Attributes) == 0
+            && baseline.Select(unchanged, StarterGroup.Attributes) is null
+            && baseline.Select(request, (StarterGroup)16) is null
+            && baseline.Select(request, StarterGroup.None) is null, "An unchanged or unknown group was offered.");
+        for (int mask = 1; mask < 16; ++mask)
+        {
+            var skipped = (StarterGroup)mask;
+            var selection = baseline.Select(request, skipped)!.Selections;
+            bool skills = skipped.HasFlag(StarterGroup.Skills);
+            Require(selection.AttributeAllocations.SequenceEqual(skipped.HasFlag(StarterGroup.Attributes) ? baseline.Attributes : proposed.AttributeAllocations)
+                && selection.SkillAllocations.SequenceEqual(skills ? baseline.Skills : proposed.SkillAllocations)
+                && selection.GroupAllocations.SequenceEqual(skills ? baseline.Groups : proposed.GroupAllocations)
+                && selection.QualityOptionIds.SequenceEqual(skipped.HasFlag(StarterGroup.Qualities) ? baseline.Qualities : proposed.QualityOptionIds)
+                && selection.MagicSelections.Spells.SequenceEqual(skipped.HasFlag(StarterGroup.Spells) ? baseline.Spells : magic.Spells)
+                && selection.MagicSelections.Tradition == magic.Tradition && selection.TotalKarmaInvestment == 3
+                && request.Selections == proposed, "Selected changes lost a retained choice or changed an unrelated field.");
+        }
+        Console.WriteLine("PASS starter draft choices preserve prior selections and unrelated decisions");
+    }
+
     private static void CheckStarterLanguageHint()
     {
         static CharacterCreationSkillCatalogEntry Language(string name, bool enabled = true)
@@ -44,6 +76,7 @@ internal static partial class AfterRunAuthorityHarness
     internal static async Task RunCompletionSourceRecoveryAsync(string contentRoot)
     {
         CheckStarterLanguageHint();
+        CheckStarterSelectionGroups();
         RunCompletionRoundRetirementCases();
         WithRoundJournal((path, journal) =>
         {

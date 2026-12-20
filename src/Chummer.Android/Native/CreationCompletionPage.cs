@@ -152,6 +152,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _savedDraftInputs = null;
         _missingPrerequisite = null;
         if (_proposal is { } previous) Coordinator.DiscardCreationCompletion(previous);
+        _groupProposal = null;
+        _excludedGroups = StarterGroup.None;
         _proposal = null;
         _review = null;
         _draftReview = null;
@@ -490,9 +492,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         else
         {
+            RenderDraftGroups(_proposal, appearance, render);
             RenderProposal();
             AddDraftAction(appearance, render);
-            RenderCashAndReview(appearance, render);
+            if (_excludedGroups == StarterGroup.None) RenderCashAndReview(appearance, render);
         }
         AddBlockers(_blockers);
     }
@@ -783,6 +786,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         RetireAiRead(requestRemoteCancel: false);
         if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _inputVersion++;
+        _groupProposal = null;
+        _excludedGroups = StarterGroup.None;
         _proposal = null;
         _review = null;
         _draftReview = null;
@@ -886,6 +891,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         ++_inputVersion;
         RetireAiRead(requestRemoteCancel: false);
         if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
+        _groupProposal = null;
+        _excludedGroups = StarterGroup.None;
         _proposal = null; _review = null; _draftReview = null;
         _busy = true;
         var analysis = BeginRoundAnalysis(new(CompletionRoundPhase.Reconciling, 0, 0),
@@ -1026,6 +1033,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _body.Add(NativeTheme.Body(Copy("Draft.SkillPolicy", "New active skill points go to full ratings first. A single rank can unlock a trained-only skill."), NativeTheme.Muted));
         foreach (var suggestion in _proposal!.Suggestions)
         {
+            if (!Includes(suggestion.Choice.Domain == CompletionChoiceDomain.Attribute
+                    ? StarterGroup.Attributes : StarterGroup.Skills)) continue;
             string label = SuggestionLabel(suggestion.Choice);
             string actual = suggestion.EvaluatedRating?.ToString(CultureInfo.CurrentCulture) ?? "—";
             if (_proposal.FillsRemainingResources)
@@ -1047,11 +1056,20 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 label, actual, suggestion.TargetRating, state)));
         }
         RenderMagicProposal();
-        RenderKarmaQualityProposal();
-        RenderKarmaSkillProposal();
+        if (Includes(StarterGroup.Qualities)) RenderKarmaQualityProposal();
+        if (Includes(StarterGroup.Skills)) RenderKarmaSkillProposal();
         RenderResourceProposal();
         RenderLoadoutProposal();
-        RenderOptionalAttributeKarmaGoals();
+        if (Includes(StarterGroup.Attributes)) RenderOptionalAttributeKarmaGoals();
+        if (_excludedGroups != StarterGroup.None)
+        {
+            if (_draftReview?.Review.Balances is { } updated)
+            {
+                _body.Add(NativeTheme.Metric(Copy("KarmaBefore", "Remaining Karma"), Number(updated.RemainingCreationKarma)));
+                _body.Add(NativeTheme.Metric(Copy("NuyenBefore", "Remaining nuyen"), Number(updated.RemainingNuyen)));
+            }
+            return;
+        }
         _body.Add(NativeTheme.Eyebrow(Copy("Remaining", "Still needs attention")));
         foreach (var task in _proposal.RemainingTasks.Where(key => key != "completion.remaining.finalization-review").Distinct())
             _body.Add(NativeTheme.Body(RemainingTask(task), NativeTheme.Muted));
@@ -1266,7 +1284,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             Add(tradition, Copy("MagicTradition", "Tradition"), "creation-completion-proposed-tradition");
         if (original.Stream is null && proposed.Stream is { } stream)
             Add(stream, Copy("MagicStream", "Stream"), "creation-completion-proposed-stream");
-        foreach (var spell in proposed.Spells.Where(identity => !original.Spells.Contains(identity)))
+        foreach (var spell in proposed.Spells.Where(identity => Includes(StarterGroup.Spells) && !original.Spells.Contains(identity)))
             Add(spell, Copy("MagicSpell", "Spell"), "creation-completion-proposed-spell");
         foreach (var form in proposed.ComplexForms.Where(identity => !original.ComplexForms.Contains(identity)))
             Add(form, Copy("MagicComplexForm", "Complex form"), "creation-completion-proposed-complex-form");
@@ -1302,7 +1320,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private void RenderResourceProposal()
     {
         if (_inputs is not { } inputs || _proposal?.Evaluation.Value is not { } plan) return;
-        if (!inputs.Skills.Allocations.Any(row => row.IsNativeLanguage)
+        if (Includes(StarterGroup.Skills) && !inputs.Skills.Allocations.Any(row => row.IsNativeLanguage)
             && plan.Selections.SkillAllocations.SingleOrDefault(row => row.IsNativeLanguage) is { } native
             && inputs.Skills.Authority.KnowledgeSkills.FirstOrDefault(row => row.SourceSkillId == native.SourceSkillId) is { } language)
         {
@@ -1519,6 +1537,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
             return;
         }
 
+        if (_excludedGroups != StarterGroup.None)
+        {
+            AddAction(_footer, Copy("Draft.ReviewSelected", "Review selected changes"),
+                "creation-completion-review-selected", () => RefreshDraftReviewAsync(proposal, appearance),
+                appearance, render, !_busy && !_confirming, first: true);
+            return;
+        }
         if (!proposal.CanReview && proposal.RemoteAdvice is null && proposal.RemoteQualityAdvice is null && proposal.Ooda is null)
         {
             _body.Add(NativeTheme.Body(Copy("Draft.AdjustHelp",
@@ -1544,11 +1569,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
         Refresh();
         try
         {
-            var result = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, token);
+            var result = await Coordinator.ReviewSelectedDraftAsync(proposal, _excludedGroups, token);
             if (!Current()) return;
             _draftReview = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } draft, Blockers.Count: 0 }
                 && Coordinator.IsCreationCompletionDraftReviewCurrent(draft) ? draft : null;
-            _blockers = _draftReview is null ? result.Blockers : RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers);
+            _blockers = _draftReview is null ? result.Blockers
+                : _excludedGroups == StarterGroup.None ? RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers) : [];
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -1880,6 +1906,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 if (_draftReview is { } draft) Coordinator.CompleteCreationCompletionNavigation(draft);
                 if (_review is { } career) Coordinator.CompleteCreationCompletionNavigation(career);
             }
+            _groupProposal = null;
+            _excludedGroups = StarterGroup.None;
             _proposal = null;
             _review = null;
             _draftReview = null;

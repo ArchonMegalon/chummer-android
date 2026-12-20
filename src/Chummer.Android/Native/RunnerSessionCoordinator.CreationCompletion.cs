@@ -24,6 +24,8 @@ public sealed partial class RunnerSessionCoordinator
         public Action? RetireRemote { get; init; }
         public CompletionRoundSettlement? Settlement { get; init; }
         public NativeCompletionExecution? NativeExecution { get; init; }
+        public StarterBaseline? Baseline { get; init; }
+        public StarterGroup ChangedGroups { get; init; }
     }
     private sealed class CompletionReviewDisplay(
         CharacterOverviewState display, CharacterCreationCompletionApplyReview frozen, string digest,
