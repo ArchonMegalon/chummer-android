@@ -553,7 +553,7 @@ internal static partial class AfterRunAuthorityHarness
             {
                 var recaptured = runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationCompletionReader>()
                     .LoadCompletionInputsWithInitiativeSourceExecution(owner,
-                        new(runtime.Id) { IncludeKarmaPurchasePolicy = true }, includeLoadout: true,
+                        new(runtime.Id) { IncludeKarmaPurchasePolicy = true, IncludeVehicleCompletion = true }, includeLoadout: true,
                         includeSourcebooks: true);
                 if (recaptured.Value is not { } capture
                     || JsonSerializer.Serialize(capture.Inputs) != JsonSerializer.Serialize(inputs))
@@ -799,7 +799,7 @@ internal static partial class AfterRunAuthorityHarness
         var historical = await Task.Run(() => reader.LoadCompletionInputsWithSourcebookSelectionExecution(owner,
             new(runtime.Id) { IncludeKarmaPurchasePolicy = true }, includeLoadout: true));
         var current = await Task.Run(() => reader.LoadCompletionInputsWithInitiativeSourceExecution(owner,
-            new(runtime.Id) { IncludeKarmaPurchasePolicy = true }, includeLoadout: true, includeSourcebooks: true));
+            new(runtime.Id) { IncludeKarmaPurchasePolicy = true, IncludeVehicleCompletion = true }, includeLoadout: true, includeSourcebooks: true));
         Require(historical.Outcome == CharacterCreationFoundationOutcomes.Success && historical.Value is not null
             && current.Outcome == CharacterCreationFoundationOutcomes.Success && current.Value is not null,
             "SETUP: actual versioned sourcebook readers refused the explicit fixture.");
