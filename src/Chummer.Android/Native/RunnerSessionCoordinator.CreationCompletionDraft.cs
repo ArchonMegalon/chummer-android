@@ -17,6 +17,8 @@ public sealed partial class RunnerSessionCoordinator
         public CharacterOverviewState Display { get; } = display;
         public CharacterCreationCompletionDraftReview Frozen { get; } = frozen;
         public CompletionProposalDisplay Proposal { get; } = proposal;
+        public StarterGroup Excluded { get; init; }
+        public string? ParentRequestDigest { get; init; }
         public CharacterCreationCompletionDraftApplyRequest? Command { get; set; }
         public string? CommandDigest { get; set; }
         public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt>? Result { get; set; }
@@ -131,6 +133,10 @@ public sealed partial class RunnerSessionCoordinator
 
     public Task<CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview>>
         ReviewCreationCompletionDraftAsync(CompletionAssistantProposal proposal, CancellationToken cancellationToken = default)
+        => ReviewSelectedDraftAsync(proposal, StarterGroup.None, cancellationToken);
+
+    internal Task<CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview>>
+        ReviewSelectedDraftAsync(CompletionAssistantProposal proposal, StarterGroup excluded, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         return WithWorkspaceActivationGateAsync(() => Task.Run(async () =>
@@ -139,6 +145,15 @@ public sealed partial class RunnerSessionCoordinator
                 return CompletionUnavailable<CharacterCreationCompletionDraftReview>();
             // Compare the full selected review, not only its totals or request.
             var selected = FreezeCompletionValue(proposal.Evaluation.Value!.Review);
+            string? parentDigest = null;
+            if (excluded != StarterGroup.None)
+            {
+                if (issued.Session is null || issued.NativeExecution is null || issued.Settlement is null
+                    || issued.Baseline?.Select(request, excluded) is not { } adjusted)
+                    return CompletionUnavailable<CharacterCreationCompletionDraftReview>();
+                parentDigest = CharacterCreationFinalizationDigest.Compute(request);
+                request = FreezeCompletionValue(adjusted);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             if (!CompletionProposalCurrent(proposal, issued)
                 || issued.Display.DisplayOwnerContext is not { } owner || issued.Display.WorkspaceId is not { } workspace
@@ -157,8 +172,12 @@ public sealed partial class RunnerSessionCoordinator
                     || frozen.Binding.WorkspaceId != workspace
                     || frozen.Binding.ContentRevision != issued.Display.ContentRevision
                     || frozen.Binding.SavedRevision != issued.Display.SavedRevision
-                    || frozen.Review.ReviewDigest != reviewDigest
-                    || CharacterCreationFinalizationDigest.Compute(frozen.Review) != CharacterCreationFinalizationDigest.Compute(selected)
+                    || (excluded == StarterGroup.None && (frozen.Review.ReviewDigest != reviewDigest
+                        || CharacterCreationFinalizationDigest.Compute(frozen.Review) != CharacterCreationFinalizationDigest.Compute(selected)))
+                    || (excluded != StarterGroup.None && (issued.Session?.CreateReviewRequest(cancellationToken).Value is not { } parent
+                        || CharacterCreationFinalizationDigest.Compute(parent) != parentDigest
+                        || issued.Baseline?.Select(parent, excluded) is not { } expected
+                        || CharacterCreationFinalizationDigest.Compute(expected) != CharacterCreationFinalizationDigest.Compute(request)))
                     || CharacterCreationFinalizationDigest.Compute(frozen.Review.Request) != CharacterCreationFinalizationDigest.Compute(request)
                     || frozen.Review.ReviewDigest != CharacterCreationCompletionReviewRules.ComputeReviewDigest(frozen.Review)
                     || !CharacterCreationFinalizationDigest.IsCanonical(frozen.SelectedWitnessDigest)
@@ -168,7 +187,8 @@ public sealed partial class RunnerSessionCoordinator
                     || frozen.DraftReviewDigest != CharacterCreationCompletionDraftReviewRules.ComputeDigest(frozen)
                     || !CompletionProposalCurrent(proposal, issued))
                     return CompletionUnavailable<CharacterCreationCompletionDraftReview>();
-                _completionDraftReviews.Add(review, new(issued.Display, frozen, issued));
+                _completionDraftReviews.Add(review, new(issued.Display, frozen, issued)
+                    { Excluded = excluded, ParentRequestDigest = parentDigest });
             }
             return result;
         }, cancellationToken), cancellationToken);
@@ -250,7 +270,9 @@ public sealed partial class RunnerSessionCoordinator
             || !await Task.Run(() => CharacterCreationFinalizationDigest.Compute(review)
                 == CharacterCreationFinalizationDigest.Compute(issued.Frozen), cancellationToken))
             return CompletionUnavailable<CharacterCreationCompletionDraftReceipt>();
-        var command = issued.Proposal.Session is { } session
+        var command = issued.Excluded != StarterGroup.None
+            ? await Task.Run(() => SelectedDraftCommand(issued, key, cancellationToken), cancellationToken)
+            : issued.Proposal.Session is { } session
             ? await Task.Run(() => session.CreateDraftApplyRequest(issued.Frozen, key, true, cancellationToken).Value, cancellationToken)
             : new CharacterCreationCompletionDraftApplyRequest(CharacterCreationCompletionDraftApplyRequest.SchemaV1,
                 issued.Frozen, key, true);
