@@ -40,13 +40,38 @@ internal static partial class AfterRunAuthorityHarness
 
         // The simulated peer and reopening the saved draft both run full Core
         // reviews. Join each once without extending the client's deadline.
-        static async Task JoinHostedReviewAsync(Task callback)
+        Task? pending = null;
+        async Task JoinHostedReviewAsync(Task callback)
         {
+            Require(pending is null, "A previous hosted action has not settled.");
+            pending = callback;
             try { await callback.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)); }
             catch (TimeoutException error)
             {
                 throw new IssuedPageUnjoinedException("The hosted action did not finish in the allowed time.", error);
             }
+            finally { if (callback.IsCompleted) pending = null; }
+        }
+
+        // Real Shell navigation may already have delivered OnAppearing. A second
+        // delivery cancels the first load and starts another owner-bound read.
+        async Task JoinAppearanceAsync(NativePageBase page, long previous)
+        {
+            await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+            if (IssuedPageField<long>(page, "_appearanceGeneration") == previous)
+                await JoinHostedReviewAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+            Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
+                && IssuedPageField<long>(page, "_appearanceGeneration") == previous + 1
+                && IssuedPageField<int>(page, "_subscribed") == 1
+                && IssuedPageField<int>(page, "_appearanceRefreshActive") == 0,
+                $"Expected one completed appearance for {page.GetType().Name}.");
+        }
+
+        static void Depart(NativePageBase page)
+        {
+            if (IssuedPageField<int>(page, "_subscribed") == 1)
+                IssuedPageLifecycle(page, "OnDisappearing");
         }
 
         Task ClickHostedAsync(Button button)
@@ -144,13 +169,11 @@ internal static partial class AfterRunAuthorityHarness
                 var shell = new Shell();
                 shell.Items.Add(new ShellContent { Content = root });
                 window.Page = shell;
-                await ui.DrainDispatchedAsyncVoidAsync();
-                IssuedPageLifecycle(root, "OnDisappearing");
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
-                await ui.DrainDispatchedAsyncVoidAsync();
-                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
+                await JoinAppearanceAsync(root, 0);
+                await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
                 var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
-                IssuedPageLifecycle(root, "OnDisappearing");
+                Depart(root);
+                long departed = IssuedPageField<long>(root, "_appearanceGeneration");
                 using var alerts = new IssuedPageAlerts(page, window, confirmation =>
                 {
                     Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
@@ -158,7 +181,7 @@ internal static partial class AfterRunAuthorityHarness
                     confirmation.SetResult(true);
                 });
                 await alerts.PreflightAsync();
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await JoinAppearanceAsync(page, 0);
                 var archetype = CompletionPageControl<Picker>(page, "creation-completion-archetype");
                 archetype.SelectedIndex = archetype.ItemsSource.Cast<string>().ToList().IndexOf(
                     CreationCompletionPage.Copy("Archetype.General", "General survivor"));
@@ -300,6 +323,8 @@ internal static partial class AfterRunAuthorityHarness
                     && !coordinator.IsCreationCompletionProposalCurrent(proposal)
                     && root.Navigation.NavigationStack.Count == 1 && alerts.Titles.Count == 1,
                     "Draft Apply failed to return to Creation, reused its proposal, or asked for Career loss consent.");
+                Depart(page);
+                await JoinAppearanceAsync(root, departed);
                 var cold = ReadSaved();
                 Require(cold.ContentRevision == before.ContentRevision + 1 && cold.SavedRevision == cold.ContentRevision
                     && cold.Document.Content == before.Document.Content && coordinator.State.Profile?.Created == false
@@ -336,50 +361,76 @@ internal static partial class AfterRunAuthorityHarness
                     && savedCalls.QualityReviewCalls == confirmed.QualityReviewCalls
                     && savedCalls.QualityConfirmCalls == confirmed.QualityConfirmCalls,
                     "Apply repeated a hosted request, quality confirmation, or character mutation.");
-                IssuedPageLifecycle(root, "Refresh");
-                Console.WriteLine("Saved selections matched the editor. Reopening Starter Suggestions.");
-                await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
-                var savedPage = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
-                IssuedPageLifecycle(root, "OnDisappearing");
-                await JoinHostedReviewAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(savedPage, "OnAppearing")));
-                const string savedPrefix = "creation-completion-saved-quality:";
-                var labels = MinimalVisible(savedPage).OfType<Label>()
-                    .Where(label => label.AutomationId?.StartsWith(savedPrefix, StringComparison.Ordinal) == true).ToArray();
-                Require(labels.Select(label => label.AutomationId![savedPrefix.Length..]).Order(StringComparer.Ordinal)
-                        .SequenceEqual(expected),
-                    "The reopened Starter suggestions page did not show every saved hosted quality exactly once.");
-                if (excludedQualityId is not null)
-                    Require(!editor.SelectedOptionIds.Contains(excludedQualityId)
-                        && labels.All(label => label.AutomationId != savedPrefix + excludedQualityId),
-                        "The reopened Qualities editor or Starter suggestions page restored the excluded quality.");
-                foreach (var label in labels)
+                CreationCompletionPage? savedPage = null;
+                try
                 {
-                    var option = reopened.Value!.Lifestyles.Qualities.Authority.Options
-                        .Single(option => option.OptionId == label.AutomationId![savedPrefix.Length..]);
-                    Require(label.Text == string.Format(CultureInfo.CurrentCulture,
-                            CreationCompletionPage.Copy("Draft.SavedQuality", "{0} · Rating {1}"), option.Name, option.Rating),
-                        "The reopened hosted quality lost its accepted name or rating.");
+                    IssuedPageLifecycle(root, "Refresh");
+                    await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    Console.WriteLine("Saved selections matched the editor. Reopening Starter Suggestions.");
+                    await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
+                    savedPage = root.Navigation.NavigationStack.Last() as CreationCompletionPage
+                        ?? throw new InvalidOperationException("The saved Starter Suggestions route did not open.");
+                    Depart(root);
+                    Console.WriteLine("Joined saved navigation. Checking the page appearance.");
+                    await JoinAppearanceAsync(savedPage, 0);
+                    Console.WriteLine("Saved page loaded. Checking the displayed qualities.");
+                    const string savedPrefix = "creation-completion-saved-quality:";
+                    var labels = MinimalVisible(savedPage).OfType<Label>()
+                        .Where(label => label.AutomationId?.StartsWith(savedPrefix, StringComparison.Ordinal) == true).ToArray();
+                    Require(labels.Select(label => label.AutomationId![savedPrefix.Length..]).Order(StringComparer.Ordinal)
+                            .SequenceEqual(expected),
+                        "The reopened Starter suggestions page did not show every saved hosted quality exactly once.");
+                    if (excludedQualityId is not null)
+                        Require(!editor.SelectedOptionIds.Contains(excludedQualityId)
+                            && labels.All(label => label.AutomationId != savedPrefix + excludedQualityId),
+                            "The reopened Qualities editor or Starter suggestions page restored the excluded quality.");
+                    foreach (var label in labels)
+                    {
+                        var option = reopened.Value!.Lifestyles.Qualities.Authority.Options
+                            .Single(option => option.OptionId == label.AutomationId![savedPrefix.Length..]);
+                        Require(label.Text == string.Format(CultureInfo.CurrentCulture,
+                                CreationCompletionPage.Copy("Draft.SavedQuality", "{0} · Rating {1}"), option.Name, option.Rating),
+                            "The reopened hosted quality lost its accepted name or rating.");
+                    }
+                    Require(!MinimalVisible(savedPage).OfType<Label>().Any(label => label.TextColor == NativeTheme.Danger),
+                        "Reopening the saved hosted draft displayed an error.");
+                    MinimalRequireNoMachineValues(savedPage);
+                    // A stale gesture from the departed proposal must not repeat Apply.
+                    ((IButtonController)apply).SendClicked();
+                    await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    Console.WriteLine("Saved page matched. Checking the persisted draft again.");
+                    var reread = await coordinator.LoadCreationCompletionInputsAsync();
+                    Require(reread.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds
+                            .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
+                        "The second persisted draft read changed the accepted hosted quality IDs.");
+                    var finalCalls = Observe();
+                    Require((finalCalls with { ConfirmedQualityOptionIds = savedCalls.ConfirmedQualityOptionIds }) == savedCalls
+                        && service.CampaignDraftPreparations == 1 && service.CampaignApplyPreparations == 1
+                        && finalCalls.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                        "Reopening or a stale Apply repeated work or left unresolved completion custody.");
+                    AssertCompletionFilesUnchanged(runtime, persisted);
+                    ui.AssertHealthy();
+                    Console.WriteLine("PASS hosted request, " + (deselectOptionalQuality ? "live quality deselection" : "all proposed qualities")
+                        + ", one draft Apply and persisted reopen; count=" + expected.Length);
                 }
-                Require(!MinimalVisible(savedPage).OfType<Label>().Any(label => label.TextColor == NativeTheme.Danger),
-                    "Reopening the saved hosted draft displayed an error.");
-                MinimalRequireNoMachineValues(savedPage);
-                // A stale gesture from the departed proposal must not repeat Apply.
-                ((IButtonController)apply).SendClicked();
-                await ui.DrainDispatchedAsyncVoidAsync();
-                var reread = await coordinator.LoadCreationCompletionInputsAsync();
-                Require(reread.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds
-                        .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
-                    "The second persisted draft read changed the accepted hosted quality IDs.");
-                var finalCalls = Observe();
-                Require((finalCalls with { ConfirmedQualityOptionIds = savedCalls.ConfirmedQualityOptionIds }) == savedCalls
-                    && service.CampaignDraftPreparations == 1 && service.CampaignApplyPreparations == 1
-                    && finalCalls.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
-                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
-                    "Reopening or a stale Apply repeated work or left unresolved completion custody.");
-                AssertCompletionFilesUnchanged(runtime, persisted);
-                ui.AssertHealthy();
-                Console.WriteLine("PASS hosted request, " + (deselectOptionalQuality ? "live quality deselection" : "all proposed qualities")
-                    + ", one draft Apply and persisted reopen; count=" + expected.Length);
+                catch (Exception failure)
+                {
+                    // Preserve the first failure if a slow reader also fails to drain at disposal.
+                    Console.Error.WriteLine($"Saved quality verification failed: {failure.GetType().Name}");
+                    Console.Error.WriteLine(failure.StackTrace);
+                    throw;
+                }
+                finally
+                {
+                    // End the page lifetime before disposing its owner. A timed-out UI
+                    // callback still owns the pump's single completion slot until it exits.
+                    if ((savedPage ?? root.Navigation.NavigationStack.LastOrDefault() as CreationCompletionPage) is { } active)
+                        Depart(active);
+                    Depart(root);
+                    if (pending is not null) await JoinIssuedPageAsync(pending);
+                    await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                }
 
                 WorkspaceStoredDocument ReadSaved()
                 {
