@@ -249,7 +249,7 @@ Aún sin guardar.</value></data>
   <data name="ReputationWizardHistoryRow" xml:space="preserve"><value>Guardado {0} del personaje · {1} · {2}</value></data>
   <data name="ReputationWizardSavedReceipt" xml:space="preserve"><value>Reputación guardada (guardado {0} del personaje):
 {1}</value></data>
-  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>Un guardado posterior ({0}) dejó obsoleto este cambio. Se conserva en el historial. No se deshizo ningún cambio.</value></data>
+  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>La revisión caducó. Queda en el historial (versión {0}). No se deshizo ningún cambio.</value></data>
   <data name="ReputationWizardLoading" xml:space="preserve"><value>Cargando reputación guardada…</value></data>
   <data name="ReputationWizardWorking" xml:space="preserve"><value>Espera el resultado.</value></data>
   <data name="ReputationWizardEditing" xml:space="preserve"><value>Ajusta los valores manuales o quema reputación callejera.</value></data>
@@ -260,7 +260,7 @@ Aún sin guardar.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>Hay un cambio confirmado pendiente. Comprueba primero la reputación guardada.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Resultado incierto. Comprueba la reputación guardada. La consulta no repite el cambio. Ciérralo solo si la aplicación confirma que nunca se aplicó.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Guardado</value></data>
-  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>El cambio no se aplicó porque el personaje se guardó de nuevo.</value></data>
+  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>La revisión caducó. Vuelve a revisar el cambio para continuar.</value></data>
   <data name="ReputationWizardRefreshRequired" xml:space="preserve"><value>Se conserva el resultado, pero no se pudo recargar el personaje. Comprueba la reputación guardada. No inicies otro cambio.</value></data>
   <data name="ReputationWizardRunnerChanged" xml:space="preserve"><value>El personaje seleccionado cambió. Abre de nuevo Reputación para el personaje guardado actual.</value></data>
   <data name="TabletDraftPending" xml:space="preserve"><value>Los cambios sin aplicar se conservan durante esta sesión.</value></data>

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
@@ -7,6 +8,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
+using Microsoft.Extensions.DependencyInjection;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -15,6 +17,625 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(() => NativeReputationContinuationPersistsAndReturnsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationActionsOnUiAsync(contentRoot, ui));
+        await ui.RunAsync(() => NativeReputationAccountScopeAsync(contentRoot));
+        await ui.RunAsync(() => NativeReputationAccountStartupAsync(contentRoot, ui)).WaitAsync(TimeSpan.FromSeconds(60));
+        await ui.RunAsync(() => NativeReputationLegacyLinkedScopeAsync(contentRoot));
+        await ui.RunAsync(() => NativeReputationLegacyScopeAsync(contentRoot));
+    }
+
+    private static async Task<Sr5CareerReputationPhoneModel> ReviewScopedReputationAsync(
+        NativeRewardRuntime runtime, string reason)
+    {
+        var model = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+        Require(model.UpdateDraft(new("1", "", "", reason)), "Scoped reputation draft is unavailable.");
+        await model.PreviewAsync(culture: CultureInfo.InvariantCulture);
+        Require(model.CanConfirm, "Scoped reputation preview is unavailable.");
+        return model;
+    }
+
+    private static string ReputationJournalBytes(NativeRewardRuntime runtime)
+        => new FileSr5CareerCommandJournalBackend(runtime.StateDirectory, Sr5CareerCommandJournalDomain.Reputation).Read();
+
+    private static Sr5CareerReputationCoordinator ReputationCoordinator(Sr5CareerReputationPhoneModel model)
+        => (Sr5CareerReputationCoordinator)typeof(Sr5CareerReputationPhoneModel)
+            .GetField("_coordinator", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(model)!;
+
+    private static void RequireReputationAccountScope(Sr5CareerReputationCheckpoint checkpoint,
+        Chummer.Contracts.Owners.OwnerScope owner)
+        => Require(checkpoint.AccountScope is { Length: 64 } scope && scope.All(Uri.IsHexDigit)
+            && scope != owner.NormalizedValue
+            && scope == CharacterCareerReputationTransaction.Hash(owner.IsLocalSingleUser
+                ? "android-career-reputation-local-v1" : "android-career-reputation-owner-v1:" + owner.NormalizedValue),
+            "Every new reputation checkpoint, including local work, must hash its exact account scope.");
+
+    private static Sr5CareerReputationCheckpoint WriteLegacyReputationCheckpoint(
+        NativeRewardRuntime runtime, Sr5CareerReputationCheckpoint checkpoint)
+    {
+        // Downgrade a real runtime command/receipt, preserving every other row.
+        // Use the production seal and typed writer/readback validation so a
+        // corrupt test ledger cannot masquerade as successful owner isolation.
+        Type type = typeof(Sr5CareerReputationJournal);
+        var options = (JsonSerializerOptions)type.GetField("JsonOptions", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetValue(null)!;
+        using var wire = JsonDocument.Parse(ReputationJournalBytes(runtime));
+        var entries = wire.RootElement.GetProperty("Entries").Deserialize<Sr5CareerReputationCheckpoint[]>(options)!;
+        int index = Array.FindIndex(entries, entry => entry.Command.Request.OperationId == checkpoint.Command.Request.OperationId);
+        Require(index >= 0 && entries[index] == checkpoint && checkpoint.AccountScope is { Length: 64 },
+            "Legacy conversion requires the original real, scoped runtime checkpoint.");
+        var legacy = checkpoint with { AccountScope = null, ReviewOrigin = null };
+        entries[index] = legacy;
+        object ledger = type.GetMethod("Seal", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [wire.RootElement.GetProperty("Version").GetInt64(), entries])!;
+        object?[] write = [ledger, null];
+        Require((bool)type.GetMethod("TryWrite", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(runtime.Services.GetRequiredService<Sr5CareerReputationJournal>(), write)!,
+            "Production integrity validation rejected the legacy fixture: " + write[1]);
+        using var restored = JsonDocument.Parse(ReputationJournalBytes(runtime));
+        var row = restored.RootElement.GetProperty("Entries")[index];
+        Require(!row.TryGetProperty(nameof(Sr5CareerReputationCheckpoint.AccountScope), out _)
+            && !row.TryGetProperty(nameof(Sr5CareerReputationCheckpoint.ReviewOrigin), out _)
+            && row.Deserialize<Sr5CareerReputationCheckpoint>(options) == legacy && legacy.IsExact(),
+            "The legacy fixture did not preserve the exact command/receipt in the old wire shape.");
+        return legacy;
+    }
+
+    private static Action ReputationJournalUnchangedCheck(NativeRewardRuntime runtime)
+    {
+        string bytes = ReputationJournalBytes(runtime);
+        string path = Path.Combine(runtime.StateDirectory, "sr5-career-reputation.v1.json");
+        // An old timestamp detects identical-byte rewrites without timing sleeps.
+        File.SetLastWriteTimeUtc(path, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        DateTime writtenAt = File.GetLastWriteTimeUtc(path);
+        return () => Require(ReputationJournalBytes(runtime) == bytes && File.GetLastWriteTimeUtc(path) == writtenAt,
+            "Legacy reputation inspection/recovery rewrote the journal.");
+    }
+
+    private static void RequireReputationOperationHidden(Sr5CareerReputationPhoneModel model, Guid operation)
+        => Require(model.Checkpoint is null && model.Review is null && !model.HasRetainedIntent
+            && !model.CanConfirm && !model.CanRecover && !model.CanRetry && !model.CanFinish
+            && model.History.Count == 0 && model.SupersededHistory.Count == 0
+            && model.OperationId != operation && model.PendingOperation is null && model.Draft.Reason == "",
+            "An unproven reputation owner exposed a private reason, operation or receipt.");
+
+    private static void RequireReputationOwnerHidden(Sr5CareerReputationPhoneModel model)
+        => Require(!model.HasCurrentSelection && !model.CanConfirm && !model.CanRecover && !model.CanFinish
+            && !model.HasRetainedIntent && model.Status == Sr5CareerReputationPhoneStatus.RunnerChanged
+            && model.Review is null && model.Snapshot is null && model.Checkpoint is null
+            && model.History.Count == 0 && model.SupersededHistory.Count == 0 && model.Draft.Reason == "",
+            "A retired owner epoch exposed reputation data or actions.");
+
+    private static async Task OpenReputationRunnerAsync(NativeRewardRuntime runtime, CharacterWorkspaceId id)
+    {
+        // This fixture changes the owner directly, outside normal account startup.
+        // Rebind the shell as well as the presenter before operating on that account.
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(id, default);
+        Require(runtime.Shell.State.OwnerContext is { IsValid: true } owner
+            && runtime.Presenter.State.DisplayOwnerContext == owner
+            && runtime.Presenter.State.Session.OwnerContext == owner
+            && runtime.Presenter.State.WorkspaceId == id && runtime.Presenter.State.Error is null,
+            "The reputation fixture did not open the runner under the new account.");
+    }
+
+    private static async Task NativeReputationAccountStartupAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        using var account = new ActualAccountFixture();
+        ReputationActionProbe? probe = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+            accountService: account.Account, linkedOwners: account.Owner,
+            reputationDecorator: service => probe = new(service));
+        await runtime.Coordinator.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
+        await account.LinkAsync("reputation-startup-a", "reputation-startup-a-1");
+        var ownerA = account.Owner.Capture();
+        await AwaitNativeAccountOwnerInitializationAsync(runtime, account, ownerA);
+        await runtime.LoadRunnerAsync();
+        var id = runtime.Id;
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(ownerA.Owner, id).Value!;
+        RequireNativeAccountDisplay(runtime, account, ownerA, id, "before account A reputation");
+        var modelA = await ReviewScopedReputationAsync(runtime, "Private startup A reason");
+        await modelA.ConfirmAsync();
+        Require(modelA.CanFinish && modelA.Checkpoint is { } exactA && exactA.IsExact(),
+            "Account A did not save an exact reputation receipt after native startup.");
+        var receiptA = modelA.Checkpoint!;
+        RequireReputationAccountScope(receiptA, ownerA.Owner);
+        var savedA = store.Get(ownerA.Owner, id).Value!;
+
+        // Seed B before its notification-driven initializer can read the roster.
+        var activation = NativeAccountInitializationField<SemaphoreSlim>(runtime, "_workspaceActivationGate");
+        Require(await activation.WaitAsync(TimeSpan.FromSeconds(10)), "Account startup fixture could not acquire activation.");
+        try
+        {
+            await account.LinkAsync("reputation-startup-b", "reputation-startup-b-1");
+            var destination = account.Owner.Capture().Owner;
+            Require(store.CreateWorkspaceDocument(destination, id, original.Document).Success
+                && store.SaveCheckpoint(destination, id, 1).Success,
+                "Same-document, same-ID account B Career fixture failed.");
+        }
+        finally { activation.Release(); }
+        var ownerB = account.Owner.Capture();
+        await AwaitNativeAccountOwnerInitializationAsync(runtime, account, ownerB);
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(row => row.Id == id));
+        RequireNativeAccountDisplay(runtime, account, ownerB, id, "before account B reputation");
+        RequireReputationOwnerHidden(modelA);
+        var beforeB = store.Get(ownerB.Owner, id).Value!;
+        RequireSameRewardDocument(original, beforeB);
+        var modelB = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+        RequireReputationOperationHidden(modelB, receiptA.Command.Request.OperationId);
+        var career = new BuildPage(runtime.Coordinator);
+        var navigation = new NavigationPage(career);
+        var page = new Sr5CareerReputationWizardPage(runtime.Coordinator, modelB);
+        await navigation.PushAsync(page);
+        using var lifetime = InstallManagedReputationLifetime(page);
+        await InvokeTokenPageActionAsync(page, "PrepareForAppearanceRefreshAsync", lifetime.Token);
+        Require(modelB.UpdateDraft(new("1", "", "", "Private startup B reason")), "Account B draft is unavailable.");
+        await modelB.PreviewAsync(culture: CultureInfo.InvariantCulture);
+        Require(modelB.CanConfirm && modelB.History.Count == 0, "Account B exposed A history or could not preview.");
+        RequireNativeAccountDisplay(runtime, account, ownerB, id, "immediately before account B write");
+        await modelB.ConfirmAsync();
+        var receiptB = modelB.Checkpoint;
+        var savedB = store.Get(ownerB.Owner, id).Value!;
+        Require(modelB.CanFinish && receiptB is not null && receiptB.IsExact()
+            && receiptB.AccountScope != receiptA.AccountScope
+            && receiptB.Command.Request.OperationId != receiptA.Command.Request.OperationId
+            && savedB.ContentRevision == beforeB.ContentRevision + 1 && savedB.SavedRevision == savedB.ContentRevision
+            && savedB.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Single() == receiptB.Receipt
+            && savedA.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Single() == receiptA.Receipt
+            && runtime.Coordinator.State.SavedRevision == savedB.SavedRevision
+            && runtime.Shell.State.ActiveWorkspaceId == id && probe!.Commits == 2,
+            "Account B did not exclusively receive its exact, single reputation save.");
+        RequireReputationAccountScope(receiptB!, ownerB.Owner);
+        string journal = ReputationJournalBytes(runtime);
+        ReputationField<Sr5CareerReputationView>(page, "_view").Refresh();
+        Require(ReputationButton(page, "done") is { IsVisible: true, IsEnabled: true }, "Account B cannot finish.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)ReputationButton(page, "done")).SendClicked()));
+        await ui.DrainDispatchedAsyncVoidAsync();
+        Require(ReferenceEquals(navigation.CurrentPage, career) && navigation.Navigation.NavigationStack.Count == 1,
+            "Account B reputation did not finish back at Career.");
+        await modelA.ConfirmAsync();
+        await modelB.ConfirmAsync();
+        await modelB.RetryAsync();
+        RequireReputationOwnerHidden(modelA);
+        RequireNativeAccountDisplay(runtime, account, ownerB, id, "after account B finish");
+        Require(probe!.Commits == 2 && ReputationJournalBytes(runtime) == journal,
+            "Finishing or retained reputation actions replayed a mutation or rewrote the journal.");
+        RequireSameRewardDocument(savedA, store.Get(ownerA.Owner, id).Value!);
+        RequireSameRewardDocument(savedB, store.Get(ownerB.Owner, id).Value!);
+        Console.WriteLine("PASS native account startup and same-ID A-to-B reputation save/finish isolation without replay");
+    }
+
+    private static async Task NativeReputationAccountScopeAsync(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        await account.LinkAsync("reputation-scope-a", "reputation-scope-a-1");
+        string directory = Directory.CreateTempSubdirectory("chummer-reputation-scope-").FullName;
+        var preferences = new RuntimePreferences();
+        CharacterWorkspaceId id = default;
+        Guid pendingOperation = Guid.Empty;
+        try
+        {
+            ReputationActionProbe? scopeProbe = null;
+            await using (var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: account.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => scopeProbe = new(service)))
+            {
+                var probe = scopeProbe!;
+                await runtime.LoadRunnerAsync();
+                id = runtime.Id;
+                var store = new FileWorkspaceStore(directory);
+                var ownerA = account.Owner.Capture().Owner;
+                var original = store.Get(ownerA, id).Value!;
+                var unsubmittedA = (await ReviewScopedReputationAsync(runtime, "Unsubmitted A review")).Review!;
+                var modelA = await ReviewScopedReputationAsync(runtime, "Private scope A reason");
+                await modelA.ConfirmAsync();
+                Require(modelA.CanFinish && modelA.Checkpoint?.AccountScope is { Length: 64 }, "Account A receipt was not scoped.");
+                var receiptA = modelA.Checkpoint!;
+                RequireReputationAccountScope(receiptA, ownerA);
+                var viewA = new Sr5CareerReputationView(modelA, action => action(), () => Task.CompletedTask);
+
+                await account.LinkAsync("reputation-scope-b", "reputation-scope-b-1");
+                var ownerB = account.Owner.Capture().Owner;
+                Require(store.CreateWorkspaceDocument(ownerB, id, original.Document).Success
+                    && store.SaveCheckpoint(ownerB, id, 1).Success, "Same-ID account B fixture failed.");
+                await OpenReputationRunnerAsync(runtime, id);
+                RequireReputationOwnerHidden(modelA);
+                viewA.Refresh();
+                Require(ReputationElement<Editor>(viewA, "reason").Text == ""
+                    && ReputationElement<Label>(viewA, "facts").Text == ""
+                    && ReputationElement<Picker>(viewA, "history").ItemsSource is null,
+                    "The retained native view exposed another account's reason, receipt or history.");
+                string journalA = ReputationJournalBytes(runtime);
+                Require(!journalA.Contains("reputation-scope-a", StringComparison.Ordinal)
+                    && !journalA.Contains(ownerA.NormalizedValue, StringComparison.Ordinal), "The journal exposed an account identifier.");
+                var modelB = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(modelB.CanEdit && modelB.History.Count == 0, "Account B saw account A history.");
+                var coordinatorB = ReputationCoordinator(modelB);
+                var refusedReview = await coordinatorB.ConfirmAsync(unsubmittedA);
+                Require(refusedReview.Status == Sr5CareerReputationResolutionStatus.Blocked
+                    && ReputationJournalBytes(runtime) == journalA, "A current B host accepted A's captured review.");
+                var journalB = runtime.Services.GetRequiredService<Sr5CareerReputationJournal>()
+                    .ForOwner(account.Owner.Capture(), service => service);
+                Require(!journalB.TryGet(runtime.Owner.CurrentOwnerId, id, receiptA.Command.Request.OperationId,
+                    out var foreign, out _) && foreign is null
+                    && !journalB.TryResolve(receiptA, () => true, out _, out _, out _),
+                    "Cross-account operation lookup or receipt recovery succeeded.");
+                await modelB.ResumeHistoryAsync(receiptA.Command.Request.OperationId);
+                Require(modelB.Checkpoint is null && ReputationJournalBytes(runtime) == journalA,
+                    "Foreign history selection changed or exposed the journal.");
+                modelB = await ReviewScopedReputationAsync(runtime, "Private scope B reason");
+                await modelB.ConfirmAsync();
+                Require(modelB.CanFinish && modelB.Checkpoint!.AccountScope != receiptA.AccountScope,
+                    "Account B did not receive an independent receipt.");
+                RequireReputationAccountScope(modelB.Checkpoint!, ownerB);
+                var savedB = store.Get(ownerB, id).Value!;
+
+                await account.LinkAsync("reputation-scope-a", "reputation-scope-a-2");
+                await OpenReputationRunnerAsync(runtime, id);
+                RequireReputationOwnerHidden(modelA);
+                RequireReputationOwnerHidden(modelB);
+                var reopenedA = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(reopenedA.History.Count == 1 && reopenedA.History[0] == receiptA,
+                    "A -> B -> A did not recover only A's stable history.");
+
+                // Switch epochs after native admission, immediately before Core
+                // tries its lease. The captured epoch must prevent this write.
+                var late = await ReviewScopedReputationAsync(runtime, "Retain original precommit intent");
+                var beforeLate = store.Get(ownerA, id).Value!;
+                probe.BeforeCommit = () =>
+                {
+                    probe.BeforeCommit = null;
+                    account.LinkAsync("reputation-scope-b", "reputation-scope-b-2").GetAwaiter().GetResult();
+                    account.LinkAsync("reputation-scope-a", "reputation-scope-a-3").GetAwaiter().GetResult();
+                };
+                await late.ConfirmAsync();
+                RequireReputationOwnerHidden(late);
+                RequireSameRewardDocument(beforeLate, store.Get(ownerA, id).Value!);
+                RequireSameRewardDocument(savedB, store.Get(ownerB, id).Value!);
+                await OpenReputationRunnerAsync(runtime, id);
+                var retry = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(retry.Status == Sr5CareerReputationPhoneStatus.Pending && retry.OperationId == late.OperationId,
+                    "A late owner change lost the unresolved original operation.");
+                int commits = probe.Commits;
+                await retry.RecoverAsync();
+                Require(probe.Commits == commits, "Lookup retried an unresolved mutation.");
+
+                Require(retry.CanRecover && !retry.CanRetry && retry.CanCloseSuperseded,
+                    "An approval from an earlier account session can still write.");
+                string beforeRefusal = ReputationJournalBytes(runtime);
+                await retry.RetryAsync();
+                Require(probe.Commits == commits && retry.OperationId == late.OperationId
+                    && ReputationJournalBytes(runtime) == beforeRefusal, "Retry changed an expired approval.");
+                await retry.CloseSupersededAsync();
+                Require(retry.CanFinish && retry.Status == Sr5CareerReputationPhoneStatus.Superseded
+                    && retry.Checkpoint?.Command.Request.OperationId == late.OperationId
+                    && retry.Checkpoint.Receipt is null && probe.Commits == commits,
+                    "An unchanged workspace could not safely close its expired precommit review.");
+                RequireSameRewardDocument(beforeLate, store.Get(ownerA, id).Value!);
+                RequireSameRewardDocument(savedB, store.Get(ownerB, id).Value!);
+                var refreshed = await ReviewScopedReputationAsync(runtime, "New reviewed reputation change");
+                Require(refreshed.CanConfirm && refreshed.OperationId != late.OperationId,
+                    "A new review was not independent of the closed operation.");
+
+                // Core commits once under A; a subsequent epoch switch leaves
+                // Applying intact for a cold, lookup-only recovery.
+                probe.AfterCommit = () =>
+                {
+                    probe.AfterCommit = null;
+                    account.LinkAsync("reputation-scope-b", "reputation-scope-b-3").GetAwaiter().GetResult();
+                    account.LinkAsync("reputation-scope-a", "reputation-scope-a-4").GetAwaiter().GetResult();
+                };
+                await refreshed.ConfirmAsync();
+                pendingOperation = refreshed.OperationId;
+                RequireReputationOwnerHidden(refreshed);
+                Require(probe.Commits == commits + 1
+                    && store.Get(ownerA, id).Value!.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Count == 2,
+                    "Fresh confirmation did not record exactly one new change.");
+                string unresolved = ReputationJournalBytes(runtime);
+                await account.LinkAsync("reputation-scope-b", "reputation-scope-b-4");
+                await OpenReputationRunnerAsync(runtime, id);
+                var blockedB = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(!blockedB.CanEdit && !blockedB.CanRecover && blockedB.Checkpoint is null
+                    && blockedB.History.Count == 0 && ReputationJournalBytes(runtime) == unresolved,
+                    "Another account claimed or overwrote unresolved work.");
+                RequireSameRewardDocument(savedB, store.Get(ownerB, id).Value!);
+                await account.LinkAsync("reputation-scope-a", "reputation-scope-a-5");
+            }
+
+            using var restartedAccount = account.Restart();
+            await restartedAccount.Owner.InitializeAsync();
+            ReputationActionProbe? coldProbe = null;
+            await using var cold = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: restartedAccount.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => coldProbe = new(service));
+            cold.Id = id;
+            await OpenReputationRunnerAsync(cold, id);
+            var recovery = await cold.Coordinator.PrepareCareerReputationEntryAsync(owner: cold.Owner);
+            Require(recovery.Status == Sr5CareerReputationPhoneStatus.Pending && recovery.OperationId == pendingOperation,
+                "Restart did not retain the original account's pending operation.");
+            await recovery.RecoverAsync();
+            Require(recovery.CanFinish && coldProbe!.Commits == 0, "Cold recovery replayed a committed mutation.");
+            await recovery.RetryAsync();
+            var history = await cold.Coordinator.PrepareCareerReputationEntryAsync(owner: cold.Owner);
+            Require(coldProbe!.Commits == 0 && history.History.Count == 2
+                && history.SupersededHistory.Count == 1
+                && history.SupersededHistory.Single().Command.Request.Reason == "Retain original precommit intent"
+                && history.History.All(row => row.Command.Request.Reason != "Private scope B reason"),
+                "Restart mixed histories or duplicated a mutation.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+        Console.WriteLine("PASS reputation same-ID account isolation, epoch fencing and cold no-replay recovery");
+    }
+
+    private static async Task NativeReputationLegacyLinkedScopeAsync(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        await account.LinkAsync("reputation-legacy-account-a", "reputation-legacy-account-a-1");
+        var ownerA = account.Owner.Capture().Owner;
+        string directory = Directory.CreateTempSubdirectory("chummer-reputation-legacy-linked-").FullName;
+        var preferences = new RuntimePreferences();
+        CharacterWorkspaceId id = default;
+        Sr5CareerReputationCheckpoint legacyA = null!;
+        Action unchangedJournal = null!, unchangedDocuments = null!;
+        try
+        {
+            ReputationActionProbe? probe = null;
+            await using (var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: account.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => probe = new(service)))
+            {
+                await runtime.LoadRunnerAsync();
+                id = runtime.Id;
+                var store = new FileWorkspaceStore(directory);
+                var initial = store.Get(ownerA, id).Value!;
+                Require(store.CreateWorkspaceDocument(id, initial.Document).Success
+                    && store.SaveCheckpoint(id, 1).Success,
+                    "Same-ID local runner fixture failed.");
+                var savedLocal = store.Get(id).Value!;
+                var modelA = await ReviewScopedReputationAsync(runtime, "Private pre-change linked A reason");
+                await modelA.ConfirmAsync();
+                Require(modelA.CanFinish && probe!.Commits == 1, "Linked A did not produce its real Core receipt.");
+                RequireReputationAccountScope(modelA.Checkpoint!, ownerA);
+                var savedA = store.Get(ownerA, id).Value!;
+                unchangedDocuments = () =>
+                {
+                    RequireSameRewardDocument(savedLocal, store.Get(id).Value!);
+                    RequireSameRewardDocument(savedA, store.Get(ownerA, id).Value!);
+                };
+                legacyA = WriteLegacyReputationCheckpoint(runtime, modelA.Checkpoint!);
+                Guid operation = legacyA.Command.Request.OperationId;
+                unchangedJournal = ReputationJournalUnchangedCheck(runtime);
+
+                await account.Account.UnlinkAsync();
+                await OpenReputationRunnerAsync(runtime, id);
+                Require(account.Owner.Capture().Owner.IsLocalSingleUser && runtime.Owner.CurrentOwnerId == legacyA.OwnerId,
+                    "The unlinked fixture must share A's workspace ID, preferences and checkpoint owner GUID.");
+                RequireReputationOwnerHidden(modelA);
+                var local = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(local.CanEdit, "A terminal legacy receipt blocked an unrelated local runner.");
+                RequireReputationOperationHidden(local, operation);
+                var localJournal = runtime.Services.GetRequiredService<Sr5CareerReputationJournal>()
+                    .ForOwner(account.Owner.Capture(), service => service);
+                Require(!localJournal.TryGet(runtime.Owner.CurrentOwnerId, id, operation, out var foreign, out _) && foreign is null
+                    && !localJournal.TryResolve(legacyA, () => true, out _, out _, out _),
+                    "Local journal lookup adopted a pre-change linked receipt with null scope.");
+                var localLookup = runtime.ReputationService.Lookup(id, operation, legacyA.CommandDigest);
+                Require(localLookup.Outcome == CharacterCareerReputationOutcome.NotFound && localLookup.Receipt is null,
+                    "The independent local Core partition unexpectedly contains A's receipt.");
+                await local.ResumeHistoryAsync(operation);
+                await local.RecoverAsync();
+                await local.RetryAsync();
+                var localCoordinator = ReputationCoordinator(local);
+                var refusedRecovery = await localCoordinator.RecoverAsync(operation);
+                var refusedRetry = await localCoordinator.RetryAsync(operation);
+                Require(refusedRecovery.Status == Sr5CareerReputationResolutionStatus.Blocked && refusedRecovery.Checkpoint is null
+                    && refusedRetry.Status == Sr5CareerReputationResolutionStatus.Blocked && refusedRetry.Checkpoint is null
+                    && probe!.Commits == 1, "The local runner resumed or repeated A's private operation.");
+                RequireReputationOperationHidden(local, operation);
+                unchangedJournal();
+                unchangedDocuments();
+
+                await account.LinkAsync("reputation-legacy-account-a", "reputation-legacy-account-a-2");
+                await OpenReputationRunnerAsync(runtime, id);
+                var relinked = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+                Require(account.Owner.Capture().Owner == ownerA && relinked.History.Count == 1 && relinked.History[0] == legacyA,
+                    "Relink did not recover A's exact legacy history through its own Core receipt.");
+                await relinked.ResumeHistoryAsync(operation);
+                Require(relinked.CanFinish && relinked.Checkpoint == legacyA && probe!.Commits == 1,
+                    "Relink lost or replayed A's original matching receipt.");
+                unchangedJournal();
+                unchangedDocuments();
+            }
+
+            using var restartedAccount = account.Restart();
+            await restartedAccount.Owner.InitializeAsync();
+            ReputationActionProbe? coldProbe = null;
+            await using var cold = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: restartedAccount.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => coldProbe = new(service));
+            cold.Id = id;
+            await OpenReputationRunnerAsync(cold, id);
+            var history = await cold.Coordinator.PrepareCareerReputationEntryAsync(owner: cold.Owner);
+            Require(restartedAccount.Owner.Capture().Owner == ownerA && history.History.Count == 1 && history.History[0] == legacyA,
+                "Restart did not recover only A's original legacy receipt.");
+            await history.ResumeHistoryAsync(legacyA.Command.Request.OperationId);
+            await history.RecoverAsync();
+            await history.RetryAsync();
+            var lookup = cold.ReputationService.Lookup(id, legacyA.Command.Request.OperationId, legacyA.CommandDigest);
+            Require(history.CanFinish && history.Checkpoint == legacyA && history.Checkpoint?.Receipt == legacyA.Receipt
+                && lookup.Outcome == CharacterCareerReputationOutcome.Replayed && lookup.Receipt == legacyA.Receipt
+                && coldProbe!.Commits == 0, "Cold linked recovery changed the receipt or repeated its mutation.");
+            unchangedJournal();
+            unchangedDocuments();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+        Console.WriteLine("PASS real pre-change linked reputation receipt isolation, relink and cold read-only recovery");
+    }
+
+    private static async Task NativeReputationLegacyScopeAsync(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        string directory = Directory.CreateTempSubdirectory("chummer-reputation-legacy-").FullName;
+        var preferences = new RuntimePreferences();
+        CharacterWorkspaceId id = default;
+        Guid localOperation = Guid.Empty;
+        Sr5CareerReputationCheckpoint legacyLocal = null!;
+        Action unchangedLegacyJournal = null!, unchangedLocalDocument = null!;
+        Action<Chummer.Contracts.Owners.OwnerScope>? seedLinkedCopy = null;
+        try
+        {
+            await using (var original = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: account.Owner, retainedStateDirectory: directory, preferenceStore: preferences))
+            {
+                await original.LoadRunnerAsync();
+                id = original.Id;
+                var seedStore = new FileWorkspaceStore(directory);
+                var initial = seedStore.Get(id).Value!.Document;
+                seedLinkedCopy = owner => Require(seedStore.CreateWorkspaceDocument(owner, id, initial).Success
+                    && seedStore.SaveCheckpoint(owner, id, 1).Success, "Same-ID linked fixture failed.");
+                var local = await ReviewScopedReputationAsync(original, "Existing unlinked local receipt");
+                await local.ConfirmAsync();
+                localOperation = local.OperationId;
+                Require(local.CanFinish, "Local fixture did not produce its real Core receipt.");
+                RequireReputationAccountScope(local.Checkpoint!, account.Owner.Capture().Owner);
+                var savedLocal = seedStore.Get(id).Value!;
+                unchangedLocalDocument = () => RequireSameRewardDocument(savedLocal, seedStore.Get(id).Value!);
+                legacyLocal = WriteLegacyReputationCheckpoint(original, local.Checkpoint!);
+                unchangedLegacyJournal = ReputationJournalUnchangedCheck(original);
+            }
+            using var restartedAccount = account.Restart();
+            await restartedAccount.Owner.InitializeAsync();
+            ReputationActionProbe? probe = null;
+            await using var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: restartedAccount.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => probe = new(service));
+            runtime.Id = id;
+            await OpenReputationRunnerAsync(runtime, id);
+            var old = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+            Require(old.History.Count == 1 && old.History[0] == legacyLocal,
+                "A legitimate legacy local receipt disappeared on restart.");
+            await old.ResumeHistoryAsync(localOperation);
+            await old.RecoverAsync();
+            await old.RetryAsync();
+            var localLookup = runtime.ReputationService.Lookup(id, localOperation, legacyLocal.CommandDigest);
+            Require(restartedAccount.Owner.Capture().Owner.IsLocalSingleUser
+                && old.CanFinish && old.Checkpoint == legacyLocal && old.Checkpoint?.Receipt == legacyLocal.Receipt
+                && localLookup.Outcome == CharacterCareerReputationOutcome.Replayed && localLookup.Receipt == legacyLocal.Receipt
+                && probe!.Commits == 0, "Exact local Core lookup lost the legacy receipt or repeated its mutation.");
+            unchangedLegacyJournal();
+            unchangedLocalDocument();
+
+            string terminalHistory = ReputationJournalBytes(runtime);
+            await restartedAccount.LinkAsync("reputation-legacy-linked", "reputation-legacy-grant-1");
+            seedLinkedCopy!(restartedAccount.Owner.Capture().Owner);
+            await OpenReputationRunnerAsync(runtime, id);
+            var linkedHistory = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+            Require(linkedHistory.CanEdit && linkedHistory.History.Count == 0 && linkedHistory.Checkpoint is null
+                && ReputationJournalBytes(runtime) == terminalHistory,
+                "A linked account adopted or rewrote an existing unscoped local receipt.");
+            unchangedLegacyJournal();
+            unchangedLocalDocument();
+            await restartedAccount.Account.UnlinkAsync();
+            await OpenReputationRunnerAsync(runtime, id);
+
+            var pending = await ReviewScopedReputationAsync(runtime, "Unresolved new scoped local reason");
+            probe!.FailCommit = true;
+            await pending.ConfirmAsync();
+            Require(pending.Checkpoint?.Phase == Sr5CareerReputationPhase.Applying, "Local pending fixture failed.");
+            var localPending = pending.Checkpoint!;
+            RequireReputationAccountScope(localPending, restartedAccount.Owner.Capture().Owner);
+            string retained = ReputationJournalBytes(runtime);
+            var store = new FileWorkspaceStore(directory);
+            await restartedAccount.LinkAsync("reputation-legacy-linked", "reputation-legacy-grant-2");
+            var linked = restartedAccount.Owner.Capture();
+            await OpenReputationRunnerAsync(runtime, id);
+            RequireReputationOwnerHidden(old);
+            RequireReputationOwnerHidden(pending);
+            var blocked = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+            var scoped = runtime.Services.GetRequiredService<Sr5CareerReputationJournal>().ForOwner(linked, service => service);
+            Require(!blocked.CanEdit && !blocked.CanRecover && blocked.History.Count == 0 && blocked.Checkpoint is null
+                && !scoped.TryGet(runtime.Owner.CurrentOwnerId, id, localOperation, out var receipt, out _) && receipt is null
+                && !scoped.TryGet(runtime.Owner.CurrentOwnerId, id, pending.OperationId, out var intent, out _) && intent is null
+                && ReputationJournalBytes(runtime) == retained,
+                "A linked account adopted ambiguous local history or pending intent.");
+
+            await restartedAccount.Account.UnlinkAsync();
+            await OpenReputationRunnerAsync(runtime, id);
+            var recovery = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+            Require(restartedAccount.Owner.Capture().Owner.IsLocalSingleUser
+                && recovery.OperationId == pending.OperationId && recovery.Checkpoint == localPending && recovery.CanRecover,
+                "Returning to the exact local owner did not preserve its newly scoped pending recovery.");
+            int dispatches = probe.Commits;
+            await recovery.RecoverAsync();
+            Require(probe.Commits == dispatches, "Local lookup dispatched a retry.");
+            Require(!recovery.CanRetry && recovery.CanCloseSuperseded, "Unlink reactivated the old local approval.");
+            probe.FailCommit = false;
+            await recovery.RetryAsync();
+            Require(probe.Commits == dispatches && recovery.Checkpoint == localPending,
+                "An expired local approval was retried.");
+            await recovery.CloseSupersededAsync();
+            Require(recovery.CanFinish && recovery.Status == Sr5CareerReputationPhoneStatus.Superseded
+                && recovery.Checkpoint?.Command == localPending.Command && recovery.Checkpoint.Receipt is null
+                && probe.Commits == dispatches, "Local approval was not closed without a write.");
+            unchangedLocalDocument();
+            RequireReputationAccountScope(recovery.Checkpoint!, restartedAccount.Owner.Capture().Owner);
+            var fresh = await ReviewScopedReputationAsync(runtime, "New scoped local review");
+            Require(fresh.CanConfirm && fresh.OperationId != localPending.Command.Request.OperationId,
+                "The next local review reused the expired approval.");
+            await fresh.ConfirmAsync();
+            await fresh.RecoverAsync();
+            Require(fresh.CanFinish && probe.Commits == dispatches + 1
+                && store.Get(id).Value!.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Count == 2,
+                "Fresh local confirmation lost or duplicated a mutation.");
+
+            // A pre-change pending command has no owner proof. Even its former
+            // local runner must not claim it merely because the scope is absent.
+            var competing = (await ReviewScopedReputationAsync(runtime, "Competing local reputation write")).Review!;
+            var ambiguous = await ReviewScopedReputationAsync(runtime, "Private pre-change pending reason");
+            probe.FailCommit = true;
+            await ambiguous.ConfirmAsync();
+            Require(ambiguous.Checkpoint?.Phase == Sr5CareerReputationPhase.Applying,
+                "Uncommitted legacy pending fixture failed.");
+            RequireReputationAccountScope(ambiguous.Checkpoint!, restartedAccount.Owner.Capture().Owner);
+            var legacyPending = WriteLegacyReputationCheckpoint(runtime, ambiguous.Checkpoint!);
+            var beforeBlocked = store.Get(id).Value!;
+            int blockedCommits = probe.Commits;
+            probe.FailCommit = false;
+            var unchangedPendingJournal = ReputationJournalUnchangedCheck(runtime);
+            var missing = runtime.ReputationService.Lookup(id, ambiguous.OperationId, legacyPending.CommandDigest);
+            Require(missing.Outcome == CharacterCareerReputationOutcome.NotFound && missing.Receipt is null
+                && missing.CurrentWorkspaceRevision == legacyPending.Command.Binding.WorkspaceRevision,
+                "The scope-less pending fixture must have no proven commit or superseding revision.");
+            var unavailable = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+            Require(unavailable.Status == Sr5CareerReputationPhoneStatus.Unavailable && !unavailable.CanEdit
+                && unavailable.Snapshot is null && !unavailable.UpdateDraft(new("1", "", "", "Blocked competing write")),
+                "An unproven scope-less pending action did not block competing writes.");
+            RequireReputationOperationHidden(unavailable, ambiguous.OperationId);
+            await unavailable.InitializeAsync();
+            await unavailable.ResumeHistoryAsync(ambiguous.OperationId);
+            await unavailable.RecoverAsync();
+            await unavailable.RetryAsync();
+            var unavailableCoordinator = ReputationCoordinator(unavailable);
+            var refusedRecovery = await unavailableCoordinator.RecoverAsync(ambiguous.OperationId);
+            var refusedRetry = await unavailableCoordinator.RetryAsync(ambiguous.OperationId);
+            var refusedCompeting = await unavailableCoordinator.ConfirmAsync(competing);
+            Require(refusedRecovery.Status == Sr5CareerReputationResolutionStatus.Blocked && refusedRecovery.Checkpoint is null
+                && refusedRetry.Status == Sr5CareerReputationResolutionStatus.Blocked && refusedRetry.Checkpoint is null
+                && refusedCompeting.Status == Sr5CareerReputationResolutionStatus.Blocked && refusedCompeting.Checkpoint is null
+                && probe.Commits == blockedCommits,
+                "An ambiguous legacy pending command was exposed, auto-replayed or bypassed by a competing write.");
+            RequireReputationOperationHidden(unavailable, ambiguous.OperationId);
+            Require(unavailable.Status == Sr5CareerReputationPhoneStatus.Unavailable && !unavailable.CanEdit,
+                "A repeated appearance made an unproven legacy pending command available.");
+            unchangedPendingJournal();
+            RequireSameRewardDocument(beforeBlocked, store.Get(id).Value!);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+        Console.WriteLine("PASS legacy local receipt lookup, expired approval closure and fresh local confirmation and private unproven legacy pending quarantine");
     }
 
     private static async Task NativeReputationActionsOnUiAsync(string contentRoot, IssuedPageUiContext ui)
@@ -206,6 +827,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class ReputationActionProbe(ICharacterCareerReputationService inner) : ICharacterCareerReputationService
     {
         public bool FailRead, FailPreview, FailCommit;
+        public Action? BeforeCommit, AfterCommit;
         public int Previews, Commits, Lookups;
         public CharacterCareerReputationReadResult Read(CharacterWorkspaceId id)
             => FailRead ? throw new IOException("Controlled reputation read failure") : inner.Read(id);
@@ -217,8 +839,14 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCareerReputationResult Commit(CharacterCareerReputationCommand command, CancellationToken token = default)
         {
             Interlocked.Increment(ref Commits);
-            return FailCommit ? throw new IOException("Controlled reputation commit interruption") : inner.Commit(command, token);
+            BeforeCommit?.Invoke();
+            var result = FailCommit ? throw new IOException("Controlled reputation commit interruption") : inner.Commit(command, token);
+            AfterCommit?.Invoke();
+            return result;
         }
+        public bool CanRetireExpiredReview(CharacterCareerReputationCommand command, string originalAuthorityId,
+            long originalTransitionRevision)
+            => inner.CanRetireExpiredReview(command, originalAuthorityId, originalTransitionRevision);
         public CharacterCareerReputationResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
         { Interlocked.Increment(ref Lookups); return inner.Lookup(id, operation, digest); }
     }
