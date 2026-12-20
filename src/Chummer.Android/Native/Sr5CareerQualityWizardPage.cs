@@ -793,7 +793,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         }
         _checkpoint = null;
         _recoveryDraft = null;
-        _selected = _choices.FirstOrDefault()?.Options[0];
+        if (original.Draft.ExpectedWorkspaceRevision != _editor.WorkspaceRevision)
+            _selected = _choices.FirstOrDefault()?.Options[0];
         _recoveryMessage = string.Empty;
         _recoveryFailed = false;
         RefreshEnabledState();
