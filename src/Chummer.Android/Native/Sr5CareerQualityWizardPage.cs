@@ -460,6 +460,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     private void RefreshEnabledState()
     {
         bool showChoices = CanDisplayChoices();
+        bool discardOwned = _checkpoint is not null && CanAbandonReviewed(_checkpoint);
         bool recoveryOwned = _checkpointLoaded && !_checkpointBlocked && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
         bool completeAuthority = _editor.OmittedCandidateCount == 0
@@ -527,7 +528,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             && _checkpointAuthority.CurrentOwnerId != Guid.Empty
             && _checkpointAuthority.CurrentOwnerId == Sr5CareerQualityDraft.CheckpointOwnerId(_editor.OwnerId);
         bool stale = !sameOwnerRunner || _checkpointLoaded && !_checkpointBlocked
-            && (_checkpoint is not null ? !recoveryOwned : !IsOfferDisplayCurrent());
+            && (_checkpoint is not null ? !recoveryOwned && !discardOwned : !IsOfferDisplayCurrent());
         _recovery.Text = stale ? Text("Reopen Qualities with the original runner and account to check this change.")
             : !_checkpointLoaded ? Text("Checking saved actions…")
             : _checkpointBlocked ? Text("Saved quality changes could not be checked. Reopen Qualities to try again.")
@@ -537,6 +538,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             {
                 Sr5CareerCheckpointPhase.Reviewed => reviewedOwned
                     ? Text("Resume this quality review or discard it. Your runner has not changed.")
+                    : discardOwned ? Text("The runner changed after review. This action cannot be saved.")
                     : Text("This quality review is out of date. Reopen Qualities to check it."),
                 Sr5CareerCheckpointPhase.Applying => Text("Check whether this quality change was saved. Checking will not apply it again."),
                 Sr5CareerCheckpointPhase.Applied => Text("Your quality change is saved. View the result or undo it."),
@@ -559,7 +561,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _resolve.IsEnabled = !_reviewPending && _resolve.IsVisible;
         _viewReceipt.IsVisible = recoveryOwned && !_resolving && _checkpoint?.Phase == Sr5CareerCheckpointPhase.Applied;
         _viewReceipt.IsEnabled = !_reviewPending && _viewReceipt.IsVisible;
-        _abandon.IsVisible = reviewedOwned && !_resolving;
+        _abandon.IsVisible = discardOwned;
         _abandon.IsEnabled = !_reviewPending && _abandon.IsVisible;
     }
 
@@ -757,27 +759,32 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _recoveryMessage = Text("This quality change was not saved. Resume the review to confirm it.");
     }
 
+    private bool CanAbandonReviewed(Sr5CareerQualityCheckpoint checkpoint)
+        => _checkpointLoaded && !_checkpointBlocked && !_resolving && !_reviewPending
+            && ReferenceEquals(_checkpoint, checkpoint)
+            && IsOfferDisplayCurrent()
+            && _checkpointAuthority.OwnsDiscardableReviewed(checkpoint);
+
     private async Task AbandonReviewedAsync()
     {
-        if (!_checkpointLoaded || _checkpointBlocked || _resolving || _reviewPending
-            || _checkpoint is null || !_checkpointAuthority.OwnsReviewed(_checkpoint))
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance) || _checkpoint is null || !CanAbandonReviewed(_checkpoint))
         {
             return;
         }
-        long appearance = CaptureAppearanceGeneration();
         Sr5CareerQualityCheckpoint original = _checkpoint;
         bool confirmed = await DisplayAlertAsync(
             Text("Discard unconfirmed review"),
             Text("This discards the review. Your qualities and Karma stay the same."),
             Text("Discard unconfirmed review"),
             Text("Keep"));
-        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsReviewed(original)) return;
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || !CanAbandonReviewed(original)) return;
         var removed = await Task.Run(() =>
         {
-            bool success = _store.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(original), out var failure);
+            bool success = _store.TryDeleteReviewed(original, out var failure);
             return (Success: success, Blocker: failure);
         });
-        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        if (!IsCurrentAppearanceGeneration(appearance) || !CanAbandonReviewed(original)) return;
         if (!removed.Success)
         {
             await DisplayAlertAsync(Text("Discard unconfirmed review"),
@@ -786,6 +793,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         }
         _checkpoint = null;
         _recoveryDraft = null;
+        if (original.Draft.ExpectedWorkspaceRevision != _editor.WorkspaceRevision)
+            _selected = _choices.FirstOrDefault()?.Options[0];
         _recoveryMessage = string.Empty;
         _recoveryFailed = false;
         RefreshEnabledState();
