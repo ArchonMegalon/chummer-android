@@ -166,7 +166,7 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             _body.Add(NativeTheme.Body(Format("Saved stock: {0} doses", review.Stack.CurrentQuantity)));
             var evidence = Sr5DrugDoseReviewContract.Evidence(review);
             if (evidence.Count > 0)
-                _body.Add(NativeTheme.Body(Text("Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time."), NativeTheme.Muted));
+                _body.Add(NativeTheme.Body(Text("These recipe values are not applied bonuses. Speed and duration modifiers do not specify when effects start or end."), NativeTheme.Muted));
             foreach (var line in evidence) _body.Add(NativeTheme.Body(line));
             var note = NativeTheme.Body(Text(Sr5DrugDoseReviewContract.Refusal(review)), NativeTheme.Muted);
             note.AutomationId = "sr5-play-drug-dose-refusal";
@@ -180,15 +180,26 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             });
             return;
         }
-        RenderSavedUses(frame);
-        RenderGameTime(frame);
-        _body.Add(NativeTheme.Eyebrow(Text("Source stock recipes")));
-        if (frame.Blocker is not null) _body.Add(NativeTheme.Body(Text(frame.Blocker), NativeTheme.Muted));
         var rows = frame.Catalog?.Rows ?? [];
+        bool empty = _notice is null && Sr5DrugDoseReviewContract.SavedStatusAvailable
+            && frame.SavedUsesBlocker is null && frame.SavedUses.Count == 0
+            && frame.Blocker is null && frame.Catalog is { Rows.Count: 0 };
+        if (empty)
+            _body.Add(NativeTheme.Body(Text("No saved dose uses or custom-drug stock. Open Career to manage custom drugs."), NativeTheme.Muted));
+        else
+            RenderSavedUses(frame);
+        RenderGameTime(frame);
+        if (empty)
+        {
+            AddReloadButton();
+            return;
+        }
+        _body.Add(NativeTheme.Eyebrow(Text("Custom-drug stock")));
+        if (frame.Blocker is not null) _body.Add(NativeTheme.Body(Text(frame.Blocker), NativeTheme.Muted));
         if (frame.Blocker is null)
             _body.Add(NativeTheme.Body(rows.Count == 0
-                ? Text("No saved custom-drug stacks are available in this inventory projection.")
-                : Text("Choose stock to inspect its recipe. Saved uses are shown separately."), NativeTheme.Muted));
+                ? Text("No custom-drug stock is saved.")
+                : Text("Choose stock to inspect its recipe."), NativeTheme.Muted));
         foreach (var row in rows)
         {
             var stack = row;
@@ -206,7 +217,6 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
     {
         if (!Sr5DrugDoseReviewContract.SavedStatusAvailable) return;
         _body.Add(NativeTheme.Eyebrow(Text("Saved dose uses")));
-        _body.Add(NativeTheme.Body(Text("For current dice pools and limits, open Local play."), NativeTheme.Muted));
         if (frame.SavedUsesBlocker is not null)
         {
             var failure = NativeTheme.Body(Text(frame.SavedUsesBlocker), NativeTheme.Muted);
@@ -215,7 +225,11 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             return;
         }
         if (frame.SavedUses.Count == 0)
+        {
             _body.Add(NativeTheme.Body(Text("No saved dose uses."), NativeTheme.Muted));
+            return;
+        }
+        _body.Add(NativeTheme.Body(Text("For current dice pools and limits, open Local play."), NativeTheme.Muted));
         for (int index = 0; index < frame.SavedUses.Count; index++)
         {
             var dose = frame.SavedUses[index];

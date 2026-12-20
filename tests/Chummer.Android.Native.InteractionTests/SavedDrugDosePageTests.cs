@@ -3,7 +3,10 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Chummer.Android.Native;
+using Chummer.Application.Characters;
 using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation;
 using Chummer.Presentation.Overview;
@@ -14,6 +17,8 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunSavedDrugDosePageAsync(string contentRoot)
     {
+        const string emptyText = "No saved dose uses or custom-drug stock. Open Career to manage custom drugs.";
+        const string usageGuidance = "For current dice pools and limits, open Local play.";
         DrugDosePlayDisplayTests.Run();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -23,8 +28,10 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 var owners = new ControlledLinkedOwner();
+                var stockService = DispatchProxy.Create<ICharacterCareerCustomDrugPurchaseService, SavedDoseStockCatalogProbe>();
+                var stock = (SavedDoseStockCatalogProbe)(object)stockService;
                 await using var runtime = new NativeRewardRuntime(contentRoot, durablePlay: true, runContacts: true,
-                    linkedOwners: owners);
+                    linkedOwners: owners, dosePurchases: stockService);
                 await runtime.Coordinator.InitializeAsync();
                 // This runner has no purchase inventory. The synthetic Core response below
                 // isolates Android routing; Core's own tests own persisted lifecycle validity.
@@ -77,6 +84,10 @@ internal static partial class AfterRunAuthorityHarness
                         await page.CompleteInitialNavigationAsync();
                         Require(probe.Reads == 0 && !Labels(page).Contains("SAVED DOSE USES"),
                             "An earlier review-only Core must not expose saved status support.");
+                        Require(Labels(page).Contains("CUSTOM-DRUG STOCK") && !Labels(page).Contains(emptyText)
+                            && !Labels(page).Contains("No saved dose uses.") && !Labels(page).Contains(usageGuidance)
+                            && Find(page, "sr5-play-drug-dose-reload").IsEnabled,
+                            "Legacy stock review must retain reload without claiming saved status is absent or available.");
                         IssuedPageLifecycle(page, "OnDisappearing");
                         await navigation.PopAsync();
                         await VerifyEarlyEntryAsync("current");
@@ -113,24 +124,62 @@ internal static partial class AfterRunAuthorityHarness
                         "Zero stock must not hide Core-projected saved phases, names or active contributions.");
                     Require(!labels.Any(x => x.Contains("inactive-must-not-show") || x.Contains(SavedDoseProjectionProbe.OperationId)),
                         "Inactive contributions and operation IDs must not become displayed effects or dose names.");
-                    Require(labels.Contains("SOURCE STOCK RECIPES"), "Stock inspection must remain separate.");
+                    Require(labels.Contains("CUSTOM-DRUG STOCK") && labels.Contains("No custom-drug stock is saved.")
+                        && !labels.Contains(emptyText), "Empty stock must remain separate from valid saved uses.");
                     foreach (string phase in new[] { "Scheduled", "Active", "Expired" })
                         Require(labels.Contains(Sr5DrugDosePlayDisplay.PhaseExplanation(phase)),
                             "Each saved phase must explain its current scope without claiming applied Play totals.");
-                    Require(labels.Contains("For current dice pools and limits, open Local play."),
+                    Require(labels.Count(x => x == usageGuidance) == 1,
                         "Saved status must point to the separately authoritative Play sheet.");
 
+                    stock.HasStock = true;
                     probe.Fail = true;
                     await Click(Find(page, "sr5-play-drug-dose-reload"));
+                    labels = Labels(page);
                     Require(IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-status-retry")
-                        && !Labels(page).Contains("Night shift · Active"), "Failed I/O must clear old status and offer reload.");
+                        && !labels.Contains("Night shift · Active"), "Failed I/O must clear old status and offer reload.");
+                    Require(labels.Contains("CUSTOM-DRUG STOCK") && labels.Contains("Choose stock to inspect its recipe.")
+                        && Find(page, $"sr5-play-drug-dose-select-{stock.Target:N}").IsEnabled
+                        && Find(page, "sr5-play-drug-dose-reload").IsEnabled
+                        && !labels.Contains(emptyText) && !labels.Contains("No saved dose uses.")
+                        && !labels.Contains(usageGuidance) && !labels.Contains("No custom-drug stock is saved."),
+                        "Failed status must keep good stock inspectable and reload available without absence claims or usage guidance.");
+
+                    stock.HasStock = false;
+                    await Click(Find(page, "sr5-play-drug-dose-reload"));
+                    Require(IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-status-retry")
+                        && !Labels(page).Contains(emptyText) && !Labels(page).Contains("No saved dose uses.")
+                        && !Labels(page).Contains(usageGuidance),
+                        "Empty stock must not turn failed status into a healthy empty state.");
                     probe.Fail = false;
                     // The optional projection is absent on old characters, not a read failure.
                     probe.Payload = new JsonObject();
                     await Click(Find(page, "sr5-play-drug-dose-reload"));
-                    Require(Labels(page).Contains("No saved dose uses.")
-                        && !IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-status-retry"),
-                        "An old character without lifecycle state must still load.");
+                    labels = Labels(page);
+                    Require(labels.Count(x => x == emptyText) == 1
+                        && !labels.Any(x => x is "SAVED DOSE USES" or "CUSTOM-DRUG STOCK" or "No saved dose uses."
+                            or "No custom-drug stock is saved." or "Choose stock to inspect its recipe." || x == usageGuidance)
+                        && !IssuedElements(page).Any(x => x.AutomationId == "sr5-play-drug-dose-status-retry")
+                        && Find(page, "sr5-play-drug-dose-reload").IsEnabled,
+                        "An old character without lifecycle state and readable empty stock needs one helpful empty state and reload.");
+
+                    stock.HasStock = true;
+                    await Click(Find(page, "sr5-play-drug-dose-reload"));
+                    labels = Labels(page);
+                    Require(labels.Contains("No saved dose uses.") && labels.Contains("Choose stock to inspect its recipe.")
+                        && Find(page, $"sr5-play-drug-dose-select-{stock.Target:N}").IsEnabled
+                        && !labels.Contains(emptyText) && !labels.Contains(usageGuidance),
+                        "Good stock without saved uses needs recipe inspection without guidance for nonexistent uses.");
+
+                    stock.Unavailable = true;
+                    await Click(Find(page, "sr5-play-drug-dose-reload"));
+                    labels = Labels(page);
+                    Require(labels.Contains("The saved dose inventory could not be read. Restore its recipe and retained rules, then reopen the runner.")
+                        && !labels.Contains(emptyText) && !labels.Contains("No custom-drug stock is saved.")
+                        && !labels.Contains(usageGuidance) && Find(page, "sr5-play-drug-dose-reload").IsEnabled,
+                        "Unreadable stock must keep its recovery explanation instead of claiming confirmed empty stock.");
+                    stock.Unavailable = false;
+                    stock.HasStock = false;
 
                     probe.Payload = SavedDoseProjectionProbe.SavedUses();
                     probe.Defer();
@@ -218,7 +267,7 @@ internal static partial class AfterRunAuthorityHarness
                                 "An initial-navigation rendezvous must never replay its read.");
                             if (interruption == "current")
                             {
-                                Require(Labels(early).Contains("SOURCE STOCK RECIPES")
+                                Require(Labels(early).Contains("CUSTOM-DRUG STOCK")
                                     && Labels(early).Contains("SAVED DOSE USES") == savedStatus
                                     && (!savedStatus || Labels(early).Contains("Night shift · Active"))
                                     && !IssuedElements(early).Any(x => x.AutomationId == "sr5-play-drug-dose-loading")
@@ -278,6 +327,33 @@ internal static partial class AfterRunAuthorityHarness
 
 public interface ISavedDoseProjectionClient : IChummerClient, IOwnerBoundWorkspaceMutationClient,
     IOwnerBoundWorkspaceProjectionClient, IOwnerBoundShellStateClient, IOwnerBoundWorkspaceDisplayObservationClient { }
+
+public class SavedDoseStockCatalogProbe : DispatchProxy
+{
+    public readonly Guid Target = Guid.NewGuid();
+    public bool HasStock;
+    public bool Unavailable;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method?.Name == nameof(ICharacterCareerCustomDrugPurchaseService.QueryCatalog)
+            && args is [OwnerScope owner, CharacterCareerCustomDrugPurchaseCatalogQuery query])
+        {
+            // Catalog-only fixture for page rendering; it grants no dose-use or purchase authority.
+            if (Unavailable)
+                return new CharacterCareerCustomDrugPurchaseCatalogResult(CharacterCareerCustomDrugPurchaseOutcome.Unavailable,
+                    null, query.ExpectedWorkspaceRevision, ["custom_drug_catalog_unresolved"]);
+            string digest = new('a', 64);
+            var binding = new CharacterCareerCustomDrugPurchaseBinding(owner.NormalizedValue, query.WorkspaceId,
+                query.ExpectedWorkspaceRevision, digest, digest, digest, digest, digest, "profile", digest, digest);
+            var row = new CharacterCareerCustomDrugPurchaseCatalogRow(Target, "Saved recipe", "Standard", 2m, true,
+                new(CharacterCareerCustomDrugPurchaseQuantityUnit.Dose, 2, 0.01m, 8m, 0.01m, 1m, 10m), [], new(Target, binding));
+            return new CharacterCareerCustomDrugPurchaseCatalogResult(CharacterCareerCustomDrugPurchaseOutcome.Available,
+                new(binding, HasStock ? [row] : []), query.ExpectedWorkspaceRevision, []);
+        }
+        throw new InvalidOperationException("Saved-dose page rendering must not purchase or mutate stock.");
+    }
+}
 
 public class SavedDoseProjectionProbe : DispatchProxy
 {
