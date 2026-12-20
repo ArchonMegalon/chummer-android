@@ -235,19 +235,39 @@ public sealed class Sr5CareerVehicleWorkshopService(
             if (!live.HasAppliedReceipt || live.Checkpoint?.Receipt is not { } receipt)
                 throw new InvalidOperationException("No exact vehicle workshop receipt is available to undo.");
             LiveAuthority current = RequireLiveAuthority(workspaceId);
+            if (!live.Checkpoint.BelongsTo(workspaceId)
+                || !live.Checkpoint.Matches(current.Preparation)
+                || live.Checkpoint.Command is not { } command)
+                return RecoveryUnknown(workspaceId, current.Stored, current.Catalog, live.Checkpoint);
             CharacterVehicleWorkshopCommitResult undone = authority.Undo(
                 current.Stored.Document.Content,
                 current.Stored.ContentRevision,
                 current.Catalog,
                 new CharacterVehicleWorkshopUndoCommand(receipt));
             if (undone.Status != CharacterVehicleWorkshopCommitStatus.Undone
-                || undone.NewContentRevision != checked(current.Stored.ContentRevision + 1))
+                || undone.NewContentRevision != checked(current.Stored.ContentRevision + 1)
+                || !string.Equals(CharacterVehicleWorkshopRules.ComputeCharacterDigest(undone.CharacterXml),
+                    undone.NewCharacterDigest, StringComparison.Ordinal))
                 return RecoveryUnknown(workspaceId, current.Stored, current.Catalog, live.Checkpoint);
 
+            // Persist Core's exact target before the character CAS. A restart can prove
+            // either saved outcome without repeating Undo or a workspace write.
+            Sr5CareerVehicleWorkshopCheckpoint pending = live.Checkpoint with
+            {
+                Phase = Sr5CareerVehicleWorkshopPhase.Applying,
+                PendingUndo = new(
+                    workspaceId, current.Stored.ContentRevision, current.Stored.SavedRevision,
+                    current.Preparation.CharacterDigest,
+                    CharacterVehicleWorkshopRules.ComputeCommandDigest(command),
+                    CharacterVehicleWorkshopRules.ComputeReceiptDigest(receipt),
+                    undone.NewContentRevision, undone.NewCharacterDigest)
+            };
+            checkpoints.Write(pending);
             Sr5CareerVehicleWorkshopWorkspaceWriteResult write =
                 workspaces.ReplaceAndCheckpoint(current.Stored, undone.CharacterXml);
             Sr5CareerVehicleWorkshopWorkspaceSnapshot? verified = workspaces.Read(workspaceId);
             if (!write.Applied || verified is null
+                || verified.WorkspaceId != workspaceId
                 || verified.ContentRevision != undone.NewContentRevision
                 || verified.SavedRevision != verified.ContentRevision
                 || !string.Equals(
@@ -256,16 +276,10 @@ public sealed class Sr5CareerVehicleWorkshopService(
                     StringComparison.Ordinal))
             {
                 return RecoveryUnknown(workspaceId, verified ?? current.Stored,
-                    current.Catalog, live.Checkpoint);
+                    current.Catalog, pending);
             }
 
-            LiveAuthority rebound = ResolveAuthority(verified);
-            Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
-                workspaceId, rebound.Preparation,
-                RebindSelection(rebound.Preparation, live.Selection));
-            checkpoints.Write(editing);
-            return Snapshot(workspaceId, rebound.Preparation, editing,
-                Sr5CareerVehicleWorkshopNotices.UndoApplied);
+            return ResolvePendingUndo(ResolveAuthority(verified), pending);
         }
     }
 
@@ -290,7 +304,7 @@ public sealed class Sr5CareerVehicleWorkshopService(
     private Sr5CareerVehicleWorkshopSnapshot LoadLocked(CharacterWorkspaceId workspaceId)
     {
         Sr5CareerVehicleWorkshopWorkspaceSnapshot? stored = workspaces.Read(workspaceId);
-        if (stored is null)
+        if (stored is null || stored.WorkspaceId != workspaceId)
             return Sr5CareerVehicleWorkshopSnapshot.Blocked(
                 workspaceId, CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
         if (stored.ContentRevision != stored.SavedRevision)
@@ -308,7 +322,8 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
 
         Sr5CareerVehicleWorkshopCheckpoint? checkpoint = checkpoints.Read(workspaceId);
-        if (checkpoint?.Phase is Sr5CareerVehicleWorkshopPhase.Applying
+        if (checkpoint?.PendingUndo is not null
+            || checkpoint?.Phase is Sr5CareerVehicleWorkshopPhase.Applying
                 or Sr5CareerVehicleWorkshopPhase.RecoveryUnknown
                 or Sr5CareerVehicleWorkshopPhase.Applied)
             return ResolvePending(live, checkpoint);
@@ -371,6 +386,8 @@ public sealed class Sr5CareerVehicleWorkshopService(
         LiveAuthority live,
         Sr5CareerVehicleWorkshopCheckpoint checkpoint)
     {
+        if (checkpoint.PendingUndo is not null)
+            return ResolvePendingUndo(live, checkpoint);
         if (checkpoint.Command is { } command)
         {
             CharacterVehicleWorkshopCommitResult recovered = authority.Recover(
@@ -420,10 +437,71 @@ public sealed class Sr5CareerVehicleWorkshopService(
         return RecoveryUnknown(live.Stored.WorkspaceId, live.Stored, live.Catalog, checkpoint);
     }
 
+    private Sr5CareerVehicleWorkshopSnapshot ResolvePendingUndo(
+        LiveAuthority live,
+        Sr5CareerVehicleWorkshopCheckpoint checkpoint)
+    {
+        CharacterWorkspaceId workspaceId = live.Stored.WorkspaceId;
+        if (!checkpoint.BelongsTo(workspaceId))
+        {
+            // Preserve malformed/misfiled evidence verbatim. It cannot authorize a
+            // draft or be normalized into evidence for a different saved operation.
+            return new(workspaceId, live.Preparation, EmptySelection, null,
+                checkpoint with { Phase = Sr5CareerVehicleWorkshopPhase.RecoveryUnknown },
+                Sr5CareerVehicleWorkshopNotices.RecoveryUnknown,
+                [CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable]);
+        }
+        if (checkpoint.PendingUndo is not { } pending
+            || checkpoint.Command is not { } command
+            || checkpoint.Receipt is not { } receipt
+            || pending.WorkspaceId != workspaceId
+            || pending.ExpectedContentRevision < 0
+            || pending.ExpectedContentRevision != checkpoint.BoundContentRevision
+            || pending.ExpectedSavedRevision != pending.ExpectedContentRevision
+            || pending.ExpectedContentRevision == long.MaxValue
+            || pending.NewContentRevision != pending.ExpectedContentRevision + 1
+            || string.IsNullOrWhiteSpace(pending.ExpectedCharacterDigest)
+            || !string.Equals(pending.ExpectedCharacterDigest, checkpoint.BoundCharacterDigest, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(pending.NewCharacterDigest)
+            || !Sr5CareerVehicleWorkshopSelections.Equal(command.Selection, checkpoint.Selection)
+            || !string.Equals(pending.CommandDigest,
+                CharacterVehicleWorkshopRules.ComputeCommandDigest(command), StringComparison.Ordinal)
+            || !string.Equals(pending.ReceiptDigest, receipt.ReceiptDigest, StringComparison.Ordinal)
+            || !string.Equals(pending.ReceiptDigest,
+                CharacterVehicleWorkshopRules.ComputeReceiptDigest(receipt), StringComparison.Ordinal))
+            return RecoveryUnknown(workspaceId, live.Stored, live.Catalog, checkpoint);
+
+        string savedDigest = CharacterVehicleWorkshopRules.ComputeCharacterDigest(live.Stored.Document.Content);
+        if (live.Stored.ContentRevision == pending.NewContentRevision
+            && live.Stored.SavedRevision == pending.NewContentRevision
+            && string.Equals(savedDigest, pending.NewCharacterDigest, StringComparison.Ordinal))
+        {
+            Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
+                workspaceId, live.Preparation, RebindSelection(live.Preparation, checkpoint.Selection));
+            checkpoints.Write(editing);
+            return Snapshot(workspaceId, live.Preparation, editing,
+                Sr5CareerVehicleWorkshopNotices.UndoApplied);
+        }
+        if (live.Stored.ContentRevision == pending.ExpectedContentRevision
+            && live.Stored.SavedRevision == pending.ExpectedSavedRevision
+            && string.Equals(savedDigest, pending.ExpectedCharacterDigest, StringComparison.Ordinal))
+        {
+            CharacterVehicleWorkshopCommitResult recovered = authority.Recover(
+                live.Stored.Document.Content, live.Stored.ContentRevision, live.Catalog, command);
+            if (recovered.Status == CharacterVehicleWorkshopCommitStatus.Recovered
+                && recovered.Receipt is { } recoveredReceipt)
+                return AppliedCheckpoint(live.Stored, live.Catalog, checkpoint with { PendingUndo = null },
+                    recoveredReceipt, Sr5CareerVehicleWorkshopNotices.CommitRecovered);
+        }
+        return RecoveryUnknown(workspaceId, live.Stored, live.Catalog, checkpoint);
+    }
+
     private LiveAuthority RequireLiveAuthority(CharacterWorkspaceId workspaceId)
     {
         Sr5CareerVehicleWorkshopWorkspaceSnapshot stored = workspaces.Read(workspaceId)
             ?? throw new InvalidOperationException(CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
+        if (stored.WorkspaceId != workspaceId)
+            throw new InvalidOperationException(CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
         if (stored.ContentRevision != stored.SavedRevision)
             throw new InvalidOperationException("The vehicle workshop requires one clean saved Career revision.");
         return ResolveAuthority(stored);

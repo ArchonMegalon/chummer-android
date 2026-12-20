@@ -31,6 +31,16 @@ public enum Sr5CareerVehicleWorkshopPhase
     RecoveryUnknown
 }
 
+public sealed record Sr5CareerVehicleWorkshopPendingUndo(
+    CharacterWorkspaceId WorkspaceId,
+    long ExpectedContentRevision,
+    long ExpectedSavedRevision,
+    string ExpectedCharacterDigest,
+    string CommandDigest,
+    string ReceiptDigest,
+    long NewContentRevision,
+    string NewCharacterDigest);
+
 public sealed record Sr5CareerVehicleWorkshopCheckpoint(
     string SchemaId,
     CharacterWorkspaceId WorkspaceId,
@@ -42,6 +52,9 @@ public sealed record Sr5CareerVehicleWorkshopCheckpoint(
     CharacterVehicleWorkshopCommitCommand? Command,
     CharacterVehicleWorkshopCommitReceipt? Receipt)
 {
+    // Absent in legacy v1 checkpoints; only a Core-approved Undo creates this evidence.
+    public Sr5CareerVehicleWorkshopPendingUndo? PendingUndo { get; init; }
+
     public bool BelongsTo(CharacterWorkspaceId workspaceId)
         => string.Equals(SchemaId, Sr5CareerVehicleWorkshopSchemas.CheckpointV1, StringComparison.Ordinal)
            && WorkspaceId == workspaceId
@@ -68,12 +81,13 @@ public sealed record Sr5CareerVehicleWorkshopCheckpoint(
     private bool PhaseStructureIsValid()
         => Phase switch
         {
-            Sr5CareerVehicleWorkshopPhase.Editing => Command is null && Receipt is null,
+            Sr5CareerVehicleWorkshopPhase.Editing => Command is null && Receipt is null && PendingUndo is null,
             Sr5CareerVehicleWorkshopPhase.Reviewed => Command is { } command
                 && Receipt is null
+                && PendingUndo is null
                 && Sr5CareerVehicleWorkshopSelections.Equal(command.Selection, Selection),
             Sr5CareerVehicleWorkshopPhase.Applying or Sr5CareerVehicleWorkshopPhase.RecoveryUnknown => true,
-            Sr5CareerVehicleWorkshopPhase.Applied => Command is not null && Receipt is not null,
+            Sr5CareerVehicleWorkshopPhase.Applied => Command is not null && Receipt is not null && PendingUndo is null,
             _ => false
         };
 }
