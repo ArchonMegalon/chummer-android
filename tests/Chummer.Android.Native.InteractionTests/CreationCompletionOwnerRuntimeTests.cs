@@ -463,16 +463,27 @@ internal static partial class AfterRunAuthorityHarness
         owners.Set(ContactsOwnerA);
         await HydrateFinalizationOwnerAsync(runtime, owners, before);
         var files = CompletionFiles(runtime);
-        var (_, proposal, review) = await PrepareCompletionReviewAsync(runtime, owners, ui, includePurchases: true);
+        var (inputs, proposal, review) = await PrepareCompletionReviewAsync(runtime, owners, ui, includePurchases: true);
         var plan = proposal.Evaluation.Value!;
+        // Priority C gives this fresh mundane runner 28 active points. The
+        // concentrated plan buys full ratings first. A single rank is useful
+        // only for a trained-only skill, so two points stay available to edit.
+        var active = plan.Skills!.Allocations.Where(row =>
+            row.Kind == CharacterCreationSkillKinds.Active && row.Rating > 0).ToArray();
+        var skillAuthority = inputs.Skills.Authority;
+        Require(plan.Request.Skills.ConcentrateActiveSkills && plan.Request.Skills.ActivePointsToReserve == 0
+            && active.Length == 6 && active.Count(row => row.Rating == skillAuthority.MaxActiveSkillRatingCreate) == 4
+            && active.Count(row => row.Rating == 1 && !skillAuthority.ActiveSkills.Single(
+                skill => skill.SourceSkillId == row.SourceSkillId).CanDefault) == 2,
+            "The concentrated starter plan did not buy full ratings and trained-only unlocks.");
         Require(proposal.FillsRemainingResources && plan.Request.Attributes.FillRemainingPoints
             && plan.Request.Skills.FillRemainingPoints
             && plan.Attributes?.Preview.NormalPointBudget.Remaining == 0
             && plan.Attributes.Preview.SpecialPointBudget.Used > 0
-            && plan.Skills?.Preview.ActiveSkillPointBudget.Remaining == 0
+            && plan.Skills.Preview.ActiveSkillPointBudget.Remaining == 2
             && plan.Skills.Preview.SkillGroupPointBudget.Remaining == 0
             && plan.Skills.Preview.KnowledgeSkillPointBudget.Remaining == 0,
-            "The actual resource proposal did not fill the usable attribute and skill pools.");
+            "The actual resource proposal did not preserve the expected independent point balances.");
         // Human Heritage A has more special points than Edge can legally use.
         // Do not claim every special point was spent or weaken its source cap.
         Require(plan.Selections.GroupAllocations.Any(row => row.Rating > 0)
@@ -823,6 +834,7 @@ internal static partial class AfterRunAuthorityHarness
         SynchronizationContext ui) : IOwnerBoundCharacterCreationCompletionService
     {
         public int DraftReviewCalls, DraftApplyCalls, DraftLookupCalls;
+        public int CampaignDraftPreparations, CampaignApplyPreparations;
         public bool ThrowBeforeDraftApply, ThrowAfterDraftApply, DraftLookupUnavailable, TamperDraftReceipt, TamperDraftLookup;
         public Action? AfterDraftApply, BeforeDraftLookup;
         public CharacterCreationCompletionDraftApplyRequest? LastDraftCommand;
@@ -835,6 +847,49 @@ internal static partial class AfterRunAuthorityHarness
             DraftReviewCalls++;
             return actual.ReviewDraft(owner, workspaceId, proposal, cancellationToken);
         }
+
+        // The linked flow needs separate live admissions for preparation and completion.
+        // Keep both phases on the actual owner-bound service and count only the final call as a write.
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftComputation> PrepareDraftReviewWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationCompletionReviewRequest proposal, CharacterCreationCampaignExecutionContext campaign,
+            CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign draft work ran on the UI context.");
+            CampaignDraftPreparations++;
+            return actual.PrepareDraftReviewWithCampaign(owner, workspaceId, proposal, campaign, cancellationToken);
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> CompleteDraftReviewWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationCompletionReviewRequest proposal, CharacterCreationCompletionDraftComputation computation,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign draft work ran on the UI context.");
+            DraftReviewCalls++;
+            return actual.CompleteDraftReviewWithCampaign(owner, workspaceId, proposal, computation, campaign, cancellationToken);
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftApplyComputation> PrepareDraftApplyWithCampaign(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign draft work ran on the UI context.");
+            CampaignApplyPreparations++;
+            return actual.PrepareDraftApplyWithCampaign(owner, request, campaign, cancellationToken);
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyCalculatedDraftWithCampaign(
+            OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request,
+            CharacterCreationCompletionDraftApplyComputation computation,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign draft work ran on the UI context.");
+            DraftApplyCalls++;
+            LastDraftCommand = request;
+            return actual.ApplyCalculatedDraftWithCampaign(owner, request, computation, campaign, cancellationToken);
+        }
+
         public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt> ApplyDraft(
             OwnerContextStamp owner, CharacterCreationCompletionDraftApplyRequest request, CancellationToken cancellationToken = default)
         {

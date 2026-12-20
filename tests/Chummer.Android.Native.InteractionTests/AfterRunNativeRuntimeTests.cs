@@ -2026,7 +2026,8 @@ internal static partial class AfterRunAuthorityHarness
             bool ownerBoundRewards = false,
             ICharacterCareerSpellLearningService? spellLearning = null,
             ICharacterCareerComplexFormLearningService? complexFormLearning = null,
-            Func<IShellPresenter, IShellPresenter>? coordinatorShell = null)
+            Func<IShellPresenter, IShellPresenter>? coordinatorShell = null,
+            Func<IServiceProvider, IOwnerBoundWorkspaceRuleEnvironmentClient>? ruleEnvironmentsFactory = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -2322,6 +2323,7 @@ internal static partial class AfterRunAuthorityHarness
                         ? completionServiceDecorator?.Invoke(_provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>())
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>() : null,
                     completionCustody: CompletionCustody,
+                    ruleEnvironments: ruleEnvironmentsFactory?.Invoke(_provider),
                     continuationRoaming: persistenceRoaming as AndroidWorkspaceContinuationRoamingSync,
                     careerAugmentationPurchaseService: careerAugmentationPurchases
                         ? _provider.GetRequiredService<Sr5CareerAugmentationPurchaseService>() : null,

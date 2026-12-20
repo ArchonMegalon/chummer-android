@@ -82,7 +82,28 @@ public sealed partial class RunnerSessionCoordinator
         => _completionReviews.TryGetValue(review, out var issued) && CanReturnFromCreationCompletion(issued.Display)
             ? issued.Result : null;
 
+    // PopToRoot can immediately start dashboard reads under the same Android owner.
+    // Wait outside the pending lock and off the UI thread. The departed page's
+    // read token has already been cancelled. Only an exact, reopened save qualifies.
+    internal async Task CompleteSavedDraftNavigationAsync(CharacterCreationCompletionDraftReview review,
+        CharacterCreationCompletionDraftReceipt receipt)
+    {
+        bool retired = await Task.Run(() => WithWorkspaceActivationGateAsync(async () =>
+        {
+            using var pause = await PauseCreationReadsForSaveAsync(CancellationToken.None);
+            return !_disposed && _completionDraftReviews.TryGetValue(review, out var issued)
+                && _completionDraftReceipts.TryGetValue(receipt, out var saved)
+                && ReferenceEquals(issued, saved) && IsCreationCompletionDraftReceiptCurrent(receipt)
+                && TryRetireCompletionNavigation(review);
+        }, CancellationToken.None));
+        // Repaint a dashboard that appeared while this receipt was still pending.
+        if (retired) NotifyChanged();
+    }
+
     internal void CompleteCreationCompletionNavigation(object review)
+        => TryRetireCompletionNavigation(review);
+
+    private bool TryRetireCompletionNavigation(object review)
     {
         lock (_completionPendingSync)
         {
@@ -102,10 +123,11 @@ public sealed partial class RunnerSessionCoordinator
                             _completionCustody!.Retire(custody);
                         }
                     }
-                    _completionPending.Remove(row);
+                    return _completionPending.Remove(row);
                 }
                 catch (Exception error) when (error is not OutOfMemoryException) { }
             }
+            return false;
         }
     }
 

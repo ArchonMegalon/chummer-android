@@ -311,8 +311,21 @@ public sealed partial class RunnerSessionCoordinator
         if (!Current() || await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false)) return null;
         // This is status only, never Open/Run. Existing local Apply commands take
         // their receipt-only recovery branch before reaching this method.
-        var status = await account.ReadCompletionRoundStatusAsync(owner, settled.Custody.LastCommand, ct)
-            .ConfigureAwait(false);
+        // The paid round ended at AwaitingQualities. Its operation receipt
+        // predates the player's selection. Recheck the confirmed bundle using
+        // its exact acknowledged command, without replaying either operation.
+        AndroidCompletionRoundResult status;
+        if (settled.Custody.Original.Open?.QualityReviewSchema is not null)
+        {
+            if (CreationCompletionCustodyJournal.ConfirmedQualityCommand(settled.Custody) is not { } confirmed)
+                return null;
+            status = await account.ReadCompletionQualityBundleAsync(owner, confirmed, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            status = await account.ReadCompletionRoundStatusAsync(owner, settled.Custody.LastCommand, ct)
+                .ConfigureAwait(false);
+        }
         var fresh = CompletionRoundSettlement.Observe(settled.Custody, owner, status);
         if (fresh is null || fresh.Version != settled.Version || fresh.NextRound != settled.NextRound
             || CharacterCreationFinalizationDigest.Compute(status.Response!.CandidateAdvice) != execution.AdviceDigest

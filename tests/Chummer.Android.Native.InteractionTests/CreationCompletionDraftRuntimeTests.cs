@@ -1,20 +1,486 @@
 using Chummer.Android.Platform;
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Infrastructure.Xml;
 using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
+using Chummer.Run.Contracts.Completion;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private sealed record HostedDraftPageObservation(
+        int PreferenceReads, int OpenCalls, int RoundCalls, int QualityReviewCalls, int QualityConfirmCalls,
+        int DraftReviewCalls, int DraftApplyCalls, int CareerApplyCalls,
+        IReadOnlyList<string> ConfirmedQualityOptionIds);
+
+    internal static async Task RunCreationCompletionHostedDraftReopenAsync(string contentRoot)
+    {
+        // Keep acceptance of a new hosted suggestion covered independently of
+        // the player's choice to exclude that suggestion from the saved draft.
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false);
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: true);
+    }
+
+    private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality)
+    {
+        using var ui = new IssuedPageUiContext();
+
+        // The simulated peer and reopening the saved draft both run full Core
+        // reviews. Join each once without extending the client's deadline.
+        Task? pending = null;
+        async Task JoinHostedReviewAsync(Task callback)
+        {
+            Require(pending is null, "A previous hosted action has not settled.");
+            pending = callback;
+            try { await callback.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)); }
+            catch (TimeoutException error)
+            {
+                throw new IssuedPageUnjoinedException("The hosted action did not finish in the allowed time.", error);
+            }
+            finally { if (callback.IsCompleted) pending = null; }
+        }
+
+        // Real Shell navigation may already have delivered OnAppearing. A second
+        // delivery cancels the first load and starts another owner-bound read.
+        async Task JoinAppearanceAsync(NativePageBase page, long previous)
+        {
+            await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+            if (IssuedPageField<long>(page, "_appearanceGeneration") == previous)
+                await JoinHostedReviewAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+            Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
+                && IssuedPageField<long>(page, "_appearanceGeneration") == previous + 1
+                && IssuedPageField<int>(page, "_subscribed") == 1
+                && IssuedPageField<int>(page, "_appearanceRefreshActive") == 0,
+                $"Expected one completed appearance for {page.GetType().Name}.");
+        }
+
+        static void Depart(NativePageBase page)
+        {
+            if (IssuedPageField<int>(page, "_subscribed") == 1)
+                IssuedPageLifecycle(page, "OnDisappearing");
+        }
+
+        Task ClickHostedAsync(Button button)
+        {
+            Require(button.IsEnabled, "The hosted action is unavailable.");
+            return JoinHostedReviewAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+        }
+
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var previousCulture = CultureInfo.CurrentUICulture;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+            try
+            {
+                // Only the HTTP peer and its suggestions are synthetic. Export the
+                // linked runner with its actual retained rule environment.
+                ContinuationAccountFixture? accountFixture = null;
+                using var fixture = new ContinuationAccountFixture(() =>
+                    new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
+                    {
+                        Require(CompletionNativeCampaignProtocol.ValidResultRequest(request), "Unexpected campaign protocol.");
+                        return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
+                    })), productionDeadlines: true) { EnableStarterAi = true };
+                accountFixture = fixture;
+                await fixture.LinkAsync("subject", "hosted-draft-qualities");
+                WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
+                CompletionServiceProbe? service = null;
+                await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Owner,
+                    accountService: fixture.Account, retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
+                    productionCreationOverview: true, creationPrerequisite: true, creationAttributes: true, creationSkills: true,
+                    completionServiceDecorator: inner => service = new CompletionServiceProbe(inner, ui),
+                    ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
+                        services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
+                        services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
+                // Complete startup before seeding the linked runner. Otherwise the
+                // first page appearance reloads the presenter during this journey.
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                var ready = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
+                CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, ready);
+                await runtime.Shell.InitializeAsync(default);
+                await runtime.Presenter.InitializeAsync(default);
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                var coordinator = runtime.Coordinator;
+                var owners = fixture.Owner;
+                var owner = owners.Capture();
+                using (var bundle = await ruleEnvironments!.ExportAsync(owner, runtime.Id, default))
+                {
+                    var current = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), owners)
+                        .Export(owner, runtime.Id);
+                    Require(current.Success && current.Value?.SnapshotDigest == bundle.Continuation.SnapshotDigest,
+                        "SETUP: synchronized sources must match the linked runner.");
+                    var row = JsonSerializer.SerializeToNode(
+                        WorkspaceRoamingRuleEnvironmentSnapshot.From(bundle.Continuation, bundle.Transfer), RoundTestJson)!.AsObject();
+                    row["remoteRevision"] = 1;
+                    row["serverToken"] = new string('b', 64);
+                    fixture.ListRows = new JsonArray(row);
+                }
+                var loaded = await coordinator.LoadCreationCompletionPolicyInputsAsync();
+                Require(loaded.Value is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                        SourcebookSelection: not null }, "SETUP: retained rule inputs required: " + string.Join(",", loaded.Blockers));
+                var peer = InstallNativeQualityPeer(fixture, runtime, loaded.Value!, suggestNewQuality: true,
+                    keepAnotherQuality: deselectOptionalQuality);
+                HostedDraftPageObservation Observe()
+                {
+                    return new(fixture.StarterAiPreferenceReads, peer.OpenCalls, peer.RoundCalls, peer.Reviews, peer.QualityConfirmCalls,
+                        service!.DraftReviewCalls, service.DraftApplyCalls, service.ApplyCalls, peer.ConfirmedQualityOptionIds.ToArray());
+                }
+                Require(fixture.GrantStatusReads > 0 && fixture.Account.Snapshot.IsLinked && coordinator.Account.IsLinked
+                    && owner.IsValid && !owner.Owner.IsLocalSingleUser
+                    && coordinator.State.DisplayOwnerContext == owner
+                    && coordinator.State.Session.OwnerContext == owner
+                    && coordinator.State.WorkspaceId is not null && coordinator.State.Profile?.Created == false,
+                    $"SETUP: hosted draft needs a linked Creation runner (checks={fixture.GrantStatusReads}, " +
+                    $"status={coordinator.Account.Status}, epoch={coordinator.State.DisplayOwnerContext == owner}, " +
+                    $"session={coordinator.State.Session.OwnerContext == owner}, created={coordinator.State.Profile?.Created}).");
+                var workspace = coordinator.State.WorkspaceId!.Value;
+                var before = ReadSaved();
+                Require(before.ContentRevision == before.SavedRevision,
+                    "SETUP: hosted draft regression requires a saved runner.");
+                var initial = Observe();
+                Require(initial.OpenCalls == 0 && initial.RoundCalls == 0 && initial.QualityReviewCalls == 0 && initial.QualityConfirmCalls == 0
+                    && initial.DraftReviewCalls == 0 && initial.DraftApplyCalls == 0
+                    && initial.CareerApplyCalls == 0 && initial.ConfirmedQualityOptionIds.Count == 0
+                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                    "SETUP: the synthetic peer/runtime already contains a completion operation.");
+                var files = CompletionFiles(runtime);
+                var root = new BuildPage(coordinator);
+                var scroll = (IScrollViewController)(ScrollView)root.Content!;
+                scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Content = root });
+                window.Page = shell;
+                await JoinAppearanceAsync(root, 0);
+                await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
+                var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+                Depart(root);
+                long departed = IssuedPageField<long>(root, "_appearanceGeneration");
+                using var alerts = new IssuedPageAlerts(page, window, confirmation =>
+                {
+                    Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                        "The hosted draft regression received an unexpected confirmation.");
+                    confirmation.SetResult(true);
+                });
+                await alerts.PreflightAsync();
+                await JoinAppearanceAsync(page, 0);
+                var archetype = CompletionPageControl<Picker>(page, "creation-completion-archetype");
+                archetype.SelectedIndex = archetype.ItemsSource.Cast<string>().ToList().IndexOf(
+                    CreationCompletionPage.Copy("Archetype.General", "General survivor"));
+                // Leave the native-language picker alone. The hosted request must
+                // work without a mandatory manual language choice.
+                var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+                Require(request.IsEnabled, "The current hosted request is unavailable before any manual language choice.");
+                await ClickHostedAsync(request);
+                Require(alerts.Titles.Count == 1 && alerts.Titles[0]
+                        == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                    "The actual hosted request did not obtain exactly one explicit processing consent.");
+                var sent = Observe();
+                Require(sent.PreferenceReads > initial.PreferenceReads && sent.OpenCalls == 1 && sent.RoundCalls > 0
+                    && sent.QualityReviewCalls == 0 && sent.QualityConfirmCalls == 0 && sent.DraftApplyCalls == 0 && sent.CareerApplyCalls == 0,
+                    "SETUP: the signed peer must allow AI and serve the current synchronized-source hosted request.");
+                var qualityDraft = DraftPageField<CompletionQualityChoiceDraft>(page, "_qualityDraft");
+                var expected = qualityDraft.Selection.SelectedOptionIds.Order(StringComparer.Ordinal).ToArray();
+                Require(expected.Length is > 0 and <= 32
+                    && expected.Distinct(StringComparer.Ordinal).Count() == expected.Length
+                    && qualityDraft.Snapshot.Options.Any(option => !option.Original && expected.Contains(option.Id))
+                    && qualityDraft.CanConfirm,
+                    "SETUP: the real quote must admit a bounded, nonempty bundle containing a new suggested quality.");
+                const string choicePrefix = "completion-quality-choice-";
+                var checkedIds = MinimalVisible(page).OfType<CheckBox>()
+                    .Where(box => box.IsChecked && box.AutomationId?.StartsWith(choicePrefix, StringComparison.Ordinal) == true)
+                    .Select(box => box.AutomationId![choicePrefix.Length..]).Order(StringComparer.Ordinal).ToArray();
+                Require(checkedIds.SequenceEqual(expected),
+                    "The current quality editor did not visibly check every proposed quality exactly once.");
+                var previousCheck = CompletionPageControl<CheckBox>(page, choicePrefix + expected[0]);
+                var filter = CompletionPageControl<Entry>(page, "completion-quality-search");
+                filter.Text = "No matching quality in this fixture";
+                Require(!MinimalVisible(page).Contains(previousCheck), "SETUP: filtering must remove the old quality card.");
+                previousCheck.IsChecked = false;
+                filter.Text = string.Empty;
+                var currentCheck = CompletionPageControl<CheckBox>(page, choicePrefix + expected[0]);
+                Require(!ReferenceEquals(previousCheck, currentCheck) && currentCheck.IsChecked && qualityDraft.CanConfirm
+                    && qualityDraft.Selection.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
+                    "A detached card changed the reviewed hosted selection after filtering.");
+                string? excludedQualityId = null;
+                if (deselectOptionalQuality)
+                {
+                    var optional = qualityDraft.Snapshot.Options
+                        .Where(option => !option.Original && option.Selectable && option.Type == "Positive"
+                            && expected.Contains(option.Id) && loaded.Value!.Lifestyles.Qualities.Authority.Options.Any(source =>
+                                source.OptionId == option.Id && source.IsSelectable && source.EligibilityIsExact
+                                && source.CountsAgainstKarma && !source.IsFreeOrGranted && source.KarmaCost > 0))
+                        .OrderBy(option => option.Id, StringComparer.Ordinal).FirstOrDefault();
+                    Require(optional is not null && expected.Length > 1,
+                        "SETUP: live deselection needs an optional positive suggestion and at least one quality to keep; grants cannot be removed.");
+                    excludedQualityId = optional!.Id;
+                    var previousSnapshot = qualityDraft.Snapshot;
+                    var previousQuote = previousSnapshot.Status.Quote!;
+                    var liveCheck = CompletionPageControl<CheckBox>(page, choicePrefix + excludedQualityId);
+                    Require(liveCheck.IsEnabled && liveCheck.IsChecked && MinimalVisible(page).Contains(liveCheck),
+                        "The removable suggestion is not a checked, enabled control on the current page.");
+                    liveCheck.IsChecked = false;
+                    expected = expected.Where(id => id != excludedQualityId).ToArray();
+                    Require(qualityDraft.Selection.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && !qualityDraft.CanConfirm && !CompletionPageControl<Button>(page, "completion-quality-confirm").IsEnabled,
+                        "Live deselection did not change the selection and invalidate confirmation of the old quote.");
+                    var edited = Observe();
+                    Require((edited with { ConfirmedQualityOptionIds = sent.ConfirmedQualityOptionIds }) == sent,
+                        "Editing a quality submitted hosted work or wrote the character before cost review.");
+                    AssertCompletionFilesUnchanged(runtime, files);
+                    await ClickHostedAsync(CompletionPageControl<Button>(page, "completion-quality-review"));
+                    var refreshed = DraftPageField<CompletionQualityChoiceDraft>(page, "_qualityDraft");
+                    var quote = refreshed.Snapshot.Status.Quote;
+                    Require(!ReferenceEquals(qualityDraft, refreshed) && refreshed.Snapshot.Identity != previousSnapshot.Identity
+                        && refreshed.Snapshot.Status.Revision == previousSnapshot.Status.Revision + 1
+                        && refreshed.Snapshot.Status.State == "awaiting-confirmation"
+                        && coordinator.IsCreationCompletionQualityCurrent(refreshed.Snapshot.Identity)
+                        && quote is { CanConfirm: true } && quote.ReviewDigest != previousQuote.ReviewDigest
+                        && quote.InputsSnapshotDigest == refreshed.Selection.InputsSnapshotDigest
+                        && quote.CandidateDigest == refreshed.Selection.CandidateDigest
+                        && quote.SelectionDigest == CharacterCreationFinalizationDigest.Compute(refreshed.Selection)
+                        && refreshed.Snapshot.Status.Selection!.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && refreshed.Selection.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && !refreshed.Selection.SelectedOptionIds.Contains(excludedQualityId) && refreshed.CanConfirm,
+                        "Live deselection did not receive a fresh, exact, confirmable quote for only the kept qualities.");
+                    var reviewed = Observe();
+                    Require((reviewed with { QualityReviewCalls = sent.QualityReviewCalls,
+                            ConfirmedQualityOptionIds = sent.ConfirmedQualityOptionIds }) == sent
+                        && reviewed.QualityReviewCalls == 1 && alerts.Titles.Count == 1,
+                        "Cost review repeated consent, hosted generation, confirmation, or a character write.");
+                    var keptChecks = MinimalVisible(page).OfType<CheckBox>()
+                        .Where(box => box.IsChecked && box.AutomationId?.StartsWith(choicePrefix, StringComparison.Ordinal) == true)
+                        .Select(box => box.AutomationId![choicePrefix.Length..]).Order(StringComparer.Ordinal).ToArray();
+                    Require(keptChecks.SequenceEqual(expected)
+                        && CompletionPageControl<Button>(page, "completion-quality-confirm").IsEnabled,
+                        "The refreshed quality editor did not visibly retain exactly the kept picks and enable confirmation.");
+                }
+                MinimalRequireNoMachineValues(page);
+                AssertCompletionFilesUnchanged(runtime, files);
+                await ClickHostedAsync(CompletionPageControl<Button>(page, "completion-quality-confirm"));
+                var proposal = DraftPageField<CompletionAssistantProposal>(page, "_proposal");
+                Require(service!.CampaignDraftPreparations == 1 && service.DraftReviewCalls == 1,
+                    $"Hosted review stopped after {service.CampaignDraftPreparations} prepares and {service.DraftReviewCalls} completions. "
+                    + string.Join(",", DraftPageField<IReadOnlyList<string>>(page, "_blockers")));
+                var draft = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+                var confirmed = Observe();
+                int confirmedReads = peer.ConfirmedQualityReads;
+                Require(confirmedReads >= 3,
+                    "The proposal and both draft phases must recheck the confirmed quality selection.");
+                Require(confirmed.OpenCalls == sent.OpenCalls && confirmed.RoundCalls == sent.RoundCalls
+                    && confirmed.QualityReviewCalls == (deselectOptionalQuality ? 1 : 0)
+                    && confirmed.QualityConfirmCalls == 1 && confirmed.DraftReviewCalls == 1
+                    && confirmed.DraftApplyCalls == 0 && confirmed.CareerApplyCalls == 0
+                    && confirmed.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                    && proposal.Request.QualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                    && proposal.Evaluation.Value?.Selections.QualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected) == true
+                    && coordinator.IsCreationCompletionProposalCurrent(proposal)
+                    && coordinator.IsCreationCompletionDraftReviewCurrent(draft),
+                    "Confirmed hosted qualities did not reach the exact, independently issued Core draft review.");
+                if (excludedQualityId is not null)
+                    Require(!proposal.Request.QualityOptionIds.Contains(excludedQualityId)
+                        && !proposal.Evaluation.Value!.Selections.QualityOptionIds.Contains(excludedQualityId)
+                        && draft.Review.UpstreamBudget?.Qualities.Qualities.Selections.Select(option => option.OptionId)
+                            .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
+                        "The excluded quality survived in the preview or the independently issued draft review.");
+                Require((await coordinator.ApplyCreationCompletionDraftAsync(draft with { }, "hosted-draft-unissued-clone", true))
+                        .Value is null && service.CampaignApplyPreparations == 0 && Observe().DraftApplyCalls == 0,
+                    "A copied draft review bypassed issued-review admission.");
+                AssertCompletionFilesUnchanged(runtime, files);
+                var apply = CompletionPageControl<Button>(page, "creation-completion-apply-draft");
+                Require(apply.IsEnabled, "The reviewed hosted quality bundle has no admitted Apply action.");
+                await ClickHostedAsync(apply);
+                Require(service.CampaignApplyPreparations == 1 && service.DraftApplyCalls == 1,
+                    $"Hosted save stopped after {service.CampaignApplyPreparations} prepares and {service.DraftApplyCalls} submissions. "
+                    + string.Join(",", DraftPageField<IReadOnlyList<string>>(page, "_blockers")));
+                Require(peer.ConfirmedQualityReads > confirmedReads,
+                    "Apply did not recheck the hosted quality selection.");
+                var applied = DraftPageField<CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt>>(
+                    page, "_draftCompletion");
+                Require(applied is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null },
+                    "The actual hosted draft Apply did not return a confirmed Core receipt.");
+                var receipt = applied.Value!;
+                Require(receipt.ReceiptDigest == CharacterCreationCompletionDraftRules.ReceiptDigest(receipt)
+                    && coordinator.IsCreationCompletionDraftReceiptCurrent(receipt)
+                    && !coordinator.IsCreationCompletionProposalCurrent(proposal)
+                    && root.Navigation.NavigationStack.Count == 1 && alerts.Titles.Count == 1,
+                    "Draft Apply failed to return to Creation, reused its proposal, or asked for Career loss consent.");
+                Depart(page);
+                await JoinAppearanceAsync(root, departed);
+                Require(!coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && !coordinator.HasColdCompletionCustody(),
+                    "A confirmed hosted draft still showed as pending after returning to Creation.");
+                RequireStarterEntry();
+                var cold = ReadSaved();
+                Require(cold.ContentRevision == before.ContentRevision + 1 && cold.SavedRevision == cold.ContentRevision
+                    && cold.Document.Content == before.Document.Content && coordinator.State.Profile?.Created == false
+                    && owners.Capture() == owner,
+                    "The linked draft was not saved as exactly one editable Creation revision under the original owner.");
+                var reopened = await coordinator.LoadCreationCompletionInputsAsync();
+                var savedIds = reopened.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds;
+                Require(savedIds is not null && savedIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
+                    "The persisted draft lost or changed checked hosted qualities after Apply.");
+                if (excludedQualityId is not null)
+                    Require(cold.Document.AuxiliaryState.CharacterCreationCompletionDrafts is not null
+                        && !savedIds!.Contains(excludedQualityId),
+                        "The saved composite draft retained the excluded quality.");
+                // The returning Creation dashboard can already be reading prerequisites.
+                // Enter the same owner-bound queue as the Qualities page.
+                var display = coordinator.State;
+                Console.WriteLine("Hosted draft saved once. Checking the Qualities editor.");
+                var loadedQualities = await coordinator.LoadCreationQualitiesForDisplayAsync(
+                    display, CancellationToken.None);
+                Require(loadedQualities.Value is not null && coordinator.IsCreationCatalogDisplayCurrent(display),
+                    $"The reopened Qualities editor was unavailable ({loadedQualities.Outcome}, "
+                    + string.Join(",", loadedQualities.Blockers) + ").");
+                var qualities = loadedQualities.Value!;
+                var editor = new CreationQualitiesPhoneDraft();
+                Require(editor.Bind(qualities, display)
+                    && editor.SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                    && CreationQualitiesPhoneAuthority.ProjectEditor(qualities, display)
+                        .SelectedOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
+                    "The reopened Qualities editor did not select the exact saved hosted qualities.");
+                var persisted = CompletionFiles(runtime);
+                var savedCalls = Observe();
+                Require(savedCalls.DraftApplyCalls == 1 && savedCalls.CareerApplyCalls == 0
+                    && savedCalls.OpenCalls == confirmed.OpenCalls && savedCalls.RoundCalls == confirmed.RoundCalls
+                    && savedCalls.QualityReviewCalls == confirmed.QualityReviewCalls
+                    && savedCalls.QualityConfirmCalls == confirmed.QualityConfirmCalls,
+                    "Apply repeated a hosted request, quality confirmation, or character mutation.");
+                CreationCompletionPage? savedPage = null;
+                try
+                {
+                    IssuedPageLifecycle(root, "Refresh");
+                    await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    Console.WriteLine("Saved selections matched the editor. Reopening Starter Suggestions.");
+                    await ClickHostedAsync(RequireStarterEntry());
+                    savedPage = root.Navigation.NavigationStack.Last() as CreationCompletionPage
+                        ?? throw new InvalidOperationException("The saved Starter Suggestions route did not open.");
+                    Depart(root);
+                    Console.WriteLine("Joined saved navigation. Checking the page appearance.");
+                    await JoinAppearanceAsync(savedPage, 0);
+                    Console.WriteLine("Saved page loaded. Checking the displayed qualities.");
+                    const string savedPrefix = "creation-completion-saved-quality:";
+                    var labels = MinimalVisible(savedPage).OfType<Label>()
+                        .Where(label => label.AutomationId?.StartsWith(savedPrefix, StringComparison.Ordinal) == true).ToArray();
+                    Require(labels.Select(label => label.AutomationId![savedPrefix.Length..]).Order(StringComparer.Ordinal)
+                            .SequenceEqual(expected),
+                        "The reopened Starter suggestions page did not show every saved hosted quality exactly once.");
+                    if (excludedQualityId is not null)
+                        Require(!editor.SelectedOptionIds.Contains(excludedQualityId)
+                            && labels.All(label => label.AutomationId != savedPrefix + excludedQualityId),
+                            "The reopened Qualities editor or Starter suggestions page restored the excluded quality.");
+                    foreach (var label in labels)
+                    {
+                        var option = reopened.Value!.Lifestyles.Qualities.Authority.Options
+                            .Single(option => option.OptionId == label.AutomationId![savedPrefix.Length..]);
+                        Require(label.Text == string.Format(CultureInfo.CurrentCulture,
+                                CreationCompletionPage.Copy("Draft.SavedQuality", "{0} · Rating {1}"), option.Name, option.Rating),
+                            "The reopened hosted quality lost its accepted name or rating.");
+                    }
+                    Require(!MinimalVisible(savedPage).OfType<Label>().Any(label => label.TextColor == NativeTheme.Danger),
+                        "Reopening the saved hosted draft displayed an error.");
+                    MinimalRequireNoMachineValues(savedPage);
+                    // A stale gesture from the departed proposal must not repeat Apply.
+                    ((IButtonController)apply).SendClicked();
+                    await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    Console.WriteLine("Saved page matched. Checking the persisted draft again.");
+                    var reread = await coordinator.LoadCreationCompletionInputsAsync();
+                    Require(reread.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds
+                            .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
+                        "The second persisted draft read changed the accepted hosted quality IDs.");
+                    var finalCalls = Observe();
+                    Require((finalCalls with { ConfirmedQualityOptionIds = savedCalls.ConfirmedQualityOptionIds }) == savedCalls
+                        && service.CampaignDraftPreparations == 1 && service.CampaignApplyPreparations == 1
+                        && finalCalls.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                        "Reopening or a stale Apply repeated work or left unresolved completion custody.");
+                    AssertCompletionFilesUnchanged(runtime, persisted);
+                    ui.AssertHealthy();
+                    Console.WriteLine("PASS hosted request, " + (deselectOptionalQuality ? "live quality deselection" : "all proposed qualities")
+                        + ", one draft Apply and persisted reopen; count=" + expected.Length);
+                }
+                catch (Exception failure)
+                {
+                    // Preserve the first failure if a slow reader also fails to drain at disposal.
+                    Console.Error.WriteLine($"Saved quality verification failed: {failure.GetType().Name}");
+                    Console.Error.WriteLine(failure.StackTrace);
+                    throw;
+                }
+                finally
+                {
+                    // End the page lifetime before disposing its owner. A timed-out UI
+                    // callback still owns the pump's single completion slot until it exits.
+                    if ((savedPage ?? root.Navigation.NavigationStack.LastOrDefault() as CreationCompletionPage) is { } active)
+                        Depart(active);
+                    Depart(root);
+                    if (pending is not null) await JoinIssuedPageAsync(pending);
+                    await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    // Cancelled projection workers are not async-void callbacks. Join the
+                    // last real reader before the fixture disposes its presenter and files.
+                    var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                        .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .GetValue(coordinator)!;
+                    Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                        "Creation dashboard did not finish its last read after leaving.");
+                    gate.Release();
+                }
+
+                Button RequireStarterEntry()
+                {
+                    var visible = MinimalVisible(root).OfType<Button>().ToArray();
+                    var entries = visible.Where(x => x.AutomationId == "creation-completion-open").ToArray();
+                    bool pendingSave = coordinator.TryGetPendingCreationCompletion(out _, out _, out _);
+                    bool recovery = visible.Any(x => x.AutomationId is "creation-completion-pending-open"
+                        or "creation-completion-cold-open");
+                    string state = $"entries={entries.Length}, pending={pendingSave}, recovery={recovery}, "
+                        + $"linked={coordinator.Account.IsLinked}, wizard={coordinator.State.CreationWizard is not null}";
+                    Console.WriteLine("Returning Creation dashboard: " + state);
+                    Require(!pendingSave && !recovery && entries.Length == 1 && entries[0].IsEnabled,
+                        "Expected one usable Starter suggestions action after the confirmed save. " + state);
+                    return entries[0];
+                }
+
+                WorkspaceStoredDocument ReadSaved()
+                {
+                    // Reopen with the same retained sources and private trust domain as NativeRewardRuntime.
+                    var fresh = FileWorkspaceStore.CreateWithRetainedRuleSources(
+                        runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                        new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+                    var read = fresh.Get(owner.Owner, workspace);
+                    Require(read.Success && read.Value is not null,
+                        $"Fresh owner-bound Core store could not read the saved draft ({read.Outcome}, {read.Error}).");
+                    return read.Value!;
+                }
+
+            }
+            finally
+            {
+                window.Page = null;
+                Application.Current = previousApp;
+                CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
+    }
+
     // Reopen an actual saved conversion through current Core and dashboard entry policy.
     internal static async Task CheckSavedResourcesDashboardRecordAsync(string contentRoot, string fixtureDirectory,
         string observedRecord, string output)
