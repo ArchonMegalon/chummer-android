@@ -433,7 +433,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunResourcesPreviewLifetimeAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        foreach (string scenario in new[] { "zero", "saved", "fault", "wrong-option", "stale-result",
+        foreach (string scenario in new[] { "zero", "saved", "applied", "applied-stale", "applied-invalid", "fault", "wrong-option", "stale-result",
             "owner-aba", "departure", "return", "detached", "selection", "navigation" })
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(
@@ -518,6 +518,33 @@ internal static partial class AfterRunAuthorityHarness
                     option.IsEnabled && option.KarmaInvestment == 1).OptionId;
                 resources.PrepareOptionOverride = _ => otherOption;
             }
+            if (scenario.StartsWith("applied", StringComparison.Ordinal))
+            {
+                // Model the Core response for an unchanged starter allocation without a standalone receipt.
+                resources.PrepareResultOverride = result =>
+                {
+                    var p = result.PreparedPreview!;
+                    string[] unchanged = [CharacterCreationResourcesBlockers.NoChange];
+                    var proof = new CharacterCreationResourcesPreview(
+                        CharacterCreationResourcesSchemas.PreviewV1, CharacterCreationWizardStepIds.Resources,
+                        p.Binding, p.Before, p.After, p.SelectedOption, p.BudgetBefore, p.BudgetAfter,
+                        p.FinalizationContribution, unchanged, true, false, string.Empty)
+                    { CompositeReviewDigest = p.StateSnapshotDigest };
+                    var review = p with
+                    {
+                        CompositeReviewDigest = proof.CompositeReviewDigest, CanConfirm = false, Blockers = unchanged,
+                        PreviewDigest = scenario == "applied-invalid" ? p.PreviewDigest
+                            : CharacterCreationResourcesRules.ComputePreviewDigest(proof)
+                    };
+                    Require(!CreationResourcesPhoneAuthority.PreparedMatches(review, result.State!, coordinator.State),
+                        "An unchanged budget must never authorize confirmation.");
+                    return result with
+                    {
+                        State = scenario == "applied-stale" ? result.State! with { SnapshotDigest = p.PreviewDigest } : result.State,
+                        Outcome = CharacterCreationResourcesOutcomes.Blocked, Blockers = unchanged, PreparedPreview = review
+                    };
+                };
+            }
             if (scenario == "stale-result") resources.PrepareResultOverride = result => result with
             { State = result.State! with { SnapshotDigest = "sha256:" + new string('1', 64) } };
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)choose).SendClicked()));
@@ -530,7 +557,24 @@ internal static partial class AfterRunAuthorityHarness
             bool opened = scenario is "zero" or "saved";
             Require(navigation.Navigation.NavigationStack.Last() is CreationResourcesPreviewPage == opened,
                 "A stale or failed Resources preview navigated: " + scenario);
-            if (scenario is "fault" or "wrong-option" or "stale-result")
+            if (scenario == "applied")
+            {
+                var views = MinimalVisible(editor).ToArray();
+                Require(views.OfType<Label>().Any(x => x.AutomationId == "creation-resources-already-applied"
+                        && x.Text.StartsWith(copy["Resources.AlreadyApplied"], StringComparison.Ordinal))
+                    && !views.Any(x => x.AutomationId is "creation-resources-preview-status"
+                        or "creation-resources-option-karma-0" or "creation-resources-confirm")
+                    && slider.IsEnabled, "An unchanged starter allocation should be shown as saved without another commit.");
+                slider.Value = 1;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(CompletionPageControl<Button>(editor, "creation-resources-option-karma-1").IsEnabled,
+                    "Already saved feedback locked a different conversion.");
+                slider.Value = 0;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(MinimalVisible(editor).Any(x => x.AutomationId == "creation-resources-already-applied")
+                    && resources.PrepareCalls == 1, "Returning to the known budget requested another preview.");
+            }
+            if (scenario is "fault" or "wrong-option" or "stale-result" or "applied-stale" or "applied-invalid")
             {
                 Require(choose.IsEnabled && slider.IsEnabled
                     && MinimalVisible(editor).OfType<Label>().Any(x => x.AutomationId == "creation-resources-preview-status"

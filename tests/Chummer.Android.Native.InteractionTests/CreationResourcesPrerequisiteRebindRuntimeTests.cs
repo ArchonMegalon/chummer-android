@@ -130,10 +130,10 @@ internal static partial class AfterRunAuthorityHarness
             RecordCold("prerequisite-confirmed", afterPrerequisite);
             RequireDisplay(2, 2);
 
-            // Resources currently exposes the real trusted-local service/presenter,
-            // not a linked-owner adapter. No linked success is inferred here.
+            // Match the owner-bound presenter registered on the device.
             var resources = new CharacterCreationResourcesInteractionPresenter(
-                runtime.Services.GetRequiredService<ICharacterCreationResourcesService>());
+                runtime.Services.GetRequiredService<ICharacterCreationResourcesService>(),
+                runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationResourcesService>());
             trace.Phase = "resources-load-preview";
             var resourceLoad = resources.Load(runtime.Coordinator.State);
             Require(resourceLoad.State is { CanEdit: true } resourceState
@@ -141,9 +141,6 @@ internal static partial class AfterRunAuthorityHarness
                 "Real Resources was unavailable: " + resourceLoad.Outcome + " / " + string.Join(",", resourceLoad.Blockers));
             var zero = resourceLoad.State!.Options.Single(row => row.IsEnabled && row.Blockers.Count == 0 && row.KarmaInvestment == 0);
             Require(zero.TotalStartingNuyen == 50000, "Canonical rankD zero-karma Resources did not grant50000.");
-            var prepared = resources.Prepare(runtime.Coordinator.State, zero.OptionId);
-            Require(prepared.PreparedPreview is { CanConfirm: true, Blockers.Count: 0 },
-                "Real Resources preview was unavailable: " + prepared.Outcome + " / " + string.Join(",", prepared.Blockers));
             var navigation = new NavigationPage(new ContentPage { Title = "Resources rebind origin" });
             var resourcePage = new CreationResourcesPage(runtime.Coordinator, resources, runtime.Presenter, null, resourceLoad.State);
             await navigation.PushAsync(resourcePage, animated: false);
@@ -151,10 +148,17 @@ internal static partial class AfterRunAuthorityHarness
             using var resourceAlerts = new IssuedPageAlerts(resourcePage, window);
             await resourceAlerts.PreflightAsync();
             await Appear(resourcePage);
-            var resourcePreviewPage = new CreationResourcesPreviewPage(runtime.Coordinator, resources,
-                runtime.Presenter, prepared.PreparedPreview!, AndroidSurfaceStrings.Resolve());
+            var slider = CompletionPageControl<Slider>(resourcePage, "creation-resources-karma-slider");
+            Require(slider.Value == 0 && slider.IsVisible, "Resources must expose zero Karma before preview.");
+            var keep = CompletionPageControl<Button>(resourcePage, "creation-resources-option-karma-0");
+            await ClickCompletionControlAsync(ui, keep);
+            var resourcePreviewPage = navigation.Navigation.NavigationStack.Last() as CreationResourcesPreviewPage
+                ?? throw new InvalidOperationException("Keep all creation Karma did not open its review.");
+            var prepared = (CharacterCreationResourcesPreparedPreview)typeof(CreationResourcesPreviewPage)
+                .GetField("_prepared", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(resourcePreviewPage)!;
+            Require(prepared is { CanConfirm: true, Blockers.Count: 0 }
+                && prepared.SelectedOption.OptionId == zero.OptionId, "Real zero-Karma review changed the selection.");
             IssuedPageLifecycle(resourcePage, "OnDisappearing");
-            await navigation.PushAsync(resourcePreviewPage, animated: false);
             using var previewAlerts = new IssuedPageAlerts(resourcePreviewPage, window);
             await previewAlerts.PreflightAsync();
             await Appear(resourcePreviewPage);
@@ -188,7 +192,7 @@ internal static partial class AfterRunAuthorityHarness
             var reopened = resources.Load(runtime.Coordinator.State);
             Require(reopened.State?.PendingDraft is { DraftRevision: 1 } draft
                 && draft.DraftDigest == confirmedReceipt.DraftDigest
-                && CreationResourcesPhoneAuthority.RefreshedStateMatches(prepared.PreparedPreview!, confirmedReceipt, reopened.State),
+                && CreationResourcesPhoneAuthority.RefreshedStateMatches(prepared, confirmedReceipt, reopened.State),
                 "Actual Resources reopen did not preserve its exact persisted draft and receipt binding.");
             IssuedPageLifecycle(resourcePage, "OnDisappearing");
             await navigation.PopAsync(animated: false);
