@@ -734,6 +734,7 @@ internal static class CommerceSelectionRuntimeTests
         await ui.RunAsync(async () =>
         {
             await VerifyCatalogRetryAsync(ui);
+            await VerifyCyberwareSearchAsync(ui);
             foreach (bool drug in new[] { false, true })
             foreach (string change in new[] { "none", "workspace", "revision", "character", "owner-aba", "page", "cancel", "throw", "draft", "preparation-revision" })
             {
@@ -858,6 +859,112 @@ internal static class CommerceSelectionRuntimeTests
     }
 
 
+    private static async Task VerifyCyberwareSearchAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui)
+    {
+        CultureInfo previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (locale, placeholder, emptyText) in new[]
+            {
+                ("en-US", "Search by name, category, book or page", "No matching cyberware."),
+                ("de-DE", "Nach Name, Kategorie, Buch oder Seite suchen", "Keine passende Cyberware."),
+                ("es-ES", "Buscar por nombre, categoría, libro o página", "No se encontró ciberware.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                using var fixture = new Fixture { UseSearchCatalog = true };
+                typeof(RunnerSessionCoordinator).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(fixture.Coordinator, true);
+                int preparations = 0;
+                fixture.BeforePrepare = () => Interlocked.Increment(ref preparations);
+                var page = new Sr5CareerCyberwareCatalogPage(fixture.Coordinator);
+                var navigation = CommerceSelectionNavigation.Create();
+                ((NavigationProxy)page.Navigation).Inner = (INavigation)navigation;
+                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+                var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                body.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(body.IsEnabled) && body.IsEnabled) rendered.TrySetResult();
+                };
+                void Lifecycle(string name) => page.GetType().GetMethod(name,
+                    BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null)!.Invoke(page, null);
+                Task appearance = ui.BeginAsyncVoid(() => Lifecycle("OnAppearing"));
+                try
+                {
+                    await rendered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    var mounted = body.Children.ToArray();
+                    SearchBar search = body.Children.OfType<SearchBar>().Single();
+                    Label empty = body.Children.OfType<Label>().Single(label => label.AutomationId == "career-cyberware-catalog-no-results");
+                    Label[] headings = body.Children.OfType<Label>().Where(label => label != empty).ToArray();
+                    Border[] rows = body.Children.OfType<Border>().ToArray();
+                    Button[] choices = rows.Select(row => row.Content).OfType<Grid>()
+                        .SelectMany(row => row.Children.OfType<Button>()).ToArray();
+                    string[] sourceIds =
+                    [
+                        "99999999999949998999999999999999", "88888888888848888888888888888888",
+                        "66666666666646668666666666666666", "11111111111141118111111111111111"
+                    ];
+                    Require(ReferenceEquals(mounted[0], search) && search.Placeholder == placeholder && empty.Text == emptyText,
+                        locale + ": catalog search/empty copy or placement changed.");
+                    Require(headings.Select(label => label.Text).SequenceEqual(["BODYWARE", "HEADWARE"])
+                        && choices.Select(button => button.AutomationId).SequenceEqual(sourceIds.Select(id => "career-cyberware-source-" + id)),
+                        "Catalog grouping, order or exact source identities changed.");
+                    int prepared = preparations;
+                    search.Text = " sIM ";
+                    Require(rows.Select(row => row.IsVisible).SequenceEqual([false, true, false, true])
+                        && headings.All(label => label.IsVisible) && !empty.IsVisible && search.Text == " sIM ",
+                        "Partial name filtering did not trim and ignore case, or collapsed duplicate identities.");
+                    search.Text = " bOdY ";
+                    Require(rows.Select(row => row.IsVisible).SequenceEqual([true, true, false, false])
+                        && headings[0].IsVisible && !headings[1].IsVisible && !empty.IsVisible,
+                        "Category search did not preserve the matching group or hide the empty group.");
+                    foreach (string reference in new[] { " cf ", "76" })
+                    {
+                        search.Text = reference;
+                        Require(rows.Select(row => row.IsVisible).SequenceEqual([true, false, false, false])
+                            && headings[0].IsVisible && !headings[1].IsVisible && !empty.IsVisible,
+                            "Book or page search returned the wrong source.");
+                    }
+                    search.Text = "no-such-implant";
+                    Require(empty.IsVisible && rows.All(row => !row.IsVisible) && headings.All(label => !label.IsVisible),
+                        "No-match search retained choices or omitted its empty state.");
+                    search.Text = "   ";
+                    Require(rows.All(row => row.IsVisible) && headings.All(label => label.IsVisible) && !empty.IsVisible,
+                        "Whitespace search did not restore all categories.");
+                    search.Text = null;
+                    Require(rows.All(row => row.IsVisible) && headings.All(label => label.IsVisible) && !empty.IsVisible
+                        && body.Children.SequenceEqual(mounted) && ReferenceEquals(search.Parent, body),
+                        "Clearing search replaced the input/rows, changed order or failed to restore choices.");
+                    Require(prepared > 0 && preparations == prepared && fixture.Writes == 0
+                        && fixture.WorkspaceWrites == 0 && fixture.RuleMutations == 0 && navigation.PopCalls == 0,
+                        "Typing reloaded Core, edited a draft, committed or navigated.");
+                    search.Text = "sim";
+                    ((IButtonController)choices[1]).SendClicked();
+                    Require(fixture.CyberCheckpoint?.Selection.SourceId.Value.ToString("N") == sourceIds[1]
+                        && fixture.Writes == 1 && navigation.PopCalls == 1 && fixture.WorkspaceWrites == 0,
+                        "Filtered duplicate-name row selected the wrong source or committed the runner.");
+                    navigation.Complete(page);
+                    bool[] visibility = rows.Select(row => row.IsVisible).ToArray();
+                    page.GetType().GetMethod("RenderCatalog", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                        [Sr5CareerCyberwarePurchaseSnapshot.Blocked(default, CharacterCyberwarePurchaseBlockers.SourceAuthorityUnavailable)]);
+                    search.Text = "body";
+                    Require(rows.Select(row => row.IsVisible).SequenceEqual(visibility)
+                        && !body.Children.OfType<SearchBar>().Any()
+                        && body.Children.OfType<Border>().Count() == 1,
+                        "Unavailable catalog added search or a detached input filtered its former snapshot.");
+                    Lifecycle("OnDisappearing");
+                    search.Text = "no-such-implant";
+                    Require(rows.Select(row => row.IsVisible).SequenceEqual(visibility),
+                        "Departed catalog input still filtered its retained rows.");
+                    Console.WriteLine("PASS snapshot-only native cyberware search: " + locale);
+                }
+                finally { Lifecycle("OnDisappearing"); }
+                await appearance.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
+    }
+
     private static async Task VerifyCatalogRetryAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui)
     {
         foreach (string kind in new[] { "purchase", "cyberware", "cyberware-grade", "recipe", "drug-grade", "drug-component" })
@@ -971,6 +1078,7 @@ internal static class CommerceSelectionRuntimeTests
         public int RuleMutations { get; private set; }
         public AfterRunAuthorityHarness.ControlledLinkedOwner Owners { get; } = new();
         public Action? BeforePrepare { get; set; }
+        public bool UseSearchCatalog { get; set; }
         private bool _wrongPreparationRevision;
         public Sr5CareerCyberwarePurchaseCheckpoint? CyberCheckpoint { get; private set; }
         public Sr5CareerCustomDrugRecipeCheckpoint? DrugCheckpoint { get; private set; }
@@ -1066,10 +1174,16 @@ internal static class CommerceSelectionRuntimeTests
             ];
             var entry = new CharacterCyberwarePurchaseCatalogEntry(_source, "Simrig", "Headware",
                 "0.1", "[0]", "6", "5000", "SR5", "452", true, "", [], grades);
+            CharacterCyberwarePurchaseCatalogEntry[] entries =
+            [entry, entry with { SourceId = new(Guid.Parse("66666666-6666-4666-8666-666666666666")), Name = "Other" }];
+            if (UseSearchCatalog)
+                entries = [.. entries,
+                    entry with { SourceId = new(Guid.Parse("88888888-8888-4888-8888-888888888888")), Category = "Bodyware" },
+                    entry with { SourceId = new(Guid.Parse("99999999-9999-4999-8999-999999999999")), Name = "Datajack", Category = "Bodyware", SourceBook = "CF", Page = "76" }];
             return new(true, [], revision, CharacterCyberwarePurchaseRules.ComputeCharacterDigest(xml),
                 _catalog, "sr5-test", new('b', 64), 100000m, false, null, null,
                 new(false, false, 1m, false, 1m, 2, false, []),
-                [entry, entry with { SourceId = new(Guid.Parse("66666666-6666-4666-8666-666666666666")), Name = "Other" }], []);
+                entries, []);
         }
 
         public CharacterCyberwarePurchaseQuote Quote(CharacterCyberwarePurchasePreparation preparation, CharacterCyberwarePurchaseSelection selection)

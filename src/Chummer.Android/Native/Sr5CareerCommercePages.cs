@@ -779,15 +779,26 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
             return;
         }
 
+        SearchBar search = NativeTheme.SearchField("career-cyberware-catalog-search", string.Empty,
+            Text("Search by name, category, book or page"));
+        Label noResults = NativeTheme.Body(
+            Text("No matching cyberware."), NativeTheme.Muted);
+        noResults.AutomationId = "career-cyberware-catalog-no-results";
+        _body.Add(search);
+        _body.Add(noResults);
+        var groups = new List<(string Category, Label Heading, List<(string Name, string Book, string Page, Border Row)> Rows)>();
         foreach (IGrouping<string, CharacterCyberwarePurchaseCatalogEntry> category in
                  preparation.Entries.GroupBy(static entry => entry.Category, StringComparer.Ordinal)
                      .OrderBy(static group => group.Key, StringComparer.CurrentCultureIgnoreCase))
         {
-            _body.Add(NativeTheme.Eyebrow(category.Key));
+            Label heading = NativeTheme.Eyebrow(category.Key);
+            var rows = new List<(string Name, string Book, string Page, Border Row)>();
+            groups.Add((category.Key, heading, rows));
+            _body.Add(heading);
             foreach (CharacterCyberwarePurchaseCatalogEntry entry in category
                          .OrderBy(static item => item.Name, StringComparer.CurrentCultureIgnoreCase))
             {
-                _body.Add(NativeTheme.NavigationRow(
+                Border row = NativeTheme.NavigationRow(
                     entry.Name,
                     Format(
                         "cost {0} · Essence {1} · availability {2} · {3} {4}",
@@ -797,8 +808,42 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
                         entry.SourceBook,
                         entry.Page),
                     () => SelectAsync(snapshot, entry),
-                    automationId: $"career-cyberware-source-{entry.SourceId.Value:N}"));
+                    automationId: $"career-cyberware-source-{entry.SourceId.Value:N}");
+                rows.Add((entry.Name, entry.SourceBook, entry.Page, row));
+                _body.Add(row);
             }
+        }
+
+        // Keep the input and exact-source rows mounted: typing only changes visibility.
+        // Each render owns its filter; detached controls cannot change a newer catalog.
+        long appearance = CaptureAppearanceGeneration();
+        search.TextChanged += (_, args) =>
+        {
+            if (!_body.IsEnabled || !ReferenceEquals(search.Parent, _body)
+                || !IsCurrentAppearanceGeneration(appearance)) return;
+            Filter(args.NewTextValue);
+        };
+        Filter(search.Text);
+
+        void Filter(string? text)
+        {
+            string query = text?.Trim() ?? string.Empty;
+            bool any = false;
+            foreach (var group in groups)
+            {
+                bool categoryMatches = group.Category.Contains(query, StringComparison.OrdinalIgnoreCase);
+                bool groupMatches = false;
+                foreach (var (name, book, page, row) in group.Rows)
+                {
+                    row.IsVisible = categoryMatches || name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || book.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || page.Contains(query, StringComparison.OrdinalIgnoreCase);
+                    groupMatches |= row.IsVisible;
+                }
+                group.Heading.IsVisible = groupMatches;
+                any |= groupMatches;
+            }
+            noResults.IsVisible = !any;
         }
     }
 

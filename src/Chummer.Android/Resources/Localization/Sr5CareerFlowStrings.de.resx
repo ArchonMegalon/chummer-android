@@ -5741,4 +5741,5 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Whole-number percentage" xml:space="preserve"><value>Ganzzahliger Prozentsatz</value></data>
   <data name="Your choices changed. Update the price and Essence before reviewing or confirming." xml:space="preserve"><value>Deine Auswahl hat sich geändert. Aktualisiere Preis und Essenz, bevor du den Kauf prüfst oder bestätigst.</value></data>
   <data name="Your saved purchase progress was restored." xml:space="preserve"><value>Dein gespeicherter Kaufstand wurde wiederhergestellt.</value></data>
+  <data name="No matching cyberware." xml:space="preserve"><value>Keine passende Cyberware.</value></data>
 </root>
