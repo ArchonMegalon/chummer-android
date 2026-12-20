@@ -245,6 +245,16 @@ internal static partial class AfterRunAuthorityHarness
         using var alerts = new IssuedPageAlerts(page, window);
         await alerts.PreflightAsync();
         alerts.Messages.Clear();
+        var outcomeShown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? dismissOutcome = null;
+        if (privacyBackend is not null)
+        {
+            alerts.HoldNextInformation = dismiss =>
+            {
+                dismissOutcome = dismiss;
+                outcomeShown.TrySetResult(true);
+            };
+        }
         var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
             .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
         var actionGate = (NativePageActionGate)typeof(NativePageBase)
@@ -549,6 +559,42 @@ internal static partial class AfterRunAuthorityHarness
                     checkpointBackend.ContinueWrite.Set();
                 }
             }
+            if (privacyBackend is not null)
+            {
+                await outcomeShown.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                ActivityIndicator saving = IssuedElements(page).OfType<ActivityIndicator>()
+                    .Single(indicator => indicator.AutomationId == "sr5-playtime-damage-physical-saving");
+                string journalWhileOpen = aBackend.Read();
+                string reservationWhileOpen = reservationBackend.Read();
+                var stateWhileOpen = runtime.Presenter.State;
+                CheckRetiredFeedback();
+                DamageReviewDispatchRequire(!pending!.IsCompleted && actionGate.IsClaimed
+                        && IssuedElements(page).Contains(originalButton)
+                        && !saving.IsRunning && !saving.IsVisible
+                        && originalButton.Text == Sr5CareerFlowStrings.Text("Damage outcome unknown")
+                        && originalIdentity.Text == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
+                        && !originalButton.IsEnabled
+                        && !IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled,
+                    "An open terminal damage dialog retained saving feedback, refreshed the review or unlocked its controls.");
+                Deliver(originalButton);
+                await Task.Yield();
+                var stateAfterDuplicate = runtime.Presenter.State;
+                DamageReviewDispatchRequire(!pending.IsCompleted && actionGate.IsClaimed
+                        && stateAfterDuplicate.DisplayOwnerContext == stateWhileOpen.DisplayOwnerContext
+                        && stateAfterDuplicate.WorkspaceId == stateWhileOpen.WorkspaceId
+                        && stateAfterDuplicate.ContentRevision == stateWhileOpen.ContentRevision
+                        && stateAfterDuplicate.SavedRevision == stateWhileOpen.SavedRevision
+                        && aBackend.Read() == journalWhileOpen
+                        && reservationBackend.Read() == reservationWhileOpen
+                        && privacyBackend.WriteFailures == 1 && navigationObserver.PopCalls == 0
+                        && !originalButton.IsEnabled && !saving.IsRunning && !saving.IsVisible
+                        && originalButton.Text == Sr5CareerFlowStrings.Text("Damage outcome unknown")
+                        && originalIdentity.Text == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
+                    "A duplicate Confirm during the terminal dialog repeated the mutation or changed its outcome.");
+                dismissOutcome!();
+                dismissOutcome = null;
+            }
             await JoinPendingAsync();
             CheckRetiredFeedback();
             if (checkpointBackend is not null)
@@ -638,6 +684,8 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "committed-redraw") runtime.Coordinator.Changed -= RedrawAfterSave;
             checkpointBackend?.ContinueWrite.Set();
             if (gateHeld) activation.Release();
+            alerts.HoldNextInformation = null;
+            dismissOutcome?.Invoke();
             if (pending is not null && !unjoined) await JoinPendingAsync();
             if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
         }
@@ -721,7 +769,7 @@ internal static partial class AfterRunAuthorityHarness
             : scenario == "departure" ? [rootPage, page, expectedTop] : [rootPage, page];
         DamageReviewDispatchRequire(ReferenceEquals(navigation.CurrentPage, expectedTop)
                 && navigation.Navigation.NavigationStack.SequenceEqual(expectedStack)
-                && clicks == (scenario is "duplicate" or "saving-refresh" or "saving-reentry" ? 2 : 1),
+                && clicks == (scenario is "duplicate" or "private-save" or "saving-refresh" or "saving-reentry" ? 2 : 1),
             "An old review replaced a newer route or did not exercise the intended callback count.");
         Require(owners.TryAcquire(owners.Capture(), out var releasedLease),
             "SETUP: live owner admission unavailable after joined review.");
