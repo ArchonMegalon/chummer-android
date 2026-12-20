@@ -55,19 +55,27 @@ internal static partial class AfterRunAuthorityHarness
         fixture.CompletionResponse = (path, body) =>
         {
             sent.Add((path, (JsonObject)body.DeepClone()));
-            return CompletionReply(path.EndsWith("/open", StringComparison.Ordinal)
+            if (path == RoundRoute + "/operations/" + Chummer.Run.Contracts.Completion.CompletionHostedIdentity.OperationId(round))
+                return new(HttpStatusCode.NotFound);
+            var reply = CompletionReply(path.EndsWith("/open", StringComparison.Ordinal)
                 ? CompletionObservation(open) : path.EndsWith("/cancel", StringComparison.Ordinal)
                 ? CompletionObservation(open, 4, 2) with { State = "canceled", CancellationRequested = true, CanDispatch = false }
                 : CompletionObservation(open, 3, 2));
+            if (sent.Count == 1) reply.Headers.Add("Chummer-Starter-Languages", "de fr it");
+            return reply;
         };
         foreach (var call in new[] { (open, false, false), (round, false, false),
             (round, false, true), (round, true, false) })
         {
             var result = await runtime.Coordinator.SendCreationCompletionCommandAsync(owner,
                 call.Item1, call.Item2, call.Item3, true, () => true);
-            Require(result.Outcome == AndroidCompletionRoundOutcome.Response, "Coordinator lost the signed response.");
+            Require(result.Outcome == AndroidCompletionRoundOutcome.Response,
+                $"Coordinator lost the signed response ({result.Outcome}, requests {sent.Count}).");
+            Require(runtime.Coordinator.StarterLanguages == "de fr it",
+                "A signed region hint was lost on a subsequent headerless reply.");
         }
-        Require(sent.Select(row => row.Path).SequenceEqual(new[] { "/open", "/round", "/status", "/cancel" }
+        Require(sent.Select(row => row.Path).SequenceEqual(new[] { "/open", "/round",
+                "/operations/" + Chummer.Run.Contracts.Completion.CompletionHostedIdentity.OperationId(round), "/status", "/cancel" }
             .Select(suffix => RoundRoute + suffix)), "AI dispatch did not use the canonical signed client routes.");
         Require(JsonNode.DeepEquals(sent[0].Body, JsonSerializer.SerializeToNode(open, RoundTestJson))
             && JsonNode.DeepEquals(sent[1].Body, JsonSerializer.SerializeToNode(round, RoundTestJson)),
@@ -78,7 +86,7 @@ internal static partial class AfterRunAuthorityHarness
                 "Recovery replaced the original operation identity.");
         // ContinuationAccountFixture verifies the production RSA proof over the
         // exact POST body/path and grant/installation. No provider is called.
-        Require(fixture.CompletionRequests == 4, "Coordinator replayed a paid dispatch.");
+        Require(fixture.CompletionRequests == 5, "Coordinator replayed a paid dispatch.");
 
         fixture.CompletionResponse = (_, body) =>
         {
@@ -88,11 +96,12 @@ internal static partial class AfterRunAuthorityHarness
         var refusal = await runtime.Coordinator.SendCreationCompletionCommandAsync(owner, open,
             false, false, true, () => true);
         Require(refusal.Outcome == AndroidCompletionRoundOutcome.CompleteAuthorityUnavailable
-            && refusal.Response is null && fixture.CompletionRequests == 5,
+            && refusal.Response is null && fixture.CompletionRequests == 6,
             "Fixed Complete refusal was hidden or turned into a fallback.");
         Require(RunnerSessionCoordinator.AiTransportBlocked(refusal).Blockers
             .SequenceEqual(new[] { "completion.round.complete-capability-unavailable" }),
             "The stable actionable refusal key changed.");
+        Console.WriteLine("PASS signed language hint, headerless recovery, original identity and refusal without replay");
     }
 
     private static async Task NativeCompletionAiOptOutAndNoLinkAsync(string contentRoot)
@@ -149,16 +158,22 @@ internal static partial class AfterRunAuthorityHarness
             { Original = replacement, LastCommand = replacement }),
             "Restart lost the original identity or admitted another operation.");
 
-        fixture.CompletionResponse = (_, _) => CompletionReply(CompletionObservation(open));
+        fixture.CompletionResponse = (route, _) =>
+        {
+            if (route == RoundRoute + "/operations/" + Chummer.Run.Contracts.Completion.CompletionHostedIdentity.OperationId(open))
+                return new(HttpStatusCode.NotFound);
+            Require(route == RoundRoute + "/status", "Unexpected paid route on status recovery.");
+            return CompletionReply(CompletionObservation(open));
+        };
         var status = await runtime.Coordinator.SendCreationCompletionCommandAsync(owner, retained.LastCommand,
             false, true, false, () => true);
         Require(status.Response is not null && cold.ReadRounds().Single() == retained
-            && fixture.CompletionRequests == 2, "Status reset the paid fence.");
+            && fixture.CompletionRequests == 3, "Status reset the paid fence.");
         fixture.CompletionResponse = (_, _) => throw new HttpRequestException("Synthetic cancel reply loss");
         var canceled = await runtime.Coordinator.SendCreationCompletionCommandAsync(owner, retained.LastCommand,
             true, false, false, () => true);
         Require(canceled.Response is null && canceled.RequiresStatusReconciliation
-            && cold.ReadRounds().Single() == retained && fixture.CompletionRequests == 3,
+            && cold.ReadRounds().Single() == retained && fixture.CompletionRequests == 4,
             "Transport cancellation was treated as a remote acknowledgement.");
 
         var round = CompletionAttempt(open);
@@ -310,6 +325,8 @@ internal static partial class AfterRunAuthorityHarness
                     original with { Open = null, Round = 2, ExpectedVersion = 3 });
                 fixture.CompletionResponse = (path, _) =>
                 {
+                    if (path == RoundRoute + "/operations/" + Chummer.Run.Contracts.Completion.CompletionHostedIdentity.OperationId(dispatched.LastCommand))
+                        return new(HttpStatusCode.NotFound);
                     Require(path.EndsWith("/status", StringComparison.Ordinal),
                         "Cold discard dispatched work or canceled instead of reading status.");
                     return CompletionReply(pending
@@ -380,7 +397,7 @@ internal static partial class AfterRunAuthorityHarness
                 && retired.Retirement?.Disposition == CompletionRoundDisposition.Discarded
                 && !cold.Coordinator.CanDiscardRecoveredCreationCompletionAi()
                 && !await cold.Coordinator.HasCreationCompletionAiCustodyAsync()
-                && fixture.CompletionRequests == 4 && fixture.ContinuationRequests == 0,
+                && fixture.CompletionRequests == 8 && fixture.ContinuationRequests == 0,
                 "Cold explicit discard lost history, replayed provider work or remained active.");
             AssertCompletionFilesUnchanged(cold, files);
             Console.WriteLine("PASS native reconstructed coordinator: fresh status, pending/page/cancel refusal, explicit discard and no mutation/replay");
