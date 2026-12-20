@@ -508,7 +508,10 @@ public sealed partial class AndroidAccountLinkService : IAndroidWorkspaceContinu
                     CryptographicOperations.ZeroMemory(signature);
                     throw;
                 }
-            });
+            })
+        {
+            ObserveStarterLanguages = StarterLanguageObserver(expected, grant)
+        };
 
     private static AndroidWorkspaceContinuationItem ReadContinuationRow(JsonElement row, string ownerId)
     {

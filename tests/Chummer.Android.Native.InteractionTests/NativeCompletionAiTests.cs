@@ -101,7 +101,14 @@ internal static partial class AfterRunAuthorityHarness
         Require(RunnerSessionCoordinator.AiTransportBlocked(refusal).Blockers
             .SequenceEqual(new[] { "completion.round.complete-capability-unavailable" }),
             "The stable actionable refusal key changed.");
+        await fixture.LinkAsync("other-subject", "native-ai-dispatch-other");
+        Require(fixture.Account.StarterLanguages is null && runtime.Coordinator.StarterLanguages is null,
+            "The previous account's regional hint was used by a different owner.");
+        await fixture.LinkAsync("subject", "native-ai-dispatch-new-grant");
+        Require(fixture.Account.StarterLanguages is null && fixture.CompletionRequests == 6,
+            "Relinking revived the old language hint or dispatched another request.");
         Console.WriteLine("PASS signed language hint, headerless recovery, original identity and refusal without replay");
+        Console.WriteLine("PASS retired language hints stay unavailable across A -> B -> A");
     }
 
     private static async Task NativeCompletionAiOptOutAndNoLinkAsync(string contentRoot)
@@ -266,6 +273,15 @@ internal static partial class AfterRunAuthorityHarness
         var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
         await HydrateFinalizationOwnerAsync(runtime, owners, before);
         var (_, proposal, career) = await PrepareCompletionReviewAsync(runtime, owners, ui);
+        var display = runtime.Coordinator.State;
+        const string digest = "same-snapshot";
+        Require(CreationCompletionPage.CanRetainLanguage(display, display with { }, digest, digest)
+            && !CreationCompletionPage.CanRetainLanguage(display, display, digest, "changed")
+            && !CreationCompletionPage.CanRetainLanguage(display, display with { WorkspaceId = null }, digest, digest)
+            && !CreationCompletionPage.CanRetainLanguage(display, display with { DisplayOwnerContext = null }, digest, digest)
+            && !CreationCompletionPage.CanRetainLanguage(display, display, null, digest),
+            "A language override must stay with exactly the same owner, runner and inputs.");
+        Console.WriteLine("PASS manual language preference retained only for unchanged creation inputs");
         var draft = (await runtime.Coordinator.ReviewCreationCompletionDraftAsync(proposal)).Value!;
         Require(draft is not null, "SETUP: a genuine separate Core draft review is required.");
         var files = CompletionFiles(runtime);

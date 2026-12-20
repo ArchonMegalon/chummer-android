@@ -81,7 +81,22 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
     };
 
     private readonly AndroidAccountLinkHttpTransport _httpTransport;
-    internal string? StarterLanguages => _httpTransport.StarterLanguages;
+    // The owner object is unique to a single linked generation, even on A -> B -> A.
+    // A retired response cannot update the new owner's suggestion or keep an owner alive.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<AndroidAccountOwnerState, LanguageHints>
+        _starterHints = new();
+    private sealed class LanguageHints
+    {
+        private sealed record Hint(string Languages, long ObservedAt);
+        private Hint? _last;
+        internal void Observe(string languages) =>
+            Volatile.Write(ref _last, new Hint(languages, System.Diagnostics.Stopwatch.GetTimestamp()));
+        internal string? Current => Volatile.Read(ref _last) is { } hint
+            && System.Diagnostics.Stopwatch.GetElapsedTime(hint.ObservedAt) < TimeSpan.FromHours(1) ? hint.Languages : null;
+    }
+
+    internal string? StarterLanguages => OwnerAuthority.Capture() is { DeviceLocal: false } owner
+        && _starterHints.TryGetValue(owner, out var hints) ? hints.Current : null;
     private readonly IAndroidSystemService _systemService;
     private readonly AndroidAccountLinkKeyAuthority _keyAuthority;
     private readonly IAndroidAccountLinkKeyMetadataStore _metadataStore;
@@ -2174,13 +2189,24 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
             && string.Equals(subject, subject.Trim(), StringComparison.Ordinal)
             && !subject.Any(char.IsControl);
 
+    private Action<string>? StarterLanguageObserver(AndroidAccountOwnerState? owner, StoredGrant grant)
+    {
+        return owner is { DeviceLocal: false, SubjectId: not null }
+            && owner.InstallationId == grant.InstallationId && owner.GrantId == grant.GrantId
+            && owner.SubjectId == grant.SubjectId
+            ? _starterHints.GetValue(owner, static _ => new LanguageHints()).Observe : null;
+    }
+
     private AndroidAccountLinkRequestAuthority CreateRequestAuthority(StoredGrant grant)
         => new(
             grant.InstallationId,
             grant.GrantId,
             grant.AccessToken,
             DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            (canonical, token) => _keyAuthority.SignAsync(grant.Identity, canonical, token));
+            (canonical, token) => _keyAuthority.SignAsync(grant.Identity, canonical, token))
+        {
+            ObserveStarterLanguages = StarterLanguageObserver(OwnerAuthority.Capture(), grant)
+        };
 
     private static bool IsUsableGrant(GrantContract? grant, string expectedInstallationId)
         => grant is not null

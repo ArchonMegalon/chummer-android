@@ -11,11 +11,6 @@ namespace Chummer.Android.Platform;
 
 internal sealed class AndroidAccountLinkHttpTransport : IDisposable
 {
-    private sealed record StarterHint(string Languages, long ObservedAt);
-    private StarterHint? _starterHint;
-    internal string? StarterLanguages => Volatile.Read(ref _starterHint) is { } hint
-        && Stopwatch.GetElapsedTime(hint.ObservedAt) < TimeSpan.FromHours(1) ? hint.Languages : null;
-
     internal static string? ReadStarterLanguages(HttpResponseHeaders headers)
     {
         if (!headers.TryGetValues("Chummer-Starter-Languages", out var values)) return null;
@@ -224,10 +219,10 @@ internal sealed class AndroidAccountLinkHttpTransport : IDisposable
         {
             _requestStarts.Add(response, new RequestStart(startedAt, budget));
             CaptureResponseAuthorization(response);
-            // Advisory only, scoped to this transport. Never persist or forward location data.
-            if (authority is not null && response.IsSuccessStatusCode
+            // A late response can update only the cache captured for its original request.
+            if (authority?.ObserveStarterLanguages is { } observe && response.IsSuccessStatusCode
                 && ReadStarterLanguages(response.Headers) is { } languages)
-                Volatile.Write(ref _starterHint, new StarterHint(languages, Stopwatch.GetTimestamp()));
+                observe(languages);
             return response;
         }
 
@@ -882,6 +877,7 @@ internal sealed class AndroidAccountLinkRequestAuthority
 
     internal string InstallationId { get; }
     internal string GrantId { get; }
+    internal Action<string>? ObserveStarterLanguages { get; init; }
     internal string AccessToken { get; }
     internal long IssuedAtUnixSeconds { get; }
 

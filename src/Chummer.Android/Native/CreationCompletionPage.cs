@@ -143,6 +143,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         var display = original;
         bool keepSourceChoices = IsSourceRecoveryRunner(display);
         bool keepLinkChoices = IsAccountLinkRunner(display) || keepSourceChoices;
+        var previousDisplay = _display;
+        var languageInputs = _languagePickedByPlayer ? _inputs?.SnapshotDigest : null;
         var observations = new List<LoadObservation>();
         LoadObservations = observations;
         string stage = "completion-inputs";
@@ -235,6 +237,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
             Observe(suggestion.Outcome, suggestion.Blockers);
             if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
             _inputs = inputs;
+            // A picker preference can survive leaving and reopening this page. A reviewed
+            // proposal and its approval are always discarded on a fresh load.
+            if (!CanRetainLanguage(previousDisplay, display, languageInputs, inputs.SnapshotDigest))
+            {
+                _nativeLanguageId = null;
+                _languagePickedByPlayer = false;
+            }
             if (keepSourceChoices)
             {
                 // Preferences are not approvals. Rebind only a still available preference
@@ -275,8 +284,6 @@ public sealed partial class CreationCompletionPage : NativePageBase
             }
             if (!keepLinkChoices)
             {
-                _nativeLanguageId = null;
-                _languagePickedByPlayer = false;
                 _preferredTradition = null;
                 _preferredStream = null;
             }
@@ -675,6 +682,17 @@ public sealed partial class CreationCompletionPage : NativePageBase
         return null;
     }
 
+    internal static bool CanRetainLanguage(CharacterOverviewState? previous, CharacterOverviewState current,
+        string? previousDigest, string? currentDigest) =>
+        !string.IsNullOrEmpty(previousDigest) && previousDigest == currentDigest
+        && previous?.DisplayOwnerContext is { IsValid: true } owner
+        && previous.Session.OwnerContext == owner && current.DisplayOwnerContext == owner
+        && current.Session.OwnerContext == owner
+        && previous.WorkspaceId is not null && previous.WorkspaceId == current.WorkspaceId
+        && previous.Session.ActiveWorkspaceId == previous.WorkspaceId
+        && current.Session.ActiveWorkspaceId == current.WorkspaceId
+        && previous.ContentRevision == current.ContentRevision && previous.SavedRevision == current.SavedRevision;
+
     private void RefreshSuggestedLanguage(CharacterCreationCompletionReviewInputs inputs)
     {
         if (_proposal is not null) return;
@@ -686,12 +704,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
             return;
         }
         var catalog = inputs.Skills.Authority.KnowledgeSkills;
-        if (_languagePickedByPlayer && catalog.Any(row => row.CanBeNativeLanguage && row.SourceSkillId == _nativeLanguageId))
-            return;
-        _languagePickedByPlayer = false;
         // Never suggest converting a paid skill into a native slot.
         var available = catalog.Where(row => !selected.Any(skill =>
             skill.Kind == row.Kind && skill.SourceSkillId == row.SourceSkillId)).ToArray();
+        if (_languagePickedByPlayer && available.Count(row => row.CanBeNativeLanguage && row.SourceSkillId == _nativeLanguageId) == 1)
+            return;
+        _languagePickedByPlayer = false;
         _nativeLanguageId = SuggestStarterLanguage(available, Coordinator.StarterLanguages,
             CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
     }
