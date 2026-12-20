@@ -133,6 +133,9 @@ public sealed class SpiritNameChoicePage : NativePageBase
             var saved = await Coordinator.ConfirmCareerSpiritFetteringAsync(review, Current, default);
             if (!Current()) return;
             if (saved?.Status == CareerSpiritFetteringStatus.Saved) await Navigation.PopAsync();
+            else if (saved?.Status == CareerSpiritFetteringStatus.NotStarted)
+                await DisplayAlertAsync(Sr5CareerFlowStrings.Text("Career · Spirits and sprites"),
+                    CareerSpiritFetteringPage.NotStartedNotice, Sr5CareerFlowStrings.Text("OK"));
             else await DisplayAlertAsync("Saved result pending", "Check the original saved result in Career · Spirits and sprites.", "OK");
             return;
         }

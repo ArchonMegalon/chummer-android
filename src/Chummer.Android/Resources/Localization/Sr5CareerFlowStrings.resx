@@ -1525,6 +1525,7 @@ Group name: {8}</value></data>
   <data name="Review converting this Sprite to a Free Sprite." xml:space="preserve"><value>Review converting this Sprite to a Free Sprite.</value></data>
   <data name="Review Fetter, Sprite Pet, or Unfetter for an owned entity." xml:space="preserve"><value>Review Fetter, Sprite Pet, or Unfetter for an owned entity.</value></data>
   <data name="Fettering is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>Fettering is unavailable. Reopen this saved runner to check its state.</value></data>
+  <data name="Couldn't start this change. Check free space and unfinished spirit or sprite changes." xml:space="preserve"><value>Couldn't start this change. Check free space and unfinished spirit or sprite changes.</value></data>
   <data name="A fettering result is pending. Check the original operation before making another change." xml:space="preserve"><value>A fettering result is pending. Check the original operation before making another change.</value></data>
   <data name="Make Sprite Pet" xml:space="preserve"><value>Make Sprite Pet</value></data>
   <data name="Fetter Spirit" xml:space="preserve"><value>Fetter Spirit</value></data>

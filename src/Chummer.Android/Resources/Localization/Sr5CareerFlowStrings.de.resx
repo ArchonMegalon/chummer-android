@@ -1373,6 +1373,7 @@ Gruppenname: {8}</value></data>
   <data name="Review converting this Sprite to a Free Sprite." xml:space="preserve"><value>Die Umwandlung dieses Sprites in einen freien Sprite prüfen.</value></data>
   <data name="Review Fetter, Sprite Pet, or Unfetter for an owned entity." xml:space="preserve"><value>Fesseln, Sprite-Haustier oder Entfesseln einer vorhandenen Entität prüfen.</value></data>
   <data name="Fettering is unavailable. Reopen this saved runner to check its state." xml:space="preserve"><value>Fesseln ist nicht verfügbar. Diesen gespeicherten Runner erneut öffnen, um den Zustand zu prüfen.</value></data>
+  <data name="Couldn't start this change. Check free space and unfinished spirit or sprite changes." xml:space="preserve"><value>Die Änderung konnte nicht gestartet werden. Prüfe den freien Speicherplatz und offene Änderungen an Geistern oder Sprites.</value></data>
   <data name="A fettering result is pending. Check the original operation before making another change." xml:space="preserve"><value>Ein Ergebnis zum Fesseln ist offen. Den ursprünglichen Vorgang vor einer weiteren Änderung prüfen.</value></data>
   <data name="Make Sprite Pet" xml:space="preserve"><value>Sprite zum Haustier machen</value></data>
   <data name="Fetter Spirit" xml:space="preserve"><value>Geist fesseln</value></data>

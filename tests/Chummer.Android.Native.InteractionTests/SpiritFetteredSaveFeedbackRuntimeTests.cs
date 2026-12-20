@@ -193,7 +193,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunCareerSpiritFeedbackAsync(string contentRoot, IssuedPageUiContext ui)
     {
         foreach (bool sprite in new[] { false, true })
-        foreach (string scenario in new[] { "saved", "lost-reply", "owner-aba", "stop", "stop-preview", "preview-error", "stop-recovery" })
+        foreach (string scenario in new[] { "saved", "lost-reply", "owner-aba", "stop", "stop-preview", "preview-error", "stop-recovery", "journal-full" })
         {
             var owners = new ControlledLinkedOwner();
             owners.Set(ContactsOwnerA);
@@ -292,6 +292,53 @@ internal static partial class AfterRunAuthorityHarness
             Require(probe.Commits == 0 && runtime.Coordinator.State.ContentRevision == 1, "Cancel submitted a Career mutation.");
             await Tap(Button(reviewId));
             var confirm = Button("sr5-career-spirit-fettering-confirm");
+            if (scenario == "journal-full")
+            {
+                Require(confirm.IsEnabled, "SETUP: valid Career preview did not enable Confirm.");
+                string directory = Path.Combine(runtime.StateDirectory, "spirit-feedback");
+                Directory.CreateDirectory(directory);
+                var files = Enumerable.Range(0, 128).ToDictionary(
+                    i => Path.Combine(directory, $"unrelated-{i:D3}.json"),
+                    i => System.Text.Encoding.UTF8.GetBytes($"Synthetic unrelated entry {i}"));
+                foreach (var file in files) File.WriteAllBytes(file.Key, file.Value);
+                var before = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+                try
+                {
+                    await Tap(confirm);
+                    RequireClearedProgress();
+                    Require(IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-career-spirit-fettering-notice").Text
+                        == Sr5CareerFlowStrings.Text("Couldn't start this change. Check free space and unfinished spirit or sprite changes."),
+                        "Journal capacity failure lacked the exact localized not-started notice.");
+                    Require(!IssuedElements(page).Any(element => element.AutomationId is "sr5-career-spirit-fettering-pending"
+                        or "sr5-career-spirit-fettering-recover" or "sr5-career-spirit-fettering-confirm"
+                        or "sr5-career-spirit-fettering-cancel") && Button(reviewId).IsEnabled && !Button(stopId).IsVisible,
+                        "Journal capacity failure retained confirmation, pending recovery or blocked a new review.");
+                    await Tap(confirm); // The consumed confirmation must remain inert.
+                    await Tap(Button(reviewId));
+                    Require(Button("sr5-career-spirit-fettering-confirm").IsEnabled
+                        && !IssuedElements(page).OfType<Label>().Any(label => label.AutomationId == "sr5-career-spirit-fettering-notice"),
+                        "Journal capacity failure prevented a fresh review or retained its error.");
+                    ((IButtonController)Button("sr5-career-spirit-fettering-cancel")).SendClicked();
+                    RequireClearedProgress();
+                    Require(probe.Commits == 0 && probe.Lookups == 0 && probe.Finalizes == 0 && !probe.Entered.Task.IsCompleted
+                        && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && alerts.Titles.Count == 0
+                        && ReferenceEquals(nav.CurrentPage, page), "Journal capacity failure dispatched a service call or left a pending receipt.");
+                    Require(Directory.GetFileSystemEntries(directory).Length == 128
+                        && files.All(file => File.Exists(file.Key) && File.ReadAllBytes(file.Key).SequenceEqual(file.Value)),
+                        "Journal capacity failure altered unrelated files or left a new entry.");
+                    var after = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+                    Require(after.Document.Content == before.Document.Content && after.ContentRevision == before.ContentRevision
+                        && after.SavedRevision == before.SavedRevision && runtime.Coordinator.State.ContentRevision == before.ContentRevision
+                        && runtime.Coordinator.State.SavedRevision == before.SavedRevision, "Journal capacity failure altered the runner.");
+                    Console.WriteLine($"PASS SpiritFettered Career/{entity}/{scenario}");
+                }
+                finally
+                {
+                    SpiritFeedbackLifecycle(page, "OnDisappearing");
+                    probe.Release.Dispose();
+                }
+                continue;
+            }
             Task action = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
             try
             {
@@ -371,6 +418,7 @@ internal static partial class AfterRunAuthorityHarness
             }
         }
         Console.WriteLine("PASS SpiritFettered 14 real Core Career page cases");
+        Console.WriteLine("PASS SpiritFettered 2 full-journal Career page cases");
     }
 
     public class SpiritCareerFeedbackProbe : DispatchProxy
@@ -378,12 +426,19 @@ internal static partial class AfterRunAuthorityHarness
         public ICharacterCareerSpiritFetteringService Inner = null!;
         public string Scenario = "";
         public string? PendingRead;
-        public int Commits, Lookups, Lists;
+        public int Commits, Lookups, Lists, Finalizes;
         public TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release = new();
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method!.Name == "List") Lists++;
+            if (method.Name == nameof(ICharacterCareerSpiritFetteringService.FinalizeDispatch)) Finalizes++;
+            if (Scenario == "journal-full" && method.Name is "Commit" or "Lookup" or nameof(ICharacterCareerSpiritFetteringService.FinalizeDispatch))
+            {
+                if (method.Name == "Commit") Commits++;
+                if (method.Name == "Lookup") Lookups++;
+                throw new InvalidOperationException("Full journal must not dispatch a service commit, lookup or finalize.");
+            }
             if (method.Name == PendingRead)
             {
                 Entered.TrySetResult();
