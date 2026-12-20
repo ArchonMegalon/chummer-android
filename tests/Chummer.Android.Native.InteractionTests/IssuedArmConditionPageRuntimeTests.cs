@@ -514,6 +514,7 @@ internal static partial class AfterRunAuthorityHarness
         private readonly object? _priorSubscription;
         public List<string> Titles { get; } = [];
         public List<string> Messages { get; } = [];
+        public Action<Action>? HoldNextInformation { get; set; }
         public IssuedPageAlerts(Page page, Window window, Action<AlertArguments>? confirm = null, string? informationalDismiss = null)
         {
             _page = page;
@@ -544,7 +545,14 @@ internal static partial class AfterRunAuthorityHarness
                     "Headless adapter cannot answer confirmation or a non-informational dialog.");
                 Titles.Add(args.Title ?? "");
                 Messages.Add(args.Message ?? "");
-                args.SetResult(false); // Informational OK dismissal only, never confirmation/receipt.
+                // Only informational OK dialogs reach this point. A test may inspect
+                // the page while this one is still waiting for dismissal.
+                if (HoldNextInformation is { } hold)
+                {
+                    HoldNextInformation = null;
+                    hold(() => args.SetResult(false));
+                }
+                else args.SetResult(false);
             };
             try
             {

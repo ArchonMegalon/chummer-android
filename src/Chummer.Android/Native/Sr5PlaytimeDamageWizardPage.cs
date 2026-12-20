@@ -781,7 +781,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             try
             {
                 StartSavingFeedback(elapsed, renderGeneration, appearanceGeneration);
-                await ConfirmAsync(renderGeneration, appearanceGeneration, identity);
+                await ConfirmAsync(renderGeneration, appearanceGeneration, identity, confirm, progress);
             }
             finally
             {
@@ -908,11 +908,22 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     ? Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
                     : Text("Nothing is saved until you confirm.");
 
-    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration, Label? identity)
+    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration, Label? identity,
+        Button confirm, ActivityIndicator progress)
     {
         bool IsCurrentReview()
             => renderGeneration == _renderGeneration
                && IsCurrentAppearanceGeneration(appearanceGeneration);
+
+        void ShowOutcome(string title, string guidance)
+        {
+            StopSavingFeedback();
+            progress.IsRunning = false;
+            progress.IsVisible = false;
+            if (!IsCurrentReview()) return;
+            confirm.Text = title;
+            if (identity is not null) identity.Text = guidance;
+        }
 
         if (!IsCurrentReview() || _journal.Phase != Sr5PlaytimeDamageTransactionPhase.Reviewed)
             return;
@@ -920,7 +931,8 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (before is null) return;
         if (!_journal.Quote.MatchesOriginal(before))
         {
-            StopSavingFeedback();
+            ShowOutcome(Text("Runner changed"),
+                Text("Reopen the Playtime damage wizard and review the current track."));
             await DisplayAlertAsync(
                 Text("Runner changed"),
                 Text("Reopen the Playtime damage wizard and review the current track."),
@@ -942,7 +954,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (!IsCurrentReview() || ProjectCurrent() != before) return;
         if (!began)
         {
-            StopSavingFeedback();
+            ShowOutcome(Text("Confirmation unavailable"), Sr5PlaytimeDamageWizardPage.JournalNotice(blocker));
             await DisplayAlertAsync(Text("Confirmation unavailable"),
                 Sr5PlaytimeDamageWizardPage.JournalNotice(blocker), Text("OK"));
             return;
@@ -970,7 +982,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
-            StopSavingFeedback();
+            ShowOutcome(Text("Damage outcome unknown"), Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice());
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
                 Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
@@ -985,7 +997,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             || saved.SavedRevision != observed.WorkspaceRevision)
         {
             if (!IsCurrentReview() || observed is null) return;
-            StopSavingFeedback();
+            ShowOutcome(Text("Damage outcome unknown"), Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice());
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
                 Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
@@ -1016,12 +1028,14 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (!completed)
         {
             if (!IsCurrentReview() || ProjectCurrent() is null) return;
+            ShowOutcome(Text("Damage outcome unknown"), Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice());
             await DisplayAlertAsync(
                 Text("Damage outcome unknown"),
                 Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice(),
                 Text("OK"));
             return;
         }
+        ShowOutcome(Text("Damage saved"), Text("Damage saved"));
         // The returning wizard shows the persisted change and owns the Done action.
         if (NativeTheme.TechnicalDetailsEnabled)
         {
