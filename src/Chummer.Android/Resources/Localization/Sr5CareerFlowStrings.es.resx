@@ -4878,8 +4878,8 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="The recipe could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>No se ha podido cargar la fórmula. Vuelve a cargar las dosis guardadas e inténtalo de nuevo.</value>
   </data>
-  <data name="No saved custom-drug stacks are available in this inventory projection." xml:space="preserve">
-    <value>Este inventario no contiene existencias guardadas de drogas personalizadas.</value>
+  <data name="No custom-drug stock is saved." xml:space="preserve">
+    <value>No hay existencias guardadas de drogas personalizadas.</value>
   </data>
   <data name="Review stack" xml:space="preserve">
     <value>Revisar existencias</value>
@@ -4902,11 +4902,11 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Saved dose uses" xml:space="preserve">
     <value>Usos de dosis guardados</value>
   </data>
-  <data name="Source stock recipes" xml:space="preserve">
-    <value>Recetas de las existencias</value>
+  <data name="Custom-drug stock" xml:space="preserve">
+    <value>Existencias de drogas personalizadas</value>
   </data>
-  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
-    <value>Elige existencias para consultar su receta. Los usos guardados se muestran por separado.</value>
+  <data name="Choose stock to inspect its recipe." xml:space="preserve">
+    <value>Elige existencias para consultar su receta.</value>
   </data>
   <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
     <value>Consulta el estado de las dosis guardadas y las recetas de las existencias.</value>
@@ -4916,6 +4916,9 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   </data>
   <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>No se pudo cargar el estado de las dosis guardadas. Recarga las dosis guardadas e inténtalo de nuevo.</value>
+  </data>
+  <data name="No saved dose uses or custom-drug stock. Open Career to manage custom drugs." xml:space="preserve">
+    <value>No hay usos de dosis ni existencias guardadas de drogas personalizadas. Abre Carrera para gestionar tus drogas personalizadas.</value>
   </data>
   <data name="No saved dose uses." xml:space="preserve">
     <value>No hay usos de dosis guardados.</value>
@@ -5312,8 +5315,8 @@ Origen del RCC: {2:D}</value>
   <data name="Ready for an attack test." xml:space="preserve">
     <value>Listo para una prueba de ataque.</value>
   </data>
-  <data name="Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time." xml:space="preserve">
-    <value>Datos de la fórmula proporcionados por Core. Estos valores no son bonificaciones aplicadas. Los modificadores de velocidad y duración no indican cuándo empieza ni cuándo termina el efecto.</value>
+  <data name="These recipe values are not applied bonuses. Speed and duration modifiers do not specify when effects start or end." xml:space="preserve">
+    <value>Estos valores de la receta no son bonificaciones aplicadas. Los modificadores de velocidad y duración no indican cuándo empiezan ni terminan los efectos.</value>
   </data>
   <data name="Restricted (+2)" xml:space="preserve">
     <value>Restringido (+2)</value>

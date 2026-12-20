@@ -4877,8 +4877,8 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="The recipe could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>The recipe could not be loaded. Reload saved doses and try again.</value>
   </data>
-  <data name="No saved custom-drug stacks are available in this inventory projection." xml:space="preserve">
-    <value>No saved custom-drug stacks are available in this inventory projection.</value>
+  <data name="No custom-drug stock is saved." xml:space="preserve">
+    <value>No custom-drug stock is saved.</value>
   </data>
   <data name="Review stack" xml:space="preserve">
     <value>Review stack</value>
@@ -4901,11 +4901,11 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Saved dose uses" xml:space="preserve">
     <value>Saved dose uses</value>
   </data>
-  <data name="Source stock recipes" xml:space="preserve">
-    <value>Source stock recipes</value>
+  <data name="Custom-drug stock" xml:space="preserve">
+    <value>Custom-drug stock</value>
   </data>
-  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
-    <value>Choose stock to inspect its recipe. Saved uses are shown separately.</value>
+  <data name="Choose stock to inspect its recipe." xml:space="preserve">
+    <value>Choose stock to inspect its recipe.</value>
   </data>
   <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
     <value>Review saved dose status and inspect source stock recipes.</value>
@@ -4915,6 +4915,9 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   </data>
   <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>Saved dose status could not be loaded. Reload saved doses and try again.</value>
+  </data>
+  <data name="No saved dose uses or custom-drug stock. Open Career to manage custom drugs." xml:space="preserve">
+    <value>No saved dose uses or custom-drug stock. Open Career to manage custom drugs.</value>
   </data>
   <data name="No saved dose uses." xml:space="preserve">
     <value>No saved dose uses.</value>
@@ -5311,8 +5314,8 @@ RCC source: {2:D}</value>
   <data name="Ready for an attack test." xml:space="preserve">
     <value>Ready for an attack test.</value>
   </data>
-  <data name="Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time." xml:space="preserve">
-    <value>Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time.</value>
+  <data name="These recipe values are not applied bonuses. Speed and duration modifiers do not specify when effects start or end." xml:space="preserve">
+    <value>These recipe values are not applied bonuses. Speed and duration modifiers do not specify when effects start or end.</value>
   </data>
   <data name="Restricted (+2)" xml:space="preserve">
     <value>Restricted (+2)</value>

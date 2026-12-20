@@ -4879,8 +4879,8 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="The recipe could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>Die Rezeptur konnte nicht geladen werden. Lade die gespeicherten Dosen neu und versuche es noch einmal.</value>
   </data>
-  <data name="No saved custom-drug stacks are available in this inventory projection." xml:space="preserve">
-    <value>Dieses Inventar enthält keine gespeicherten Vorräte eigener Drogen.</value>
+  <data name="No custom-drug stock is saved." xml:space="preserve">
+    <value>Kein Vorrat eigener Drogen gespeichert.</value>
   </data>
   <data name="Review stack" xml:space="preserve">
     <value>Vorrat ansehen</value>
@@ -4903,11 +4903,11 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   <data name="Saved dose uses" xml:space="preserve">
     <value>Gespeicherte Anwendungen</value>
   </data>
-  <data name="Source stock recipes" xml:space="preserve">
-    <value>Rezepte des Vorrats</value>
+  <data name="Custom-drug stock" xml:space="preserve">
+    <value>Vorrat eigener Drogen</value>
   </data>
-  <data name="Choose stock to inspect its recipe. Saved uses are shown separately." xml:space="preserve">
-    <value>Wähle einen Vorrat, um sein Rezept zu prüfen. Gespeicherte Anwendungen werden separat angezeigt.</value>
+  <data name="Choose stock to inspect its recipe." xml:space="preserve">
+    <value>Wähle einen Vorrat, um sein Rezept zu prüfen.</value>
   </data>
   <data name="Review saved dose status and inspect source stock recipes." xml:space="preserve">
     <value>Prüfe den gespeicherten Dosisstatus und die Rezepte des Vorrats.</value>
@@ -4917,6 +4917,9 @@ Gerätestufe {2} · Datenverarbeitung {3} · Programmplätze {4}</value>
   </data>
   <data name="Saved dose status could not be loaded. Reload saved doses and try again." xml:space="preserve">
     <value>Der gespeicherte Dosisstatus konnte nicht geladen werden. Lade die gespeicherten Dosen neu und versuche es erneut.</value>
+  </data>
+  <data name="No saved dose uses or custom-drug stock. Open Career to manage custom drugs." xml:space="preserve">
+    <value>Keine gespeicherten Anwendungen oder Vorräte eigener Drogen. Öffne Karriere, um eigene Drogen zu verwalten.</value>
   </data>
   <data name="No saved dose uses." xml:space="preserve">
     <value>Keine gespeicherten Anwendungen.</value>
@@ -5313,8 +5316,8 @@ RCC-Quelle: {2:D}</value>
   <data name="Ready for an attack test." xml:space="preserve">
     <value>Bereit für eine Angriffsprobe.</value>
   </data>
-  <data name="Recipe evidence from Core. These values are not applied bonuses. Speed and duration modifiers are not an onset time or an expiry time." xml:space="preserve">
-    <value>Rezeptdaten aus Core. Diese Werte werden nicht als Boni angewandt. Modifikatoren für Geschwindigkeit und Dauer sind keine Zeitpunkte für Wirkungseintritt oder Wirkungsende.</value>
+  <data name="These recipe values are not applied bonuses. Speed and duration modifiers do not specify when effects start or end." xml:space="preserve">
+    <value>Diese Rezeptwerte werden nicht als Boni angewandt. Modifikatoren für Geschwindigkeit und Dauer geben nicht an, wann Effekte beginnen oder enden.</value>
   </data>
   <data name="Restricted (+2)" xml:space="preserve">
     <value>Eingeschränkt (+2)</value>
