@@ -62,6 +62,10 @@ public sealed class PreferencesSr5CareerVehicleWorkshopCheckpointStore
         {
             Sr5CareerVehicleWorkshopCheckpoint? checkpoint =
                 JsonSerializer.Deserialize<Sr5CareerVehicleWorkshopCheckpoint>(payload, Json);
+            // Retain deserialized Undo evidence even when its checkpoint identity is
+            // invalid. Do not normalize it or discard it as an invalid draft.
+            if (checkpoint?.PendingUndo is not null)
+                return checkpoint;
             if (checkpoint?.BelongsTo(workspaceId) == true)
                 return checkpoint;
             if (checkpoint is not null
