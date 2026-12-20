@@ -34,6 +34,8 @@ internal static partial class AfterRunAuthorityHarness
             var revision = coordinator.State.ContentRevision;
             var files = new FileWorkspaceStore(runtime.StateDirectory);
             var saved = files.Get(runtime.Id).Value ?? throw new InvalidOperationException("Missing saved runner.");
+            await VerifySpecializationSelectionAsync(ui, runtime, host);
+            RequireSameRewardDocument(saved, files.Get(runtime.Id).Value!);
             foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "receipt", "pending", "owner" })
             {
                 var store = new MemoryBackend();
@@ -244,6 +246,141 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS specialization choices recovered in place, duplicate taps ignored, departure, journal and owner changes rejected.");
     }
 
+    private static async Task VerifySpecializationSelectionAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, SpecializationReadHost host)
+    {
+        var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing displayed owner.");
+        var store = new MemoryBackend();
+        var journal = new Sr5CareerSpecializationJournal(store, new MemoryBackend(), new MemoryBackend(),
+            new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+        var service = new DelayedSpecializationRead(runtime.Coordinator.State.ContentRevision) { SelectionChoices = true };
+        service.Release.TrySetResult();
+        var authority = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, runtime.Id);
+        var page = new Sr5CareerSpecializationWizardPage(runtime.Coordinator, authority);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        T Control<T>(string suffix) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == "sr5-career-specialization-" + suffix);
+        var skills = Control<Picker>("skill-picker");
+        var options = Control<Picker>("option-picker");
+        var custom = Control<Entry>("custom-name");
+        var quote = Control<Button>("quote");
+        var apply = Control<Button>("apply");
+        var review = Control<Label>("review-status");
+        void RequireNoReview(string reason) => Require(!apply.IsVisible && !apply.IsEnabled
+            && string.IsNullOrEmpty(review.Text), reason);
+        async Task ReviewAsync()
+        {
+            Require(quote.IsEnabled, "The current specialization must be reviewable.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)quote).SendClicked()));
+            var command = service.LastPreview ?? throw new InvalidOperationException("Missing specialization preview.");
+            var skill = service.Catalog!.Skills[skills.SelectedIndex];
+            var selection = options.SelectedIndex == skill.AvailableOptions.Count
+                ? new CharacterCareerSkillSpecializationSelection(custom.Text ?? string.Empty, CharacterCareerSkillSpecializationOptionKind.Custom, null)
+                : new CharacterCareerSkillSpecializationSelection(skill.AvailableOptions[options.SelectedIndex].Name,
+                    skill.AvailableOptions[options.SelectedIndex].Kind, skill.AvailableOptions[options.SelectedIndex].OptionIdentity);
+            Require(apply.IsVisible && apply.IsEnabled && command.Request.SkillIdentity == skill.Identity
+                && command.Request.Selection == selection && review.Text.Contains(selection.Name, StringComparison.Ordinal),
+                "Review lost the selected skill or structured/custom specialization identity.");
+        }
+        async Task RefreshAsync()
+        {
+            var notify = typeof(RunnerSessionCoordinator).GetMethod("NotifyChanged",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            notify.Invoke(runtime.Coordinator, null);
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        Task? pending = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(skills.Items.Count == 3 && options.Items.Count == 3 && skills.SelectedIndex == 0,
+                "The selection fixture needs structured options and two custom-only skills.");
+            options.SelectedIndex = 1;
+            await ReviewAsync();
+            await RefreshAsync();
+            Require(options.SelectedIndex == 1 && apply.IsEnabled && service.Previews == 1 && service.Reads == 1,
+                "An ordinary refresh changed a structured selection or repeated its preview/read.");
+            options.SelectedIndex = 2;
+            RequireNoReview("Changing the option retained the previous review.");
+            custom.Text = "Alleys";
+            await ReviewAsync();
+            custom.Text = "Rooftops";
+            RequireNoReview("Editing custom text retained the previous review.");
+            await ReviewAsync();
+            await RefreshAsync();
+            Require(options.SelectedIndex == 2 && custom.Text == "Rooftops" && apply.IsEnabled,
+                "An ordinary refresh discarded the custom choice or its current review.");
+            skills.SelectedIndex = 1;
+            Require(options.Items.Count == 1 && options.SelectedIndex == 0 && string.IsNullOrEmpty(custom.Text)
+                && custom.IsVisible && !quote.IsEnabled, "A custom name carried from a structured skill to another skill.");
+            RequireNoReview("Changing the skill retained the previous review.");
+            custom.Text = "Alleys";
+            await ReviewAsync();
+            skills.SelectedIndex = 2;
+            Require(options.Items.Count == 1 && options.SelectedIndex == 0 && string.IsNullOrEmpty(custom.Text)
+                && !quote.IsEnabled, "A custom name carried between two skills with no standard options.");
+            RequireNoReview("Changing between custom-only skills retained the previous review.");
+            custom.Text = "Rooftops";
+            await ReviewAsync();
+            await RefreshAsync();
+            Require(skills.SelectedIndex == 2 && options.SelectedIndex == 0 && custom.Text == "Rooftops" && apply.IsEnabled,
+                "An ordinary refresh discarded a custom-only skill selection.");
+
+            foreach (string edit in new[] { "skill", "option", "custom" })
+            foreach (bool restore in new[] { false, true })
+            {
+                skills.SelectedIndex = edit == "option" ? 0 : 1;
+                options.SelectedIndex = 0;
+                custom.Text = edit == "option" ? string.Empty : "Alleys";
+                service.PreviewEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                service.PreviewRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                int previews = service.Previews;
+                pending = ui.BeginAsyncVoid(() => ((IButtonController)quote).SendClicked());
+                await service.PreviewEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                Require(!quote.IsEnabled && !apply.IsEnabled && Control<ActivityIndicator>("loading").IsRunning,
+                    "An in-flight preview must disable confirmation and show progress.");
+                ((IButtonController)quote).SendClicked();
+                // Deliver an edit that was queued before the controls became disabled.
+                if (edit == "skill")
+                {
+                    skills.SelectedIndex = 2;
+                    if (restore) skills.SelectedIndex = 1;
+                    custom.Text = "Alleys";
+                }
+                else if (edit == "option")
+                {
+                    options.SelectedIndex = 1;
+                    if (restore) options.SelectedIndex = 0;
+                }
+                else
+                {
+                    custom.Text = "Rooftops";
+                    if (restore) custom.Text = "Alleys";
+                }
+                service.PreviewRelease.TrySetResult();
+                await JoinIssuedPageAsync(pending);
+                pending = null;
+                RequireNoReview($"A delayed preview restored the earlier {edit} choice (restored={restore}).");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                Require(service.Previews == previews + 1 && service.Reads == 1 && service.OtherCalls == 0 && string.IsNullOrEmpty(store.Read()),
+                    "An edited preview repeated a read/preview or dispatched/persisted a purchase.");
+                service.PreviewEntered = service.PreviewRelease = null;
+                await ReviewAsync();
+            }
+        }
+        finally
+        {
+            service.PreviewRelease?.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        Console.WriteLine("PASS specialization skill changes clear custom names; refresh preserves choices; completed and delayed previews retire on edits.");
+    }
+
     private static async Task VerifySpecializationLegacyAbandonAsync(NativeRewardRuntime runtime,
         SpecializationReadHost host, DelayedSpecializationRead service)
     {
@@ -370,10 +507,14 @@ internal static partial class AfterRunAuthorityHarness
         internal int Reads;
         internal int OtherCalls;
         internal CharacterCareerSpecializationCatalog? Catalog;
+        internal bool SelectionChoices;
+        internal int Previews;
+        internal CharacterCareerSpecializationCommand? LastPreview;
+        internal TaskCompletionSource? PreviewEntered, PreviewRelease;
 
         public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
-            if (Interlocked.Increment(ref Reads) == 1)
+            if (Interlocked.Increment(ref Reads) == 1 && !SelectionChoices)
                 return new(CharacterCareerSpecializationOutcome.Unavailable);
             Entered.TrySetResult();
             if (!Release.Task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException();
@@ -391,7 +532,15 @@ internal static partial class AfterRunAuthorityHarness
                 EnabledSkillGroupMemberCount: 2, SkillSpecializationsBlocked: false, SkillCategorySpecializationsBlocked: false,
                 new CharacterCareerSkillSpecializationSettings(7, 3, true), Modifiers: [], AvailableOptions: [option],
                 new(option.Name, option.Kind, option.OptionIdentity), "character", "source", "rule");
-            Catalog = new(binding, [skill], 0);
+            Catalog = SelectionChoices ? new(binding,
+                [skill with { AvailableOptions = [option, option with { Name = "Rooftops",
+                    OptionIdentity = new string('c', CharacterCareerSkillSpecializationRules.RevisionHexLength),
+                    SourceAnchor = "skills.xml:sneaking:rooftops" }] },
+                 skill with { Identity = new(Guid.NewGuid(), Guid.NewGuid(), CharacterCareerSkillKind.Active),
+                     SkillName = "Tracking", DictionaryKey = "Tracking", AvailableOptions = [] },
+                 skill with { Identity = new(Guid.NewGuid(), Guid.NewGuid(), CharacterCareerSkillKind.Active),
+                     SkillName = "Survival", DictionaryKey = "Survival", AvailableOptions = [] }], 0)
+                : new(binding, [skill], 0);
             return new(CharacterCareerSpecializationOutcome.Available, Catalog);
         }
 
@@ -401,7 +550,19 @@ internal static partial class AfterRunAuthorityHarness
             return new InvalidOperationException("Unexpected specialization operation.");
         }
         public CharacterCareerSpecializationPreviewResult Preview(OwnerContextStamp owner, CharacterCareerSpecializationBinding displayed,
-            CharacterCareerSpecializationRequest request) => throw Unexpected();
+            CharacterCareerSpecializationRequest request)
+        {
+            if (!SelectionChoices) throw Unexpected();
+            Interlocked.Increment(ref Previews);
+            var skill = Catalog!.Skills.Single(input => input.Identity == request.SkillIdentity) with { Selection = request.Selection };
+            Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(skill, out var quote) && quote.CanAdd,
+                "The selection fixture needs an available quote.");
+            var command = new CharacterCareerSpecializationCommand(request, displayed, quote);
+            LastPreview = command;
+            PreviewEntered?.TrySetResult();
+            if (PreviewRelease is { } release && !release.Task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException();
+            return new(CharacterCareerSpecializationOutcome.Available, command);
+        }
         public CharacterCareerSpecializationCommand Confirm(CharacterCareerSpecializationCommand preview) => throw Unexpected();
         public CharacterCareerSpecializationResult Commit(OwnerContextStamp owner, CharacterCareerSpecializationCommand command,
             CancellationToken cancellationToken = default) => throw Unexpected();

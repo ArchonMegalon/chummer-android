@@ -30,6 +30,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private CharacterCareerSpecializationCatalog? _catalog;
     private string[] _skillNames = [];
     private CharacterCareerSpecializationCommand? _preview;
+    private long _selectionRevision;
     private SpecializationNativeOutcome? _outcome;
     private Sr5CareerSpecializationCheckpoint? _legacy;
     private bool _busy;
@@ -68,8 +69,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             TextColor = NativeTheme.Text, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         _custom = NativeTheme.TextField("sr5-career-specialization-custom-name", value: null, placeholder: Text("Custom specialization"));
         _skills.SelectedIndexChanged += (_, _) => SelectSkill();
-        _options.SelectedIndexChanged += (_, _) => { _preview = null; Refresh(); };
-        _custom.TextChanged += (_, _) => { _preview = null; Refresh(); };
+        _options.SelectedIndexChanged += (_, _) => { InvalidatePreview(); Refresh(); };
+        _custom.TextChanged += (_, _) => { InvalidatePreview(); Refresh(); };
         _choiceStep.Add(_skills);
         _choiceStep.Add(NativeTheme.Title(Text("Current specializations")));
         _currentSpecializations = NativeTheme.Body(string.Empty, NativeTheme.Text);
@@ -329,12 +330,19 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _receiptStep.IsVisible = false;
     }
 
+    private void InvalidatePreview()
+    {
+        // Returning to the earlier value still requires a new review.
+        _selectionRevision++;
+        _preview = null;
+    }
+
     private void ClearCatalog()
     {
         _catalogRetryContext = null;
         _catalog = null;
         _skillNames = [];
-        _preview = null;
+        InvalidatePreview();
         _skills.ItemsSource = null;
         _options.ItemsSource = null;
         if (!string.IsNullOrEmpty(_custom.Text)) _custom.Text = string.Empty;
@@ -343,7 +351,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
 
     private void SelectSkill()
     {
-        _preview = null;
+        InvalidatePreview();
+        _custom.Text = string.Empty;
         _options.ItemsSource = Selected?.AvailableOptions.Select(x => x.Name).Append(Text("Custom…")).ToArray() ?? [];
         _options.SelectedIndex = Selected is null ? -1 : 0;
         Refresh();
@@ -400,8 +409,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
             : skill.AvailableOptions[_options.SelectedIndex] is { } option
                 ? new CharacterCareerSkillSpecializationSelection(option.Name, option.Kind, option.OptionIdentity) : null;
         if (selection is null) return;
+        long selectionRevision = _selectionRevision;
         var preview = await _authority!.PreviewAsync(_catalog, skill.Identity, selection, token);
-        if (!current() || !_authority.IsCurrent) return;
+        if (token.IsCancellationRequested || !current() || !_authority.IsCurrent || selectionRevision != _selectionRevision) return;
         _preview = preview;
         if (preview is null) { _status.Text = Text("This purchase is unavailable or the runner changed. Reload the choices."); return; }
         var q = preview.Quote;
