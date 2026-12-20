@@ -14,6 +14,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
     private CancellationTokenSource? _operation;
     private string? _notice;
     private bool _busy;
+    private bool _reloadRequired;
     private long _render;
     private int _identityEnded;
     private readonly ActivityIndicator _activity = new() { IsVisible = false };
@@ -52,7 +53,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         {
             _operation?.Cancel();
             if (_review is { } review) Coordinator.CancelCareerSpiritFettering(review);
-            _review = null; _screen = null; _notice = null;
+            _review = null; _screen = null; _notice = null; _reloadRequired = false;
             _activity.IsVisible = _activity.IsRunning = false;
             _activityText.Text = "";
             SemanticProperties.SetDescription(_activity, "");
@@ -78,10 +79,12 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         Coordinator.Changed -= OnContextChanged;
         _operation?.Cancel(); _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
         if (_review is { } review) Coordinator.CancelCareerSpiritFettering(review);
-        _review = null; _screen = null; _notice = null;
+        _review = null; _screen = null; _notice = null; _reloadRequired = false;
         _body.Clear();
         _activity.IsVisible = _activity.IsRunning = false;
         _activityText.Text = "";
+        SemanticProperties.SetDescription(_activity, "");
+        SemanticProperties.SetDescription(_activityText, "");
         base.OnDisappearing();
     }
     protected override void Refresh()
@@ -95,15 +98,25 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
             return;
         }
         if (_notice is not null) Notice(_notice, "sr5-career-spirit-fettering-notice");
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || _screen is null)
+        if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || (_screen is null && !_reloadRequired))
         {
             Notice(Text("Fettering is unavailable. Reopen this saved runner to check its state."), "sr5-career-spirit-fettering-unavailable");
         }
-        else if (_screen.Pending is not null)
+        else if (_reloadRequired || _screen?.Pending is not null)
         {
-            Notice(Text("A fettering result is pending. Check the original operation before making another change."), "sr5-career-spirit-fettering-pending");
+            if (!_reloadRequired)
+                Notice(Text("A fettering result is pending. Check the original operation before making another change."), "sr5-career-spirit-fettering-pending");
             AddAction("Check spirit bond", "sr5-career-spirit-fettering-recover", current, async token =>
-                await CompleteAsync(await Coordinator.RecoverCareerSpiritFetteringAsync(_screen, current, token), current, token));
+            {
+                if (_reloadRequired)
+                {
+                    await ReloadScreenAsync(current, token);
+                    if (!current() || token.IsCancellationRequested || _reloadRequired) return;
+                    _notice = null;
+                }
+                if (_screen?.Pending is not null)
+                    await CompleteAsync(await Coordinator.RecoverCareerSpiritFetteringAsync(_screen, current, token), current, token);
+            });
         }
         else if (_review is { } review)
         {
@@ -115,20 +128,20 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
                 : review.Preview.Command.Request.Fettered ? "Fettering adds the Spirit MAG −1 improvement." : "Unfettering removes the Spirit MAG improvement. No Karma is refunded."), "sr5-career-spirit-fettering-effects");
             AddAction("Confirm fettering change", "sr5-career-spirit-fettering-confirm", current, async token =>
             {
-                _review = null;
+                _review = null; _notice = null; _reloadRequired = true;
                 await CompleteAsync(await Coordinator.ConfirmCareerSpiritFetteringAsync(review, current, token), current, token);
             });
             var cancel = NativeTheme.SecondaryButton(Text("Cancel review")); cancel.AutomationId = "sr5-career-spirit-fettering-cancel";
             cancel.Clicked += (_, _) => { if (current() && !_busy) { Coordinator.CancelCareerSpiritFettering(review); _review = null; Refresh(); } };
             _body.Add(cancel);
         }
-        else if (_screen.Blocker is not null)
+        else if (_screen is not { } screen || screen.Blocker is not null)
         {
             Notice(Text("The saved entity, selected settings, or effect authority could not be verified. No change was submitted."), "sr5-career-spirit-fettering-blocker");
         }
         else
         {
-            var rows = _screen.Spirits?.Where(x => _selectedSpirit is null || x.SpiritId == _selectedSpirit).ToArray() ?? [];
+            var rows = screen.Spirits?.Where(x => _selectedSpirit is null || x.SpiritId == _selectedSpirit).ToArray() ?? [];
             if (rows.Length == 0) Notice(Text("No owned Spirit or Sprite is available."), "sr5-career-spirit-fettering-empty");
             foreach (var row in rows)
             {
@@ -137,14 +150,17 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
                 AddAction(row.Fettered ? "Review unfettering" : row.EntityType == "Sprite" ? "Review Sprite Pet" : "Review Spirit fettering",
                     "spirit-fettering-review-" + row.SpiritId.ToString("N"), current, async token =>
                     {
-                        var result = await Coordinator.PreviewCareerSpiritFetteringAsync(_screen, selected, current, token);
-                        if (!current()) return;
+                        var result = await Coordinator.PreviewCareerSpiritFetteringAsync(screen, selected, current, token);
+                        if (!current() || token.IsCancellationRequested) return;
                         _review = result?.Review;
-                        if (_review is null) _notice = Text("The saved entity, selected settings, or effect authority could not be verified. No change was submitted.");
+                        _notice = _review is null
+                            ? Text("The saved entity, selected settings, or effect authority could not be verified. No change was submitted.")
+                            : null;
                     });
             }
         }
         var stop = NativeTheme.SecondaryButton(Text("Stop waiting")); stop.AutomationId = "sr5-career-spirit-fettering-stop";
+        stop.IsVisible = _busy;
         stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.Clicked += async (_, _) => { if (current()) { _operation?.Cancel(); await Navigation.PopAsync(); } }; _body.Add(close);
@@ -157,8 +173,13 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         {
             if (!current() || _busy || _lifetime is null) return;
             _busy = true; button.IsEnabled = false;
+            Button? stop = null;
             foreach (var control in _body.Children.OfType<Button>())
-                if (control.AutomationId != "sr5-career-spirit-fettering-stop") control.IsEnabled = false;
+            {
+                if (control.AutomationId == "sr5-career-spirit-fettering-stop") stop = control;
+                else control.IsEnabled = false;
+            }
+            if (stop is not null) stop.IsVisible = true;
             string progress = id == "sr5-career-spirit-fettering-confirm"
                 ? PhoneStrings.Get("SpiritFetteredSaving", "Saving Fettered/Pet state…")
                 : PhoneStrings.Get("SpiritFetteredChecking", "Checking the saved spirit or sprite…");
@@ -173,19 +194,28 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
                 catch (NotImplementedException) { }
                 catch (FeatureNotSupportedException) { }
                 await Task.Yield();
-                if (current()) await action(operation.Token);
+                if (current() && !operation.IsCancellationRequested) await action(operation.Token);
+            }
+            catch (OperationCanceledException) when (operation.IsCancellationRequested)
+            {
+                if (current() && _reloadRequired)
+                    _notice ??= Text("The result could not be checked. Reopen this page to recover the original operation.");
             }
             catch (Exception error) when (error is not OutOfMemoryException)
-            { if (current()) _notice = Text("The result could not be checked. Reopen this page to recover the original operation."); }
+            {
+                if (current())
+                {
+                    if (_reloadRequired)
+                        _notice ??= Text("The result could not be checked. Reopen this page to recover the original operation.");
+                    else _notice = Text(_screen?.Pending is not null
+                        ? "The result could not be checked. Reopen this page to recover the original operation."
+                        : "The saved entity, selected settings, or effect authority could not be verified. No change was submitted.");
+                }
+            }
             finally
             {
-                if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
-                {
-                    _screen = null;
-                    try { _screen = await Coordinator.LoadCareerSpiritFetteringAsync(_entry, current, lifetime.Token); }
-                    catch (Exception error) when (error is not OutOfMemoryException) { }
-                }
                 _busy = false; _operation = null;
+                if (stop is not null) stop.IsVisible = false;
                 _activity.IsVisible = _activity.IsRunning = false;
                 _activityText.Text = "";
                 SemanticProperties.SetDescription(_activity, "");
@@ -194,23 +224,35 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         });
         _body.Add(button);
     }
-    private Task CompleteAsync(CareerSpiritFetteringResolution? result, Func<bool> current, CancellationToken token)
+    private async Task ReloadScreenAsync(Func<bool> current, CancellationToken token)
     {
-        if (!current()) return Task.CompletedTask;
+        var screen = await Coordinator.LoadCareerSpiritFetteringAsync(_entry, current, token);
+        if (!current() || token.IsCancellationRequested) return;
+        _screen = screen;
+        _reloadRequired = screen is null;
+    }
+    private async Task CompleteAsync(CareerSpiritFetteringResolution? result, Func<bool> current, CancellationToken token)
+    {
+        if (!current()) return;
         // Confirm consumes the issued review even when its reply is canceled or
         // missing. Reload the journal so recovery cannot reuse that confirmation.
         _review = null;
         if (token.IsCancellationRequested || result is null)
         {
             _notice = Text("The result could not be checked. Reopen this page to recover the original operation.");
-            return Task.CompletedTask;
+            return;
         }
         _entry = result.Entry;
+        if (result.Status is CareerSpiritFetteringStatus.Saved or CareerSpiritFetteringStatus.NotApplied)
+            _reloadRequired = true;
         _notice = result.Status == CareerSpiritFetteringStatus.NotApplied
             ? Text("The original operation was not applied. A new review is required.")
             : result.Status == CareerSpiritFetteringStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
                 ? string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter)
                 : Text("A fettering result is pending. Check the original operation before making another change.");
-        return Task.CompletedTask;
+        // Only a resolution needs a fresh screen. Stopped reads retain their
+        // admitted screen; an uncertain confirmation keeps its explicit check.
+        if (_reloadRequired && current() && !token.IsCancellationRequested)
+            await ReloadScreenAsync(current, token);
     }
 }
