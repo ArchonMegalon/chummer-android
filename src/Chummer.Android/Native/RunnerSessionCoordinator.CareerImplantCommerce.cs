@@ -216,7 +216,11 @@ public sealed partial class RunnerSessionCoordinator
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerImplantCommerceIdentityCurrent(entry)
-                || CaptureCareerSocialEntry() is not { } fresh || fresh.Runner.SavedRevision < receipt.CommittedRevision) return unresolved;
+                || CaptureCareerSocialEntry() is not { } fresh
+                || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
+                || fresh.Runner.SavedRevision < receipt.CommittedRevision) return unresolved;
+            // A stopped sync must leave the pending operation readable at the revision just loaded.
+            unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh) || !IsCareerImplantCommerceIdentityCurrent(entry)) return unresolved;
             await Task.Run(() =>

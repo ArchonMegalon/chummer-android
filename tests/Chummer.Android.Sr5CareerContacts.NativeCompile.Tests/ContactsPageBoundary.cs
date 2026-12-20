@@ -49,6 +49,8 @@ public sealed partial class RunnerSessionCoordinator
     internal List<CharacterCareerContactChange> PreviewChanges { get; } = [];
     internal int Confirms { get; private set; }
     internal int Recoveries { get; private set; }
+    internal bool InterruptAfterSave { get; init; }
+    internal CareerContactsPending? CheckedPending { get; private set; }
     internal int Cancels { get; private set; }
     internal int ListReadCount => Calls.Count(x => x == "list");
     internal int ActionsReadCount => Calls.Count(x => x == "actions");
@@ -114,6 +116,12 @@ public sealed partial class RunnerSessionCoordinator
         Writes.Add(command);
         Current = Current with { Revision = Current.Revision + 1 };
         SavedContact = Contact(command.Request.Change.Identity?.Name ?? "Saved contact");
+        if (InterruptAfterSave)
+        {
+            var pending = new CareerContactsPending(command, "confirmed-digest", true);
+            ActionsReads.Enqueue(() => new(Screen(), pending));
+            return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.Pending, Current, pending));
+        }
         var receipt = new CharacterCareerContactsReceipt(command, review.Preview.Quote, "command",
             Current.Revision, "payload-after", "previous", "receipt");
         return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.Saved, Current, null, receipt));
@@ -125,7 +133,12 @@ public sealed partial class RunnerSessionCoordinator
 
     internal Task<CareerContactsResolution?> RecoverCareerContactsAsync(CareerContactsActions actions,
         Func<bool> isCurrent, CancellationToken token)
-    { Calls.Add("recover"); ++Recoveries; return Task.FromResult<CareerContactsResolution?>(null); }
+    {
+        Calls.Add("recover");
+        ++Recoveries;
+        CheckedPending = actions.Pending;
+        return Task.FromResult<CareerContactsResolution?>(null);
+    }
 }
 
 // Minimal lifecycle/action gate, deliberately not the production NativePageBase/host.

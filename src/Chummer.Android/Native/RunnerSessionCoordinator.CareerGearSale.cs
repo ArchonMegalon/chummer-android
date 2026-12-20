@@ -244,8 +244,11 @@ public sealed partial class RunnerSessionCoordinator
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerGearSaleIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
+                || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
                 || saved && result.OriginalLocation == CharacterCareerGearSaleOriginalLocation.LiveOriginal
                     && fresh.Runner.SavedRevision < (receipt?.CommittedRevision ?? result.Original?.CommittedRevision)) return unresolved;
+            // A stopped sync must leave the pending operation readable at the revision just loaded.
+            unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh) || !IsCareerGearSaleIdentityCurrent(entry)) return unresolved;
             await Task.Run(() =>

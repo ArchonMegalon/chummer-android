@@ -153,7 +153,11 @@ public sealed partial class RunnerSessionCoordinator
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
             await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerSpiritFetteringIdentityCurrent(entry) || CaptureCareerSocialEntry() is not { } fresh
+                || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
                 || fresh.Runner.SavedRevision < receipt.CommittedWorkspaceRevision) return unresolved;
+            // Shell sync can stop after Load has advanced the revision. Keep the
+            // admitted entry for an explicit check, without resolving the journal.
+            unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh) || token.IsCancellationRequested) return unresolved;
             // Recheck after reload, then clear only this exact durable journal entry.

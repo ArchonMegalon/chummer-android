@@ -203,7 +203,11 @@ public sealed partial class RunnerSessionCoordinator
             else return unresolved;
             if (!currentPage() || !IsCareerContactsIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
+                || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
                 || saved && fresh.Runner.SavedRevision < receipt!.CommittedWorkspaceRevision) return unresolved;
+            // The refresh may advance the saved revision before the roster sync fails.
+            // Keep the original operation pending and readable on that same selection.
+            unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh) || !IsCareerContactsIdentityCurrent(entry)) return unresolved;
             // Verify the saved Contacts projection before retiring the only pending evidence.

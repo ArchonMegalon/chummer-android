@@ -186,7 +186,13 @@ public sealed partial class CareerContactsPage
         if (result is null || result.Status == CareerContactsStatus.Pending)
         {
             _message = Sr5CareerFlowStrings.Text("The contact change is still pending. Check its result again when available.");
-            await ReloadContactsActionsSafelyAsync(appearance);
+            if (result is not null && result.Entry != _entry && ContactsPageCurrent(appearance)
+                && Coordinator.IsCareerSocialEntryCurrent(result.Entry))
+            {
+                _entry = result.Entry;
+                await ReloadSavedContactsAsync(appearance);
+            }
+            else await ReloadContactsActionsSafelyAsync(appearance);
             return;
         }
         _entry = result.Entry;

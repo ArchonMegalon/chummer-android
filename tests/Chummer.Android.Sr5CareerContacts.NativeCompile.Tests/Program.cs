@@ -37,6 +37,8 @@ internal static partial class Program
             foreach (bool identityEditable in new[] { false, true })
                 await Case($"{culture}: contact draft preserves field eligibility (identity={identityEditable})",
                     () => OnContactsUiThreadAsync(() => ContactDraftEligibilityAsync(identityEditable)));
+            await Case($"{culture}: interrupted contact save keeps recovery on the refreshed runner",
+                () => OnContactsUiThreadAsync(InterruptedContactSaveAsync));
             foreach (bool confirmed in new[] { false, true })
                 await Case($"{culture}: pending contacts retain only recovery (confirmed={confirmed})",
                     () => OnContactsUiThreadAsync(() => ContactPendingActionsAsync(confirmed)));
@@ -445,6 +447,27 @@ internal static partial class Program
             coordinator.PreviewChanges.Single(), "preview preserves supported edits, locked fields and exact identity");
         await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
         Equal(0, coordinator.Confirms + coordinator.Writes.Count, "field editing and preview do not save");
+    }
+
+    private static async Task InterruptedContactSaveAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator { InterruptAfterSave = true };
+        var page = await OpenAsync(coordinator);
+        await ClickAsync(page, Button(page, "sr5-career-contact-edit-0"));
+        Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text = "Updated broker";
+        await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+        var confirm = Button(page, "sr5-career-contact-confirm");
+        await ClickAsync(page, confirm);
+        Equal(2, coordinator.ListReadCount, "read the updated projection before offering recovery");
+        Check(VisibleText(page).Contains("Updated broker"), "the current revision is visible");
+        AssertEditingUnavailable(page);
+        var recover = Button(page, "sr5-career-contact-recover");
+        await ClickAsync(page, confirm);
+        await ClickAsync(page, recover);
+        Equal(1, coordinator.Confirms, "a retained confirm button cannot send another command");
+        Equal(1, coordinator.Recoveries, "the current page can check the original command");
+        Check(coordinator.CheckedPending is { CommandDigest: "confirmed-digest" } pending
+            && pending.Command == coordinator.Writes.Single(), "check the exact original pending change");
     }
 
     private static async Task ContactPendingActionsAsync(bool confirmed)
