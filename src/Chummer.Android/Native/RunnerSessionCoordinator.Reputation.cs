@@ -102,8 +102,10 @@ public sealed partial class RunnerSessionCoordinator
             => Run(() => core.Preview(request));
         public CharacterCareerReputationResult Lookup(CharacterWorkspaceId workspace, Guid operation, string digest)
             => Run(() => core.Lookup(workspace, operation, digest));
-        public bool CanRetireExpiredReview(CharacterCareerReputationCommand command, string originalAuthorityId, long originalTransitionRevision)
-            => Run(() => core.CanRetireExpiredReview(command, originalAuthorityId, originalTransitionRevision));
+        public string? ReviewModuleDigest => core.ReviewModuleDigest;
+        public bool CanRetireExpiredReview(CharacterCareerReputationCommand command, string originalAuthorityId,
+            long originalTransitionRevision, string? originalModuleDigest = null)
+            => Run(() => core.CanRetireExpiredReview(command, originalAuthorityId, originalTransitionRevision, originalModuleDigest));
         public CharacterCareerReputationResult Commit(CharacterCareerReputationCommand command, CancellationToken token = default)
             => Run(() => core.Commit(command, token), mutation: true, token: token);
     }

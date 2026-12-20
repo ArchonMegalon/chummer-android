@@ -18,6 +18,8 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(() => NativeReputationContinuationPersistsAndReturnsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationActionsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationAccountScopeAsync(contentRoot));
+        foreach (bool beforeApplying in new[] { true, false })
+            await ui.RunAsync(() => NativeReputationPrecommitColdRestartAsync(contentRoot, beforeApplying));
         await ui.RunAsync(() => NativeReputationAccountStartupAsync(contentRoot, ui)).WaitAsync(TimeSpan.FromSeconds(60));
         await ui.RunAsync(() => NativeReputationLegacyLinkedScopeAsync(contentRoot));
         await ui.RunAsync(() => NativeReputationLegacyScopeAsync(contentRoot));
@@ -42,11 +44,15 @@ internal static partial class AfterRunAuthorityHarness
 
     private static void RequireReputationAccountScope(Sr5CareerReputationCheckpoint checkpoint,
         Chummer.Contracts.Owners.OwnerScope owner)
-        => Require(checkpoint.AccountScope is { Length: 64 } scope && scope.All(Uri.IsHexDigit)
+    {
+        Require(checkpoint.AccountScope is { Length: 64 } scope && scope.All(Uri.IsHexDigit)
             && scope != owner.NormalizedValue
             && scope == CharacterCareerReputationTransaction.Hash(owner.IsLocalSingleUser
                 ? "android-career-reputation-local-v1" : "android-career-reputation-owner-v1:" + owner.NormalizedValue),
             "Every new reputation checkpoint, including local work, must hash its exact account scope.");
+        Require(checkpoint.ReviewOrigin?.ModuleDigest is { Length: 64 } digest && digest.All(Uri.IsHexDigit),
+            "Every new reputation checkpoint must retain its 64-digit review module digest.");
+    }
 
     private static Sr5CareerReputationCheckpoint WriteLegacyReputationCheckpoint(
         NativeRewardRuntime runtime, Sr5CareerReputationCheckpoint checkpoint)
@@ -87,7 +93,7 @@ internal static partial class AfterRunAuthorityHarness
         File.SetLastWriteTimeUtc(path, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         DateTime writtenAt = File.GetLastWriteTimeUtc(path);
         return () => Require(ReputationJournalBytes(runtime) == bytes && File.GetLastWriteTimeUtc(path) == writtenAt,
-            "Legacy reputation inspection/recovery rewrote the journal.");
+            "Reputation inspection/recovery rewrote the journal.");
     }
 
     private static void RequireReputationOperationHidden(Sr5CareerReputationPhoneModel model, Guid operation)
@@ -367,6 +373,157 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { Directory.Delete(directory, recursive: true); }
         Console.WriteLine("PASS reputation same-ID account isolation, epoch fencing and cold no-replay recovery");
+    }
+
+    private static async Task NativeReputationPrecommitColdRestartAsync(string contentRoot, bool beforeApplying)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        await account.LinkAsync("reputation-precommit", "reputation-precommit-1");
+        string directory = Directory.CreateTempSubdirectory("chummer-reputation-precommit-").FullName;
+        var preferences = new RuntimePreferences();
+        var owner = account.Owner.Capture().Owner;
+        CharacterWorkspaceId id = default;
+        WorkspaceStoredDocument original = null!;
+        Sr5CareerReputationCheckpoint pending = null!;
+        Action unchangedJournal = null!;
+        try
+        {
+            ReputationActionProbe? liveProbe = null;
+            await using (var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: account.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => liveProbe = new(service)))
+            {
+                await runtime.LoadRunnerAsync();
+                id = runtime.Id;
+                var store = new FileWorkspaceStore(directory);
+                original = store.Get(owner, id).Value!;
+                var interrupted = await ReviewScopedReputationAsync(runtime, "Cold precommit reputation intent");
+                var command = interrupted.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+                var probe = liveProbe!;
+                if (beforeApplying)
+                {
+                    // Stop at the production journal's first durable write. The
+                    // runner and command came from the live Core preview above.
+                    var stamp = account.Owner.Capture();
+                    var journal = runtime.Services.GetRequiredService<Sr5CareerReputationJournal>()
+                        .ForOwner(stamp, inner => inner);
+                    pending = new Sr5CareerReputationCheckpoint(1, 1, runtime.Owner.CurrentOwnerId,
+                        Sr5CareerReputationPhase.Confirmed, command,
+                        CharacterCareerReputationTransaction.CommandDigest(command),
+                        AccountScope: journal.AccountScope, ReviewOrigin: journal.ReviewOrigin);
+                    Require(journal.TryPrepare(pending, () => account.Owner.Capture() == stamp
+                        && interrupted.CanConfirm, out var error, out var unknown) && !unknown && probe.Commits == 0,
+                        "The production journal could not retain the confirmed review. " + error);
+                }
+                else
+                {
+                    probe.FailCommit = true;
+                    await interrupted.ConfirmAsync();
+                    Require(interrupted.Status == Sr5CareerReputationPhoneStatus.OutcomeUnknown
+                        && interrupted.Checkpoint is { Phase: Sr5CareerReputationPhase.Applying, Receipt: null }
+                        && interrupted.Checkpoint.Command == command && probe.Commits == 1,
+                        "Precommit interruption did not retain the real original Applying command.");
+                    pending = interrupted.Checkpoint!;
+                }
+                RequireReputationAccountScope(pending, owner);
+                Require(pending.ReviewOrigin!.ModuleDigest == probe.ReviewModuleDigest,
+                    "The interrupted review did not retain the actual Core module digest.");
+                unchangedJournal = ReputationJournalUnchangedCheck(runtime);
+                if (!beforeApplying)
+                {
+                    await interrupted.RecoverAsync();
+                    await interrupted.CloseSupersededAsync();
+                    Require(interrupted.Checkpoint == pending && !interrupted.CanFinish && probe.Commits == 1,
+                        "A missing receipt alone retired a review from the current account epoch.");
+                }
+                unchangedJournal();
+                RequireSameRewardDocument(original, store.Get(owner, id).Value!);
+            }
+
+            using var restartedAccount = account.Restart();
+            await restartedAccount.Owner.InitializeAsync();
+            var restartedOwner = restartedAccount.Owner.Capture();
+            Require(restartedOwner.Owner == owner && restartedOwner.AuthorityInstanceId != pending.ReviewOrigin!.AuthorityId,
+                "Cold restart did not retain the linked account while replacing its authority epoch.");
+            ReputationActionProbe? coldProbe = null;
+            await using var cold = new NativeRewardRuntime(contentRoot, reputation: true,
+                linkedOwners: restartedAccount.Owner, retainedStateDirectory: directory, preferenceStore: preferences,
+                reputationDecorator: service => coldProbe = new(service));
+            cold.Id = id;
+            await OpenReputationRunnerAsync(cold, id);
+            var recovery = await cold.Coordinator.PrepareCareerReputationEntryAsync(owner: cold.Owner);
+            var probeAfterRestart = coldProbe!;
+            var coldStore = new FileWorkspaceStore(directory);
+            Require(recovery.Status == Sr5CareerReputationPhoneStatus.Pending && recovery.Checkpoint == pending
+                && recovery.OperationId == pending.Command.Request.OperationId
+                && recovery.PendingOperation == pending.Command.Request.Operation
+                && recovery.HasRetainedIntent && recovery.CanRecover && recovery.CanCloseSuperseded
+                && !recovery.CanRetry && !recovery.CanConfirm && !recovery.CanEdit
+                && recovery.History.Count == 0 && recovery.SupersededHistory.Count == 0
+                && probeAfterRestart.ReviewModuleDigest == pending.ReviewOrigin!.ModuleDigest,
+                "Restart replaced the original action or reactivated approval from the previous epoch.");
+            unchangedJournal();
+            if (!beforeApplying) await recovery.RecoverAsync();
+            await recovery.RetryAsync();
+            await recovery.ConfirmAsync();
+            Require(recovery.Checkpoint == pending && !recovery.CanRetry && !recovery.CanFinish
+                && probeAfterRestart.Commits == 0 && (beforeApplying || probeAfterRestart.Lookups > 0),
+                "Cold lookup or retained approval replayed or replaced the original action.");
+            unchangedJournal();
+            RequireSameRewardDocument(original, coldStore.Get(owner, id).Value!);
+
+            // A cold start uses the same Core modules. A changed module
+            // digest must still fail the original command's binding check.
+            var origin = pending.ReviewOrigin!;
+            string differentModule = origin.ModuleDigest == new string('0', 64) ? new string('1', 64) : new string('0', 64);
+            Require(await Task.Run(() =>
+                !probeAfterRestart.CanRetireExpiredReview(pending.Command, origin.AuthorityId,
+                    origin.TransitionRevision, differentModule)
+                && probeAfterRestart.CanRetireExpiredReview(pending.Command, origin.AuthorityId,
+                    origin.TransitionRevision, origin.ModuleDigest)),
+                "Cold retirement accepted the wrong module or rejected the exact unchanged review.");
+            unchangedJournal();
+            RequireSameRewardDocument(original, coldStore.Get(owner, id).Value!);
+
+            await recovery.CloseSupersededAsync();
+            Require(recovery.CanFinish && recovery.Status == Sr5CareerReputationPhoneStatus.Superseded
+                && recovery.Checkpoint is { Phase: Sr5CareerReputationPhase.Superseded, Receipt: null } closed
+                && closed.Command == pending.Command && closed.CommandDigest == pending.CommandDigest
+                && closed.ReviewOrigin == pending.ReviewOrigin && closed.AccountScope == pending.AccountScope
+                && closed.SupersededAtRevision == original.ContentRevision
+                && probeAfterRestart.Commits == 0,
+                "Real Core proof did not explicitly retire only the original unchanged precommit intent.");
+            RequireReputationAccountScope(recovery.Checkpoint!, owner);
+            RequireSameRewardDocument(original, coldStore.Get(owner, id).Value!);
+
+            var closedJournal = ReputationJournalUnchangedCheck(cold);
+            var fresh = await ReviewScopedReputationAsync(cold, pending.Command.Request.Reason);
+            Require(fresh.CanConfirm && fresh.OperationId != pending.Command.Request.OperationId
+                && fresh.Review!.Preview.Command.Binding.WorkspaceRevision == original.ContentRevision
+                && fresh.History.Count == 0 && fresh.SupersededHistory.Count == 1
+                && fresh.SupersededHistory.Single() == recovery.Checkpoint && probeAfterRestart.Commits == 0,
+                "Closing the old review wrote reputation or failed to require a fresh independent review.");
+            await recovery.RetryAsync();
+            closedJournal();
+            RequireSameRewardDocument(original, coldStore.Get(owner, id).Value!);
+            await fresh.ConfirmAsync();
+            Require(fresh.CanFinish && fresh.Checkpoint is { Phase: Sr5CareerReputationPhase.Applied, Receipt: not null }
+                && probeAfterRestart.Commits == 1,
+                "Fresh explicit confirmation did not record exactly one reputation change.");
+            RequireReputationAccountScope(fresh.Checkpoint!, owner);
+            var saved = coldStore.Get(owner, id).Value!;
+            Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                && saved.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Count == 1,
+                "Precommit recovery introduced an extra workspace write or receipt.");
+            var history = await cold.Coordinator.PrepareCareerReputationEntryAsync(owner: cold.Owner);
+            Require(history.History.Count == 1 && history.History.Single() == fresh.Checkpoint
+                && history.SupersededHistory.Count == 1 && history.SupersededHistory.Single() == recovery.Checkpoint
+                && probeAfterRestart.Commits == 1,
+                "Cold precommit recovery lost the original action or duplicated fresh confirmation.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+        Console.WriteLine($"PASS reputation precommit cold restart, proof-gated retirement and fresh explicit confirmation ({pending.Phase})");
     }
 
     private static async Task NativeReputationLegacyLinkedScopeAsync(string contentRoot)
@@ -829,6 +986,7 @@ internal static partial class AfterRunAuthorityHarness
         public bool FailRead, FailPreview, FailCommit;
         public Action? BeforeCommit, AfterCommit;
         public int Previews, Commits, Lookups;
+        public string? ReviewModuleDigest => inner.ReviewModuleDigest;
         public CharacterCareerReputationReadResult Read(CharacterWorkspaceId id)
             => FailRead ? throw new IOException("Controlled reputation read failure") : inner.Read(id);
         public CharacterCareerReputationPreviewResult Preview(CharacterCareerReputationRequest request)
@@ -845,8 +1003,8 @@ internal static partial class AfterRunAuthorityHarness
             return result;
         }
         public bool CanRetireExpiredReview(CharacterCareerReputationCommand command, string originalAuthorityId,
-            long originalTransitionRevision)
-            => inner.CanRetireExpiredReview(command, originalAuthorityId, originalTransitionRevision);
+            long originalTransitionRevision, string? originalModuleDigest = null)
+            => inner.CanRetireExpiredReview(command, originalAuthorityId, originalTransitionRevision, originalModuleDigest);
         public CharacterCareerReputationResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
         { Interlocked.Increment(ref Lookups); return inner.Lookup(id, operation, digest); }
     }

@@ -11,10 +11,12 @@ namespace Chummer.Android.Native;
 public enum Sr5CareerReputationPhase { Confirmed, Applying, Applied, Superseded }
 
 // Only historical input to Core's continuity check. Never a credential or a live lease.
-public sealed record ReputationReviewOrigin(string AuthorityId, long TransitionRevision)
+public sealed record ReputationReviewOrigin(string AuthorityId, long TransitionRevision,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ModuleDigest = null)
 {
     internal bool IsValid => Guid.TryParseExact(AuthorityId, "N", out var id) && id != Guid.Empty
-        && AuthorityId == id.ToString("N") && TransitionRevision >= 0;
+        && AuthorityId == id.ToString("N") && TransitionRevision >= 0
+        && (ModuleDigest is null || CharacterCareerReputationTransaction.IsDigest(ModuleDigest));
 }
 
 public sealed record Sr5CareerReputationCheckpoint(int SchemaVersion, long Version, Guid OwnerId,
@@ -82,7 +84,7 @@ public sealed class Sr5CareerReputationJournal
         Func<ICharacterCareerReputationService, ICharacterCareerReputationService> bind)
     {
         if (!owner.IsValid) throw new InvalidOperationException("The reputation owner is unavailable.");
-        var origin = new ReputationReviewOrigin(owner.AuthorityInstanceId, owner.TransitionRevision);
+        var origin = new ReputationReviewOrigin(owner.AuthorityInstanceId, owner.TransitionRevision, _core.ReviewModuleDigest);
         return new(_backend, _owners, bind(_core))
         {
             ReviewOrigin = origin.IsValid ? origin : null,
@@ -306,7 +308,7 @@ public sealed class Sr5CareerReputationJournal
                 || entry.SupersededAtRevision is { } prior && current < prior) return false;
             if (current == entry.Command.Binding.WorkspaceRevision
                 && (entry.ReviewOrigin is not { } original || !Expired(entry) || ReviewOrigin is null
-                    || !_core.CanRetireExpiredReview(entry.Command, original.AuthorityId, original.TransitionRevision)
+                    || !_core.CanRetireExpiredReview(entry.Command, original.AuthorityId, original.TransitionRevision, original.ModuleDigest)
                     || !owns())) return false;
             revision = current;
             return true;
