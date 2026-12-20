@@ -281,7 +281,9 @@ internal static partial class AfterRunAuthorityHarness
                         Require(completed is { Status: CareerGearPurchaseStatus.Saved, Pending: null, Receipt: not null }
                             && completed.Entry == reloaded!.Entry
                             && JsonSerializer.Serialize(completed.Receipt) == JsonSerializer.Serialize(originalReceipt)
-                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && Current(),
+                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                            && ReferenceEquals(navigation.CurrentPage, shop)
+                            && runtime.Coordinator.IsCareerSocialEntryCurrent(completed.Entry),
                             "Recovery must return the original exact receipt and clear only its pending command on the same selection.");
                         await Click(check);
                         Require(ReferenceEquals(Field(shop, "_completedPurchase"), completed),

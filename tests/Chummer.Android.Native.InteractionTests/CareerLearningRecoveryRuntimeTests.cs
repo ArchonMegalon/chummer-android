@@ -113,7 +113,7 @@ internal static partial class AfterRunAuthorityHarness
                 CharacterCareerSpellLearningKind.Spell, expenseDate);
             var command = new CharacterCareerSpellLearningCommand(request,
                 new(entry.Owner.Owner.NormalizedValue, runtime.Id, entry.Runner.SavedRevision,
-                    digest, digest, "223a11ff-80e0-428b-89a9-6ef1c243b8b6", digest),
+                    digest, digest, digest, digest),
                 ExpectedPreviewDigest: digest, ExplicitlyConfirmed: true);
             var pending = new CareerSpellLearningPending(command,
                 CharacterCareerSpellLearningTransaction.CommandDigest(command), entry.Owner.Owner.IsLocalSingleUser);
@@ -149,7 +149,7 @@ internal static partial class AfterRunAuthorityHarness
             var request = new CharacterCareerComplexFormLearningRequest(runtime.Id, operation, source, expenseDate);
             var command = new CharacterCareerComplexFormLearningCommand(request,
                 new(entry.Owner.Owner.NormalizedValue, runtime.Id, entry.Runner.SavedRevision,
-                    digest, digest, "223a11ff-80e0-428b-89a9-6ef1c243b8b6", digest),
+                    digest, digest, digest, digest),
                 ExpectedPreviewDigest: digest, ExplicitlyConfirmed: true);
             var pending = new CareerComplexFormLearningPending(command,
                 CharacterCareerComplexFormLearningTransaction.CommandDigest(command), entry.Owner.Owner.IsLocalSingleUser);
