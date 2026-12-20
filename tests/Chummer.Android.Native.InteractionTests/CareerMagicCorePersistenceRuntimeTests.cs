@@ -53,6 +53,7 @@ internal static partial class AfterRunAuthorityHarness
                 ("group", "owner"), ("group", "owner-aba"), ("group", "revision"), ("group", "runner")
             })
                 await RunMagicCoreBlockedAdjustmentAsync(contentRoot, ui, adjustment, drift);
+            await RunMagicCoreBlockedAdjustmentAsync(contentRoot, ui, "schooling", "none", technomancer: true);
         });
     }
 
@@ -286,7 +287,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task RunMagicCoreBlockedAdjustmentAsync(string contentRoot, IssuedPageUiContext ui,
-        string adjustment, string drift)
+        string adjustment, string drift, bool technomancer = false)
     {
         // Only this private source copy changes. Quotes, admission and storage use production services.
         string sources = Directory.CreateTempSubdirectory("chummer-magic-discount-sources-").FullName;
@@ -304,10 +305,12 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (string id in new[] { "group", "ordeal", "schooling" })
                 {
                     profile.SetElementValue("karmamaginitiation" + id + "percent", "0.10");
-                    profile.SetElementValue("careerinitiation" + id + "enabled", id != adjustment || enabled ? "True" : "False");
+                    profile.SetElementValue("careerinitiation" + id + "enabled", technomancer || id != adjustment || enabled ? "True" : "False");
                     profile.SetElementValue("careerinitiation" + id + "obligation", id + " fixture obligation");
                 }
                 profile.SetElementValue("careerinitiationschoolingnuyen", "1234");
+                // Keep the generic initiation policy admitted; only the real Submersion rule changes.
+                if (technomancer) profile.SetElementValue("allowtechnomancerschooling", enabled ? "True" : "False");
                 settings.Save(settingsPath);
             }
             Policy(true);
@@ -315,7 +318,7 @@ internal static partial class AfterRunAuthorityHarness
             await using var runtime = new NativeRewardRuntime(sources, linkedOwners: owners);
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-            var runner = XElement.Parse(MagicCoreRunner(sources));
+            var runner = XElement.Parse(technomancer ? MagicCoreTechnomancerRunner(sources) : MagicCoreRunner(sources));
             runner.SetElementValue("settings", profileId);
             runner.SetElementValue("groupmember", "True");
             runner.SetElementValue("groupname", "Fixture group");
@@ -345,13 +348,28 @@ internal static partial class AfterRunAuthorityHarness
                 Task Set(CheckBox check, bool value) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => check.IsChecked = value));
                 CharacterCareerInitiationQuote Quote() => MagicCoreField<CharacterCareerInitiationQuote>(page, "_initiation");
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                await MagicCoreChooseInitiationAsync(runtime, before, page, ui);
-                await MagicCoreClickAsync(page, ui, "career-magic-cancel-review");
+                if (technomancer)
+                {
+                    await MagicCoreClickAsync(page, ui, "career-magic-initiation");
+                    await MagicCorePickAsync(page, ui, "career-submersion-mode", 1);
+                    Require(Quote().Family == CharacterCareerInitiationFamily.Resonance
+                        && Quote().Selection == new CharacterCareerInitiationSelection(Guid.Empty)
+                            { Mode = CharacterCareerInitiationMode.GradeOnly }
+                        && Quote().CurrentGrade == 0 && Quote().NextGrade == 1 && Quote().KarmaCost > 0
+                        && Quote().NuyenCost == 0 && Quote().Adjustments.All(x => !x.Selected),
+                        "SETUP: expected an undiscounted Core grade-only Submersion quote.");
+                }
+                else
+                {
+                    await MagicCoreChooseInitiationAsync(runtime, before, page, ui);
+                    await MagicCoreClickAsync(page, ui, "career-magic-cancel-review");
+                }
                 int undiscountedCost = Quote().KarmaCost;
                 string controlId = "career-magic-adjustment-" + adjustment;
                 Require(Check(controlId).IsEnabled, "SETUP: configured discount was unavailable.");
                 await Set(Check(controlId), true);
-                await Set(Check("career-magic-obligations"), true);
+                if (!technomancer || Quote().Obligations.Count > 0)
+                    await Set(Check("career-magic-obligations"), true);
                 var eligible = Quote();
                 Require(eligible.CanApply && eligible.Adjustments.Single(x => x.Id == adjustment) is { Selected: true, Blockers.Count: 0 }
                     && eligible.KarmaCost < undiscountedCost, "SETUP: Core did not admit the selected discount.");
@@ -360,12 +378,23 @@ internal static partial class AfterRunAuthorityHarness
                 await MagicCoreClickAsync(page, ui, "career-magic-cancel-review");
 
                 Policy(false);
-                await Set(Check("career-magic-obligations"), false);
-                await Set(Check("career-magic-obligations"), true);
+                if (technomancer)
+                {
+                    // Requote through current page controls without clearing the selected Schooling choice.
+                    Require(Check("career-magic-adjustment-ordeal").IsEnabled, "SETUP: Submersion task cannot refresh the quote.");
+                    await Set(Check("career-magic-adjustment-ordeal"), true);
+                    await Set(Check("career-magic-adjustment-ordeal"), false);
+                }
+                else
+                {
+                    await Set(Check("career-magic-obligations"), false);
+                    await Set(Check("career-magic-obligations"), true);
+                }
                 var blocked = Quote();
                 var blockedCheck = Check(controlId);
-                string blocker = "initiation_" + adjustment + "_policy_not_admitted";
-                Require(blocked.Selection == eligible.Selection
+                string blocker = technomancer ? "submersion_schooling_disabled" : "initiation_" + adjustment + "_policy_not_admitted";
+                var retainedSelection = technomancer ? eligible.Selection with { AcceptObligations = false } : eligible.Selection;
+                Require(blocked.Selection == retainedSelection
                     && blocked.Binding == eligible.Binding && blocked.SourceAuthorityDigest != eligible.SourceAuthorityDigest
                     && blocked.Adjustments.Single(x => x.Id == adjustment).Selected
                     && blocked.Adjustments.Single(x => x.Id == adjustment).Blockers.Contains(blocker)
@@ -380,7 +409,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(await runtime.Coordinator.ReviewCareerInitiationAsync(screen, eligible, () => true, default) is null
                     && await runtime.Coordinator.ReviewCareerInitiationAsync(screen, blocked, () => true, default) is null,
                     "Changed or blocked quote was accepted for review.");
+                int staleQuotes = tx.Quotes;
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)oldConfirm).SendClicked()));
+                Require(tx.Quotes == staleQuotes && tx.Commits == 0, "Stale discount confirmation dispatched a quote or commit.");
 
                 if (drift != "none")
                 {
@@ -417,23 +448,29 @@ internal static partial class AfterRunAuthorityHarness
                         { Group = false, Ordeal = false, Schooling = false, AcceptObligations = false }
                         && cleared.Adjustments.Single(x => x.Id == adjustment) is { Selected: false }
                         && !cleared.Blockers.Contains(blocker) && cleared.KarmaCost == undiscountedCost
-                        && cleared.NuyenCost == 0 && !cleared.CanApply,
-                        "Clearing did not refresh Core cost and require fresh obligation acceptance.");
+                        && cleared.NuyenCost == 0 && (technomancer || !cleared.CanApply),
+                        "Clearing did not refresh Core cost and reset obligation acceptance.");
                     var disabled = Check(controlId);
                     Require(!disabled.IsChecked && !disabled.IsEnabled, "Blocked unselected discount remained selectable.");
                     quotes = tx.Quotes;
                     await Set(disabled, true); // Managed control can raise an event even when disabled.
                     await Set(blockedCheck, true); // Retained rendered control must also be rejected.
                     Require(tx.Quotes == quotes && ReferenceEquals(cleared, Quote()), "Blocked/stale add dispatched a quote.");
-                    await Set(Check("career-magic-obligations"), true);
-                    Require(Quote().CanApply && !Check(controlId).IsChecked && !Check(controlId).IsEnabled
+                    Require(!disabled.IsChecked && !Check(controlId).IsChecked,
+                        "A refused checkbox change still displays the blocked discount.");
+                    bool acceptObligations = !technomancer || Quote().Obligations.Count > 0;
+                    if (acceptObligations)
+                        await Set(Check("career-magic-obligations"), true);
+                    Require(tx.Quotes == quotes + (acceptObligations ? 1 : 0)
+                        && Quote().CanApply && Quote().KarmaCost == undiscountedCost && Quote().NuyenCost == 0
+                        && !Quote().Selection.Schooling && !Check(controlId).IsChecked && !Check(controlId).IsEnabled
                         && MagicCoreHas(page, "career-magic-review-initiation"), "Fresh undiscounted quote was not reviewable.");
                 }
                 else Require(tx.Quotes == quotes, "Stale owner/revision/runner checkbox dispatched a quote.");
                 MagicCoreSameSaved(before, Saved(), "Discount edit or stale confirmation wrote the runner");
                 Require(tx.Commits == 0 && services.GetRequiredService<CareerMagicPendingStore>().Read(originalOwner, originalId) is null
                     && owners.ActiveLeases == 0, "Discount edit committed or retained pending intent/owner lease.");
-                Console.WriteLine($"PASS CareerMagic.Core.BlockedAdjustment/{adjustment}/{drift}");
+                Console.WriteLine($"PASS CareerMagic.Core.BlockedAdjustment/{(technomancer ? "Submersion/" : "")}{adjustment}/{drift}");
             }
             finally { IssuedPageLifecycle(page, "OnDisappearing"); }
         }
