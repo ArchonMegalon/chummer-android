@@ -444,12 +444,12 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         var legacy = _legacy;
         bool abandon = await DisplayAlertAsync(Text("Abandon earlier review?"), Text("No purchase will be submitted. You will need to choose and review a new quote."), Text("Abandon"), Text("Keep"));
-        if (abandon && current() && legacy is not null
-            && await _authority!.AbandonLegacyReviewAsync(legacy, current))
+        if (!abandon || !current() || legacy is null) return;
+        if (await _authority!.AbandonLegacyReviewAsync(legacy, current))
         {
             if (current() && _authority.IsCurrent) await Navigation.PopAsync();
         }
-        else if (current()) _status.Text = Text("The earlier review was kept. Open its original unchanged runner to abandon it.");
+        else if (current()) _status.Text = Text("Review kept. Open the original runner and save any changes before discarding it.");
     }
     internal static bool HasVerifiedResult(SpecializationNativeOutcome outcome)
         => outcome.CanAcknowledge && outcome.Journal is { } journal && outcome.Authority is { } authority

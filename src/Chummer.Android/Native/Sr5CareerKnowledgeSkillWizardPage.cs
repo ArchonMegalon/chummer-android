@@ -78,10 +78,12 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(editor);
         PreferencesSr5CareerCheckpointOwnerAuthority ownerAuthority = new();
+        var account = coordinator.State.DisplayOwnerContext;
         Sr5CareerKnowledgeSkillLiveCheckpointAuthority checkpointAuthority = new(
             ownerAuthority,
             editor,
-            () => new RunnerSessionSr5CareerKnowledgeSkillPresenter(coordinator).Binding, coordinator);
+            () => new RunnerSessionSr5CareerKnowledgeSkillPresenter(coordinator).Binding, coordinator,
+            account, () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
         return new(
             Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);
@@ -358,9 +360,11 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
             && _recoveryDraft is not null
             && _checkpoint.MatchesActionDraft(_recoveryDraft)
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
+        bool discardOwned = _checkpointLoaded && !_checkpointBlocked && OwnsPageRunner()
+            && CanDiscardSuperseded(_checkpoint);
         bool canChoose = CanChooseNew();
         bool savedOwned = _checkpointLoaded && !_checkpointBlocked && OwnsPageRunner()
-            && _checkpoint is not null && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+            && _checkpoint is not null && (_checkpointAuthority.OwnsCurrentRunner(_checkpoint) || discardOwned);
         _selection.IsVisible = canChoose;
         _review.IsVisible = canChoose;
         _mode.IsEnabled = canChoose;
@@ -426,8 +430,8 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
             or Sr5CareerCheckpointPhase.Applied);
         _resolve.IsEnabled = _resolve.IsVisible && !_checkingAdvancement;
         _resolve.Text = Text(_checkingAdvancement ? "Checking saved advancement…" : "Check saved result");
-        _abandon.IsVisible = reviewedOwned;
-        _abandon.IsEnabled = revisionMatches && reviewedOwned;
+        _abandon.IsVisible = reviewedOwned || discardOwned;
+        _abandon.IsEnabled = revisionMatches && _abandon.IsVisible;
         if (!OwnsPageRunner())
             _recovery.Text = Text("Reopen the original runner with the same account to check the saved advancement.");
     }
@@ -463,6 +467,8 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         }
 
         Sr5CareerKnowledgeSkillCheckpoint candidate = Sr5CareerKnowledgeSkillCheckpoint.FromDraft(draft);
+        if (_checkpointAuthority is Sr5CareerKnowledgeSkillLiveCheckpointAuthority live)
+            candidate = live.BindStandaloneReview(candidate);
         _creatingReview = true;
         _checkpointLoaded = false;
         RefreshEnabledState();
@@ -631,13 +637,18 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
     }
 
+    private bool CanDiscardSuperseded(Sr5CareerKnowledgeSkillCheckpoint? checkpoint)
+        => checkpoint is not null && _checkpointAuthority is Sr5CareerKnowledgeSkillLiveCheckpointAuthority live
+            && live.CanDiscardSuperseded(checkpoint);
+
     private async Task AbandonReviewedAsync()
     {
         long appearance = CaptureAppearanceGeneration();
         long generation = _checkpointLoadGeneration;
         var binding = new RunnerSessionSr5CareerKnowledgeSkillPresenter(Coordinator).Binding;
         if (!_checkpointLoaded || _checkpointBlocked || !IsCurrentRequest(appearance, generation, binding)) return;
-        if (_checkpoint is null || !_checkpointAuthority.OwnsReviewed(_checkpoint))
+        bool superseded = CanDiscardSuperseded(_checkpoint);
+        if (_checkpoint is null || (!superseded && !_checkpointAuthority.OwnsReviewed(_checkpoint)))
         {
             await DisplayAlertAsync(
                 Text("Cannot abandon"),
@@ -653,13 +664,17 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
             Text("Abandon"),
             Text("Keep"));
         if (!confirmed || !IsCurrentRequest(appearance, generation, binding)
-            || !ReferenceEquals(_checkpoint, original) || !_checkpointAuthority.OwnsReviewed(original))
+            || !ReferenceEquals(_checkpoint, original)
+            || !(superseded ? CanDiscardSuperseded(original) : _checkpointAuthority.OwnsReviewed(original)))
         {
             return;
         }
         var removed = await Task.Run(() =>
         {
-            bool success = _store.TryDeleteReviewed(expected, out var failure);
+            string failure;
+            bool success = superseded
+                ? _store.TryDiscardSuperseded(original, out failure)
+                : _store.TryDeleteReviewed(expected, out failure);
             return (Success: success, Blocker: failure);
         });
         if (!IsCurrentRequest(appearance, generation, binding) || !ReferenceEquals(_checkpoint, original)) return;
@@ -708,6 +723,10 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         {
             _recovery.Text = string.Empty;
             SelectMode();
+        }
+        else if (CanDiscardSuperseded(_checkpoint))
+        {
+            _recovery.Text = Text("The runner changed since this Knowledge/Language review. Discard it to choose again.");
         }
         else if (!OwnsPageRunner() || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
         {

@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Storage;
@@ -38,7 +40,10 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     ISr5CareerCheckpointOwnerAuthority ownerAuthority,
     CareerKnowledgeSkillAdvanceEditorState editor,
     Func<Sr5CareerRunnerBinding> currentBinding,
-    RunnerSessionCoordinator? coordinator = null) :
+    RunnerSessionCoordinator? coordinator = null,
+    OwnerContextStamp? account = null,
+    Func<IDisposable?>? acquireOwner = null,
+    Func<bool>? isAccountCurrent = null) :
     ISr5CareerKnowledgeSkillCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -50,7 +55,41 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
 
     private readonly Guid _boundOwner = ownerAuthority.CurrentOwnerId;
     private readonly string _boundWorkspace = editor.WorkspaceId.Value;
-    private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator);
+    private readonly OwnerContextStamp? _account = account ?? coordinator?.State.DisplayOwnerContext;
+    private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator) ?? isAccountCurrent;
+
+    // Persist the original stable account bound to this review, never a session
+    // epoch or today's account inferred from an existing unbound checkpoint.
+    private string? ReviewOwner(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+        => _account is { IsValid: true } stamp
+            ? Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+                { stamp.Owner.NormalizedValue, stamp.Owner.IsLocalSingleUser, checkpoint.IdempotencyKey })))
+            : null;
+
+    internal Sr5CareerKnowledgeSkillCheckpoint BindStandaloneReview(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+        => checkpoint with { StandaloneReviewOwner = ReviewOwner(checkpoint) };
+
+    private bool MatchesAccount(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+        => checkpoint.StandaloneReviewOwner is null || checkpoint.StandaloneReviewOwner == ReviewOwner(checkpoint);
+
+    internal bool CanDiscardSuperseded(Sr5CareerKnowledgeSkillCheckpoint checkpoint)
+    {
+        if (checkpoint is not { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1, StandaloneReviewOwner: not null }
+            || acquireOwner is null || _accountIsCurrent?.Invoke() != true
+            || coordinator is not null && !coordinator.IsCareerNavigationOwnerCurrent(_account)
+            || !checkpoint.IsStructurallyValid() || !MatchesAccount(checkpoint)
+            || CurrentOwnerId != checkpoint.Draft.OwnerId) return false;
+        Sr5CareerRunnerBinding binding = _currentBinding();
+        return Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId == checkpoint.Draft.WorkspaceId
+            && binding.WorkspaceId == _editor.WorkspaceId
+            && binding.ContentRevision == _editor.ContentRevision
+            && binding.ContentRevision > checkpoint.Draft.ExpectedContentRevision
+            && binding.SavedRevision == binding.ContentRevision && !binding.IsDirty
+            && string.IsNullOrWhiteSpace(binding.Error);
+    }
+
+    internal IDisposable? AcquireDiscardOwner() => acquireOwner?.Invoke();
 
     // The issuing runner/account is immutable. Switching away never retargets a
     // retained page/store; reopening constructs fresh authority for that runner.
@@ -88,7 +127,7 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
-        return checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
+        return MatchesAccount(checkpoint) && checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
             && checkpoint.TryResume(_editor, out Sr5CareerKnowledgeSkillDraft draft, out _)
             && checkpoint.MatchesActionDraft(draft)
             && CurrentOwnerId != Guid.Empty
@@ -106,6 +145,7 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (!checkpoint.IsStructurallyValid()
+            || !MatchesAccount(checkpoint)
             || CurrentOwnerId == Guid.Empty
             || checkpoint.Draft.OwnerId != CurrentOwnerId
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
@@ -140,6 +180,7 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying
             || !checkpoint.IsStructurallyValid()
+            || !MatchesAccount(checkpoint)
             || CurrentOwnerId == Guid.Empty
             || checkpoint.Draft.OwnerId != CurrentOwnerId
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
@@ -548,6 +589,40 @@ public sealed class Sr5CareerKnowledgeSkillCheckpointStore
             return true;
         }
         return false;
+    }
+
+    // Discard is separate from resume/apply and verified not-applied recovery.
+    // Only the original untouched review may use a newer saved runner revision.
+    internal bool TryDiscardSuperseded(Sr5CareerKnowledgeSkillCheckpoint expected, out string blocker)
+    {
+        const string changed = "This runner changed. Reopen knowledge skill advancement.";
+        blocker = changed;
+        if (_authority is not Sr5CareerKnowledgeSkillLiveCheckpointAuthority live
+            || !live.CanDiscardSuperseded(expected)) return false;
+        using var owner = live.AcquireDiscardOwner();
+        if (owner is null) return false;
+        return _mutationOwners.TryRunWhenUnowned(
+            () =>
+            {
+                lock (Gate)
+                {
+                    // Require both CAS and the exact durable record, including
+                    // its account binding; duplicate JSON fields are not proof.
+                    try
+                    {
+                        if (!TryRequireCasLocked(Sr5CareerKnowledgeSkillCheckpointCas.From(expected), out _, out _)
+                            || _backend.Read() != JsonSerializer.Serialize(expected)
+                            || !live.CanDiscardSuperseded(expected)) return (false, changed);
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        return (false, changed);
+                    }
+                    bool deleted = TryDeleteAndReadBackLocked(expected, out string deleteBlocker);
+                    return (deleted, deleteBlocker);
+                }
+            },
+            out blocker);
     }
 
     internal bool TryDeleteReviewed(

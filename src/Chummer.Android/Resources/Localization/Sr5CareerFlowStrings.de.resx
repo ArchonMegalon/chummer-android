@@ -1151,6 +1151,7 @@ Vorschau: {3}…</value></data>
   <data name="The review could not be canceled. Check any pending change." xml:space="preserve"><value>Die Prüfung konnte nicht abgebrochen werden. Prüfe ausstehende Änderungen.</value></data>
   <data name="A contact change is pending. Check its result before making another change." xml:space="preserve"><value>Eine Kontaktänderung steht aus. Prüfe ihr Ergebnis, bevor du eine weitere Änderung vornimmst.</value></data>
   <data name="An earlier review was not confirmed. Discard it before starting another change." xml:space="preserve"><value>Eine frühere Prüfung wurde nicht bestätigt. Verwirf sie, bevor du eine weitere Änderung beginnst.</value></data>
+  <data name="The runner changed since this Knowledge/Language review. Discard it to choose again." xml:space="preserve"><value>Der Charakter wurde seit dieser Wissens-/Sprachenprüfung geändert. Verwirf die Prüfung, um erneut zu wählen.</value></data>
   <data name="Check saved result" xml:space="preserve"><value>Gespeichertes Ergebnis prüfen</value></data>
   <data name="Discard unconfirmed review" xml:space="preserve"><value>Unbestätigte Prüfung verwerfen</value></data>
   <data name="The contact change is still pending. Check its result again when available." xml:space="preserve"><value>Die Kontaktänderung steht noch aus. Prüfe ihr Ergebnis erneut, sobald es verfügbar ist.</value></data>
@@ -2733,7 +2734,7 @@ Status: {6}
   <data name="Street Cred adjustment" xml:space="preserve"><value>Straßenruf-Anpassung</value></data>
   <data name="The action was rejected before dispatch. Reopen the review." xml:space="preserve"><value>Die Aktion wurde vor dem Senden abgelehnt. Öffne die Prüfung erneut.</value></data>
   <data name="The action was rejected before saving. Reopen the current review." xml:space="preserve"><value>Die Aktion wurde vor dem Speichern abgelehnt. Öffne die aktuelle Prüfung erneut.</value></data>
-  <data name="The earlier review was kept. Open its original unchanged runner to abandon it." xml:space="preserve"><value>Die frühere Prüfung wurde behalten. Öffne ihren ursprünglichen unveränderten Runner, um sie zu verwerfen.</value></data>
+  <data name="Review kept. Open the original runner and save any changes before discarding it." xml:space="preserve"><value>Prüfung behalten. Öffne den ursprünglichen Runner und speichere alle Änderungen, bevor du die Prüfung verwirfst.</value></data>
   <data name="The result could not be acknowledged. Its record is still protected." xml:space="preserve"><value>Das Ergebnis konnte nicht bestätigt werden. Sein Datensatz bleibt geschützt.</value></data>
   <data name="The runner or purchase review changed. Reopen the workshop and review the purchase again. Nothing was saved by this confirmation." xml:space="preserve"><value>Der Runner oder die Kaufprüfung hat sich geändert. Öffne die Werkstatt erneut und prüfe den Kauf noch einmal. Durch diese Bestätigung wurde nichts gespeichert.</value></data>
   <data name="The save result has not been verified. Keep this review and reopen the runner to recover it." xml:space="preserve"><value>Das Speicherergebnis wurde nicht bestätigt. Behalte diese Prüfung und öffne den Runner erneut, um die Speicherung wiederherzustellen.</value></data>
@@ -5753,4 +5754,5 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Hide saved item ID" xml:space="preserve"><value>Gespeicherte Gegenstands-ID ausblenden</value></data>
   <data name="Show expense ID" xml:space="preserve"><value>Ausgaben-ID anzeigen</value></data>
   <data name="Hide expense ID" xml:space="preserve"><value>Ausgaben-ID ausblenden</value></data>
+  <data name="The runner changed since this review. Discard it to choose a skill again." xml:space="preserve"><value>Der Charakter wurde seit der Prüfung geändert. Verwirf die Prüfung, um erneut eine Fertigkeit auszuwählen.</value></data>
 </root>

@@ -8,6 +8,8 @@ internal interface ISr5CareerQualityCheckpointAuthority :
     ISr5CareerCheckpointOwnerAuthority
 {
     bool OwnsReviewed(Sr5CareerQualityCheckpoint checkpoint);
+    bool OwnsDiscardableReviewed(Sr5CareerQualityCheckpoint checkpoint)
+        => OwnsReviewed(checkpoint);
     bool OwnsCurrentRunner(Sr5CareerQualityCheckpoint checkpoint);
     bool OwnsResolution(
         Sr5CareerQualityCheckpoint checkpoint,
@@ -48,6 +50,41 @@ internal sealed class Sr5CareerQualityLiveCheckpointAuthority(
             && binding.SavedRevision == draft.ExpectedSavedRevision
             && !binding.IsDirty
             && string.IsNullOrWhiteSpace(binding.Error);
+    }
+
+    public bool OwnsDiscardableReviewed(Sr5CareerQualityCheckpoint checkpoint)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (OwnsReviewed(checkpoint)) return true;
+
+        // Only a never-submitted review may be retired at a newer revision.
+        // The freshly opened editor must belong to that exact saved runner;
+        // an old page cannot gain authority merely because the runner advanced.
+        Sr5CareerRunnerBinding binding = _currentBinding();
+        Guid owner = CurrentOwnerId;
+        return checkpoint.IsStructurallyValid()
+            && checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
+            && checkpoint.Version == 1
+            && owner != Guid.Empty
+            && checkpoint.Draft.OwnerId == owner
+            && Sr5CareerQualityDraft.CheckpointOwnerId(_editor.OwnerId) == owner
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId == checkpoint.Draft.WorkspaceId
+            && binding.WorkspaceId == _editor.WorkspaceId
+            && binding.ContentRevision == _editor.WorkspaceRevision
+            && binding.SavedRevision == _editor.SavedRevision
+            && binding.ContentRevision == binding.SavedRevision
+            && binding.ContentRevision > checkpoint.Draft.ExpectedWorkspaceRevision
+            && !binding.IsDirty
+            && string.IsNullOrWhiteSpace(binding.Error)
+            && _editor.RulesetId == CharacterCareerQualityRules.RulesetId
+            && Sr5CareerQualityDraft.IsAuthorityDigest(_editor.RuntimeFingerprint)
+            && Sr5CareerQualityDraft.IsAuthorityDigest(_editor.ContentDigest)
+            && _editor.OmittedCandidateCount == 0
+            && _editor.OmittedReceiptCount == 0
+            && _editor.Quotes.All(quote => Sr5CareerQualityDraft.EditorMatchesQuote(_editor, quote))
+            && CurrentOwnerId == owner
+            && _currentBinding() == binding;
     }
 
     public bool OwnsCurrentRunner(Sr5CareerQualityCheckpoint checkpoint)
@@ -501,6 +538,20 @@ public sealed class Sr5CareerQualityCheckpointStore
     internal bool TryDeleteReviewed(
         Sr5CareerQualityCheckpointCas expected,
         out string blocker)
+        => TryDeleteReviewed(expected, exactCheckpoint: null, out blocker);
+
+    internal bool TryDeleteReviewed(
+        Sr5CareerQualityCheckpoint expected,
+        out string blocker)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(expected), expected, out blocker);
+    }
+
+    private bool TryDeleteReviewed(
+        Sr5CareerQualityCheckpointCas expected,
+        Sr5CareerQualityCheckpoint? exactCheckpoint,
+        out string blocker)
     {
         ArgumentNullException.ThrowIfNull(expected);
         return _mutationOwners.TryRunWhenUnowned(
@@ -515,7 +566,10 @@ public sealed class Sr5CareerQualityCheckpointStore
                             out Sr5CareerQualityCheckpoint current,
                             out casBlocker)
                         || _authority is null
-                        || !_authority.OwnsReviewed(current))
+                        || (exactCheckpoint is null
+                            ? !_authority.OwnsReviewed(current)
+                            : !DurablyEquivalent(current, exactCheckpoint)
+                                || !_authority.OwnsDiscardableReviewed(current)))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
                             ? "Only the exact current owner may abandon this Reviewed quality checkpoint."

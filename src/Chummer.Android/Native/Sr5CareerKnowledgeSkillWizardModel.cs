@@ -259,6 +259,11 @@ public sealed record Sr5CareerKnowledgeSkillCheckpoint(
 {
     public const int CurrentSchemaVersion = 1;
 
+    // Only newly issued standalone reviews carry this binding. Legacy and
+    // training records retain their original ownership/recovery restrictions.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StandaloneReviewOwner { get; init; }
+
     public static Sr5CareerKnowledgeSkillCheckpoint FromDraft(
         Sr5CareerKnowledgeSkillDraft draft,
         Sr5CareerCheckpointPhase phase = Sr5CareerCheckpointPhase.Reviewed)

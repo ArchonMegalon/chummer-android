@@ -214,8 +214,11 @@ internal static partial class AfterRunAuthorityHarness
                         Console.WriteLine($"PASS specialization {scenario} review, owner/runner invalidation and recovery without repeat purchase.");
                     }
                     else if (scenario == "retry")
+                    {
                         Require(picker.IsEnabled && picker.Items.Count == 1 && picker.SelectedIndex == 0
                             && Control<Button>("quote").IsEnabled, "Choices did not return on the current page.");
+                        await VerifySpecializationLegacyAbandonAsync(runtime, host, service);
+                    }
                     else
                         Require(!picker.IsEnabled && picker.Items.Count == 0, "A stale catalog was displayed.");
                     if (scenario.StartsWith("journal-", StringComparison.Ordinal))
@@ -241,11 +244,110 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS specialization choices recovered in place, duplicate taps ignored, departure, journal and owner changes rejected.");
     }
 
+    private static async Task VerifySpecializationLegacyAbandonAsync(NativeRewardRuntime runtime,
+        SpecializationReadHost host, DelayedSpecializationRead service)
+    {
+        var binding = host.Binding;
+        var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing displayed owner.");
+        // Keep the older clean revision positive so it reaches the journal's revision check.
+        long reviewedRevision = binding.ContentRevision + 1;
+        Require(CharacterCareerSkillSpecializationRules.TryCreateQuote(service.Catalog!.Skills.Single(), out var quote)
+            && quote.CanAdd, "The legacy review fixture needs an available quote.");
+        Require(CharacterCareerSkillSpecializationRules.TryPlanAdd(quote, quote.CharacterRevision, quote.SourceRevision,
+            quote.RuleDigest, quote.LogicalRevision, confirmed: true, Guid.NewGuid(), Guid.NewGuid(),
+            new DateTime(2026, 12, 19, 9, 0, 0), out var plan), "The legacy review fixture needs an exact plan.");
+        var reviewed = Sr5CareerSpecializationCheckpoint.FromDraft(new(host.LocalOwnerId, runtime.Id,
+            reviewedRevision, quote, plan));
+        var legacy = new MemoryBackend();
+        var legacyStore = new Sr5CareerSpecializationCheckpointStore(legacy);
+        string directory = Path.Combine(runtime.StateDirectory, "specialization-legacy-review");
+        Directory.CreateDirectory(directory);
+        int reads = service.Reads, lookups = service.Lookups;
+        try
+        {
+            string ambiguous = "{\"Phase\":" + (int)Sr5CareerCheckpointPhase.Applying + ","
+                + System.Text.Json.JsonSerializer.Serialize(reviewed)[1..];
+            legacy.Write(ambiguous);
+            var invalid = new Sr5CareerSpecializationJournal(new MemoryBackend(), new MemoryBackend(),
+                legacy, new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+            Require(!invalid.TryReadLegacy(out var parsed) && parsed is null && legacy.Read() == ambiguous,
+                "A duplicate phase exposed an ambiguous legacy review for discard.");
+            foreach (string scenario in new[] { "same", "newer", "runner", "owner", "display-owner", "dirty",
+                "unsaved", "save-behind", "older", "error", "reviewed-again", "applying", "different-checkpoint",
+                "primary", "witness", "mutation", "departed" })
+            {
+                var checkpoint = scenario switch
+                {
+                    "reviewed-again" => reviewed with { Version = 3 },
+                    "applying" => reviewed with { Version = 2, Phase = Sr5CareerCheckpointPhase.Applying },
+                    _ => reviewed
+                };
+                Require(checkpoint.IsStructurallyValid(), $"Invalid legacy fixture for {scenario}.");
+                string payload = System.Text.Json.JsonSerializer.Serialize(checkpoint);
+                legacy.Write(payload);
+                var current = binding with { ContentRevision = reviewedRevision + 1, SavedRevision = reviewedRevision + 1 };
+                current = scenario switch
+                {
+                    "same" => current with { ContentRevision = reviewedRevision, SavedRevision = reviewedRevision },
+                    "runner" => current with { WorkspaceId = new CharacterWorkspaceId("different-specialist") },
+                    "dirty" => current with { IsDirty = true },
+                    "unsaved" => current with { SavedRevision = 0 },
+                    "save-behind" => current with { SavedRevision = reviewedRevision },
+                    "older" => current with { ContentRevision = reviewedRevision - 1, SavedRevision = reviewedRevision - 1 },
+                    "error" => current with { Error = "Runner could not be saved." },
+                    _ => current
+                };
+                var currentHost = new SpecializationReadHost(runtime.Coordinator)
+                {
+                    BindingOverride = current,
+                    LocalOwnerId = scenario == "owner" ? Guid.NewGuid() : host.LocalOwnerId,
+                    OtherOwner = scenario == "display-owner"
+                };
+                var primary = new SpecializationFileBackend(directory, scenario + ".command.json");
+                var witness = new SpecializationFileBackend(directory, scenario + ".witness.json");
+                var mutation = new MemoryBackend();
+                if (scenario == "primary") primary.Write("unreadable pending record");
+                if (scenario == "witness") witness.Write("earlier purchase witness");
+                if (scenario == "mutation") mutation.Write("unreadable mutation owner");
+                string primaryBefore = primary.Read(), witnessBefore = witness.Read(), mutationBefore = mutation.Read();
+                var journal = new Sr5CareerSpecializationJournal(primary, witness, legacy,
+                    new Sr5CareerMutationOwnerStore(mutation));
+                var authority = new Sr5CareerSpecializationDurableCoordinator(service, currentHost, journal, owner, runtime.Id);
+                Require(legacyStore.TryRead(out var stored, out var blocker) && stored == checkpoint, blocker);
+                Require(!journal.TryRead(out _, out _) && journal.TryReadLegacy(out var pending) && pending == checkpoint
+                    && legacy.Read() == payload, $"Reading {scenario} abandoned or changed the legacy record.");
+                var expected = scenario == "different-checkpoint"
+                    ? Sr5CareerSpecializationCheckpoint.FromDraft(reviewed.Draft with { ExpectedContentRevision = reviewedRevision + 1 })
+                    : checkpoint;
+                bool abandoned = await authority.AbandonLegacyReviewAsync(expected, () => scenario != "departed");
+                bool allowed = scenario is "same" or "newer";
+                Require(abandoned == allowed, $"Unexpected legacy review abandonment for {scenario}.");
+                if (allowed)
+                {
+                    Require(journal.TryRead(out var entry, out blocker) && entry is null, blocker);
+                    Require(!await authority.AbandonLegacyReviewAsync(expected, () => true),
+                        "An abandoned legacy review was accepted a second time.");
+                }
+                Require(legacy.Read() == (allowed ? string.Empty : payload) && primary.Read() == primaryBefore
+                    && witness.Read() == witnessBefore && mutation.Read() == mutationBefore,
+                    $"Abandoning {scenario} changed protected custody or synthesized a purchase record.");
+                Require(service.Reads == reads && service.Lookups == lookups && service.OtherCalls == 0,
+                    $"Abandoning {scenario} dispatched a specialization operation or replay.");
+            }
+        }
+        finally { legacy.Remove(); }
+        Require(runtime.Coordinator.State.ContentRevision == binding.ContentRevision
+            && runtime.Coordinator.State.SavedRevision == binding.SavedRevision && !runtime.Coordinator.State.IsDirty,
+            "Abandoning a legacy review changed the saved runner.");
+        Console.WriteLine("PASS legacy specialization review abandonment on same/newer saved revisions; unsafe records retained without replay.");
+    }
+
     private sealed class SpecializationReadHost(RunnerSessionCoordinator coordinator) : ISpecializationNativeHost
     {
-        public Sr5CareerRunnerBinding Binding => new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding with
-            { WorkspaceId = OtherRunner ? new CharacterWorkspaceId("different-specialist") : coordinator.State.WorkspaceId };
-        public Guid LocalOwnerId { get; } = Guid.NewGuid();
+        internal Sr5CareerRunnerBinding? BindingOverride;
+        public Sr5CareerRunnerBinding Binding => BindingOverride ?? (new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding with
+            { WorkspaceId = OtherRunner ? new CharacterWorkspaceId("different-specialist") : coordinator.State.WorkspaceId });
+        public Guid LocalOwnerId { get; init; } = Guid.NewGuid();
         internal bool OtherOwner;
         internal bool OtherRunner;
         internal bool Recovering;
@@ -279,7 +381,7 @@ internal static partial class AfterRunAuthorityHarness
             var binding = new CharacterCareerSpecializationBinding(owner.Owner.NormalizedValue, owner.Owner.IsLocalSingleUser,
                 workspace, revision, revision, digest, digest, digest, digest, generation, generation)
                 { OwnerAuthorityInstanceId = owner.AuthorityInstanceId, OwnerTransitionRevision = owner.TransitionRevision };
-            var option = new CharacterCareerSkillSpecializationOption(OptionIdentity: "sneaking-urban", Name: "Urban",
+            var option = new CharacterCareerSkillSpecializationOption(OptionIdentity: new string('b', CharacterCareerSkillSpecializationRules.RevisionHexLength), Name: "Urban",
                 Kind: CharacterCareerSkillSpecializationOptionKind.SourceCatalog, SourceAnchor: "skills.xml:sneaking:urban");
             var skill = new CharacterCareerSkillSpecializationInput(
                 new(Guid.NewGuid(), Guid.NewGuid(), CharacterCareerSkillKind.Active),

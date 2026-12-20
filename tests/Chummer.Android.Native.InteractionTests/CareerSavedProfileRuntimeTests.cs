@@ -103,8 +103,11 @@ internal static partial class AfterRunAuthorityHarness
             var request = new CareerAttributeAdvanceRequest(attributes.WorkspaceId,
                 attributes.ContentRevision, body, body.LogicalRevision, body.SourceRevision,
                 body.RuleDigest, true, Guid.NewGuid(), new DateTime(2026, 10, 14, 12, 1, 0));
-            Require(await c.ApplyCareerAttributeAdvanceAsync(request),
-                "Actual native attribute handler failed to persist: " + c.State.Error);
+            await RunSavedSkillReviewDiscardAsync(runtime, ui, async () =>
+            {
+                Require(await c.ApplyCareerAttributeAdvanceAsync(request),
+                    "Actual native attribute handler failed to persist: " + c.State.Error);
+            });
             var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
             var result = XElement.Parse(saved.Document.Content);
             var savedBody = result.Element("attributes")!.Elements("attribute")
@@ -164,6 +167,220 @@ internal static partial class AfterRunAuthorityHarness
             && MinimalVisible(page).OfType<Button>().Any(x => x.AutomationId == "sr5-career-action-karma" && x.IsEnabled),
             "Career family remained stale instead of offering the freshly saved runner's actions.");
         MinimalRequireNoMachineValues(page);
+    }
+
+    internal static async Task RunCareerSkillDiscardAsync(string contentRoot, string fixture)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            var c = runtime.Coordinator;
+            await c.InitializeAsync();
+            await AccountStartupTask(c).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync(await File.ReadAllTextAsync(fixture));
+            await RunSavedSkillReviewDiscardAsync(runtime, ui, async () =>
+            {
+                var income = (await c.PrepareCareerManualKarmaEditAsync())!;
+                await c.ApplyCareerManualKarmaEditAsync(new CareerManualKarmaEditRequest(
+                    income.WorkspaceId, income.ContentRevision, income.Karma, CharacterCareerManualKarmaAction.Gain,
+                    1, "Unrelated award", new DateTime(2081, 6, 1, 12, 0, 0), false, false, false));
+                Require(c.State.Error is null && !c.State.IsDirty, "The unrelated award did not save.");
+            });
+        });
+    }
+
+    private static void CheckSkillDiscardGuards(CareerActiveSkillAdvanceEditorState editor,
+        CareerActiveSkillAdvanceEditorState fresh, CharacterCareerActiveSkillAdvanceQuote skill)
+    {
+        var local = new RewardDoneOwner(Guid.NewGuid());
+        var owners = new ControlledLinkedOwner();
+        owners.Set(new OwnerScope("skill-review-owner"));
+        var original = owners.Capture();
+        Require(Sr5CareerActiveSkillDraft.TryCreate(editor, skill, local.CurrentOwnerId, Guid.NewGuid(),
+            new DateTime(2026, 12, 1, 12, 0, 0), out var draft, out var blocker), blocker);
+        var clean = new Sr5CareerRunnerBinding(true, "SR5", fresh.WorkspaceId,
+            fresh.ContentRevision, fresh.ContentRevision, false, null);
+        var current = clean;
+        var backend = new MemoryBackend();
+        var mutations = new MemoryBackend();
+        var gate = new Sr5CareerMutationOwnerStore(mutations);
+        bool deny = false;
+        Sr5CareerLiveReviewedCheckpointAuthority Authority()
+        {
+            var stamp = owners.Capture();
+            return new(local, fresh, () => current, () => owners.Capture() == stamp, stamp,
+                () => !deny && owners.TryAcquire(stamp, out var lease) ? lease : null);
+        }
+        var authority = Authority();
+        var review = authority.BindStandaloneReview(Sr5CareerDraftCheckpoint.FromDraft(draft));
+        var store = new Sr5CareerDraftCheckpointStore(backend, authority, gate);
+        var saved = JsonSerializer.Serialize(review);
+        backend.Write(saved);
+        Require(authority.CanDiscardSuperseded(review) && !authority.Owns(review)
+            && !store.TryBeginApply(Sr5CareerCheckpointCas.From(review), out _, out _)
+            && !store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(review), out _)
+            && backend.Read() == saved && !saved.Contains(original.Owner.NormalizedValue, StringComparison.Ordinal),
+            "Only explicit discard may handle a superseded review. No account data may appear in it.");
+
+        void Refuse(Sr5CareerDraftCheckpoint expected, Sr5CareerDraftCheckpointStore journal)
+        {
+            var prior = backend.Read();
+            Require(!journal.TryDiscardSuperseded(expected, out _) && prior.Length > 0
+                && backend.Read() == prior && owners.ActiveLeases == 0, "Invalid discard changed the review or leaked a lease.");
+        }
+        foreach (var other in new[]
+        {
+            review with { StandaloneReviewOwner = null }, review with { Version = 3 },
+            review with { Phase = Sr5CareerCheckpointPhase.Applying, Version = 2 },
+            review with { Phase = Sr5CareerCheckpointPhase.Applied, Version = 3 }
+        })
+        {
+            backend.Write(JsonSerializer.Serialize(other));
+            Refuse(other, store);
+            Refuse(review, store);
+        }
+        backend.Write(saved.Insert(1, "\"Phase\":1,"));
+        Refuse(review, store);
+        backend.Write(saved);
+        foreach (var wrong in new[]
+        {
+            clean with { WorkspaceId = new Chummer.Contracts.Workspaces.CharacterWorkspaceId("different-runner") },
+            clean with { ContentRevision = editor.ContentRevision, SavedRevision = editor.ContentRevision },
+            clean with { SavedRevision = editor.ContentRevision }, clean with { IsDirty = true },
+            clean with { GameEdition = "SR6" }, clean with { Error = "Save failed" }, clean with { Created = false }
+        })
+        {
+            current = wrong;
+            Refuse(review, store);
+        }
+        current = clean;
+        deny = true;
+        Refuse(review, store);
+        deny = false;
+        mutations.Write(JsonSerializer.Serialize(new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+            Sr5CareerMutationDomains.ActiveSkillAdvance, review.WorkspaceId, review.OwnerId, Guid.NewGuid(), 2,
+            review.ExpectedContentRevision, review.IdempotencyKey)));
+        Refuse(review, store);
+        mutations.Remove();
+        backend.FailRemove = true;
+        Refuse(review, store);
+        backend.FailRemove = false;
+        local.CurrentOwnerId = Guid.NewGuid();
+        Refuse(review, store);
+        local.CurrentOwnerId = review.OwnerId;
+        owners.Set(new OwnerScope("other-skill-owner"));
+        Refuse(review, new(backend, Authority(), gate));
+        owners.Set(original.Owner);
+        Refuse(review, store);
+        var reopened = new Sr5CareerDraftCheckpointStore(backend, Authority(), gate);
+        backend.BeforeRemove = () => Require(owners.ActiveLeases == 1, "The delete must hold the original owner's lease.");
+        Require(reopened.TryDiscardSuperseded(review, out _) && backend.Read() == "" && owners.ActiveLeases == 0,
+            "The original account could not discard after reopening.");
+        Console.WriteLine("PASS skill discard guards, account switch, lease, mutation owner and durable journal checks");
+    }
+
+    private static async Task RunSavedSkillReviewDiscardAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Func<Task> saveUnrelatedAdvancement)
+    {
+        var c = runtime.Coordinator;
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = store.Get(runtime.Id).Value!;
+        var editor = (await c.PrepareCareerActiveSkillAdvanceAsync())!;
+        var skill = editor.Skills.First(row => row.CanAdvance);
+        var root = new ContentPage();
+        var navigation = new NavigationPage(root);
+        var choose = new Sr5CareerActiveSkillWizardPage(c, editor);
+        await navigation.PushAsync(choose, false);
+        var window = new Window(navigation);
+        using (var alerts = new IssuedPageAlerts(choose, window))
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+            MinimalVisible(choose).OfType<Picker>().Single().SelectedIndex = editor.Skills.ToList().IndexOf(skill);
+            var review = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-active-skill-review");
+            Require(review.IsEnabled, "SETUP: the optional saved skill review is unavailable.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked()));
+            Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerActiveSkillReviewPage,
+                "SETUP: the optional review was not checkpointed through the real chooser.");
+        }
+        IssuedPageLifecycle(choose, "OnDisappearing");
+        var reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+        using (var alerts = new IssuedPageAlerts(reviewPage, window))
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+            Require(alerts.Titles.Count == 0 && MinimalVisible(reviewPage).OfType<Button>().Single(x =>
+                x.AutomationId == "sr5-career-active-skill-apply").IsEnabled,
+                "SETUP: the unsubmitted review did not offer actual confirmation.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+        }
+        // Back out without confirming. An unrelated save should leave only the discard option.
+        IssuedPageLifecycle(reviewPage, "OnDisappearing");
+        await navigation.PopAsync(false);
+        await navigation.PopAsync(false);
+        await saveUnrelatedAdvancement();
+        var saved = store.Get(runtime.Id).Value!;
+        var fresh = (await c.PrepareCareerActiveSkillAdvanceAsync())!;
+        var freshSkill = fresh.Skills.Single(row => row.Identity == skill.Identity);
+        Require(fresh.ContentRevision == saved.ContentRevision && fresh.ContentRevision > editor.ContentRevision
+            && freshSkill.TotalBaseRating == skill.TotalBaseRating && freshSkill.KarmaPoints == skill.KarmaPoints,
+            "The unrelated save must leave the optional skill purchase unsubmitted.");
+
+        CheckSkillDiscardGuards(editor, fresh, skill);
+        foreach (bool confirm in new[] { false, true })
+        {
+            // A new chooser after Keep proves the durable review survived cancel.
+            var current = new Sr5CareerActiveSkillWizardPage(c, fresh);
+            await navigation.PushAsync(current, false);
+            using (var alerts = new IssuedPageAlerts(current, window, confirm: args =>
+            {
+                Require(args.Accept == Sr5CareerFlowStrings.Text("Abandon")
+                    && args.Cancel == Sr5CareerFlowStrings.Text("Keep"),
+                    "Discard must ask for an explicit Abandon/Keep decision.");
+                args.SetResult(confirm);
+            }))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(current, "OnAppearing")));
+                Require(alerts.Titles.Count == 0, "Reopening an unsubmitted review attempted a purchase or recovery.");
+                var discard = RequireDiscardOnly(current);
+                RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+                Require(alerts.Titles.Count == 1 && ReferenceEquals(navigation.CurrentPage, current),
+                    "Discard did not remain on the chooser after exactly one explicit decision.");
+                if (!confirm)
+                    RequireDiscardOnly(current);
+                else
+                {
+                    MinimalVisible(current).OfType<Picker>().Single().SelectedIndex = fresh.Skills.ToList().IndexOf(freshSkill);
+                    var visible = MinimalVisible(current).ToArray();
+                    Require(visible.OfType<Button>().Single(x => x.AutomationId == "sr5-career-active-skill-review").IsEnabled
+                        && !visible.Any(x => x.AutomationId is "sr5-career-active-skill-abandon-reviewed"
+                            or "sr5-career-active-skill-resume" or "sr5-career-active-skill-pending-summary")
+                        && visible.OfType<Label>().Single(x => x.AutomationId == "sr5-career-active-skill-cost").Text
+                            == Sr5CareerFlowStrings.Format("Cost {0} Karma · available {1} · after {2}",
+                                Number(freshSkill.KarmaCost), Number(freshSkill.AvailableKarma),
+                                Number(freshSkill.AvailableKarma - freshSkill.KarmaCost)),
+                        "Confirmed discard did not clear the review and reveal the current saved skill choices.");
+                }
+                RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(current, "OnDisappearing");
+            await navigation.PopAsync(false);
+        }
+        Console.WriteLine("PASS optional skill review: backed out before unrelated save, stale review cannot resume/apply, only discard offered, Keep retained it, Abandon restored fresh choices without a document write.");
+
+        string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        Button RequireDiscardOnly(Sr5CareerActiveSkillWizardPage page)
+        {
+            var visible = MinimalVisible(page).ToArray();
+            var buttons = visible.OfType<Button>().ToArray();
+            Require(ReferenceEquals(navigation.CurrentPage, page) && !visible.OfType<Picker>().Any()
+                && buttons.Length == 1 && buttons[0].AutomationId == "sr5-career-active-skill-abandon-reviewed"
+                && buttons[0].IsEnabled,
+                "A stale unsubmitted review must hide choices, resume and apply, offering only explicit discard.");
+            return buttons[0];
+        }
     }
 
     private static async Task RunCompactCareerSkillUiAsync(NativeRewardRuntime runtime,

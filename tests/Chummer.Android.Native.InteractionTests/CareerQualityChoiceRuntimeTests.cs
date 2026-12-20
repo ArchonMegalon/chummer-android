@@ -157,6 +157,7 @@ internal static partial class AfterRunAuthorityHarness
                                 && button.AutomationId is "sr5-career-quality-review" or "sr5-career-quality-resume" or "sr5-career-quality-abandon-reviewed"),
                             "Unavailable retained intent became a new selectable/resumable/deletable offer.");
                         Require(!unavailableJournal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(held), out _)
+                            && !unavailableJournal.TryDeleteReviewed(held, out _)
                             && backend.Read() == heldBytes
                             && runnerBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
                             "Recovery presentation weakened the stale-review fence or changed saved data.");
@@ -171,6 +172,23 @@ internal static partial class AfterRunAuthorityHarness
                         quote.Operation == CharacterCareerQualityOperation.RemoveLevel) })
                         await AssertCareerQualityRecoveryDisplayAsync(ui, runtime, presenter, editor, recovering);
                 }
+
+                // Retain a different, never-submitted action while the existing
+                // real choice route saves its valid level change below.
+                var retainedBackend = new QualityReadFaultBackend();
+                var retainedReviewJournal = new Sr5CareerQualityCheckpointStore(retainedBackend, live,
+                    new Sr5CareerMutationOwnerStore(ownerBackend));
+                var retainedQuote = offered.First(quote => quote.Definition.SourceId != selectedSource);
+                var retainedDraft = await authority.ReviewAsync(editor, retainedQuote, Guid.NewGuid(), DateTime.Now);
+                Require(retainedReviewJournal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(retainedDraft),
+                    out var retainedReview, out var retainedBlocker), retainedBlocker);
+                string retainedBytes = retainedBackend.Read();
+                var retainedPage = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, retainedReviewJournal, live);
+                var retainedNavigation = new NavigationPage(new ContentPage());
+                await retainedNavigation.PushAsync(retainedPage, false);
+                var retainedWindow = new Window(retainedNavigation);
+                using var retainedAlerts = new IssuedPageAlerts(retainedPage, retainedWindow);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(retainedPage, "OnAppearing")));
 
                 var before = files.Get(runtime.Id).Value!;
                 var navigation = new NavigationPage(new ContentPage());
@@ -261,6 +279,15 @@ internal static partial class AfterRunAuthorityHarness
                     && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value))
                     && retainedJournal == backend.Read(), "Reconstructed level readback changed the runner or journal.");
                 Require(reopenedJournal.TryDeleteApplied(Sr5CareerQualityCheckpointCas.From(restored), resolution.Receipt!, out savedBlocker), savedBlocker);
+                // Exercise the old callback without refreshing its visible button.
+                await InvokePageActionAsync(retainedPage, "AbandonReviewedAsync");
+                Require(retainedAlerts.Titles.Count == 0
+                    && !retainedReviewJournal.TryDeleteReviewed(retainedReview, out _)
+                    && retainedBackend.Read() == retainedBytes
+                    && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+                    "An old editor gained discard authority after another valid save.");
+                IssuedPageLifecycle(retainedPage, "OnDisappearing");
+                await AssertCareerQualitySupersededReviewAsync(ui, runtime, retainedBackend, ownerBackend, retainedReview);
                 foreach (var openPage in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
                     IssuedPageLifecycle(openPage, "OnDisappearing");
                 if (level == 1)
@@ -322,8 +349,201 @@ internal static partial class AfterRunAuthorityHarness
             }
             Require(owners.ActiveLeases == 0, "Quality choices retained an owner lease.");
             ui.AssertHealthy();
-            Console.WriteLine("PASS Career quality choices: exact admitted families/levels, hidden blocked authority, retained unavailable review, actual level 0→1→2 handlers, reconstructed receipt/no replay, per-instance removals and owner ABA callbacks");
+            Console.WriteLine("PASS Career quality choices: exact admitted families/levels, hidden blocked authority, retained unavailable review, explicit superseded review discard, actual level 0→1→2 handlers, reconstructed receipt/no replay, per-instance removals and owner ABA callbacks");
         });
+    }
+
+    private static async Task AssertCareerQualitySupersededReviewAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, QualityReadFaultBackend backend, MemoryBackend ownerBackend,
+        Sr5CareerQualityCheckpoint retained)
+    {
+        var files = new FileWorkspaceStore(runtime.StateDirectory);
+        byte[] savedBytes = JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value);
+        string retainedBytes = backend.Read();
+        var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
+        var authority = new Sr5CareerQualityCoordinator(presenter, presenter);
+        var editor = (await authority.PrepareAsync())!;
+        Guid? ownerOverride = null;
+        Sr5CareerRunnerBinding? bindingOverride = null;
+        var owner = new QualityDiscardOwner(() => ownerOverride ?? presenter.CurrentOwnerId);
+        var live = new Sr5CareerQualityLiveCheckpointAuthority(owner, editor,
+            () => bindingOverride ?? presenter.Binding);
+        var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
+        Require(editor.WorkspaceRevision > retained.Draft.ExpectedWorkspaceRevision
+            && journal.TryRead(out var restored, out _) && restored.MatchesActionDraft(retained.Draft)
+            && !restored.TryResume(editor, out _, out _) && !live.OwnsReviewed(restored)
+            && !journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(restored), out _, out _)
+            && live.OwnsDiscardableReviewed(restored),
+            "A superseded review must remain unresumable and unconfirmable, with discard-only authority.");
+        Require(string.IsNullOrEmpty(ownerBackend.Read()), "SETUP: completed save retained a mutation owner.");
+
+        // The new exception must not admit a different account/editor, dirty or
+        // rolled-back runner, incomplete authority, or a previously sent action.
+        foreach (var invalidEditor in new[]
+        {
+            editor with { OwnerId = "quality-discard-other" },
+            editor with { WorkspaceRevision = retained.Draft.ExpectedWorkspaceRevision,
+                SavedRevision = retained.Draft.ExpectedSavedRevision },
+            editor with { OmittedCandidateCount = 1 },
+            editor with { OmittedReceiptCount = 1 }
+        })
+        {
+            var invalidLive = new Sr5CareerQualityLiveCheckpointAuthority(presenter, invalidEditor, () => presenter.Binding);
+            var invalidJournal = new Sr5CareerQualityCheckpointStore(backend, invalidLive, new Sr5CareerMutationOwnerStore(ownerBackend));
+            Require(!invalidJournal.TryDeleteReviewed(retained, out _), "An invalid fresh editor discarded a retained review.");
+        }
+        foreach (var invalidBinding in new[]
+        {
+            presenter.Binding with { IsDirty = true },
+            presenter.Binding with { SavedRevision = editor.SavedRevision - 1 },
+            presenter.Binding with { ContentRevision = retained.Draft.ExpectedWorkspaceRevision - 1,
+                SavedRevision = retained.Draft.ExpectedSavedRevision - 1 },
+            presenter.Binding with { WorkspaceId = null },
+            presenter.Binding with { Created = false },
+            presenter.Binding with { GameEdition = "SR6" },
+            presenter.Binding with { Error = "Unavailable" }
+        })
+        {
+            bindingOverride = invalidBinding;
+            Require(!journal.TryDeleteReviewed(retained, out _), "A foreign or unsaved runner discarded a retained review.");
+        }
+        bindingOverride = null;
+        foreach (var sent in new[]
+        {
+            retained with { Version = 3 },
+            retained with { Version = 2, Phase = Sr5CareerCheckpointPhase.Applying },
+            retained with { Version = 3, Phase = Sr5CareerCheckpointPhase.Applied }
+        })
+        {
+            string sentBytes = JsonSerializer.Serialize(sent);
+            backend.Write(sentBytes);
+            Require(!journal.TryDeleteReviewed(sent, out _) && backend.Read() == sentBytes,
+                "A sent or resolved action used the never-submitted discard exception.");
+        }
+        backend.Write(retainedBytes);
+        var unresolved = new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+            Sr5CareerMutationDomains.QualityChange, editor.WorkspaceId.Value, retained.Draft.OwnerId,
+            Guid.NewGuid(), 2, editor.WorkspaceRevision, retained.IdempotencyKey);
+        foreach (string unresolvedBytes in new[] { JsonSerializer.Serialize(unresolved), "unreadable mutation owner" })
+        {
+            ownerBackend.Write(unresolvedBytes);
+            Require(!journal.TryDeleteReviewed(retained, out _) && ownerBackend.Read() == unresolvedBytes,
+                "Discard bypassed an unresolved or uncertain shared mutation owner.");
+        }
+        ownerBackend.Remove();
+        Require(new Sr5CareerMutationOwnerStore(ownerBackend).TryRunWhenUnowned(
+            () => (!journal.TryDeleteReviewed(retained, out _), string.Empty), out _),
+            "Discard bypassed shared mutation exclusion.");
+
+        // Ownership must be checked after the durable read, inside the gate.
+        var readGate = backend.HoldNextRead();
+        Task<bool> deletion = Task.Run(() => journal.TryDeleteReviewed(retained, out _));
+        try
+        {
+            await readGate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            ownerOverride = Guid.NewGuid();
+        }
+        finally { readGate.Release.TrySetResult(); }
+        Require(!await deletion.WaitAsync(TimeSpan.FromSeconds(10)), "An owner switch during the CAS read admitted deletion.");
+        ownerOverride = null;
+        AssertUnchanged();
+        backend.ReadFailures = 1;
+        Require(!journal.TryDeleteReviewed(retained, out _), "An unreadable checkpoint admitted discard.");
+        AssertUnchanged();
+
+        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        bool confirm = false;
+        Action? duringConfirmation = null;
+        using var alerts = new IssuedPageAlerts(page, window, args =>
+        {
+            duringConfirmation?.Invoke();
+            args.SetResult(confirm);
+        });
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var discard = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == "sr5-career-quality-abandon-reviewed");
+        Require(discard.IsVisible && discard.IsEnabled
+            && !IssuedElements(page).OfType<Picker>().Any(picker => picker.IsVisible || picker.Items.Count != 0)
+            && !IssuedElements(page).OfType<Button>().Any(button => button.IsVisible
+                && button.AutomationId is "sr5-career-quality-review" or "sr5-career-quality-resume"
+                    or "sr5-career-quality-resolve-outcome" or "sr5-career-quality-view-receipt")
+            && string.IsNullOrEmpty(IssuedElements(page).OfType<Label>()
+                .Single(label => label.AutomationId == "sr5-career-quality-summary").Text),
+            "Reopening exposed a stale name/amount or an action other than explicit discard.");
+        AssertUnchanged(); // Opening is never an implicit delete.
+        await ClickDiscardAsync();
+        AssertUnchanged(); // Keep leaves the exact checkpoint intact.
+        confirm = true;
+        int beforeDeparture = alerts.Titles.Count;
+        duringConfirmation = () => IssuedPageLifecycle(page, "OnDisappearing");
+        await ClickDiscardAsync();
+        Require(alerts.Titles.Count == beforeDeparture + 1, "The review was not offered for explicit discard.");
+        AssertUnchanged();
+        duringConfirmation = null;
+        await InvokePageActionAsync(page, "AbandonReviewedAsync");
+        Require(alerts.Titles.Count == beforeDeparture + 1, "A departed page prompted again for discard.");
+        AssertUnchanged();
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        Require(discard.IsVisible && discard.IsEnabled, "The returning owner could not revisit the unconfirmed review.");
+        duringConfirmation = () => ownerOverride = Guid.NewGuid();
+        await ClickDiscardAsync();
+        ownerOverride = null;
+        AssertUnchanged();
+        IssuedPageLifecycle(page, "Refresh");
+        Require(discard.IsVisible && discard.IsEnabled, "The account-switch check did not leave a usable review.");
+        duringConfirmation = () => bindingOverride = presenter.Binding with { WorkspaceId = null };
+        await ClickDiscardAsync();
+        bindingOverride = null;
+        AssertUnchanged();
+        IssuedPageLifecycle(page, "Refresh");
+        Require(discard.IsVisible && discard.IsEnabled, "The runner-switch check did not leave a usable review.");
+
+        var swapped = Sr5CareerQualityCheckpoint.FromDraft(retained.Draft with { TransactionId = Guid.NewGuid() });
+        string swappedBytes = JsonSerializer.Serialize(swapped);
+        duringConfirmation = () => backend.Write(swappedBytes);
+        await ClickDiscardAsync();
+        Require(backend.Read() == swappedBytes, "Confirmation deleted or rewrote a replacement checkpoint.");
+        backend.Write(retainedBytes);
+        duringConfirmation = null;
+        await ClickDiscardAsync();
+        Require(string.IsNullOrEmpty(backend.Read()) && !discard.IsVisible
+            && SelectedCareerQualityQuote(page) is { } selected && editor.Quotes.Contains(selected)
+            && MinimalVisible(page).OfType<Picker>().Any(picker => picker.IsEnabled)
+            && !journal.TryDeleteReviewed(retained, out _),
+            "Explicit discard did not restore the current editor or could be repeated.");
+        int alertsAfterDiscard = alerts.Titles.Count;
+        await InvokePageActionAsync(page, "AbandonReviewedAsync");
+        Require(alerts.Titles.Count == alertsAfterDiscard && string.IsNullOrEmpty(backend.Read()),
+            "A duplicate discard prompted again or recreated the retired review.");
+
+        // A new choice must actually review at the newer revision. Its normal,
+        // still-current discard must also continue to work through the page.
+        var review = MinimalVisible(page).OfType<Button>().Single(button => button.AutomationId == "sr5-career-quality-review");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked()));
+        Require(navigation.CurrentPage is Sr5CareerQualityReviewPage
+            && journal.TryRead(out var fresh, out _) && fresh.Draft.ExpectedWorkspaceRevision == editor.WorkspaceRevision
+            && fresh.Draft.TransactionId != retained.Draft.TransactionId && live.OwnsReviewed(fresh),
+            "The next selection reused the retired review or its stale editor.");
+        IssuedPageLifecycle(page, "OnDisappearing");
+        await navigation.PopAsync(false);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        await ClickDiscardAsync();
+        Require(string.IsNullOrEmpty(backend.Read()) && string.IsNullOrEmpty(ownerBackend.Read())
+            && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+            "Discard/review changed saved runner bytes, claimed a mutation, or broke current review discard.");
+        IssuedPageLifecycle(page, "OnDisappearing");
+
+        Task ClickDiscardAsync() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+        void AssertUnchanged() => Require(backend.Read() == retainedBytes && string.IsNullOrEmpty(ownerBackend.Read())
+            && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+            "A rejected discard changed the checkpoint, shared owner, or saved runner bytes.");
+    }
+
+    private sealed class QualityDiscardOwner(Func<Guid> currentOwner) : ISr5CareerCheckpointOwnerAuthority
+    {
+        public Guid CurrentOwnerId => currentOwner();
     }
 
     private static void AssertCareerQualitySearch(Sr5CareerQualityWizardPage page,

@@ -258,7 +258,7 @@ Not saved yet.</value></data>
   <data name="ReputationWizardHistoryRow" xml:space="preserve"><value>Character save {0} · {1} · {2}</value></data>
   <data name="ReputationWizardSavedReceipt" xml:space="preserve"><value>Saved reputation (character save {0}):
 {1}</value></data>
-  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>This change expired when the runner was saved again ({0}). It stays in history. No changes were undone.</value></data>
+  <data name="ReputationWizardClosedReceipt" xml:space="preserve"><value>This review expired. It stays in history (revision {0}). No changes were undone.</value></data>
   <data name="ReputationWizardLoading" xml:space="preserve"><value>Loading saved reputation…</value></data>
   <data name="ReputationWizardWorking" xml:space="preserve"><value>Please wait for the result.</value></data>
   <data name="ReputationWizardEditing" xml:space="preserve"><value>Enter manual changes or choose a Street Cred burn.</value></data>
@@ -269,7 +269,7 @@ Not saved yet.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>A confirmed change is still pending. Check saved reputation first.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>We couldn’t verify the save. Check saved reputation without repeating the change. Dismiss it only if the app confirms it never took effect.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Saved</value></data>
-  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>The runner was saved again, so this change didn’t apply.</value></data>
+  <data name="ReputationWizardSuperseded" xml:space="preserve"><value>This review expired. Review the change again to continue.</value></data>
   <data name="ReputationWizardRefreshRequired" xml:space="preserve"><value>We kept the result but couldn’t reload the runner. Check saved reputation. Don’t enter the change again.</value></data>
   <data name="ReputationWizardRunnerChanged" xml:space="preserve"><value>Runner changed. Reopen Reputation for the selected saved runner.</value></data>
   <data name="TabletDraftPending" xml:space="preserve"><value>Unapplied changes retained in this session.</value></data>
