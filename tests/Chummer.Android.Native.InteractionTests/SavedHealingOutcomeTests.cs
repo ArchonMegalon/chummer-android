@@ -1893,14 +1893,17 @@ internal static partial class AfterRunAuthorityHarness
         }
         Sr5NaturalRecoveryPending Pending(Sr5RecoveryAction action, bool session = true,
             Guid? operationId = null, long? revision = null, string? auxiliaryDigest = null,
-            Sr5RecoveryActivity? reviewedActivity = null, DateTimeOffset? gameTimeUtc = null)
+            Sr5RecoveryActivity? reviewedActivity = null, DateTimeOffset? gameTimeUtc = null,
+            CharacterSr5HealingCancellationQuote? cancellation = null)
         {
             string hash = new('a', 64);
             var command = new Sr5RecoveryCommand(template.Request with
                 { OperationId = operationId ?? Guid.NewGuid(), Action = action, GameTimeUtc = gameTimeUtc ?? template.Request.GameTimeUtc },
-                entry.Owner.Owner.NormalizedValue, revision ?? entry.Runner.SavedRevision, auxiliaryDigest ?? hash, hash, hash, hash, true);
+                entry.Owner.Owner.NormalizedValue, revision ?? entry.Runner.SavedRevision, auxiliaryDigest ?? hash, hash,
+                cancellation?.ExpectedQuoteDigest ?? hash,
+                cancellation is null ? hash : CharacterSr5NaturalRecoveryTransaction.Digest(reviewedActivity), true);
             command = command with { ReviewDigest = CharacterSr5NaturalRecoveryTransaction.ReviewDigest(command) };
-            var review = new Sr5RecoveryReview(command with { ExplicitlyConfirmed = false }, reviewedActivity ?? activity, null, null);
+            var review = new Sr5RecoveryReview(command with { ExplicitlyConfirmed = false }, reviewedActivity ?? activity, null, cancellation);
             var live = JsonSerializer.Deserialize<SessionNaturalRecoveryReview>(JsonSerializer.Serialize(new
             { OwnerId = command.OwnerId, CharacterId = runtime.Id.Value, Recovery = review, Digest = "" }))
                 ?? throw new Exception("Pending lookup fixture needs a live review.");
@@ -2534,13 +2537,38 @@ internal static partial class AfterRunAuthorityHarness
                 reader.Screen = before; reader.DuringRead = null; reader.ThrowOnRead = false;
                 probe.Session = matched; probe.DuringSessionRead = null; probe.RecoveryResult = null; probe.ReviewResult = null;
             }
+
+            // The same lookup must be available before and after the cancellation
+            // advances the runner, even when every optional read is unavailable.
+            foreach (var subject in new[] { reserved, startedActivity, rolled })
+            {
+                var at = subject.Roll?.CompletedAtUtc ?? starts;
+                Require(CharacterSr5DowntimeHealingRules.TryCreateCancellationQuote(subject.Quote,
+                    subject.Started is null ? subject.Reservation : null, subject.Started, at, out var cancellation),
+                    "The cancellation fixture needs an exact Core review.");
+                await CheckRetainedAdmissionAsync(Pending(Sr5RecoveryAction.Cancel,
+                    reviewedActivity: subject, gameTimeUtc: at, cancellation: cancellation), "Check cancellation");
+            }
+
+            long previous = entry.Runner.SavedRevision - 1;
+            if (!CharacterSr5DowntimeHealingRules.TryCreateQuote(new(runtime.Id, previous, 1,
+                    template.Request.ActivityId, true, "sr5", template.Request.Track, condition.Stun, condition.Body, 3, [], starts,
+                    hash, hash, hash, hash), out var priorQuote)
+                || !CharacterSr5DowntimeHealingRules.TryCreatePlan(priorQuote, Guid.NewGuid(), starts, out var priorPlan)
+                || !CharacterSr5DowntimeHealingRules.TryReserve(priorQuote, priorPlan, priorQuote.QuoteDigest,
+                    priorPlan.PlanDigest, previous, 1, starts, true, out var priorReservation)
+                || !CharacterSr5DowntimeHealingRules.TryCreateCancellationQuote(priorQuote, priorReservation, null,
+                    starts, out var priorCancellation))
+                throw new Exception("The previous revision needs a reviewed reservation cancellation.");
+            await CheckRetainedAdmissionAsync(Pending(Sr5RecoveryAction.Cancel, revision: previous,
+                reviewedActivity: new(priorQuote, priorReservation, Sr5RecoveryPhase.Reserved, hash),
+                gameTimeUtc: starts, cancellation: priorCancellation), "Check cancellation");
         }
-        async Task CheckRetainedStartAdmissionAsync()
+        async Task CheckRetainedAdmissionAsync(Sr5NaturalRecoveryPending pending, string checkLabel)
         {
-            var pending = Pending(Sr5RecoveryAction.Start);
             var screenField = typeof(Sr5NaturalRecoveryPage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
             NativeRecoveryScreen Issued() => screenField.GetValue(page) as NativeRecoveryScreen
-                ?? throw new Exception("Retained Start needs a coordinator-issued screen.");
+                ?? throw new Exception("Retained recovery needs a coordinator-issued screen.");
             var priorHistoryRead = probe.AfterRead;
             var priorSessionRead = probe.DuringSessionRead;
             var priorPlanRead = reader.DuringRead;
@@ -2567,11 +2595,11 @@ internal static partial class AfterRunAuthorityHarness
                         loading = Open(pending);
                         await loading.WaitAsync(TimeSpan.FromSeconds(15));
                         Require(Issued() is { Session: null, TransferPending: null } && Issued().State.Activities.Count == 0
-                            && Buttons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == "Check rest start")
+                            && Buttons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == checkLabel)
                             && Buttons().All(x => x.AutomationId is "sr5-healing-recover" or "sr5-healing-reload" or "sr5-healing-back")
                             && !IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-saved-outcome")
                             && !Copy().Contains("Recovery started.", StringComparison.Ordinal),
-                            "A retained Start must offer only its exact check, reload and Back without displaying success or current wounds.");
+                            "A retained recovery must offer only its exact check, reload and Back without displaying success or current wounds.");
                         Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-ammunition-status")
                             && !Copy().Contains("Recorded Play ammunition is unavailable.", StringComparison.Ordinal),
                             "A retained check with no session read must not claim that Play records are unavailable.");
@@ -2582,6 +2610,11 @@ internal static partial class AfterRunAuthorityHarness
                                 () => true, CancellationToken.None) is null,
                             "The retained screen must neither authorize a new action nor allow a page-created copy to recover.");
 
+                        if (pending.Command.Request.Action == Sr5RecoveryAction.Cancel)
+                            Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
+                                CancellationToken.None, pending.Command with { ReviewDigest = "" }) is null,
+                                "A different cancellation must not borrow this original lookup.");
+
                         var check = Buttons().Single(x => x.AutomationId == "sr5-healing-recover");
                         loading = JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
                         {
@@ -2591,19 +2624,19 @@ internal static partial class AfterRunAuthorityHarness
                         await loading.WaitAsync(TimeSpan.FromSeconds(15));
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(probe.Recoveries == recoveries + 1 && probe.Submits == submits,
-                            "Repeated Start-check taps must look up the original once and never submit it again.");
+                            "Repeated recovery checks must look up the original once and never submit it again.");
                         typeof(Sr5NaturalRecoveryPage).GetField("_notice", BindingFlags.Instance | BindingFlags.NonPublic)!
                             .SetValue(page, "Recovery started.");
                         loading = Tap("sr5-healing-reload");
                         await loading.WaitAsync(TimeSpan.FromSeconds(15));
                         Require(!Copy().Contains("Recovery started.", StringComparison.Ordinal),
-                            "Reloading a retained Start must discard a previous page success notice.");
+                            "Reloading a retained action must discard a previous page success notice.");
                         loading = Open(pending);
                         await loading.WaitAsync(TimeSpan.FromSeconds(15));
                         RequireRetained(pending);
                         Require(probe.Reads == history && probe.SessionReads == sessions && reader.Reads == plans
                             && probe.Recoveries == recoveries + 1 && probe.Submits == submits && owners.ActiveLeases == 0,
-                            "Opening, checking, reloading and reopening retained Start must finish without optional reads or an orphaned lease.");
+                            "Opening, checking, reloading and reopening a retained action must finish without optional reads or an orphaned lease.");
                     }
                     finally
                     {
@@ -2613,6 +2646,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                 }
 
+                if (pending.Command.Request.Action == Sr5RecoveryAction.Cancel) return;
                 int reads = probe.Reads, liveReads = probe.SessionReads, planning = reader.Reads, lookups = probe.Recoveries;
                 foreach (var stale in new[]
                 {
@@ -2648,6 +2682,7 @@ internal static partial class AfterRunAuthorityHarness
                     Pending(Sr5RecoveryAction.Start, session: false),
                     Pending(Sr5RecoveryAction.Reserve),
                     Pending(Sr5RecoveryAction.Complete), // No reviewed roll or completion quote.
+                    Pending(Sr5RecoveryAction.Cancel), // No reviewed cancellation quote.
                     pending with { OriginalReview = noActivityReview, SessionReview = noActivitySession }
                 })
                 {
@@ -2862,7 +2897,7 @@ internal static partial class AfterRunAuthorityHarness
         try
         {
             await CheckVerifiedReadbacksAsync();
-            await CheckRetainedStartAdmissionAsync();
+            await CheckRetainedAdmissionAsync(Pending(Sr5RecoveryAction.Start), "Check rest start");
             int priorRecoveries = probe.Recoveries;
             var pending = Pending(Sr5RecoveryAction.Reserve);
             await Open(pending);
@@ -2936,7 +2971,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 Require(probe.SessionReads == priorSessions + (action == Sr5RecoveryAction.Start ? 0 : 1)
                     && reader.Reads == priorPlans + (action == Sr5RecoveryAction.Start ? 0 : 1),
-                    "A retained Start needs only its original interval and lookup; other pending actions keep their normal live and planning reads.");
+                    "Start skips display reads. Incomplete Roll, Complete and Cancel reviews keep their normal live and planning reads.");
                 if (action == Sr5RecoveryAction.Start)
                 {
                     Require(Buttons().Any(x => x.AutomationId == "sr5-healing-recover" && x.Text == "Check rest start")
