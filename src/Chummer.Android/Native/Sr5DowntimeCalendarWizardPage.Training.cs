@@ -52,14 +52,14 @@ public partial class Sr5DowntimeCalendarWizardPage
         _trainingEnd = TrainingEntry("end", "Ends before (YYYY-MM-DD, game date)");
         _trainingAuthority = TrainingEntry("authority", "Scheduling authority (GM agreement or rule reference)", 1024);
         section.Add(_trainingForm);
-        _trainingReviewButton = TrainingButton("review", "Review training plan", ReviewTrainingAsync);
+        _trainingReviewButton = TrainingButton("review", Text("Review training plan"), ReviewTrainingAsync);
         section.Add(_trainingReviewButton);
         _trainingPreview = NativeTheme.Body(string.Empty);
         _trainingPreview.AutomationId = "sr5-training-preview";
         section.Add(_trainingPreview);
         section.Add(_trainingProgress);
-        _trainingSave = TrainingButton("save", "Confirm and save training plan", SaveTrainingAsync);
-        _trainingCancel = TrainingButton("cancel", "Cancel training review", CancelTrainingAsync);
+        _trainingSave = TrainingButton("save", Text("Confirm and save training plan"), SaveTrainingAsync);
+        _trainingCancel = TrainingButton("cancel", Text("Cancel training review"), CancelTrainingAsync);
         section.Add(_trainingSave);
         section.Add(_trainingCancel);
         _trainingStatus = NativeTheme.Body(string.Empty, NativeTheme.Muted);
@@ -88,7 +88,7 @@ public partial class Sr5DowntimeCalendarWizardPage
 
     private Button TrainingButton(string id, string label, Func<Task> action)
     {
-        var button = NativeTheme.PrimaryButton(Text(label));
+        var button = NativeTheme.PrimaryButton(label);
         button.AutomationId = "sr5-training-" + id;
         button.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -105,7 +105,7 @@ public partial class Sr5DowntimeCalendarWizardPage
                 if (ReferenceEquals(button, _pendingTrainingButton))
                 {
                     _pendingTrainingButton = null;
-                    button.Text = Text(label);
+                    button.Text = label;
                 }
                 RefreshTrainingState();
             }
@@ -355,13 +355,38 @@ public partial class Sr5DowntimeCalendarWizardPage
         _trainingStatus.Text = Text("Training review cancelled. No training was scheduled.");
     }
 
+    // The local schedule stays Planned even after its linked Career purchase is saved.
+    private static bool HasTrainingReceipt(Sr5DowntimeTrainingPlan plan) =>
+        plan.Advancement?.Receipt is not null || plan.AttributeAdvancement?.Receipt is not null
+        || plan.SkillGroupAdvancement?.Receipt is not null || plan.KnowledgeAdvancement?.Receipt is not null;
+
+    private static bool HasTrainingAdvancement(Sr5DowntimeTrainingPlan plan) =>
+        plan.Advancement is not null || plan.AttributeAdvancement is not null
+        || plan.SkillGroupAdvancement is not null || plan.KnowledgeAdvancement is not null;
+
+    private static string TrainingAction(Sr5DowntimeTrainingPlan plan)
+    {
+        if (HasTrainingReceipt(plan)) return Format("View saved advancement for {0}", plan.Goal);
+        if (HasTrainingAdvancement(plan)) return Format("Review original advancement for {0}", plan.Goal);
+
+        return Format(plan.Subject switch
+        {
+            Sr5TrainingSubject.Attribute => "Choose an attribute for {0}",
+            Sr5TrainingSubject.SkillGroup => "Choose a skill group for {0}",
+            Sr5TrainingSubject.KnowledgeOrLanguage => "Choose a knowledge skill or language for {0}",
+            _ => "Choose an active skill for {0}"
+        }, plan.Goal);
+    }
+
     private static string TrainingText(Sr5DowntimeTrainingPlan plan) =>
         Format("{0}: {1}\n{2} to {3} (end exclusive); {4} scheduled days\nManual scheduling authority: {5}\nStatus: {6}\n{7}",
             Text(plan.Subject switch { Sr5TrainingSubject.ActiveSkill => "Active skill", Sr5TrainingSubject.KnowledgeOrLanguage => "Knowledge or language",
                 Sr5TrainingSubject.SkillGroup => "Skill group", Sr5TrainingSubject.Other => "Other training", _ => "Attribute" }),
             plan.Goal, plan.StartsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), plan.EndsBefore.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             plan.EndsBefore.DayNumber - plan.StartsOn.DayNumber, plan.SchedulingAuthority,
-            Text(plan.Phase == Sr5TrainingPlanPhase.Planned ? "Planned" : "Review — not yet scheduled"),
+            Text(HasTrainingReceipt(plan) ? "Advancement saved"
+                : HasTrainingAdvancement(plan) ? "Review advancement"
+                : plan.Phase == Sr5TrainingPlanPhase.Planned ? "Planned" : "Review — not yet scheduled"),
             plan.SkillGroupAdvancement?.Receipt is { } groupReceipt
                 ? Format("Original saved skill-group advancement: {0} → {1}; {2} Karma expense; {3:D}", groupReceipt.GroupRatingBefore, groupReceipt.GroupRatingAfter, groupReceipt.ExpenseAmount, groupReceipt.ExpenseId)
                 : plan.KnowledgeAdvancement?.Receipt is { } knowledgeReceipt
@@ -429,8 +454,7 @@ public partial class Sr5DowntimeCalendarWizardPage
                 continue;
             }
             var button = TrainingButton("complete-" + plan.OperationId.ToString("D"),
-                (plan.Advancement is not null || plan.AttributeAdvancement is not null || plan.SkillGroupAdvancement is not null || plan.KnowledgeAdvancement is not null ? "Review original advancement: "
-                    : plan.Subject == Sr5TrainingSubject.Attribute ? "Select attribute for completion: " : "Select skill for completion: ") + plan.Goal,
+                TrainingAction(plan),
                 async () =>
                 {
                     RequireCurrentEntry(CancellationToken.None);

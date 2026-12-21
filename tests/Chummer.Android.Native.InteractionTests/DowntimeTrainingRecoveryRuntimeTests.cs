@@ -437,6 +437,9 @@ internal static partial class AfterRunAuthorityHarness
                     await Click(page, Training<Button>("save"));
                     var plan = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value)
                         .Single(p => p.Subject == subject && p.Phase == Sr5TrainingPlanPhase.Planned);
+                    Require(Training<Label>("saved").Text.Contains("Status: Planned")
+                        && !Training<Label>("saved").Text.Contains("Status: Advancement saved"),
+                        "A plan without a purchase must remain planned.");
                     KeepInputs();
                     await OpenCompletion(plan.OperationId);
                     await ReviewCompletion(subject);
@@ -448,7 +451,9 @@ internal static partial class AfterRunAuthorityHarness
                         ? "Original attribute advancement review or outcome needs attention; reopen it, do not start another advancement."
                         : "Original advancement review or outcome needs attention; reopen it, do not start another advancement.";
                     Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
-                            == Sr5CareerFlowStrings.Text("Review original advancement: " + plan.Goal)
+                            == Sr5CareerFlowStrings.Format("Review original advancement for {0}", plan.Goal)
+                        && Training<Label>("saved").Text.Contains("Status: Review advancement")
+                        && !Training<Label>("saved").Text.Contains("Status: Advancement saved")
                         && Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text(attention)),
                         "Calendar still offered a fresh completion after the local review was linked.");
 
@@ -459,7 +464,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Recovery replaced or lost the original retained review.");
                     await ReturnToCalendar();
                     Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
-                        == Sr5CareerFlowStrings.Text("Review original advancement: " + plan.Goal),
+                        == Sr5CareerFlowStrings.Format("Review original advancement for {0}", plan.Goal),
                         "Returning after recovery lost the original review label.");
 
                     await OpenCompletion(plan.OperationId);
@@ -468,9 +473,9 @@ internal static partial class AfterRunAuthorityHarness
                         "Cancel must retain the original plan and remove only its advancement link.");
                     await ReturnToCalendar(cancelAppearance: subject == Sr5TrainingSubject.Attribute);
                     string label = subject == Sr5TrainingSubject.Attribute
-                        ? "Select attribute for completion: " : "Select skill for completion: ";
+                        ? "Choose an attribute for {0}" : "Choose a knowledge skill or language for {0}";
                     Require(Training<Button>("complete-" + plan.OperationId.ToString("D")).Text
-                            == Sr5CareerFlowStrings.Text(label + plan.Goal)
+                            == Sr5CareerFlowStrings.Format(label, plan.Goal)
                         && !Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text(attention)),
                         "Calendar retained the original-review label after cancellation and return.");
                     Require(Read(plan.OperationId).Digest == plan.Digest,
@@ -499,6 +504,11 @@ internal static partial class AfterRunAuthorityHarness
                     && refreshed.Binding.SavedRevision == saved.SavedRevision
                     && Training<Label>("saved").Text.Contains(Sr5CareerFlowStrings.Text("Original saved advancement:")),
                     "A changed-revision return missed Calendar/receipt refresh or replayed training.");
+                string summary = Training<Label>("saved").Text ?? string.Empty;
+                Require(summary.Contains("Status: Advancement saved") && summary.Contains("Status: Planned")
+                    && Training<Button>("complete-" + attributePlan.OperationId.ToString("D")).Text
+                        == "View saved advancement for " + attributePlan.Goal,
+                    "The saved attribute and the unspent knowledge plan must have distinct statuses.");
                 RequireInputs();
                 RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
 

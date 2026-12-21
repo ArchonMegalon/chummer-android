@@ -3824,6 +3824,12 @@ Hasta: equipo local de este dron</value>
   <data name="Pilot awareness of this contact" xml:space="preserve">
     <value>Percepción del Piloto de este contacto</value>
   </data>
+  <data name="View saved advancement for {0}" xml:space="preserve"><value>Ver la mejora guardada de {0}</value></data>
+  <data name="Review original advancement for {0}" xml:space="preserve"><value>Revisar la mejora original de {0}</value></data>
+  <data name="Choose an attribute for {0}" xml:space="preserve"><value>Elegir un atributo para {0}</value></data>
+  <data name="Choose a skill group for {0}" xml:space="preserve"><value>Elegir un grupo de habilidades para {0}</value></data>
+  <data name="Choose a knowledge skill or language for {0}" xml:space="preserve"><value>Elegir una habilidad de conocimiento o un idioma para {0}</value></data>
+  <data name="Choose an active skill for {0}" xml:space="preserve"><value>Elegir una habilidad activa para {0}</value></data>
   <data name="Planned" xml:space="preserve">
     <value>Planificado</value>
   </data>

@@ -20,6 +20,7 @@ public sealed partial class FreeSpriteConversionPage
     private CancellationTokenSource? _careerOperation;
     private string? _careerNotice;
     private bool _careerBusy;
+    private bool _careerSaved;
     private long _careerRender;
 
     internal FreeSpriteConversionPage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
@@ -53,7 +54,7 @@ public sealed partial class FreeSpriteConversionPage
         _careerOperation?.Cancel(); _careerLifetime?.Cancel(); _careerLifetime?.Dispose(); _careerLifetime = null;
         SetCareerProgress(null);
         if (_careerReview is { } review) Coordinator.CancelCareerFreeSpriteConversion(review);
-        _careerReview = null; _careerScreen = null; _careerNotice = null;
+        _careerReview = null; _careerScreen = null; _careerNotice = null; _careerSaved = false;
         base.OnDisappearing();
     }
     private void RefreshCareerConversion()
@@ -63,9 +64,16 @@ public sealed partial class FreeSpriteConversionPage
         if (_careerEntry is not { } entry || !Coordinator.IsCareerFreeSpriteConversionIdentityCurrent(entry))
         {
             CareerNotice("This runner or account changed. Reopen the saved runner before reviewing conversion.", "free-sprite-conversion-unavailable");
-            _careerReview = null; _careerScreen = null; _careerNotice = null; return;
+            _careerReview = null; _careerScreen = null; _careerNotice = null; _careerSaved = false; return;
         }
         if (_careerNotice is not null) CareerNotice(_careerNotice, "free-sprite-conversion-notice");
+        var close = NativeTheme.SecondaryButton(_careerSaved ? "Return to runner" : "Close"); close.AutomationId = "free-sprite-conversion-close";
+        close.Clicked += async (_, _) => { if (current()) { _careerOperation?.Cancel(); await Navigation.PopAsync(); } };
+        if (_careerSaved)
+        {
+            _careerBody.Add(close);
+            return;
+        }
         if (_careerScreen?.Pending is not null)
         {
             CareerNotice("This conversion is still pending. Check whether it was saved before making another change.", "free-sprite-conversion-pending");
@@ -122,8 +130,6 @@ public sealed partial class FreeSpriteConversionPage
                 _careerNotice = _careerReview is null ? ConversionBlocker(result?.Blocker) : null;
             });
         }
-        var close = NativeTheme.SecondaryButton("Close"); close.AutomationId = "free-sprite-conversion-close";
-        close.Clicked += async (_, _) => { if (current()) { _careerOperation?.Cancel(); await Navigation.PopAsync(); } };
         _careerBody.Add(close);
     }
     private static string ConversionBlocker(string? reason) => reason switch
@@ -157,7 +163,7 @@ public sealed partial class FreeSpriteConversionPage
             { if (current()) _careerNotice = "The result could not be checked. Reopen this page to check the original operation."; }
             finally
             {
-                if (current() && _careerReview is null && _careerLifetime is { IsCancellationRequested: false } lifetime)
+                if (current() && !_careerSaved && _careerReview is null && _careerLifetime is { IsCancellationRequested: false } lifetime)
                 {
                     _careerScreen = null;
                     try { _careerScreen = await Coordinator.LoadCareerFreeSpriteConversionAsync(_careerEntry!, current, lifetime.Token); }
@@ -177,7 +183,9 @@ public sealed partial class FreeSpriteConversionPage
     {
         if (!current() || token.IsCancellationRequested || result is null) return;
         _careerEntry = result.Entry; _careerReview = null;
-        _careerNotice = result.Status == CareerFreeSpriteConversionStatus.Saved
+        _careerSaved = result.Status == CareerFreeSpriteConversionStatus.Saved;
+        if (_careerSaved) _careerScreen = null;
+        _careerNotice = _careerSaved
             ? "Conversion saved. The Free Sprite category and Denial grant were read back from the saved runner."
             : "This conversion is still pending. Use Check conversion status to see whether it was saved.";
     }
