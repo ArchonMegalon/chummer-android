@@ -53,7 +53,10 @@ internal static partial class AfterRunAuthorityHarness
         CareerGearPurchaseScreen Screen() => (CareerGearPurchaseScreen)Field("_screen")!;
         var entry = Screen().Entry;
         var store = new FileWorkspaceStore(runtime.StateDirectory);
-        var before = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+        Require(entry.Owner.Owner.IsLocalSingleUser && entry.Runner.WorkspaceId == runtime.Id,
+            "The failed-purchase fixture requires the original local runner.");
+        var before = store.Get(runtime.Id).Value
+            ?? throw new InvalidOperationException("The saved local gear fixture is missing.");
         var journal = new CareerGearPurchaseJournal(Path.Combine(runtime.StateDirectory, "career-gear-purchases"));
         var serviceField = typeof(RunnerSessionCoordinator).GetField("_careerGearPurchases",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -121,7 +124,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(await coordinator.ConfirmCareerGearPurchaseAsync(review, () => true, default) is null,
                 "A failed confirmation is consumed and cannot be reused.");
             await Click(confirm);
-            RequireSameRewardDocument(before, store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!);
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
             return review;
         }
 
@@ -183,7 +186,7 @@ internal static partial class AfterRunAuthorityHarness
         Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, entry.Runner.SavedRevision,
             PersistenceMetadata(), CancellationToken.None)).Success, "SETUP: unrelated metadata update.");
         Require((await runtime.Client.SaveAsync(runtime.Id, CancellationToken.None)).Success, "SETUP: unrelated save.");
-        var later = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+        var later = store.Get(runtime.Id).Value!;
         Require(later.SavedRevision == entry.Runner.SavedRevision + 1, "SETUP: advance the actual saved revision once.");
         await ClickId("sr5-career-gear-recover");
         Require(Screen().Entry.Runner.SavedRevision == later.SavedRevision && Screen().Input is null
@@ -191,7 +194,7 @@ internal static partial class AfterRunAuthorityHarness
             && Has("sr5-career-gear-search") && !Has("sr5-career-gear-confirm")
             && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
             "A real NotFound after an unrelated save must clear recovery without restoring a stale-revision draft.");
-        RequireSameRewardDocument(later, store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!);
+        RequireSameRewardDocument(later, store.Get(runtime.Id).Value!);
         Console.WriteLine("PASS failed gear purchase: exact lookup, retained ammunition form, fresh review, intentional changes, uncertain fence, revision boundary.");
     }
 
