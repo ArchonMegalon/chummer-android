@@ -3905,7 +3905,7 @@ Shared funds after purchase: {1}</value></data>
   <data name="Augmentation.EntryPending" xml:space="preserve"><value>Finish the weapons and armor review before opening augmentations.</value></data>
   <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Equipment choices need to be refreshed. Reopen this runner before reviewing equipment or opening augmentations.</value></data>
   <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Select Fix it to reload your saved choices, then reopen this step.</value></data>
-  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Wait for the current operation to finish, then select Fix it to reload your choices. If the step stays locked, reopen the runner.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Wait, then tap Fix it. If the step stays locked, reopen the runner.</value></data>
   <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Earlier choices no longer match the current rules. Review and save the earlier steps before editing this one.</value></data>
   <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Synchronize runner and rules</value></data>
   <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>The runner or account changed. Return to Finish and open recovery again.</value></data>

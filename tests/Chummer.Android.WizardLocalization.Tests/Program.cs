@@ -47,7 +47,7 @@ Assert(
         "Creation.Dashboard.PartialLoading",
         "fallback",
         4)
-        == "Se están actualizando 4 proyecciones de reglas restantes en segundo plano. Los pasos listos siguen siendo interactivos y esta página se actualiza automáticamente.",
+        == "Cargando opciones (4). Puedes abrir cualquier paso disponible.",
     "Creation dashboard partial-loading copy must use the Spanish satellite resource and preserve its count");
 Assert(
     WizardStrings.Format(

@@ -16697,7 +16697,7 @@ class CreationPrerequisiteSourceContractTests(unittest.TestCase):
 
         self.assertNotIn("IsCreationDashboardNavigationStable", source)
         self.assertIn(
-            "Ready steps stay interactive and this page updates automatically.",
+            "Loading choices ({0} left). You can open any available step.",
             source,
         )
         self.assertIn('"Creation.Dashboard.PartialLoading"', source)

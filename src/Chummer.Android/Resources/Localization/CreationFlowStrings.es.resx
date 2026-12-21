@@ -2572,7 +2572,7 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Augmentation.EntryPending" xml:space="preserve"><value>Completa la revisión de armas y armadura antes de abrir los aumentos.</value></data>
   <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Es necesario actualizar las opciones de equipo. Vuelve a abrir este runner antes de revisar el equipo o abrir los aumentos.</value></data>
   <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Selecciona «Solucionar» para volver a cargar las opciones guardadas. Después, abre de nuevo este paso.</value></data>
-  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Espera a que termine la operación en curso. Selecciona «Solucionar» para volver a cargar las opciones. Si el paso sigue bloqueado, vuelve a abrir el runner.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Espera y toca «Solucionar». Si el paso sigue bloqueado, vuelve a abrir el runner.</value></data>
   <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Las elecciones anteriores ya no coinciden con las reglas actuales. Revisa y guarda los pasos anteriores antes de editar este.</value></data>
   <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Sincronizar personaje y reglas</value></data>
   <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>El personaje o la cuenta ha cambiado. Vuelve a Finish y abre de nuevo la recuperación.</value></data>
