@@ -54,7 +54,7 @@ public sealed partial class RunnerSessionCoordinator
             {
                 if (!IsRunContactsCurrent(original, revision: false) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh)
                     throw new InvalidOperationException("Reopen the original saved runner and account.");
-                await refresh.LoadAsync(original.Owner, original.Runner.WorkspaceId, token);
+                await refresh.LoadBeforeShellSyncAsync(original.Owner, original.Runner.WorkspaceId, token);
                 if (!IsRunContactsCurrent(original, revision: false)) throw new InvalidOperationException("The selected runner changed.");
                 await SyncShellAsync(token);
                 NotifyChanged();
@@ -220,7 +220,7 @@ public sealed partial class RunnerSessionCoordinator
             onSelectionSaved?.Invoke();
             if (_presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
             {
-                await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+                await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
                 if (IsRunContactsCurrent(entry, revision: false)) { await SyncShellAsync(token); NotifyChanged(); }
             }
         }
