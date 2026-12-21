@@ -167,6 +167,7 @@ internal static partial class AfterRunAuthorityHarness
                     // this uncommitted synthetic review; no mutation has been sent.
                     Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(held), out blocker), blocker);
                     await AssertCareerQualityReviewFeedbackAsync(ui, runtime, presenter, editor, selected);
+                    await AssertCareerQualityReviewChoiceBindingAsync(ui, runtime, presenter, editor, selected);
                     await AssertCareerQualitySearchResumeAsync(ui, runtime, editor, selected, authority, journal, live);
                     foreach (var recovering in new[] { selected, family.Options.First(quote =>
                         quote.Operation == CharacterCareerQualityOperation.RemoveLevel) })
@@ -1006,6 +1007,119 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS Career quality review feedback: immediate busy UI, exact captured operation, duplicate/selector rejection, failure retry, away/back rejects old result, fresh retry checkpoint, no runner write");
     }
 
+    private static async Task AssertCareerQualityReviewChoiceBindingAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, RunnerSessionSr5CareerQualityPresenter presenter,
+        CareerQualityEditorState editor, CharacterCareerQualityQuote selected)
+    {
+        var groups = Sr5CareerQualityWizardPage.SelectableChoices(editor);
+        var selectedGroup = groups.Single(group => group.Options.Contains(selected));
+        var otherGroup = groups.FirstOrDefault(group => group.Options.Count == 1
+            && group.Options[0].CharacterKarmaDelta != selected.CharacterKarmaDelta)
+            ?? throw new InvalidOperationException("SETUP: no different-cost single-operation quality.");
+        var other = otherGroup.Options[0];
+        Require(selectedGroup.Options.Count > 1, "SETUP: choice binding needs multiple exact operations.");
+        var files = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = files.Get(runtime.Id).Value!;
+        var delayed = new DelayedCareerQualityReviewPresenter(presenter);
+        var authority = new Sr5CareerQualityCoordinator(delayed, presenter);
+        var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
+        var backend = new MemoryBackend();
+        var ownerBackend = new MemoryBackend();
+        var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
+        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        Task? pending = null;
+        DelayedCareerQualityReviewPresenter.Gate? gate = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var qualities = Element<Picker>("sr5-career-quality-picker");
+            var levels = Element<Picker>("sr5-career-quality-level-picker");
+            var summary = Element<Label>("sr5-career-quality-summary");
+            var review = Element<Button>("sr5-career-quality-review");
+            SelectCareerQualityQuote(page, editor, other);
+            AssertChoice(other, otherGroup);
+            SelectCareerQualityQuote(page, editor, selected);
+            AssertChoice(selected, selectedGroup);
+            int qualityIndex = qualities.SelectedIndex;
+            int levelIndex = levels.SelectedIndex;
+            string[] options = levels.Items.ToArray();
+
+            // Return another real, coherent editor quote for the captured request.
+            // Membership in the editor alone must not admit that different choice.
+            gate = delayed.HoldNext(fail: false, reviewDraft: CareerQualityWorkflow.CreateDraft(editor, other));
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Require(delayed.Requested is { } requested
+                && JsonSerializer.Serialize(requested) == JsonSerializer.Serialize(CareerQualityWorkflow.CreateDraft(editor, selected)),
+                "Review did not capture the displayed quality before the substituted response.");
+            qualities.SelectedIndex = groups.ToList().IndexOf(otherGroup);
+            levels.SelectedIndex = (levelIndex + 1) % levels.Items.Count;
+            Require(qualities.SelectedIndex == qualityIndex && levels.SelectedIndex == levelIndex
+                && levels.Items.SequenceEqual(options) && !qualities.IsEnabled && !levels.IsEnabled,
+                "A pending review exposed another quality's options.");
+            AssertChoice(selected, selectedGroup, canReview: false);
+            gate.Release.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            Require(ReferenceEquals(navigation.CurrentPage, page) && alerts.Titles.Count == 1
+                && gate.ReturnedReview is { } returned && Sr5CareerQualityCheckpoint.QuotesMatch(returned.Quote, other)
+                && string.IsNullOrEmpty(backend.Read()) && string.IsNullOrEmpty(ownerBackend.Read())
+                && delayed.ReviewCalls == 1 && delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
+                "A different admitted quote reached confirmation or created durable intent for the captured selection.");
+            AssertChoice(selected, selectedGroup);
+
+            // A fresh explicit choice after rejection must update cost and options,
+            // and its own review must retain that exact quote.
+            SelectCareerQualityQuote(page, editor, other);
+            AssertChoice(other, otherGroup);
+            gate = delayed.HoldNext(fail: false);
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            gate.Release.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            Require(navigation.CurrentPage is Sr5CareerQualityReviewPage
+                && delayed.ReviewCalls == 2 && alerts.Titles.Count == 1
+                && journal.TryRead(out var reviewed, out _)
+                && Sr5CareerQualityCheckpoint.QuotesMatch(reviewed.Draft.Review.Quote, other),
+                "The fresh review retained the previous quality or rejected the exact new choice.");
+            Require(journal.TryRead(out var checkpoint, out var failure), failure);
+            Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(checkpoint), out failure), failure);
+            RequireSameRewardDocument(before, files.Get(runtime.Id).Value!);
+            Require(delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0 && string.IsNullOrEmpty(ownerBackend.Read()),
+                "Choice review dispatched a Career mutation.");
+
+            void AssertChoice(CharacterCareerQualityQuote quote, Sr5CareerQualityChoiceGroup group, bool canReview = true)
+            {
+                int option = group.Options.ToList().FindIndex(candidate => ReferenceEquals(candidate, quote));
+                Require(ReferenceEquals(SelectedCareerQualityQuote(page), quote)
+                    && summary.Text == $"{Sr5CareerQualityWizardPage.KarmaChangeLabel(quote.CharacterKarmaDelta)} · Karma {quote.AvailableKarma} → {quote.AvailableKarma + quote.CharacterKarmaDelta}"
+                    && levels.IsVisible == (group.Options.Count > 1) && levels.Items.Count == group.Options.Count
+                    && levels.SelectedIndex == option
+                    && levels.Items[option].StartsWith($"{quote.LevelBefore} → {quote.LevelAfter} · {Sr5CareerQualityWizardPage.KarmaChangeLabel(quote.CharacterKarmaDelta)}", StringComparison.Ordinal)
+                    && review.IsEnabled == canReview,
+                    "Quality selection displayed stale cost/options or admitted the wrong operation.");
+            }
+        }
+        finally
+        {
+            gate?.Release.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            foreach (var openPage in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
+                if (IssuedPageField<int>(openPage, "_subscribed") != 0)
+                    IssuedPageLifecycle(openPage, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == id);
+        ui.AssertHealthy();
+        Console.WriteLine("PASS Career quality choice binding: refreshed cost/options, pending selection retained, different valid quote rejected before checkpoint, exact new choice reviewed, no runner write");
+    }
+
     private static async Task AssertCareerQualityApplyReadRecoveryAsync(IssuedPageUiContext ui,
         NativeRewardRuntime runtime, RunnerSessionSr5CareerQualityPresenter presenter,
         CareerQualityEditorState editor, Sr5CareerQualityCheckpoint reviewed)
@@ -1166,17 +1280,19 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class DelayedCareerQualityReviewPresenter(ISr5CareerQualityPresenter inner) : ISr5CareerQualityPresenter
     {
-        internal sealed class Gate(bool fail)
+        internal sealed class Gate(bool fail, CareerQualityDraft? reviewDraft = null)
         {
             internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal bool Fail => fail;
+            internal CareerQualityDraft? ReviewDraft => reviewDraft;
+            internal CareerQualityReview? ReturnedReview;
         }
         private Gate? _next;
         private Gate? _nextLoad;
         internal int ReviewCalls, ConfirmCalls, CorrectionCalls;
         internal CareerQualityDraft? Requested;
-        internal Gate HoldNext(bool fail) => _next = new(fail);
+        internal Gate HoldNext(bool fail, CareerQualityDraft? reviewDraft = null) => _next = new(fail, reviewDraft);
         internal Gate HoldNextLoad() => _nextLoad = new(fail: false);
         public Sr5CareerRunnerBinding Binding => inner.Binding;
         public async Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
@@ -1200,7 +1316,9 @@ internal static partial class AfterRunAuthorityHarness
             gate.Entered.TrySetResult();
             await gate.Release.Task.WaitAsync(ct);
             if (gate.Fail) throw new IOException("Synthetic quality review read failure.");
-            return await inner.ReviewAsync(draft, ct);
+            CareerQualityReview reviewed = await inner.ReviewAsync(gate.ReviewDraft ?? draft, ct);
+            gate.ReturnedReview = reviewed;
+            return reviewed;
         }
         public Task<CareerQualityConfirmation> ConfirmAndRefreshAsync(CareerQualityReview review, Guid id,
             DateTime date, CancellationToken ct)
