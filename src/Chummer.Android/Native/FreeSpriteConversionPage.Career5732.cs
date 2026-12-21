@@ -163,7 +163,7 @@ public sealed partial class FreeSpriteConversionPage
             { if (current()) _careerNotice = "The result could not be checked. Reopen this page to check the original operation."; }
             finally
             {
-                if (current() && _careerReview is null && _careerLifetime is { IsCancellationRequested: false } lifetime)
+                if (current() && !_careerSaved && _careerReview is null && _careerLifetime is { IsCancellationRequested: false } lifetime)
                 {
                     _careerScreen = null;
                     try { _careerScreen = await Coordinator.LoadCareerFreeSpriteConversionAsync(_careerEntry!, current, lifetime.Token); }
@@ -184,6 +184,7 @@ public sealed partial class FreeSpriteConversionPage
         if (!current() || token.IsCancellationRequested || result is null) return;
         _careerEntry = result.Entry; _careerReview = null;
         _careerSaved = result.Status == CareerFreeSpriteConversionStatus.Saved;
+        if (_careerSaved) _careerScreen = null;
         _careerNotice = _careerSaved
             ? "Conversion saved. The Free Sprite category and Denial grant were read back from the saved runner."
             : "This conversion is still pending. Use Check conversion status to see whether it was saved.";
