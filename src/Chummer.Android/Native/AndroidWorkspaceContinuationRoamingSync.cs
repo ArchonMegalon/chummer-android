@@ -491,8 +491,8 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 RequireCurrentPreparation();
                 if (remoteIdentity == local)
                 {
-                    Persist(originalOwner, () => _journal.WriteRoamingBase(originalOwner, workspaceId,
-                        Advance(originalOwner, known, local, remote.RemoteRevision!.Value, remote.ServerToken!, target)));
+                    RecordMatchingCopy(originalOwner, workspaceId, known, local,
+                        remote.RemoteRevision!.Value, remote.ServerToken!, target);
                     return new(DesktopWorkspaceRoamingOutcome.AlreadyCurrent, workspaceId, remote.RemoteRevision, remote.ServerToken);
                 }
                 // Retain the old explicit continuation -> retained-environment
@@ -640,8 +640,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             var previous = _journal.ReadRoamingBase(owner, id);
             if (previous is not null && !await VerifyLineageAsync(owner, id, previous, local, target, ct).ConfigureAwait(false)) return false;
             await Task.Run(() => MarkRemoteSeen(owner, id, requireNew: false), ct).ConfigureAwait(false);
-            Persist(owner, () => _journal.WriteRoamingBase(owner, id,
-                Advance(owner, previous, local, selected.RemoteRevision.Value, selected.ServerToken, target)));
+            RecordMatchingCopy(owner, id, previous, local, selected.RemoteRevision.Value, selected.ServerToken, target);
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
@@ -723,6 +722,21 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
     private static RoamingSnapshot? Identity(AndroidWorkspaceContinuationItem? item)
         => item?.RuleEnvironment is { } environment ? RoamingSnapshot.From(environment)
             : item?.Continuation is { } continuation ? RoamingSnapshot.From(continuation, null) : null;
+    private void RecordMatchingCopy(OwnerContextStamp owner, CharacterWorkspaceId id, RoamingBase? previous,
+        RoamingSnapshot local, long revision, string token, WorkspaceContinuationRestoreTarget target)
+    {
+        Persist(owner, () =>
+        {
+            // An unchanged observation must leave the original publication ID intact.
+            // A different server version or local slot cannot inherit that ID.
+            if (previous is not null && previous.Remote == local && previous.Local == local
+                && previous.Revision == revision && previous.Token == token
+                && previous.LocalIncarnationId == target.IncarnationId && previous.LocalSlotGeneration == target.SlotGeneration)
+                return;
+            _journal.WriteRoamingBase(owner, id, Advance(owner, previous, local, revision, token, target));
+        });
+    }
+
     private static RoamingBase Advance(OwnerContextStamp owner, RoamingBase? previous, RoamingSnapshot local,
         long revision, string token, WorkspaceContinuationRestoreTarget target, Guid? publicationOperationId = null)
         => (previous is null ? new RoamingBase(local, revision, token, local, owner.AuthorityInstanceId, owner.TransitionRevision)

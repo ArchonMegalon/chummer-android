@@ -1113,6 +1113,9 @@ internal static partial class AfterRunAuthorityHarness
             && sync.ReadPendingSync(owner, id) == false && !runtime.Coordinator.ShouldOfferSavedRunnerSync
             && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) == true,
             "Exactly one subsequent Sync must publish the preserved latest change against the acknowledged base. " + sync.RecoveryMessage);
+        var publishedBase = journal.ReadRoamingBase(owner, id);
+        Require(publishedBase?.PublicationOperationId == interrupted.Operation,
+            "The acknowledged successor must identify the operation that published it.");
         await runtime.Coordinator.SyncSavedRunnerAsync().WaitAsync(TimeSpan.FromSeconds(100));
         var (after, afterSources) = ReadRetainedSavedRunnerSources(runtime, account.Owner, owner, id);
         var latestBase = journal.ReadRoamingBase(owner, id);
@@ -1121,11 +1124,20 @@ internal static partial class AfterRunAuthorityHarness
             && JsonSerializer.Serialize(accepted) == JsonSerializer.Serialize(
                 ReadRetainedSyncServerReceipt(interrupted.AcceptedPublicationDirectory!, originalOperation))
             && latestBase is { Revision: 3, Local.ContentRevision: 3, Local.SavedRevision: 3 }
-            && latestBase.PublicationOperationId == interrupted.Operation && latestBase.Remote == latestBase.Local
+            && latestBase == publishedBase && latestBase.PublicationOperationId == interrupted.Operation
+            && latestBase.Remote == latestBase.Local
             && sync.ReadPendingSync(owner, id) == false && runtime.Coordinator.CanSyncSavedRunner
             && !runtime.Coordinator.ShouldOfferSavedRunnerSync && after.ContentRevision == 3 && after.SavedRevision == 3
             && afterSources == sources && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(latest),
             "Confirmed latest sync must be an exact no-op, preserving the original receipt, latest bytes and source order.");
+        Require(await sync.RecordAdoptedRemoteAsync(owner, transport.Remote)
+            && journal.ReadRoamingBase(owner, id) == publishedBase,
+            "Recognizing the same remote copy must keep the original publication identity.");
+        string replacementToken = new string('d', 64);
+        Require(await sync.RecordAdoptedRemoteAsync(owner, transport.Remote with { ServerToken = replacementToken })
+            && journal.ReadRoamingBase(owner, id) is { PublicationOperationId: null } replacement
+            && replacement.Token == replacementToken && replacement.Revision == 3,
+            "An equal document under a different server token must not inherit the prior publication identity.");
         Console.WriteLine("OBSERVATION locally amended newer edit: cold original-only lookup, unchanged revision 3, one later publication, exact no-op");
     }
 
