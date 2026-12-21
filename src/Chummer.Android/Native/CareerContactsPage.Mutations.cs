@@ -84,8 +84,9 @@ public sealed partial class CareerContactsPage
         var draft = _draft!;
         _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text(draft.Original is null ? "New contact" : "Edit contact")));
         bool Current() => render == _renderGeneration && ReferenceEquals(_draft, draft)
-            && ContactsPageCurrent(appearance) && Coordinator.IsCareerSocialEntryCurrent(_entry);
-        bool identityEditable = draft.Original?.IdentityEditable ?? true;
+            && !draft.PreviewPending && ContactsPageCurrent(appearance) && Coordinator.IsCareerSocialEntryCurrent(_entry);
+        bool editable = !draft.PreviewPending;
+        bool identityEditable = editable && (draft.Original?.IdentityEditable ?? true);
         IdentityField("Name", "name", draft.Identity.Name, value => draft.Identity = draft.Identity with { Name = value });
         IdentityField("Role", "role", draft.Identity.Role, value => draft.Identity = draft.Identity with { Role = value });
         IdentityField("Location", "location", draft.Identity.Location, value => draft.Identity = draft.Identity with { Location = value });
@@ -106,15 +107,24 @@ public sealed partial class CareerContactsPage
         Flag("Blackmail", "blackmail", draft.Blackmail, draft.Original?.BlackmailEditable ?? true, value => draft.Blackmail = value);
         if (CanDraft)
         {
-            _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", true, render, appearance, async () =>
+            _body.Add(ContactAction("Preview change", "sr5-career-contact-preview", editable, render, appearance, async () =>
             {
                 if (!int.TryParse(draft.Connection, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
                     || !int.TryParse(draft.Loyalty, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 { _message = Sr5CareerFlowStrings.Text("Enter whole numbers for Connection and Loyalty."); return; }
-                await PreviewContactChangeAsync(draft.ToChange(), appearance);
+                var change = draft.ToChange();
+                // The review represents this snapshot. Do not accept edits that its
+                // completion would silently discard, including from detached inputs.
+                draft.PreviewPending = true;
+                try
+                {
+                    Refresh();
+                    await PreviewContactChangeAsync(change, appearance);
+                }
+                finally { draft.PreviewPending = false; }
             }));
         }
-        _body.Add(ContactAction("Cancel", "sr5-career-contact-cancel-draft", true, render, appearance,
+        _body.Add(ContactAction("Cancel", "sr5-career-contact-cancel-draft", editable, render, appearance,
             () => { _draft = null; _message = null; return Task.CompletedTask; }));
 
         void IdentityField(string label, string suffix, string value, Action<string> set)
@@ -127,6 +137,7 @@ public sealed partial class CareerContactsPage
         }
         void NumberField(string label, string suffix, string value, bool enabled, Action<string> set)
         {
+            enabled &= editable;
             _body.Add(NativeTheme.FieldLabel(Sr5CareerFlowStrings.Text(label)));
             var entry = new Entry { Text = value, Keyboard = Keyboard.Numeric, IsEnabled = enabled,
                 AutomationId = "sr5-career-contact-draft-" + suffix };
@@ -135,6 +146,7 @@ public sealed partial class CareerContactsPage
         }
         void Flag(string label, string suffix, bool value, bool enabled, Action<bool> set)
         {
+            enabled &= editable;
             var check = new CheckBox { IsChecked = value, IsEnabled = enabled,
                 AutomationId = "sr5-career-contact-draft-" + suffix };
             check.CheckedChanged += (_, args) => { if (enabled && Current()) set(args.Value); };

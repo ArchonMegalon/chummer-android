@@ -153,7 +153,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
             AddAction("Review " + row.Name, "sr5-career-martial-review-" + id, "Checking learning…", current, async token =>
             {
                 var result = await Coordinator.PreviewCareerMartialAcquisitionAsync(_screen!, selected, current, token);
-                if (!current()) return;
+                if (!current() || token.IsCancellationRequested) return;
                 _review = result?.Review;
                 if (_review is null) _notice = Text("This choice is no longer available. Check the current catalog and review again. No learning was submitted.");
             });
