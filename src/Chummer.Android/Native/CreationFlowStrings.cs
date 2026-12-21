@@ -34,7 +34,10 @@ public static class CreationFlowStrings
 
     // Dashboard display only. Callers retain the original codes in technical
     // details and use Core readiness, never this text, to admit actions.
-    internal static string DashboardBlocker(string code)
+    internal static string DashboardBlocker(string code) =>
+        SpecificDashboardBlocker(code) ?? Get("Dashboard.StepBlocked", "Review this step before continuing.");
+
+    internal static string? SpecificDashboardBlocker(string code)
     {
         string known = FinalizationBlocker(code);
         if (!string.Equals(known, code, StringComparison.Ordinal)) return known;
@@ -45,7 +48,7 @@ public static class CreationFlowStrings
             "creation-authority-refresh-required"
                 => Get("Dashboard.SavedChoicesNeedReload", "Saved choices are not ready to edit. Use Fix it to reload choices, then open this step again. Your saved choices stay as they are."),
             "creation-attributes-workspace-unavailable" or "creation-skills-workspace-unavailable"
-                => Get("Dashboard.WorkspaceUnavailable", "This runner is unavailable for editing. Wait for the current operation to finish, then use Fix it to reload choices. Reopen this runner if it is still unavailable."),
+                => Get("Dashboard.WorkspaceUnavailable", "Wait, then tap Fix it. If the step stays locked, reopen the runner."),
             "creation-attributes-prerequisite-source-drift" or "creation-skills-prerequisite-source-drift"
                 or "creation-skills-attributes-draft-invalid"
                 => Get("Dashboard.SavedRulesChanged", "Earlier choices no longer match the current rules. Review and save the earlier creation steps before editing this step."),
@@ -59,7 +62,7 @@ public static class CreationFlowStrings
                 => Get("Dashboard.LoadFailed", "Some choices could not be loaded. Try loading them again or reopen this runner."),
             "creation-identity-draft-contract-unavailable"
                 => Get("Dashboard.IdentityUnavailable", "Story details cannot be edited in this build."),
-            _ => Get("Dashboard.StepBlocked", "Review this step before continuing.")
+            _ => null
         };
     }
 

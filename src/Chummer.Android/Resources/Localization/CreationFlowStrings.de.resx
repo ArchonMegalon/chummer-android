@@ -2681,7 +2681,7 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Augmentation.EntryPending" xml:space="preserve"><value>Schließe zuerst die Prüfung von Waffen und Rüstung ab.</value></data>
   <data name="Augmentation.EntryRefresh" xml:space="preserve"><value>Die Ausrüstungsauswahl muss aktualisiert werden. Öffne diesen Runner erneut, bevor du Ausrüstung prüfst oder Augmentierungen öffnest.</value></data>
   <data name="Dashboard.SavedChoicesNeedReload" xml:space="preserve"><value>Wähle „Beheben“, um deine gespeicherte Auswahl neu zu laden. Öffne diesen Schritt anschließend erneut.</value></data>
-  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Warte, bis der laufende Vorgang abgeschlossen ist. Wähle dann „Beheben“, um die Auswahl neu zu laden. Bleibt der Schritt gesperrt, öffne den Runner erneut.</value></data>
+  <data name="Dashboard.WorkspaceUnavailable" xml:space="preserve"><value>Warte kurz und tippe auf „Beheben“. Bleibt der Schritt gesperrt, öffne den Runner erneut.</value></data>
   <data name="Dashboard.SavedRulesChanged" xml:space="preserve"><value>Deine bisherigen Entscheidungen passen nicht mehr zu den aktuellen Regeln. Prüfe und speichere die vorherigen Schritte, bevor du diesen bearbeitest.</value></data>
   <data name="Completion.SourceRecovery.Title" xml:space="preserve"><value>Spielerfigur und Regeln synchronisieren</value></data>
   <data name="Completion.SourceRecovery.Stale" xml:space="preserve"><value>Die Spielerfigur oder das Konto hat sich geändert. Kehre zu Finish zurück und öffne die Wiederherstellung erneut.</value></data>

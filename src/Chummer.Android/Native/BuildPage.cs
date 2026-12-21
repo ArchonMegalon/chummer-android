@@ -1895,7 +1895,7 @@ public sealed class BuildPage : NativePageBase
             Label loading = NativeTheme.Body(
                 WizardStrings.Format(
                     "Creation.Dashboard.PartialLoading",
-                    "Refreshing {0} remaining rule projections in the background. Ready steps stay interactive and this page updates automatically.",
+                    "Loading choices ({0} left). You can open any available step.",
                     projection.Progress.LoadingCount),
                 NativeTheme.Muted);
             loading.AutomationId = "creation-dashboard-authority-partial-loading";
@@ -3558,8 +3558,11 @@ public sealed class BuildPage : NativePageBase
                 && !canOpenResources
                 && !canOpenReview)
             {
-                string guidance = CreationFlowStrings.DashboardBlocker(stage.Blockers[0]);
-                if (!string.Equals(detail, guidance, StringComparison.Ordinal))
+                // When the row already explains a blocker, add only a distinct, actionable hint.
+                string? guidance = projectionBoundStage && !string.IsNullOrWhiteSpace(projectionBlocker)
+                    ? CreationFlowStrings.SpecificDashboardBlocker(stage.Blockers[0])
+                    : CreationFlowStrings.DashboardBlocker(stage.Blockers[0]);
+                if (!string.IsNullOrEmpty(guidance) && !string.Equals(detail, guidance, StringComparison.Ordinal))
                     detail += $" · {guidance}";
             }
             if (canOpen && !CurrentPhoneWizardScope.CoversCreationStage(

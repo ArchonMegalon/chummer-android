@@ -13,7 +13,7 @@
   <data name="CurrentPhoneWizard.CareerHubDetail" xml:space="preserve"><value>Wähle deine nächste Aktion. Experimentelle Funktionen sind gekennzeichnet.</value></data>
   <data name="CurrentPhoneWizard.ContainsExperimentalRoutes" xml:space="preserve"><value>{0} · Enthält experimentelle Routen, die nicht durch die aktuelle Preview-Autorität abgedeckt sind.</value></data>
   <data name="CurrentPhoneWizard.ExperimentalRoute" xml:space="preserve"><value>{0} · Experimentell — noch nicht vollständig geprüft.</value></data>
-  <data name="Creation.Dashboard.PartialLoading" xml:space="preserve"><value>{0} verbleibende Regelprojektionen werden im Hintergrund aktualisiert. Bereite Schritte bleiben interaktiv und diese Seite wird automatisch aktualisiert.</value></data>
+  <data name="Creation.Dashboard.PartialLoading" xml:space="preserve"><value>Auswahl wird geladen ({0} offen). Du kannst verfügbare Schritte schon öffnen.</value></data>
   <data name="Common.Rank" xml:space="preserve"><value>Rang {0}</value></data>
   <data name="Common.RankLabel" xml:space="preserve"><value>Rang</value></data>
   <data name="Common.Remaining" xml:space="preserve"><value>Verbleibend</value></data>

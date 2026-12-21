@@ -4567,6 +4567,25 @@ internal static partial class AfterRunAuthorityHarness
                     Require(methodRoute.CanOpen && Render(snapshot, projection).Where(pair => ids.Contains(pair.Key))
                         .All(pair => pair.Value.Detail == expected),
                         "A fresh SR5 method must offer editing and one localized next action, without appended blockers.");
+
+                    var blocked = snapshot with
+                    {
+                        Steps = snapshot.Steps.Select(stage => ids.Contains(stage.StepId)
+                            ? stage with { Blockers = ["fixture-other-blocker"] } : stage).ToArray()
+                    };
+                    var locked = Render(blocked, projection);
+                    string retry = CreationFlowStrings.Get("Dashboard.WorkspaceUnavailable", "missing");
+                    Require(ids.All(id => locked[id].Detail == retry),
+                        "An unavailable allocation step must not append generic advice to its recovery action.");
+                    var changed = blocked with
+                    {
+                        Steps = blocked.Steps.Select(stage => ids.Contains(stage.StepId)
+                            ? stage with { Blockers = ["creation-skills-prerequisite-source-drift"] } : stage).ToArray()
+                    };
+                    var stale = Render(changed, projection);
+                    string review = CreationFlowStrings.Get("Finalization.ReviewSkillSources", "missing");
+                    Require(ids.All(id => stale[id].Detail == $"{retry} · {review}"),
+                        "A distinct rule-change instruction must survive alongside the retry action.");
                 }
             }
             finally { CultureInfo.CurrentUICulture = originalCulture; }
