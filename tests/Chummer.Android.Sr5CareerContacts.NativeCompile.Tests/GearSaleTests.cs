@@ -18,8 +18,103 @@ internal static partial class Program
 
     private static async Task GearDuplicateItemsAsync(CharacterCareerGearOperationKind kind)
     {
+        foreach (string reload in new[] { "same", "changed", "pending" })
+            await GearRejectedDraftAsync(kind, reload);
         foreach (string result in new[] { "saved", "saved-copy-2", "request", "quote", "historical", "owner", "operation", "canceled" })
             await GearDuplicateItemsAsync(kind, result);
+    }
+
+    private static async Task GearRejectedDraftAsync(CharacterCareerGearOperationKind kind, string reload)
+    {
+        bool removal = kind == CharacterCareerGearOperationKind.Remove;
+        var first = GearDisplayNode(Guid.NewGuid(), "<gear />");
+        var second = GearDisplayNode(Guid.NewGuid(), "<gear />");
+        var coordinator = new RunnerSessionCoordinator();
+        CareerGearSaleScreen Screen(string slot = "slot")
+        {
+            var binding = new CharacterCareerGearSaleBinding(coordinator.Current.Owner.Owner.NormalizedValue, true,
+                new CharacterWorkspaceId("runner"), coordinator.Current.Revision, coordinator.Current.Revision,
+                "source", "aux", "rules", "runtime", "incarnation", slot);
+            var draft = new CareerGearSaleDraft(binding.OwnerId, true, binding.WorkspaceId,
+                binding.IncarnationId, binding.SlotGeneration, first.InstanceId,
+                removal ? "" : 12.5m.ToString(CultureInfo.CurrentCulture)) { OperationKind = kind };
+            return new(coordinator.Current, coordinator.Current.Owner, null, new(binding, [first, second]),
+                Draft: draft, OperationKind: kind);
+        }
+        coordinator.GearPreview = (screen, row, percent) =>
+        {
+            var request = removal
+                ? CharacterCareerGearSaleRequest.ForRemoval(screen.Catalog!.Binding.WorkspaceId, Guid.NewGuid(), row.InstanceId!.Value, row.NodeRevision)
+                : new CharacterCareerGearSaleRequest(screen.Catalog!.Binding.WorkspaceId, Guid.NewGuid(), row.InstanceId!.Value,
+                    row.NodeRevision, percent, Guid.NewGuid(), new DateTimeOffset(2042, 3, 17, 12, 0, 0, TimeSpan.Zero));
+            var quote = new CharacterCareerGearSaleQuote(row, 100m, 0m, percent, 1000m + percent,
+                $"<expense><reason>Sale: Medkit</reason><amount>{percent.ToString(CultureInfo.InvariantCulture)}</amount></expense>")
+            {
+                RemovedItems = removal ? [new(row.InstanceId!.Value, row.Name, 2.5m, row.NodeRevision)] : null
+            };
+            return new(request, screen.Catalog!.Binding, quote);
+        };
+        coordinator.GearReads.Enqueue(() => Task.FromResult<CareerGearSaleScreen?>(Screen()));
+        var page = new CareerGearSalePage(coordinator, coordinator.Current, kind);
+        _ = new NavigationPage(page);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+
+        coordinator.GearDraftAccepted = false;
+        Entry? oldPercent = removal ? null : Find<Entry>(page, GearId(kind, "percent"));
+        if (oldPercent is not null) oldPercent.Text = 37.5m.ToString(CultureInfo.CurrentCulture);
+        var delayed = new TaskCompletionSource<CareerGearSaleScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.GearReads.Enqueue(() => delayed.Task);
+        var oldReview = Button(page, GearId(kind, "review-" + second.InstanceId!.Value.ToString("D")));
+        ((IButtonController)oldReview).SendClicked();
+        var waiting = page.LastAction;
+        Check(!waiting.IsCompleted && GearHas(page, kind, "stop"), "rejected draft still checks durable intent before allowing another review");
+        Check(oldPercent is null || !oldPercent.IsEnabled, "percentage cannot change while the rejected draft reload waits");
+        int selections = coordinator.GearSelections.Count;
+        ((IButtonController)oldReview).SendClicked();
+        Equal(selections, coordinator.GearSelections.Count, "waiting cannot write another draft");
+        Equal(0, coordinator.GearPrepared.Count, "draft rejection never prepares a command");
+        var loaded = Screen(reload == "changed" ? "replacement" : "slot");
+        if (reload == "pending") loaded = loaded with { Pending = coordinator.GearScreen(kind).Pending, Catalog = null };
+        delayed.SetResult(loaded);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+
+        if (reload == "pending")
+        {
+            Check(GearHas(page, kind, "pending") && !GearHas(page, kind, "select") && !GearHas(page, kind, "confirm"),
+                "retained original request takes precedence over rejected local edits");
+            coordinator.GearReads.Enqueue(() => Task.FromResult<CareerGearSaleScreen?>(Screen()));
+            await ClickAsync(page, Button(page, GearId(kind, "recover")));
+            GearSavedResult(page, kind);
+            Equal(1, coordinator.GearCalls.Count(x => x == "recover"), "retained request is recovered once");
+            Equal(0, coordinator.GearPrepared.Count, "recovering the retained request never prepares the rejected edits");
+        }
+        else
+        {
+            if (!removal)
+                Equal((reload == "same" ? 37.5m : 12.5m).ToString(CultureInfo.CurrentCulture),
+                    Find<Entry>(page, GearId(kind, "percent")).Text!, "only the same binding retains the rejected percentage");
+            var selected = Find<Label>(page, GearId(kind, "selected"));
+            Equal(Sr5CareerFlowStrings.Text(reload == "same"
+                    ? "Your gear draft could not be saved. Reopen this page before reviewing a change."
+                    : "Selected in your saved draft"), selected.Text!, "unsaved selection is not described as saved");
+            Guid expected = (reload == "same" ? second : first).InstanceId!.Value;
+            var views = Views(page).ToList();
+            Check(views.IndexOf(Find<Label>(page, GearId(kind, "item-label-" + expected.ToString("D")))) < views.IndexOf(selected)
+                && views.IndexOf(selected) < views.IndexOf(Button(page, GearId(kind, "review-" + expected.ToString("D")))),
+                "the selected marker stays with the exact edited copy only on the same binding");
+            await ClickAsync(page, oldReview);
+            if (oldPercent is not null) oldPercent.Text = "88";
+            Equal(selections, coordinator.GearSelections.Count, "detached controls cannot replace the retained draft");
+            coordinator.GearDraftAccepted = true;
+            await ClickAsync(page, Button(page, GearId(kind, "review-" + second.InstanceId.Value.ToString("D"))));
+            var preview = coordinator.GearPrepared.Single();
+            Equal(second.InstanceId.Value, preview.Request.InstanceId, "retry reviews the exact second copy");
+            Equal(removal ? 0m : reload == "same" ? 37.5m : 12.5m, preview.Request.ResalePercent,
+                "retry reviews the percentage actually displayed after the rejection");
+        }
+        Equal(0, coordinator.GearConfirmed.Count, "rejected edits and recovery never dispatch a confirmation");
     }
 
     private static async Task GearDuplicateItemsAsync(CharacterCareerGearOperationKind kind, string result)

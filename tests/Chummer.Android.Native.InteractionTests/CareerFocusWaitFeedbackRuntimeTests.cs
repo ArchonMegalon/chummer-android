@@ -202,6 +202,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                 }
                 await CareerFocusFullJournalDoesNotStartAsync(contentRoot);
+                await CareerFocusRecoveryReadFailureAsync(contentRoot, ui);
                 foreach (bool cancel in new[] { false, true })
                     await CareerFocusInterruptedReloadAsync(contentRoot, ui, cancel);
             });
@@ -417,6 +418,114 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS Focus bonding retains a different pending operation on storage failure.");
     }
 
+    private static async Task CareerFocusRecoveryReadFailureAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        var service = new InterruptedReloadFocusService();
+        await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true, focusBonding: service);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        await runtime.LoadRunnerAsync();
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        var entry = runtime.Coordinator.CaptureCareerSocialEntry()
+            ?? throw new InvalidOperationException("SETUP: focus recovery runner was not admitted.");
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var binding = new CharacterCareerFocusBondingBinding(entry.Owner.Owner.NormalizedValue, entry.Owner.Owner.IsLocalSingleUser,
+            entry.Owner.AuthorityInstanceId, entry.Owner.TransitionRevision, runtime.Id, original.SavedRevision,
+            original.LocalHistory!.IncarnationId, CharacterCareerFocusBondingTransaction.SourceDigest(original.Document),
+            original.Document.AuxiliaryStateDigest, CharacterCareerFocusBondingTransaction.Hash("read-failure-rules"),
+            CharacterCareerFocusBondingTransaction.Hash("read-failure-runtime"));
+        var command = new CharacterCareerFocusBondingCommand(new(runtime.Id, Guid.NewGuid(), Guid.NewGuid(), true,
+            new DateTime(2026, 12, 20)), binding, true, CharacterCareerFocusBondingTransaction.Hash("read-failure-preview"));
+        var pending = new CareerFocusBondingPending(command, CharacterCareerFocusBondingTransaction.CommandDigest(command),
+            entry.Owner.Owner.IsLocalSingleUser);
+        string directory = Path.Combine(runtime.StateDirectory, "career-focus-bonding");
+        var journal = new CareerFocusBondingJournal(directory);
+        journal.Create(pending);
+        string journalPath = Directory.EnumerateFiles(directory, "*.json").Single();
+        byte[] journalBytes = await File.ReadAllBytesAsync(journalPath);
+        // Model a terminal lookup whose saved revision is newer than the live page.
+        // The service double must never dispatch or retire an operation on this path.
+        Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, original.ContentRevision,
+            PersistenceMetadata(), default)).Success, "SETUP: focus recovery revision update failed.");
+        Require((await runtime.Client.SaveAsync(runtime.Id, default)).Success, "SETUP: focus recovery revision save failed.");
+        var saved = store.Get(runtime.Id).Value!;
+        Require(saved.SavedRevision == entry.Runner.SavedRevision + 1
+            && runtime.Coordinator.IsCareerSocialEntryCurrent(entry), "SETUP: the page did not retain the pre-reload revision.");
+        var receipt = new CharacterCareerFocusBondingReceipt(command, null, pending.CommandDigest, null, saved.SavedRevision,
+            CharacterCareerFocusBondingTransaction.Hash(saved.Document.Content), CharacterCareerFocusBondingTransaction.Hash("read-failure-ledger-root"), "")
+            { NeverApplied = true };
+        service.Receipt = receipt with { ReceiptDigest = CharacterCareerFocusBondingTransaction.ReceiptDigest(receipt) };
+        Require(CharacterCareerFocusBondingTransaction.IsCoherent(service.Receipt), "SETUP: incoherent focus recovery receipt.");
+
+        var page = new CareerFocusBondingPage(runtime.Coordinator, entry);
+        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        FileStream? blockedJournal = null;
+        Button Check() => body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-recover");
+        CareerFocusBondingScreen? Screen() => (CareerFocusBondingScreen?)typeof(CareerFocusBondingPage).GetField("_screen",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page);
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var issuedScreen = Screen();
+            var oldCheck = Check();
+            service.LookupResult = () =>
+            {
+                // Keep the durable bytes intact while both the response and the following journal read fail.
+                blockedJournal = new FileStream(journalPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                throw new IOException("Controlled focus lookup response failure with journal temporarily unreadable.");
+            };
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)oldCheck).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(blockedJournal is not null && ReferenceEquals(issuedScreen, Screen())
+                && issuedScreen is { Pending: not null } && issuedScreen.Pending == pending && issuedScreen.Entry == entry
+                && runtime.Coordinator.IsCareerSocialEntryCurrent(entry) && ReferenceEquals(navigation.CurrentPage, page)
+                && Check().IsEnabled && service.LookupCalls == 1 && service.OtherCalls == 0
+                && !body.Children.OfType<Picker>().Any()
+                && !body.Children.OfType<Button>().Any(x => x.AutomationId == "sr5-career-focus-bonding-confirm"),
+                "A failed response and journal reload stranded the original pending check or restored editable focus controls.");
+            blockedJournal!.Dispose();
+            blockedJournal = null;
+            Require(journal.Read(entry.Owner, runtime.Id) == pending
+                && Enumerable.SequenceEqual(journalBytes, await File.ReadAllBytesAsync(journalPath)),
+                "A failed focus check replaced or cleared the retained operation.");
+            ((IButtonController)oldCheck).SendClicked();
+            Require(service.LookupCalls == 1, "A detached focus recovery callback submitted another lookup.");
+
+            // A delayed receipt keeps the same original operation available for another explicit check.
+            service.LookupResult = () => new(CharacterCareerFocusBondingOutcome.Unavailable);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Check()).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(Check().IsEnabled && service.LookupCalls == 2 && service.OtherCalls == 0
+                && journal.Read(entry.Owner, runtime.Id) == pending
+                && Enumerable.SequenceEqual(journalBytes, await File.ReadAllBytesAsync(journalPath)),
+                "A delayed focus receipt lost its explicit retry, changed the journal or dispatched work.");
+
+            service.LookupResult = null;
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Check()).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(ReferenceEquals(navigation.CurrentPage, page)
+                && journal.Read(entry.Owner, runtime.Id) is null && service.LookupCalls == 4 && service.OtherCalls == 0
+                && !body.Children.OfType<Button>().Any(x => x.AutomationId == "sr5-career-focus-bonding-recover")
+                && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-focus-bonding-notice"
+                    && x.Text == Sr5CareerFlowStrings.Text("The original operation was not applied. A new review is required.")),
+                "Focus recovery did not verify the original receipt on the same runner without replay.");
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+        }
+        finally
+        {
+            blockedJournal?.Dispose();
+            service.LookupResult = null;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            window.Page = null;
+        }
+        Console.WriteLine("PASS Focus recovery after response/read failures and a delayed receipt: same runner, retained journal, no replay.");
+    }
+
     private static async Task CareerFocusInterruptedReloadAsync(string contentRoot, IssuedPageUiContext ui, bool cancel)
     {
         var service = new InterruptedReloadFocusService();
@@ -549,6 +658,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class InterruptedReloadFocusService : ICharacterCareerFocusBondingService
     {
         internal CharacterCareerFocusBondingReceipt Receipt = null!;
+        internal Func<CharacterCareerFocusBondingResult>? LookupResult;
         internal int LookupCalls;
         internal int OtherCalls;
         public CharacterCareerFocusBondingListResult List(OwnerContextStamp owner, CharacterWorkspaceId workspaceId, long expectedRevision)
@@ -560,7 +670,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(CharacterCareerFocusBondingTransaction.OwnerMatches(owner, Receipt.Command)
                 && workspaceId == Receipt.Command.Request.WorkspaceId && originalOperationId == Receipt.Command.Request.OperationId
                 && originalCommandDigest == Receipt.CommandDigest, "Focus recovery replaced the original operation identity.");
-            return new(CharacterCareerFocusBondingOutcome.NeverApplied, Receipt, Receipt.CommittedWorkspaceRevision);
+            return LookupResult?.Invoke() ?? new(CharacterCareerFocusBondingOutcome.NeverApplied, Receipt, Receipt.CommittedWorkspaceRevision);
         }
         private Exception Unexpected()
         {

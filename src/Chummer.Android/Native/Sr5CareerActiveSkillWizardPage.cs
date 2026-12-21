@@ -135,6 +135,42 @@ internal sealed class Sr5CareerLiveReviewedCheckpointAuthority(
             && string.IsNullOrWhiteSpace(binding.Error);
 }
 
+// Keep the picker aligned with its reviewed quote across save, storage and navigation awaits.
+internal sealed class Sr5CareerActiveSkillSelection(
+    IReadOnlyList<CharacterCareerActiveSkillAdvanceQuote> skills)
+{
+    internal int SelectedIndex { get; private set; } = skills.Count > 0 ? 0 : -1;
+    internal CharacterCareerActiveSkillAdvanceQuote? Selected
+        => SelectedIndex >= 0 ? skills[SelectedIndex] : null;
+    internal bool IsReviewPending { get; private set; }
+
+    internal void Select(int index)
+    {
+        if (!IsReviewPending) RestoreReviewed(index);
+    }
+
+    internal void RestoreReviewed(int index)
+        => SelectedIndex = index >= 0 && index < skills.Count ? index : -1;
+
+    internal async Task ReviewAsync(
+        Func<CharacterCareerActiveSkillAdvanceQuote?, Task> openReview,
+        Action refresh)
+    {
+        if (IsReviewPending) return;
+        IsReviewPending = true;
+        try
+        {
+            refresh();
+            await openReview(Selected);
+        }
+        finally
+        {
+            IsReviewPending = false;
+            refresh();
+        }
+    }
+}
+
 internal sealed record Sr5CareerActiveSkillWizardDependencies(
     Sr5CareerDraftCheckpointStore Store,
     ISr5CareerReviewedCheckpointAuthority ReviewedAuthority);
@@ -157,7 +193,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
     private readonly Button _resume;
     private readonly Button _resolve;
     private readonly Button _abandon;
-    private CharacterCareerActiveSkillAdvanceQuote? _selected;
+    private readonly Sr5CareerActiveSkillSelection _selection;
+    private CharacterCareerActiveSkillAdvanceQuote? _selected => _selection.Selected;
     private Sr5CareerActiveSkillDraft? _recoveryDraft;
     private Sr5CareerDraftCheckpoint? _checkpoint;
     private int _automaticResolutionStarted;
@@ -228,7 +265,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 Text("The SR5 Active Skill route requires the current exact runner revision."));
         }
 
-        _selected = editor.Skills.FirstOrDefault();
+        _selection = new(editor.Skills);
         Title = Text("Advance skill");
         AutomationId = Sr5CareerWizardRoutes.ActiveSkillChoose;
 
@@ -249,7 +286,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             AutomationId = "sr5-career-active-skill-picker",
             Title = Text("Saved active skill"),
             ItemsSource = editor.Skills.Select(SkillLabel).ToArray(),
-            SelectedIndex = editor.Skills.Count > 0 ? 0 : -1,
+            SelectedIndex = _selection.SelectedIndex,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
@@ -283,7 +320,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
         _review = NativeTheme.PrimaryButton(Text("Review advancement"));
         _review.AutomationId = "sr5-career-active-skill-review";
-        _review.Clicked += async (_, _) => await RunAsync(OpenReviewAsync);
+        _review.Clicked += async (_, _) => await RunAsync(
+            () => _selection.ReviewAsync(OpenReviewAsync, RefreshEnabledState));
         body.Add(_review);
 
         _resume = NativeTheme.SecondaryButton(Text("Resume reviewed advancement"));
@@ -339,9 +377,9 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
     private void SelectSkill()
     {
-        _selected = _skills.SelectedIndex >= 0 && _skills.SelectedIndex < _editor.Skills.Count
-            ? _editor.Skills[_skills.SelectedIndex]
-            : null;
+        _selection.Select(_skills.SelectedIndex);
+        if (_skills.SelectedIndex != _selection.SelectedIndex)
+            _skills.SelectedIndex = _selection.SelectedIndex;
         RefreshEnabledState();
     }
 
@@ -366,7 +404,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             : string.Empty;
         _pendingSummary.IsVisible = !string.IsNullOrEmpty(_pendingSummary.Text);
         _choices.IsVisible = _canChooseSkill && _checkpoint is null && revisionMatches;
-        _skills.IsEnabled = _choices.IsVisible && _editor.Skills.Count > 0;
+        _skills.IsEnabled = _choices.IsVisible && _editor.Skills.Count > 0 && !_selection.IsReviewPending;
         _recovery.IsVisible = !string.IsNullOrWhiteSpace(_recovery.Text);
         _blocker.IsVisible = _choices.IsVisible || (!revisionMatches && !canCheck);
         _rating.Text = _selected is null
@@ -395,7 +433,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                         Text("The runner does not have enough Karma for this advancement."),
                     _ => string.Empty
                 };
-        _review.IsVisible = _skills.IsEnabled;
+        _review.IsVisible = _choices.IsVisible && _editor.Skills.Count > 0;
         _review.IsEnabled = _review.IsVisible
             && _selected is { CanAdvance: true }
             && CharacterCareerActiveSkillAdvanceRules.IsCoherent(_selected);
@@ -409,7 +447,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         _abandon.IsEnabled = revisionMatches && _abandon.IsVisible;
     }
 
-    private async Task OpenReviewAsync()
+    private async Task OpenReviewAsync(CharacterCareerActiveSkillAdvanceQuote? selected)
     {
         RefreshEnabledState();
         if (!_review.IsEnabled) return;
@@ -419,7 +457,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             new RunnerSessionSr5CareerActiveSkillPresenter(Coordinator).Binding);
         if (!Sr5CareerActiveSkillDraft.TryCreate(
                 _editor,
-                _selected,
+                selected,
                 _reviewedAuthority.CurrentOwnerId,
                 Guid.NewGuid(),
                 DateTime.Now,
@@ -713,7 +751,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 .Select((candidate, index) => (candidate, index))
                 .First(pair => pair.candidate.Identity == draft.Quote.Identity)
                 .index;
-            _skills.SelectedIndex = selectedIndex;
+            _selection.RestoreReviewed(selectedIndex);
+            _skills.SelectedIndex = _selection.SelectedIndex;
             return;
         }
         if (live is not null && CanInspectLaterSave(checkpoint))

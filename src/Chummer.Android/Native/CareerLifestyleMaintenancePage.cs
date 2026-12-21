@@ -334,6 +334,10 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         {
             if (!current() || _busy || _lifetime is not { IsCancellationRequested: false } lifetime) return;
             _busy = true;
+            // Disable the form without rebuilding it or changing individual control
+            // settings. Feedback and Back live outside this container.
+            bool bodyEnabled = _body.IsEnabled;
+            _body.IsEnabled = false;
             try { await RunAsync(async () =>
             {
                 try
@@ -359,7 +363,7 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
                 }
                 finally { _busy = false; if (current()) SetFeedback(); }
             }); }
-            finally { _busy = false; }
+            finally { _busy = false; _body.IsEnabled = bodyEnabled; }
         };
         _body.Add(button);
     }
