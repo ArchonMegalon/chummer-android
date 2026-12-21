@@ -229,8 +229,16 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         var preview = Action("Review purchase", "sr5-career-custom-drug-purchase-preview", currentPage, async token =>
         {
             if (!MatchesQuantity()) return;
+            long selectionVersion = screen.SelectionVersion;
             var result = await Coordinator.PreviewCareerCustomDrugPurchaseAsync(screen, currentPage, token);
             if (!currentPage()) return;
+            if (selectionVersion != screen.SelectionVersion)
+            {
+                if (result.Review is { } superseded) Coordinator.CancelCareerCustomDrugPurchase(superseded);
+                _review = null;
+                _notice = Text("The selection changed. Review a fresh quote before confirming.");
+                return;
+            }
             _review = result.Review;
             _catalogStale |= result.Review is null && IsStaleCatalog(result.Blocker);
             _notice = result.Review is null ? CareerCustomDrugPurchaseCopy.Blocker(result.Blocker) : null;
@@ -249,7 +257,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         UpdateReview();
         quantity.TextChanged += (_, _) =>
         {
-            if (!currentPage() || _busy) return;
+            if (!currentPage()) return;
             if (_review is { } old) Coordinator.CancelCareerCustomDrugPurchase(old);
             _review = null;
             Coordinator.ConfigureCareerCustomDrugPurchase(screen, quantity.Text ?? "");
