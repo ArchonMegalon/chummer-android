@@ -218,6 +218,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
                     Keyboard = Keyboard.Numeric,
                     Text = _refundDraft
                 };
+                long refundEditRevision = 0;
                 _body.Add(refund);
                 var refundError = NativeTheme.Body(string.Empty, NativeTheme.Muted);
                 refundError.AutomationId = "sr5-career-implant-commerce-refund-error";
@@ -230,6 +231,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
                 refund.TextChanged += (_, args) =>
                 {
                     if (!currentPage() || !Coordinator.IsCareerSocialEntryCurrent(draftEntry)) return;
+                    ++refundEditRevision;
                     _refundDraftEntry = draftEntry;
                     _refundDraft = args.NewTextValue;
                     refundError.IsVisible = false;
@@ -237,7 +239,8 @@ public sealed class CareerImplantCommercePage : NativePageBase
                 };
                 _body.Add(refundError);
                 _body.Add(refundLimits);
-                foreach (var row in catalog.Rows) AddInstalled(ready, row, refund, refundError, refundLimits, currentPage);
+                foreach (var row in catalog.Rows)
+                    AddInstalled(ready, row, refund, refundError, refundLimits, currentPage, () => refundEditRevision);
             }
             AddAction("Refresh installed implants", "sr5-career-implant-commerce-reload",
                 "Checking installed implants…", currentPage, _ => Task.CompletedTask);
@@ -272,7 +275,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
     }
 
     private void AddInstalled(CareerImplantCommerceScreen screen, CharacterCareerImplantCommerceRow row,
-        Entry refund, Label refundError, Label refundLimits, Func<bool> currentPage)
+        Entry refund, Label refundError, Label refundLimits, Func<bool> currentPage, Func<long> refundEditRevision)
     {
         string identity = row.InstanceId?.ToString("D") ?? "missing";
         var title = NativeTheme.FieldLabel(InstalledLabel(screen.Catalog!, row));
@@ -299,10 +302,18 @@ public sealed class CareerImplantCommercePage : NativePageBase
                     refund.Focus();
                     return;
                 }
+                // Editing away and back still invalidates the in-flight quote.
+                long editRevision = refundEditRevision();
+                bool CurrentReview() => currentPage() && editRevision == refundEditRevision();
                 await ExecuteAsync("Checking implant action…", currentPage, async token =>
                 {
+                    if (!CurrentReview()) return;
                     var result = await Coordinator.PreviewCareerImplantCommerceAsync(screen, row, action, percentage, currentPage, token);
-                    if (!currentPage()) return;
+                    if (!CurrentReview())
+                    {
+                        if (result?.Review is { } superseded) Coordinator.CancelCareerImplantCommerce(superseded);
+                        return;
+                    }
                     if (_review is { } previous) Coordinator.CancelCareerImplantCommerce(previous);
                     _review = result?.Review;
                     _notice = result?.Review is not null ? null : PlayerBlocker(result?.Blocker);

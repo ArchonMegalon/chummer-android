@@ -398,6 +398,66 @@ internal static class CommerceSelectionRuntimeTests
                 "Same-name implant copies have indistinguishable labels.");
             RequireDefault("Initial refund did not use the live catalog default.");
 
+            var serviceField = typeof(RunnerSessionCoordinator).GetField("_careerImplantCommerce", flags)!;
+            var service = (ICharacterCareerImplantCommerceService)serviceField.GetValue(coordinator)!;
+            var delayedService = DispatchProxy.Create<ICharacterCareerImplantCommerceService, CommerceImplantPreviewService>();
+            var delayed = (CommerceImplantPreviewService)(object)delayedService;
+            delayed.Inner = service;
+            serviceField.SetValue(coordinator, delayedService);
+            try
+            {
+                foreach (string change in new[] { "none", "edit", "edit-back" })
+                {
+                    var refund = Find<Entry>("refund");
+                    refund.Text = "50";
+                    using var release = new ManualResetEventSlim();
+                    var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    delayed.AfterPreview = () =>
+                    {
+                        prepared.TrySetResult();
+                        Require(release.Wait(TimeSpan.FromSeconds(10)), "Implant preview was not released.");
+                    };
+                    Task pending = ui.BeginAsyncVoid(() => ((IButtonController)Sell()).SendClicked());
+                    try
+                    {
+                        await prepared.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(refund.IsEnabled && Find<Button>("stop").IsVisible,
+                            "Delayed implant preview did not keep the refund editable and cancellation available.");
+                        if (change != "none") refund.Text = "60";
+                        if (change == "edit-back") refund.Text = "50";
+                    }
+                    finally
+                    {
+                        release.Set();
+                        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        delayed.AfterPreview = null;
+                    }
+                    var delayedReview = (CareerImplantCommerceReview?)typeof(CareerImplantCommercePage)
+                        .GetField("_review", flags)!.GetValue(page);
+                    var activeReview = typeof(RunnerSessionCoordinator).GetField("_activeImplantCommerceReview", flags)!
+                        .GetValue(coordinator);
+                    if (change == "none")
+                    {
+                        Require(delayedReview?.Preview.Quote.Canonical.RefundPercentage == 50m
+                            && ReferenceEquals(activeReview, delayedReview) && Find<Button>("confirm").IsEnabled,
+                            "An unchanged delayed implant preview lost its quote or confirmation authority.");
+                        await ClickAsync(Find<Button>("cancel-review"));
+                    }
+                    else
+                    {
+                        Require(delayedReview is null && activeReview is null
+                            && !body.Children.OfType<Button>().Any(button => button.AutomationId == prefix + "confirm")
+                            && Find<Entry>("refund").Text == (change == "edit" ? "60" : "50"),
+                            "A refund edit admitted a stale implant quote, retained authority, or lost the latest draft: " + change);
+                    }
+                }
+            }
+            finally
+            {
+                serviceField.SetValue(coordinator, service);
+            }
+
             var replaced = Find<Entry>("refund");
             replaced.Text = exactRefund;
             Refresh();
@@ -492,7 +552,7 @@ internal static class CommerceSelectionRuntimeTests
             CultureInfo.CurrentCulture = originalCulture;
             GC.KeepAlive(navigation);
         }
-        Console.WriteLine("PASS installed implant raw refund refresh, cancellation, invalid input, revision, sale and departure boundaries.");
+        Console.WriteLine("PASS installed implant delayed preview edits, unchanged review, raw refund refresh, cancellation, invalid input, revision, sale and departure boundaries.");
     }
 
     private static void VerifyCustomDrugPurchaseQuantities()
@@ -1634,6 +1694,19 @@ internal static class CommerceSelectionRuntimeTests
 }
 
 public interface ICommerceOwnerClient : IChummerClient, IOwnerBoundShellStateClient, IOwnerBoundWorkspaceMutationClient { }
+
+public class CommerceImplantPreviewService : DispatchProxy
+{
+    public ICharacterCareerImplantCommerceService Inner { get; set; } = null!;
+    public Action? AfterPreview { get; set; }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        object? result = method!.Invoke(Inner, args);
+        if (method.Name == "Preview") AfterPreview?.Invoke();
+        return result;
+    }
+}
 
 public class CommerceOwnerClient : DispatchProxy
 {
