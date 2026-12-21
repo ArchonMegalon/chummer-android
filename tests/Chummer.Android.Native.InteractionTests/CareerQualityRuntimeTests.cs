@@ -301,7 +301,9 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(pending);
             pending = null;
             await ui.DrainDispatchedAsyncVoidAsync();
-            Require(!IssuedPageField<bool>(page, "_saving"), "A completed quality action retained its Saving state.");
+            Require(typeof(Sr5CareerQualityReviewPage)
+                .GetField("_saving", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(page) is false,
+                "A completed quality action retained its Saving state.");
             if (returnDuringApply || failOutcomeRead)
                 AssertFeedback("Go back to Qualities to check the saved change.");
             if (failOutcomeRead)
