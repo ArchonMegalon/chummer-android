@@ -69,7 +69,7 @@ internal static partial class AfterRunAuthorityHarness
                 var expected = JsonSerializer.Deserialize<GradeExpectation>(File.ReadAllText(record))
                     ?? throw new InvalidDataException("Missing original grade expectation.");
                 Require(expected.Pid != Environment.ProcessId, "A new process must verify the saved grade.");
-                await ui.RunAsync(() => ReopenImportedGradeAsync(contentRoot, directory, fixture, expected));
+                await ui.RunAsync(() => ReopenImportedGradeAsync(contentRoot, directory, fixture, expected, ui));
                 Console.WriteLine("PASS CareerMagic.ImportedGrade.Reopen");
                 return;
             }
@@ -214,6 +214,12 @@ internal static partial class AfterRunAuthorityHarness
                     && runtime.Coordinator.State.SavedRevision == purchased.TargetSavedRevision,
                     "View character did not refresh the stored purchase and clear its resolved intent.");
                 MagicCoreSameSaved(committed, ImportedGradeSaved(runtime, owners), "View character changed the saved purchase");
+                var settledPage = await ImportedGradeSettledPageAsync(runtime, transactions, navigation, window, ui);
+                try
+                {
+                    MagicCoreSameSaved(committed, ImportedGradeSaved(runtime, owners), "Returning to Magic changed the saved purchase");
+                }
+                finally { IssuedPageLifecycle(settledPage, "OnDisappearing"); }
             }
             finally { IssuedPageLifecycle(page, "OnDisappearing"); }
             Require(owners.ActiveLeases == 0, "Purchase graph retained an owner lease.");
@@ -328,7 +334,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task ReopenImportedGradeAsync(string contentRoot, string directory,
-        ImportedGradeFixture fixture, GradeExpectation expected)
+        ImportedGradeFixture fixture, GradeExpectation expected, IssuedPageUiContext ui)
     {
         var freshOwners = new ControlledLinkedOwner();
         await using var fresh = new NativeRewardRuntime(contentRoot, linkedOwners: freshOwners,
@@ -351,16 +357,55 @@ internal static partial class AfterRunAuthorityHarness
         ImportedGradeAssertPurchased(fixture, purchased, reopened);
         ImportedGradeAssertArchives(fixture, directory);
         Require(expected.EnvironmentDigest == CharacterCareerInitiationRules.Digest(ImportedGradeEnvironment(directory, fixture.Workspace))
-            && freshTransactions.Read(freshOwners.Capture(), fixture.Workspace) is { Applicable: true, AllowsOwnerManagedTransactions: true }
             && freshTransactions.LookupInitiation(freshOwners.Capture(), purchased).Outcome == CharacterCareerInitiationOutcome.Replayed,
             "Fresh process lost the imported environment, Magic catalog or durable receipt.");
+        var navigation = new NavigationPage(new ContentPage());
+        var window = new Window(navigation);
+        var beforePage = ImportedGradeFiles(directory);
+        var page = await ImportedGradeSettledPageAsync(fresh, freshTransactions, navigation, window, ui);
+        Require(CharacterCareerInitiationRules.Same(beforePage, ImportedGradeFiles(directory)),
+            "Opening settled Magic changed the reconstructed store.");
         var beforeForeignRead = ImportedGradeFiles(directory);
-        freshOwners.Set(new OwnerScope("career-magic-imported-grade-other-owner"));
-        Require(freshTransactions.QuoteInitiation(freshOwners.Capture(), fixture.Workspace, purchased.Quote.Selection) is null
-            && freshTransactions.LookupInitiation(freshOwners.Capture(), purchased).Entry is null,
-            "Another owner could read this imported initiation or its receipt.");
+        try
+        {
+            var screen = MagicCoreField<CareerMagicScreen>(page, "_screen");
+            freshOwners.Set(new OwnerScope("career-magic-imported-grade-other-owner"));
+            Require(!fresh.Coordinator.IsCareerMagicScreenCurrent(screen), "Changed owner retained the settled Magic screen.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(ImportedGradeEffectText(page).Length == 0 && !MagicCoreHas(page, "career-magic-initiation")
+                && freshTransactions.Read(freshOwners.Capture(), fixture.Workspace) is null
+                && freshTransactions.LookupInitiation(freshOwners.Capture(), purchased).Entry is null,
+                "Another owner could read this imported initiation, its effects or its receipt.");
+        }
+        finally { IssuedPageLifecycle(page, "OnDisappearing"); }
         Require(CharacterCareerInitiationRules.Same(beforeForeignRead, ImportedGradeFiles(directory)) && freshOwners.ActiveLeases == 0,
             "Foreign-owner reads changed stored state or retained a lease.");
+    }
+
+    private static async Task<CareerMagicPage> ImportedGradeSettledPageAsync(NativeRewardRuntime runtime,
+        ICareerMagicTransactions transactions, NavigationPage navigation, Window window, IssuedPageUiContext ui)
+    {
+        var probe = new MagicCoreQuoteProbe(transactions);
+        SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", probe);
+        var page = new CareerMagicPage(runtime.Coordinator);
+        await navigation.PushAsync(page, animated: false);
+        using var alerts = new IssuedPageAlerts(page, window);
+        await alerts.PreflightAsync();
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var effects = ImportedGradeEffectText(page);
+        Require(MagicCoreHas(page, "career-magic-initiation") && !MagicCoreHas(page, "career-magic-confirm")
+            && !MagicCoreHas(page, "career-magic-recover") && !MagicCoreHas(page, "career-magic-forward")
+            && effects.Contains(PhoneStrings.Get("CareerMagicOwnedBenefits", "Owned benefits"))
+            && effects.Contains("Perception modifier: +2.") && effects.Contains("Learned at initiation grade 1.")
+            && effects.Any(x => x.Contains("Centering (grade-effects fixture)", StringComparison.Ordinal))
+            && !effects.Any(x => x.Contains('→') || x.Contains("stays at", StringComparison.Ordinal) || x.Contains('<')),
+            "Settled Magic page lost the stored current effect or presented it as a preview/recovery.");
+        Require(MinimalVisible(page).OfType<Label>().Where(x => x.AutomationId == "career-magic-owned-effect")
+            .All(x => SemanticProperties.GetDescription(x) == x.Text), "Settled effect lost its accessible description.");
+        Require(probe.Reads == 1 && probe.Quotes == 0 && probe.Commits == 0,
+            "Settled Magic display added a read, quoted initiation or committed a purchase.");
+        return page;
     }
 
     private static WorkspaceStoredDocument ImportedGradeSaved(NativeRewardRuntime runtime, ControlledLinkedOwner owners)

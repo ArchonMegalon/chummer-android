@@ -45,6 +45,7 @@ public sealed partial class RunnerSessionCoordinator
     internal Queue<Func<Task<CareerContactsActions?>>> AsyncActionsReads { get; } = [];
     internal CharacterContactSummary SavedContact { get; private set; } = Contact("Before save");
     internal int Previews { get; private set; }
+    internal Queue<Func<Task>> PreviewWaits { get; } = [];
     internal bool FailNextPreview { get; set; }
     internal List<CharacterCareerContactChange> PreviewChanges { get; } = [];
     internal int Confirms { get; private set; }
@@ -82,12 +83,13 @@ public sealed partial class RunnerSessionCoordinator
         return Task.FromResult(ActionsReads.TryDequeue(out var read) ? read() : new(screen, null));
     }
 
-    internal Task<CareerContactsReview?> PreviewCareerContactsAsync(CareerContactsActions actions,
+    internal async Task<CareerContactsReview?> PreviewCareerContactsAsync(CareerContactsActions actions,
         CharacterCareerContactChange change, Func<bool> isCurrent, CancellationToken token)
     {
         Calls.Add("preview");
         ++Previews;
         PreviewChanges.Add(change);
+        if (PreviewWaits.TryDequeue(out var wait)) await wait();
         if (FailNextPreview)
         {
             FailNextPreview = false;
@@ -104,7 +106,7 @@ public sealed partial class RunnerSessionCoordinator
         var after = before with { Identity = change.Identity ?? before.Identity };
         var quote = new CharacterCareerContactsQuote(before, after, authority, authority, [], -2, -125m);
         var preview = new CharacterCareerContactsPreview(command, quote, "preview");
-        return Task.FromResult<CareerContactsReview?>(new(actions, preview, new(command, "command", true)));
+        return new(actions, preview, new(command, "command", true));
     }
 
     internal Task<CareerContactsResolution?> ConfirmCareerContactsAsync(CareerContactsReview review,
