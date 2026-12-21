@@ -56,7 +56,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (Current() && IsCurrentAppearanceGeneration(_initialAppearance))
             await RefreshAfterBackgroundReadAsync(_initialAppearance);
     }
-    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(_savedSelectionNeedsReload, checkPending: true));
+    private Task EnsureReadAsync() => !Current() ? Task.CompletedTask : _appearanceRead ??= RunContactActionAsync(() => ReloadAsync(_savedSelectionNeedsReload, checkPending: true, preserveDraft: true));
     protected override void OnDisappearing()
     {
         _version++; InvalidateReview(); _working = false;
@@ -65,6 +65,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
     }
     protected override void Refresh()
     {
+        if (!Coordinator.IsRunContactsCurrent(_entry)) { _draft = null; InvalidateReview(); }
         _body.Clear();
         var title = NativeTheme.Title(Text("Contact selection for this run"));
         SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level1);
@@ -196,15 +197,42 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (result.Resolved) await ReloadAsync(!result.Applied);
     }
 
-    private async Task ReloadAsync(bool refreshSaved, bool checkPending = false)
+    private async Task ReloadAsync(bool refreshSaved, bool checkPending = false, bool preserveDraft = false)
     {
         if (!Current() || !Coordinator.IsRunContactsCurrent(_entry, revision: false)) return;
-        _version++; InvalidateReview(); _frame = null; _draft = null; _retry = false;
+        var previousFrame = _frame;
+        var previousDraft = preserveDraft && !refreshSaved && !_savedSelectionNeedsReload
+            && previousFrame is { Snapshot: not null, Pending: null }
+            && Coordinator.IsRunContactsCurrent(previousFrame.Entry) ? _draft : null;
+        // Keep only draft intent during this read. Refresh can still discard it if
+        // the binding is invalidated while the read is in flight.
+        _version++; InvalidateReview(); _frame = null; _draft = previousDraft; _retry = false;
         long version = _version;
         var frame = await Coordinator.ReloadRunContactsAsync(_entry, refreshSaved, Token);
         if (!Current() || version != _version) return;
         _entry = frame.Entry; _frame = frame; _savedSelectionNeedsReload = false;
-        if (frame.Snapshot is { } snapshot) _draft = new(snapshot);
+        // A same-revision read can still change saved IDs or contact availability.
+        bool keepDraft = previousDraft is not null && ReferenceEquals(_draft, previousDraft)
+            && previousFrame is { Snapshot: { } previousSnapshot, Pending: null }
+            && frame is { Snapshot: { } currentSnapshot, Pending: null }
+            && Coordinator.IsRunContactsCurrent(previousFrame.Entry)
+            && frame.Entry.Owner == previousFrame.Entry.Owner
+            && frame.Entry.Runner.SameSelection(previousFrame.Entry.Runner)
+            && frame.Entry.Runner.ContentRevision == previousFrame.Entry.Runner.ContentRevision
+            && frame.Entry.Runner.SavedRevision == previousFrame.Entry.Runner.SavedRevision
+            && currentSnapshot.WorkspaceId == previousSnapshot.WorkspaceId
+            && currentSnapshot.ContentRevision == previousSnapshot.ContentRevision
+            && currentSnapshot.Completed == previousSnapshot.Completed
+            && currentSnapshot.OmittedContactCount == previousSnapshot.OmittedContactCount
+            && currentSnapshot.Plan?.RewardId == previousSnapshot.Plan?.RewardId
+            && (currentSnapshot.Plan?.ContactIds ?? []).OrderBy(id => id)
+                .SequenceEqual((previousSnapshot.Plan?.ContactIds ?? []).OrderBy(id => id))
+            && currentSnapshot.Contacts.OrderBy(contact => contact.ContactId)
+                .Select(contact => (contact.ContactId, contact.Name, contact.Role, contact.Available))
+                .SequenceEqual(previousSnapshot.Contacts.OrderBy(contact => contact.ContactId)
+                    .Select(contact => (contact.ContactId, contact.Name, contact.Role, contact.Available)));
+        _draft = frame is { Snapshot: { } snapshot, Pending: null }
+            ? (keepDraft ? previousDraft : new(snapshot)) : null;
         if (checkPending && frame.Pending is not null)
         {
             _message = null;
@@ -250,6 +278,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 InvalidateReview();
+                _draft = null;
                 _message = _frame?.Pending is null ? LoadFailure : Unconfirmed;
             }
         }
