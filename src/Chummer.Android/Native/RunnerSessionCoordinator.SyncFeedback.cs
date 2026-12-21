@@ -381,12 +381,14 @@ public sealed partial class RunnerSessionCoordinator
                     if (attention is null) _toolbarSaveOutcomes.Remove((owner.Owner, id));
                     else _toolbarSaveOutcomes[(owner.Owner, id)] = priorSave with { Message = attention };
                 }
-                if (ReferenceEquals(_notice, request.Notice))
-                {
-                    if (attention is not null) BeginSyncDisplay(original, attention, recovery: true).Terminal = true;
-                    else if (prior is not null && ReferenceEquals(prior.Text, request.Notice) && IsSyncDisplayCurrent(prior))
-                        _notice = null;
-                }
+                // A definitive refusal may already have retired the pending
+                // original. Keep its warning visible even if a local UI action
+                // replaced the notice while the lookup was waiting; an empty
+                // journal cannot recover that warning on the next check.
+                if (attention is not null) BeginSyncDisplay(original, attention, recovery: true).Terminal = true;
+                else if (ReferenceEquals(_notice, request.Notice) && prior is not null
+                    && ReferenceEquals(prior.Text, request.Notice) && IsSyncDisplayCurrent(prior))
+                    _notice = null;
             }
             NotifyChanged();
         }

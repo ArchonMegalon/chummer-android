@@ -315,7 +315,28 @@ public sealed class CareerSpellLearningPage : NativePageBase
         _actions.Add(chooser);
 
         int generation = 0;
+        bool restoringChoice = false;
         bool Editable() => currentPage() && _operation is null && Coordinator.IsCareerSocialEntryCurrent(_entry);
+        bool TryChoice(Action update)
+        {
+            if (restoringChoice || !currentPage()) return false;
+            if (!Editable())
+            {
+                // Native input callbacks can arrive after the chooser was disabled.
+                // Keep its displayed values aligned with the choice awaiting review.
+                restoringChoice = true;
+                try
+                {
+                    date.Date = _expenseDate;
+                    search.Text = _search;
+                    available.IsToggled = _availableOnly;
+                }
+                finally { restoringChoice = false; }
+                return false;
+            }
+            update();
+            return true;
+        }
         void RenderResults()
         {
             int issued = ++generation;
@@ -333,18 +354,16 @@ public sealed class CareerSpellLearningPage : NativePageBase
                 AddSource(results, screen, matches[i], CurrentResults);
         }
 
-        date.DateSelected += (_, _) => { if (Editable()) _expenseDate = date.Date; };
+        date.DateSelected += (_, _) => TryChoice(() => _expenseDate = date.Date);
         search.TextChanged += (_, args) =>
         {
-            if (!Editable()) return;
-            _search = args.NewTextValue ?? string.Empty;
+            if (!TryChoice(() => _search = args.NewTextValue ?? string.Empty)) return;
             _firstResult = 0;
             RenderResults();
         };
         available.Toggled += (_, args) =>
         {
-            if (!Editable()) return;
-            _availableOnly = args.Value;
+            if (!TryChoice(() => _availableOnly = args.Value)) return;
             _firstResult = 0;
             RenderResults();
         };

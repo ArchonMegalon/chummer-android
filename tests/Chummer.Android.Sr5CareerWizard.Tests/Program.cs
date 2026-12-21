@@ -21,6 +21,7 @@ internal static partial class Program
         if (args.Length != 0) { await RunDurabilityAsync(args); return; }
 #endif
         await CreatedSr5BoundaryRejectsOtherLifecycleAndEditionAsync();
+        await ActiveSkillReviewPinsSelectionAndRestoresAfterCancellationAsync();
         await CoordinatorBuildsReceiptOnlyFromReloadedSkillAndExpenseAsync();
         await CoordinatorRejectsWrongSkillAndMissingExpenseAsync();
         await ApplyingCheckpointMustMatchCompleteReviewedDraftAsync();
@@ -37,10 +38,85 @@ internal static partial class Program
         await ApplyingCrashIsResolvedWithoutReplayAsync();
 #if AUTHORITY_LIGHTWEIGHT
         await SavedExpenseXmlProjectionIsPresenceAwareAndMalformedValuesFailClosedAsync();
-        Console.WriteLine("SR5 Career authority tests passed: 16");
+        Console.WriteLine("SR5 Career authority tests passed: 17");
 #else
-        Console.WriteLine("SR5 Career authority tests passed: 15");
+        Console.WriteLine("SR5 Career authority tests passed: 16");
 #endif
+    }
+
+    private static async Task ActiveSkillReviewPinsSelectionAndRestoresAfterCancellationAsync()
+    {
+        CharacterCareerActiveSkillAdvanceQuote first = Quote(1, 3, 20);
+        CharacterCareerActiveSkillAdvanceQuote second = Quote(2, 4, 20,
+            skillId: Guid.Parse("55555555-5555-5555-5555-555555555555"));
+        CareerActiveSkillAdvanceEditorState editor = new(WorkspaceId, 41, [first, second], 0);
+        Sr5CareerActiveSkillSelection selection = new(editor.Skills);
+        Sr5CareerLiveReviewedCheckpointAuthority owner = new(
+            new FixedOwnerAuthority(OwnerId), editor, () => FakePresenter.BeforeApply().Binding);
+        Sr5CareerDraftCheckpointStore store = new(new MemoryBackend(), owner);
+        TaskCompletionSource<bool> saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> checkpointed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> navigated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<bool> pendingAtRefresh = [];
+        void Refresh() => pendingAtRefresh.Add(selection.IsReviewPending);
+
+        Task opening = selection.ReviewAsync(async selected =>
+        {
+            Require(Sr5CareerActiveSkillDraft.TryCreate(editor, selected, OwnerId, ActionId,
+                ExpenseDate, out var draft, out var blocker), blocker);
+            await saved.Task;
+            Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out _, out blocker), blocker);
+            checkpointed.SetResult(true);
+            await navigated.Task;
+        }, Refresh);
+
+        Require(selection.IsReviewPending && pendingAtRefresh.SequenceEqual([true]),
+            "Review preparation must disable selection before its first await.");
+        selection.Select(1);
+        Require(selection.SelectedIndex == 0 && selection.Selected == first,
+            "Changing the picker during the baseline save must not replace the skill being reviewed.");
+        bool duplicateOpened = false;
+        await selection.ReviewAsync(_ => { duplicateOpened = true; return Task.CompletedTask; }, Refresh);
+        Require(!duplicateOpened, "A delayed review must not admit another review.");
+
+        saved.SetResult(true);
+        await Task.WhenAny(checkpointed.Task, opening);
+        Require(checkpointed.Task.IsCompletedSuccessfully, "The delayed review must reach its checkpoint.");
+        selection.Select(1);
+        Require(selection.Selected == first, "Selection must remain pinned while review navigation is pending.");
+        navigated.SetCanceled();
+        await RequireThrowsAsync<OperationCanceledException>(() => opening,
+            "Canceled review navigation must propagate to the page action handler.");
+        Require(!selection.IsReviewPending && pendingAtRefresh.SequenceEqual([true, false]),
+            "Cancellation must refresh the chooser after releasing selection.");
+        Require(store.TryRead(out var reviewed, out var failure), failure);
+        Require(reviewed.TryResume(editor, out var resumed, out failure)
+            && resumed.Quote == selection.Selected && resumed.Quote == first,
+            "Back after a checkpointed review must retain an exact resumable review of the visible selection.");
+        Require(store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(reviewed), out failure), failure);
+
+        selection.Select(1);
+        await selection.ReviewAsync(selected =>
+        {
+            Require(Sr5CareerActiveSkillDraft.TryCreate(editor, selected, OwnerId, Guid.NewGuid(),
+                ExpenseDate, out var draft, out var blocker) && draft.Quote == second,
+                "A later review must use the player's newly selected skill.");
+            Require(store.TryCreate(Sr5CareerDraftCheckpoint.FromDraft(draft), out _, out blocker), blocker);
+            return Task.CompletedTask;
+        }, Refresh);
+        Require(selection.SelectedIndex == 1 && selection.Selected == second && !selection.IsReviewPending,
+            "Completion of a later review must preserve the active player choice.");
+        Require(store.TryRead(out reviewed, out failure)
+            && reviewed.TryResume(editor, out resumed, out failure) && resumed.Quote == second,
+            "The next durable review must match the new selection.");
+        Require(store.TryDeleteReviewed(Sr5CareerCheckpointCas.From(reviewed), out failure), failure);
+
+        await RequireThrowsAsync<OperationCanceledException>(
+            () => selection.ReviewAsync(_ => Task.FromCanceled(new CancellationToken(true)), Refresh),
+            "Cancellation before checkpointing must also propagate.");
+        selection.Select(0);
+        Require(!selection.IsReviewPending && selection.Selected == first && !store.TryRead(out _, out _),
+            "Cancellation before checkpointing must leave skill selection available without a recovery lock.");
     }
 
     private static async Task CreatedSr5BoundaryRejectsOtherLifecycleAndEditionAsync()
@@ -1546,10 +1622,11 @@ internal static partial class Program
         int karmaPoints,
         int totalRating,
         int availableKarma,
-        string rawRuleState = "<settings />")
+        string rawRuleState = "<settings />",
+        Guid? skillId = null)
     {
         CharacterCareerActiveSkillAdvanceInput input = new(
-            new CharacterCareerActiveSkillIdentity(SkillId, SourceSkillId),
+            new CharacterCareerActiveSkillIdentity(skillId ?? SkillId, SourceSkillId),
             Created: true,
             "Sneaking",
             "Physical Active",

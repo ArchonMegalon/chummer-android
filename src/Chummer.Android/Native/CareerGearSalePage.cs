@@ -31,6 +31,7 @@ public sealed class CareerGearSalePage : NativePageBase
     private string? _notice;
     private string _percentText = "";
     private Guid? _selectedId;
+    private bool _draftSaveFailed;
     private CareerGearSaleStatus? _resolvedStatus;
     private readonly long _initialNavigationAppearance;
     private long _readAppearance;
@@ -127,6 +128,7 @@ public sealed class CareerGearSalePage : NativePageBase
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
     {
         if (!currentPage()) return;
+        var rejectedDraft = _draftSaveFailed ? _screen : null;
         if (_review is { } review) Coordinator.CancelCareerGearSale(review);
         _review = null;
         _screen = null;
@@ -138,8 +140,15 @@ public sealed class CareerGearSalePage : NativePageBase
             if (screen is not null) SetOperationKind(screen.OperationKind);
             if (screen?.Catalog is not null)
             {
-                _percentText = screen.Draft?.PercentText ?? "";
-                _selectedId = screen.Draft?.InstanceId;
+                // A failed draft write must not replace the visible edits with the older saved draft.
+                // Still read the journal first: pending work or a changed binding always wins.
+                _draftSaveFailed = screen.Pending is null && rejectedDraft is { Pending: null, Catalog: { } rejectedCatalog }
+                    && rejectedDraft.OperationKind == screen.OperationKind && rejectedCatalog.Binding == screen.Catalog.Binding;
+                if (!_draftSaveFailed)
+                {
+                    _percentText = screen.Draft?.PercentText ?? "";
+                    _selectedId = screen.Draft?.InstanceId;
+                }
                 if (!screen.Catalog.Nodes.Any(n => n.InstanceId == _selectedId)) _selectedId = null;
             }
         }
@@ -308,9 +317,14 @@ public sealed class CareerGearSalePage : NativePageBase
     {
         try
         {
-            if (Coordinator.SaveCareerGearSaleDraft(screen, _selectedId, _percentText, currentPage)) return true;
+            if (Coordinator.SaveCareerGearSaleDraft(screen, _selectedId, _percentText, currentPage))
+            {
+                _draftSaveFailed = false;
+                return true;
+            }
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
+        _draftSaveFailed = true;
         _notice = Sr5CareerFlowStrings.Text("Your gear draft could not be saved. Reopen this page before reviewing a change.");
         ShowProgress(_notice);
         return false;
@@ -329,7 +343,9 @@ public sealed class CareerGearSalePage : NativePageBase
         if (display.Quantity is { } quantity)
             AddNotice(Sr5CareerFlowStrings.Format("Whole stack: {0}", quantity), Id("quantity-") + identity);
         if (_selectedId == row.InstanceId && _selectedId is not null)
-            AddNotice(Sr5CareerFlowStrings.Text("Selected in your saved draft"), Id("selected"));
+            AddNotice(Sr5CareerFlowStrings.Text(_draftSaveFailed
+                ? "Your gear draft could not be saved. Reopen this page before reviewing a change."
+                : "Selected in your saved draft"), Id("selected"));
         foreach (string blocker in CareerGearSaleModel.Blockers(row, screen.OperationKind))
         {
             AddNotice(IsRemoval ? CareerGearSaleModel.RemovalUnavailable(blocker) : CareerGearSaleModel.Unavailable(blocker), Id("row-blocker"));

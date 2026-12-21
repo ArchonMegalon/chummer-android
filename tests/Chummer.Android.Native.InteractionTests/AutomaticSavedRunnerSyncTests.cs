@@ -10,6 +10,7 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
+using Chummer.Contracts.Api;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
@@ -30,7 +31,9 @@ internal static partial class AfterRunAuthorityHarness
             return;
         }
         string[] scenarios = ["complete", "two-ordinary-saves", "new-edit", "new-save", "workspace", "owner", "owner-aba",
-            "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer", "recovered-home-return"];
+            "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer", "recovered-home-return",
+            "receipt-refused-notice", "receipt-success-notice", "receipt-refused-workspace", "receipt-refused-revision",
+            "receipt-refused-cancel"];
         if (Environment.GetEnvironmentVariable("CHUMMER_AUTOMATIC_SAVED_SYNC_CASE") is { } only)
         {
             Require(scenarios.Contains(only), "Unknown automatic saved-runner sync case: " + only);
@@ -56,7 +59,9 @@ internal static partial class AfterRunAuthorityHarness
         int publicationAttempts = 0;
         string? publishedOperation = null;
         string? publishedOriginal = null;
-        bool interrupted = scenario is "unknown" or "recovered" or "recovered-newer" or "recovered-home-return";
+        bool receiptFeedback = scenario.StartsWith("receipt-", StringComparison.Ordinal);
+        bool refused = receiptFeedback && scenario != "receipt-success-notice";
+        bool interrupted = receiptFeedback || scenario is "unknown" or "recovered" or "recovered-newer" or "recovered-home-return";
         bool recoveryOffline = interrupted;
         fixture.Account.UpsertResponse = request =>
         {
@@ -75,15 +80,27 @@ internal static partial class AfterRunAuthorityHarness
                     && row["expectedServerToken"]?.GetValue<string>() == fixture.RemoteToken && publicationAttempts == 1,
                     "Automatic sync did not preserve the original CAS or dispatched twice.");
                 fixture.Upserts++;
+                if (refused) throw new HttpRequestException("Synthetic lost definitive refusal response");
                 row["summary"] = new JsonObject();
                 row["remoteRevision"] = fixture.RemoteRevision + 1;
                 row["serverToken"] = new string('b', 64);
                 fixture.Remote = row;
                 if (interrupted) throw new HttpRequestException("Synthetic lost response after accepted commit");
             }
-            else if (scenario == "recovered-home-return")
+            else if (scenario == "recovered-home-return" || receiptFeedback)
                 Require(envelope.GetProperty("operationId").GetString() == publishedOperation && original == publishedOriginal,
-                    "Home return looked up a different operation or changed the original publication.");
+                    "Receipt lookup used a different operation or changed the original publication.");
+            if (recover && refused)
+            {
+                // Recovery returns HTTP 200 for a definitive receipt; the body
+                // carries the original publication's 409 refusal.
+                return ContinuationJsonResponse(new JsonObject
+                {
+                    ["operationId"] = publishedOperation, ["workspaceId"] = fixture.Id.Value,
+                    ["originalRequestDigest"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(original))),
+                    ["requestDigest"] = new string('d', 64), ["status"] = "conflicted", ["rejectionStatusCode"] = 409
+                });
+            }
             return ContinuationJsonResponse(new JsonObject
             {
                 ["operationId"] = envelope.GetProperty("operationId").GetString(),
@@ -98,8 +115,11 @@ internal static partial class AfterRunAuthorityHarness
         // Import supplies the canonical Core source binding required by the real
         // native overview. Suppress only this fixture setup's outbound callback:
         // its as-yet unknown ID deliberately cannot match the observation.
+        string importXml = receiptFeedback
+            ? ContactsCreationXml.Replace("<created>False</created>", "<created>True</created>", StringComparison.Ordinal)
+            : ContactsCreationXml;
         using (fixture.Sync.ObserveSave(fixture.Stamp, fixture.Id, 1, () => false))
-            fixture.Id = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(ContactsCreationXml, "sr5"), default)).Id;
+            fixture.Id = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(importXml, "sr5"), default)).Id;
         Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 1).Success,
             "Native fixture could not save its initial imported revision.");
         var initial = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!;
@@ -111,6 +131,9 @@ internal static partial class AfterRunAuthorityHarness
         await runtime.Presenter.LoadAsync(fixture.Id, default);
         Require(runtime.Coordinator.State.ContentRevision == 2 && runtime.Coordinator.State.SavedRevision == 1,
             $"The production native presenter did not select the original dirty revision: {runtime.Coordinator.State.ContentRevision}/{runtime.Coordinator.State.SavedRevision}; presenter={runtime.Presenter.State.ContentRevision}/{runtime.Presenter.State.SavedRevision}; {runtime.Presenter.State.Error}; shell={runtime.Shell.State.Error}");
+        if (receiptFeedback) Require(runtime.Coordinator.State.Profile?.Created == true
+            && string.Equals(runtime.Coordinator.State.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase),
+            "Receipt feedback must exercise an ordinary imported SR5 Career runner.");
         using var cancellation = new CancellationTokenSource();
         var transferEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var transferRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -193,8 +216,8 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { prepare.Release.TrySetResult(); transferRelease.TrySetResult(); }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
-        int expectedCommits = interrupted || scenario is "complete" or "two-ordinary-saves" or "cancel-transfer" ? 1 : 0;
-        Require(fixture.Upserts == expectedCommits && publicationAttempts == expectedCommits && prepare.Calls == (scenario == "two-ordinary-saves" ? 2 : 1),
+        int expectedPublications = interrupted || scenario is "complete" or "two-ordinary-saves" or "cancel-transfer" ? 1 : 0;
+        Require(fixture.Upserts == expectedPublications && publicationAttempts == expectedPublications && prepare.Calls == (scenario == "two-ordinary-saves" ? 2 : 1),
             "Automatic Save dispatched the wrong revision, owner, canceled operation or duplicate commit: " + scenario);
         if (scenario is "complete" or "two-ordinary-saves")
         {
@@ -243,11 +266,107 @@ internal static partial class AfterRunAuthorityHarness
             Require(publicationAttempts == 1 && fixture.Upserts == 1 && prepare.Calls == 3,
                 $"Expected one publication and three snapshot reads. Got {publicationAttempts} publications and {prepare.Calls} reads.");
         }
+        if (receiptFeedback)
+        {
+            recoveryOffline = false;
+            await CheckDelayedSavedRunnerReceiptFeedbackAsync(runtime, fixture, scenario);
+            Require(publicationAttempts == 1 && fixture.Upserts == 1,
+                "A delayed receipt result replayed the original publication.");
+        }
         var cold = new FileWorkspaceStore(fixture.Directory).Get(fixture.Stamp.Owner, fixture.Id).Value!;
-        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2)
-            && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" ? 3 : 2),
+        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2)
+            && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2),
             "Background continuation wrote another local revision or checkpoint.");
         Console.WriteLine("PASS production toolbar automatic saved-runner sync: " + scenario);
+    }
+
+    private static async Task CheckDelayedSavedRunnerReceiptFeedbackAsync(NativeRewardRuntime runtime,
+        RoamingFixture fixture, string scenario)
+    {
+        Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+            "The delayed reply must start with an uncertain original publication.");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int lookups = 0;
+        fixture.Account.BeforeHttpResponse = async () =>
+        {
+            if (fixture.Account.LastContinuationPath?.EndsWith("/recover", StringComparison.Ordinal) != true) return;
+            Interlocked.Increment(ref lookups);
+            entered.TrySetResult();
+            await release.Task; // Return the reply even after cancellation or a selection change.
+        };
+        using var cancellation = new CancellationTokenSource();
+        Task lookup;
+        if (scenario == "receipt-refused-cancel") lookup = runtime.Coordinator.CheckPendingSyncAsync(cancellation.Token);
+        else
+        {
+            runtime.Coordinator.CheckUploadInBackground();
+            lookup = runtime.Coordinator.AutomaticSavedRunnerSync;
+        }
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (scenario == "receipt-refused-workspace")
+            {
+                CharacterWorkspaceId other;
+                using (fixture.Sync.ObserveSave(fixture.Stamp, fixture.Id, 1, () => false))
+                    other = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(
+                        ContactsCreationXml.Replace("<created>False</created>", "<created>True</created>", StringComparison.Ordinal), "sr5"), default)).Id;
+                Require(other != fixture.Id && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, other, 1).Success,
+                    "Delayed refusal needs a different saved runner.");
+                await runtime.Presenter.LoadAsync(other, default);
+                Require(runtime.Coordinator.State.WorkspaceId == other, "The delayed refusal test did not leave the original runner.");
+            }
+            if (scenario == "receipt-refused-revision")
+            {
+                var saved = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!;
+                var edited = saved.Document with { State = saved.Document.State with
+                    { Payload = saved.Document.Content.Replace("Automatic saved runner fixture", "Newer Career runner", StringComparison.Ordinal) } };
+                Require(edited.Content != saved.Document.Content
+                    && fixture.Store.ReplaceWorkspaceDocument(fixture.Stamp.Owner, fixture.Id, 2, edited).Success
+                    && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 3).Success,
+                    "Delayed refusal needs a newer local saved revision.");
+                await runtime.Presenter.LoadAsync(fixture.Id, default);
+                Require(runtime.Coordinator.State.ContentRevision == 3 && runtime.Coordinator.State.SavedRevision == 3,
+                    "The delayed refusal test did not select the newer revision.");
+            }
+            if (scenario == "receipt-refused-cancel") cancellation.Cancel();
+            // This real foreground action changes only its own notice, not the
+            // selected runner, upload, activation or local saved revision.
+            await runtime.Coordinator.SortRosterAsync(CharacterRosterSortTarget.Recent, runtime.Coordinator.RosterFavorites.Revision);
+            string? newerNotice = runtime.Coordinator.Notice;
+            string? toolbar = runtime.Coordinator.ToolbarSaveMessage;
+            Require(newerNotice == "Recent runners sorted by document locator.", "The newer foreground action did not own the notice.");
+            release.TrySetResult();
+            await lookup.WaitAsync(TimeSpan.FromSeconds(10));
+            bool current = scenario is "receipt-refused-notice" or "receipt-success-notice";
+            Require(lookups == 1 && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == !current,
+                "The lookup lost stale/canceled custody or failed to settle the current original.");
+            if (scenario == "receipt-refused-notice")
+            {
+                Require(runtime.Coordinator.Notice?.Contains("earlier upload was not saved online", StringComparison.Ordinal) == true
+                    && runtime.Coordinator.ShouldOfferSavedRunnerSync,
+                    "A newer local notice hid a definitive upload refusal after its journal entry was retired.");
+                string? refusal = runtime.Coordinator.Notice;
+                await runtime.Coordinator.CheckPendingSyncAsync();
+                Require(lookups == 1 && runtime.Coordinator.Notice == refusal && runtime.Coordinator.ShouldOfferSavedRunnerSync,
+                    "An empty-journal check hid the refusal or inferred online confirmation.");
+            }
+            else
+            {
+                Require(runtime.Coordinator.Notice == newerNotice,
+                    "A silent success or stale/canceled failure replaced the newer foreground notice.");
+                if (current) Require(!runtime.Coordinator.ShouldOfferSavedRunnerSync && runtime.Coordinator.ToolbarSaveMessage is null,
+                    "Exact background confirmation did not retire the recovery action silently.");
+                else Require(runtime.Coordinator.ToolbarSaveMessage == toolbar && runtime.Coordinator.ShouldOfferSavedRunnerSync,
+                    "A stale/canceled refusal changed the current runner's toolbar or confirmed its upload.");
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+            await lookup.WaitAsync(TimeSpan.FromSeconds(10));
+        }
     }
 
     private static async Task CheckRecoveredSavedRunnerHomeReturnAsync(NativeRewardRuntime runtime, RoamingFixture fixture,

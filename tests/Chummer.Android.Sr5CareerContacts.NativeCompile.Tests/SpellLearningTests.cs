@@ -274,16 +274,50 @@ internal static partial class Program
             "Checking spell learning…", () => coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count);
     }
 
-    private static async Task SpellReviewAsync()
+    private static Task SpellReviewAsync() => OnContactsUiThreadAsync(SpellReviewOnUiThreadAsync);
+
+    private static async Task SpellReviewOnUiThreadAsync()
     {
         var coordinator = SpellCoordinator();
         var page = await OpenSpellAsync(coordinator);
         var selected = coordinator.SpellCatalog.Entries[13];
-        SpellSearch(page, "SpecialBook");
+        var search = Find<Entry>(page, SpellPrefix + "search");
+        var available = Find<Switch>(page, SpellPrefix + "available");
+        var expenseDate = Find<DatePicker>(page, SpellPrefix + "expense-date");
+        search.Text = "Shared spell name";
+        available.IsToggled = true;
+        await ClickAsync(page, Button(page, SpellPrefix + "next"));
         var date = new DateTime(2042, 3, 17);
-        Find<DatePicker>(page, SpellPrefix + "expense-date").Date = date;
+        expenseDate.Date = date;
+        var rows = SpellRows(page);
+        var previous = Button(page, SpellPrefix + "previous");
+        var next = Button(page, SpellPrefix + "next");
         var selectedRow = Button(page, SpellRowId(selected));
-        await ClickAsync(page, selectedRow);
+        var response = coordinator.PauseLearningResponse();
+        var pending = ClickAsync(page, selectedRow);
+        Check(!pending.IsCompleted, "preview remains held while chooser callbacks arrive");
+        Check(!search.IsEnabled && !available.IsEnabled && !expenseDate.IsEnabled
+            && !previous.IsEnabled && !next.IsEnabled && rows.All(row => !row.IsEnabled),
+            "waiting disables every chooser input, page button and source row");
+        var stop = Button(page, SpellPrefix + "stop");
+        Check(stop.IsVisible && stop.IsEnabled && Button(page, SpellPrefix + "close").IsEnabled,
+            "Stop waiting and Close remain usable while the chooser is frozen");
+        // Simulate native input callbacks already queued when the operation disabled the chooser.
+        search.Text = "CoreBook";
+        available.IsToggled = false;
+        expenseDate.Date = date.AddDays(1);
+        Equal("Shared spell name", search.Text, "rejected search cannot visibly replace the accepted filter");
+        Check(available.IsToggled, "rejected availability change restores the visible switch");
+        Equal<DateTime?>(date, expenseDate.Date, "rejected date change restores the visible expense date");
+        var admitted = page.LastAction;
+        foreach (var button in rows.Concat(new[] { previous, next, Button(page, SpellPrefix + "reload") }))
+            ((IButtonController)button).SendClicked();
+        Check(ReferenceEquals(admitted, page.LastAction), "waiting callbacks cannot schedule another action");
+        Check(rows.SequenceEqual(SpellRows(page)), "rejected filters and paging retain the exact visible source rows");
+        Equal(1, coordinator.SpellPreviews.Count, "another same-name source cannot replace the pending preview");
+        Equal(0, coordinator.SpellConfirmations.Count, "waiting callbacks cannot confirm learning");
+        response.SetResult();
+        await pending;
         Equal(Sr5CareerFlowStrings.Text("Checking eligibility and Karma cost…"), selectedRow.Text,
             "review shows localized progress on the tapped row");
         Check(!selectedRow.IsEnabled, "submitted row remains disabled");
@@ -303,9 +337,26 @@ internal static partial class Program
         Check(ReferenceEquals(canceled, coordinator.SpellCancellations.Single()),
             "cancel dispatches exact review");
         Equal(0, coordinator.SpellConfirmations.Count, "cancel does not confirm");
+        search.Text = "Blocked source";
+        available.IsToggled = false;
+        expenseDate.Date = date.AddDays(2);
+        await ClickAsync(page, selectedRow);
+        Equal("Shared spell name", Find<Entry>(page, SpellPrefix + "search").Text,
+            "detached search callback cannot edit the current chooser");
+        Check(Find<Switch>(page, SpellPrefix + "available").IsToggled,
+            "detached switch callback cannot edit the current chooser");
+        Equal<DateTime?>(date, Find<DatePicker>(page, SpellPrefix + "expense-date").Date,
+            "detached date callback cannot edit the current chooser");
+        Equal(1, coordinator.SpellPreviews.Count, "detached source cannot reopen a canceled review");
         SpellSearch(page, "SpecialBook");
         Find<DatePicker>(page, SpellPrefix + "expense-date").Date = date;
-        await ClickAsync(page, Button(page, SpellRowId(selected)));
+        response = coordinator.PauseLearningResponse();
+        pending = ClickAsync(page, Button(page, SpellRowId(selected)));
+        ((IButtonController)stop).SendClicked();
+        Check(!coordinator.LearningWait.IsCancellationRequested,
+            "a detached Stop waiting cannot cancel the new preview");
+        response.SetResult();
+        await pending;
         var confirmed = coordinator.LastSpellReview!;
         Check(!ReferenceEquals(canceled, confirmed), "new selection creates a fresh review");
         await CheckLearningConfirmationAsync(page, SpellPrefix, coordinator, () => coordinator.SpellConfirmations.Count);
@@ -315,6 +366,53 @@ internal static partial class Program
         Equal(date, confirmed.Preview.Command.Request.ExpenseDateLocal, "confirm preserves expense date");
         Equal(1, coordinator.SpellCancellations.Count, "confirmation does not cancel the fresh review");
         Equal(2, coordinator.SpellPreviews.Count, "only the two explicit selections preview");
+        await SpellCloseDuringPreviewAsync();
+    }
+
+    private static async Task SpellCloseDuringPreviewAsync()
+    {
+        var coordinator = SpellCoordinator();
+        var page = new CareerSpellLearningPage(coordinator, coordinator.Current);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+        var row = SpellRows(page).First(x => x.IsEnabled);
+        var response = coordinator.PauseLearningResponse();
+        var pending = ClickAsync(page, row);
+        Check(!pending.IsCompleted, "preview is still waiting before Close");
+        var close = Button(page, SpellPrefix + "close");
+        var stop = Button(page, SpellPrefix + "stop");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Headless navigation updates the stack but has no handler to report Popped.
+        void ObserveClose()
+        {
+            if (!ReferenceEquals(navigation.CurrentPage, page)
+                && !navigation.Navigation.NavigationStack.Contains(page)) closed.TrySetResult();
+        }
+        void OnCurrentPageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(NavigationPage.CurrentPage)) ObserveClose();
+        }
+        Check(close.IsEnabled, "Close is enabled during the pending preview");
+        navigation.PropertyChanged += OnCurrentPageChanged;
+        try
+        {
+            ((IButtonController)close).SendClicked();
+            ObserveClose();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { navigation.PropertyChanged -= OnCurrentPageChanged; }
+        Check(!navigation.Navigation.NavigationStack.Contains(page), "Close leaves the waiting learning page");
+        Lifecycle(page, "OnDisappearing");
+        Check(coordinator.LearningWait.IsCancellationRequested, "departure cancels the pending preview");
+        response.SetResult();
+        await pending;
+        ((IButtonController)stop).SendClicked();
+        await ClickAsync(page, row);
+        Equal(1, coordinator.SpellPreviews.Count, "departed callbacks cannot request another preview");
+        Equal(0, coordinator.SpellConfirmations.Count, "Close and late completion cannot confirm learning");
     }
 
     private static void LearningFooterIdle(NativePageBase page, string prefix)
