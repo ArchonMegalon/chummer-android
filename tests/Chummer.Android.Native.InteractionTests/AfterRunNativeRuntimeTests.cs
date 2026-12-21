@@ -510,6 +510,7 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             await NativeRewardWizardStagesAsync(contentRoot, ui);
+            await NativeRewardViewportTransitionsAsync(contentRoot, ui);
             await NativeRewardStaleReviewCanChangeAsync(contentRoot, ui);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false);
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false, returning: ui);
@@ -518,6 +519,165 @@ internal static partial class AfterRunAuthorityHarness
             ui.AssertHealthy();
         });
         Console.WriteLine("PASS actual reward wizard staging, Change/review/save, continuation disclosure, lifetime/busy denial and retained-result recovery");
+    }
+
+    private static async Task NativeRewardViewportTransitionsAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        await using var runtime = new NativeRewardRuntime(contentRoot);
+        await runtime.LoadRunnerAsync();
+        var model = runtime.Coordinator.CreateAfterRunRewardModel(new DateTime(2026, 9, 7), runtime.Owner);
+        await model.InitializeAsync();
+        var page = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, model);
+        var navigation = new NavigationPage(page);
+        var view = (Sr5AfterRunRewardView)typeof(Sr5AfterRunRewardWizardPage)
+            .GetField("_view", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        var scroll = (ScrollView)page.Content!;
+        var controller = (IScrollViewController)scroll;
+        var requests = new List<(double X, double Y)>();
+        void Depart() => typeof(Sr5AfterRunRewardWizardPage)
+            .GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+        bool detachDuringScroll = false;
+        controller.ScrollToRequested += (_, request) =>
+        {
+            requests.Add((request.ScrollX, request.ScrollY));
+            if (detachDuringScroll)
+            {
+                // No native completion arrives after detachment. Cancellation
+                // must still retire the dispatched async-void presentation work.
+                ui.Dispatch(Depart);
+                return;
+            }
+            controller.SetScrolledPosition(request.ScrollX, request.ScrollY);
+            controller.SendScrollFinished();
+        };
+        void Admit()
+        {
+            // Managed appearance authority, as in the other page fixtures;
+            // this does not assert an Android handler or OS lifecycle.
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(NativePageBase).GetField("_appearanceGeneration", flags)!
+                .SetValue(page, IssuedPageField<long>(page, "_appearanceGeneration") + 1);
+            typeof(NativePageBase).GetField("_subscribed", flags)!.SetValue(page, 1);
+            var lifetimeField = typeof(Sr5AfterRunRewardWizardPage).GetField("_lifetime", flags)!;
+            if (lifetimeField.GetValue(page) is CancellationTokenSource previous)
+            {
+                previous.Cancel();
+                previous.Dispose();
+            }
+            var lifetime = new CancellationTokenSource();
+            lifetimeField.SetValue(page, lifetime);
+            view.SetLifetime(lifetime.Token);
+            MinimalRender(page);
+        }
+        Button Button(string id) => RewardElement<Button>(view, "sr5-reward-" + id);
+        bool Visible(string id) => MinimalVisible(view).Any(item => item.AutomationId == "sr5-reward-" + id);
+        void Offset()
+        {
+            ((IView)scroll).Arrange(new Microsoft.Maui.Graphics.Rect(0, 0, 400, 600));
+            typeof(ScrollView).GetProperty(nameof(ScrollView.ContentSize))!.SetValue(scroll,
+                new Microsoft.Maui.Graphics.Size(400, 3000));
+            controller.SetScrolledPosition(0, 735);
+        }
+        async Task ClickAsync(string id)
+        {
+            var button = Button(id);
+            Require(Visible(id) && button.IsEnabled, "Viewport fixture action unavailable: " + id);
+            await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        void AtTop(int count, string section)
+            => Require(requests.Count == count && requests[^1] == (0d, 0d)
+                && scroll.ScrollY == 0 && Visible(section),
+                "Reward transition did not expose its current section at the top: " + section);
+
+        Admit();
+        try
+        {
+            var karma = RewardElement<Entry>(view, "sr5-reward-karma");
+            Offset();
+            karma.Text = "invalid";
+            MinimalRender(page);
+            await ClickAsync("preview");
+            Require(requests.Count == 0 && scroll.ScrollY == 735 && Visible("input-section"),
+                "Entry, an ordinary render or an unsuccessful preview moved the reward viewport.");
+            karma.Text = "8";
+            RewardElement<Entry>(view, "sr5-reward-nuyen").Text = "12500";
+            RewardElement<Microsoft.Maui.Controls.Editor>(view, "sr5-reward-reason").Text = "Reward viewport regression";
+            await ClickAsync("preview");
+            AtTop(1, "review-section");
+            Require(Button("confirm").IsEnabled, "Viewport reset disabled the exact reward confirmation.");
+            Offset();
+            MinimalRender(page);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(requests.Count == 1 && scroll.ScrollY == 735, "An unchanged review render moved the viewport.");
+            var draft = model.Draft;
+            var operationId = model.OperationId;
+            await ClickAsync("change");
+            AtTop(2, "input-section");
+            Require(model.Draft == draft && model.OperationId == operationId && !model.HasRetainedIntent,
+                "Returning to editing changed the reward intent.");
+
+            var input = RewardElement<VerticalStackLayout>(view, "sr5-reward-input-section");
+            foreach (string change in new[] { "departure", "return", "page", "content", "entry", "entry-return" })
+            {
+                await ClickAsync("preview");
+                Offset();
+                int before = requests.Count;
+                Task navigationChange = Task.CompletedTask;
+                void Invalidate()
+                {
+                    if (change is "departure" or "return") Depart();
+                    if (change == "return") Admit();
+                    if (change == "page") navigationChange = navigation.PushAsync(new ContentPage(), animated: false);
+                    if (change == "content") page.Content = new VerticalStackLayout();
+                    if (change == "entry") karma.Text = "9";
+                    if (change == "entry-return")
+                    {
+                        string? original = karma.Text;
+                        karma.Text = "10";
+                        karma.Text = original;
+                    }
+                }
+                System.ComponentModel.PropertyChangedEventHandler handler = (_, args) =>
+                {
+                    if (args.PropertyName == nameof(VisualElement.IsVisible) && input.IsVisible)
+                        ui.Dispatch(Invalidate); // Before the transition's queued scroll, without a delay.
+                };
+                input.PropertyChanged += handler;
+                try { await ClickAsync("change"); }
+                finally { input.PropertyChanged -= handler; }
+                Require(requests.Count == before && scroll.ScrollY == 735,
+                    "Queued reward scroll survived invalidation: " + change);
+                if (change == "departure") Admit();
+                if (change == "page") { await navigationChange; await navigation.PopAsync(animated: false); Admit(); }
+                if (change == "content") page.Content = scroll;
+            }
+
+            Offset();
+            detachDuringScroll = true;
+            await ClickAsync("preview");
+            detachDuringScroll = false;
+            // Complete the retired native request only after its observation has
+            // canceled; it must not affect a subsequent appearance.
+            controller.SendScrollFinished();
+            Admit();
+            Offset();
+            int savedRequests = requests.Count + 1;
+            await ClickAsync("confirm");
+            AtTop(savedRequests, "saved-section");
+            Require(model.CanContinue && Visible("receipt") && !Visible("input-section") && !Visible("review-section"),
+                "Saved reward receipt is not the visible reward phase.");
+            var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+            MinimalRender(page);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(requests.Count == savedRequests
+                && saved.Document.AuxiliaryState.CharacterAfterRunRewardReceipts?.Count == 1,
+                "Rendering the saved viewport scrolled again or duplicated the reward.");
+            RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+            ui.AssertHealthy();
+        }
+        finally { Depart(); }
+        Console.WriteLine("PASS reward viewport transitions, unchanged entry/render and stale/detached async scroll rejection (managed MAUI)");
     }
 
     private static async Task NativeRewardWizardStagesAsync(string contentRoot, IssuedPageUiContext ui)

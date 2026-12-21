@@ -32,7 +32,7 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (bool linked in new[] { false, true })
+            foreach (var (linked, failOutcomeRead) in new[] { (false, false), (true, false), (false, true), (true, true) })
             {
                 var owners = new ControlledLinkedOwner();
                 var scope = linked ? new OwnerScope("career-quality-linked") : OwnerScope.LocalSingleUser;
@@ -51,7 +51,8 @@ internal static partial class AfterRunAuthorityHarness
                     <qualities/><improvements/><contacts/><expenses/><notes>Retain unrelated data</notes></character>
                     """);
                 var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
-                var authority = new Sr5CareerQualityCoordinator(presenter, presenter);
+                var delayedApply = new DelayedCareerQualityApplyPresenter(presenter);
+                var authority = new Sr5CareerQualityCoordinator(delayedApply, presenter);
                 var editor = await authority.PrepareAsync() ?? throw new InvalidOperationException("Actual Core quality editor missing.");
                 Require(editor.OwnerId == scope.NormalizedValue, "Device owner GUID replaced actual Core scope.");
                 var originalOwner = runtime.Coordinator.State.DisplayOwnerContext;
@@ -115,8 +116,11 @@ internal static partial class AfterRunAuthorityHarness
                     await AssertQualityReviewRetirementAsync(ui, runtime, reviewPage, otherRunner.Id, displayOwner, backend, alerts);
                     var apply = MinimalVisible(reviewPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-apply");
                     Require(apply.IsEnabled, "Exact owner-bound review cannot apply.");
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
-                    Require(alerts.Titles.Count == 0, "Apply failed: " + string.Join("; ", alerts.Messages));
+                    await AssertQualityApplyingFeedbackAsync(ui, runtime, reviewPage, navigation, otherRunner.Id,
+                        displayOwner, backend, live, journal, authority, delayedApply, returnDuringApply: linked,
+                        failOutcomeRead: failOutcomeRead);
+                    Require(alerts.Titles.Count == (failOutcomeRead && !linked ? 1 : 0),
+                        "Apply showed an unexpected number of alerts.");
                 }
                 Require(navigation.CurrentPage is Sr5CareerQualityReceiptPage, "Saved quality did not advance to its receipt.");
                 var receiptPage = (Sr5CareerQualityReceiptPage)navigation.CurrentPage;
@@ -210,9 +214,144 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var page in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
                     IssuedPageLifecycle(page, "OnDisappearing");
                 ui.AssertHealthy();
-                Console.WriteLine($"PASS Career quality {(linked ? "linked" : "local")}: real review/apply 100→84 and correction 84→100, retired review/receipt values, stale queued clicks and prompt/read returns fenced, valid runner return and historical acknowledgement, owner ABA fence");
+                Console.WriteLine($"PASS Career quality {(linked ? "linked" : "local")} ({(failOutcomeRead ? "failed outcome read" : "normal outcome read")}): real review/apply 100→84 and correction 84→100, suspended Applying saving status, private values retired, no redispatch, away/back continuation fenced, stale queued clicks and prompt/read returns fenced, valid runner return and historical acknowledgement, owner ABA fence");
             }
         });
+    }
+
+    private static async Task AssertQualityApplyingFeedbackAsync(IssuedPageUiContext ui, NativeRewardRuntime runtime,
+        Sr5CareerQualityReviewPage page, NavigationPage navigation, CharacterWorkspaceId otherRunner,
+        QualityDisplayOwner owner, QualityDisplayBackend backend, ISr5CareerQualityCheckpointAuthority live,
+        Sr5CareerQualityCheckpointStore journal, Sr5CareerQualityCoordinator authority,
+        DelayedCareerQualityApplyPresenter delayed, bool returnDuringApply, bool failOutcomeRead)
+    {
+        var apply = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == "sr5-career-quality-apply");
+        var feedback = (Label)typeof(Sr5CareerQualityReviewPage)
+            .GetField("_blocker", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        var detailsCard = (Border)typeof(Sr5CareerQualityReviewPage)
+            .GetField("_detailsCard", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        Label[] retained = QualityMetricLabels(page);
+        Task? pending = ui.BeginAsyncVoid(() => SendQueuedQualityClick(apply));
+        try
+        {
+            await delayed.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var applying = JsonSerializer.Deserialize<Sr5CareerQualityCheckpoint>(backend.Payload)!;
+            Require(applying.Phase == Sr5CareerCheckpointPhase.Applying
+                && !live.OwnsReviewed(applying) && live.OwnsCurrentRunner(applying),
+                "SETUP: Apply must suspend after retiring Reviewed custody for the current runner.");
+            Require(retained.Length == 8 && retained.All(label => string.IsNullOrEmpty(label.Text)),
+                "Applying retained private review values after Reviewed custody ended.");
+            AssertFeedback("Saving your quality change…");
+            string retainedCheckpoint = backend.Payload;
+            SendQueuedQualityClick(apply);
+            Require(delayed.ConfirmCalls == 1 && backend.Payload == retainedCheckpoint,
+                "A queued duplicate Apply redispatched or rewrote its Applying checkpoint.");
+
+            owner.Revoked = true;
+            RefreshQualityPage(page);
+            AssertStale();
+            SendQueuedQualityClick(apply);
+            owner.Revoked = false;
+            RefreshQualityPage(page);
+            AssertFeedback("Saving your quality change…");
+
+            await runtime.Presenter.LoadAsync(otherRunner, default);
+            RefreshQualityPage(page);
+            AssertStale();
+            SendQueuedQualityClick(apply);
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            RefreshQualityPage(page);
+            AssertFeedback("Saving your quality change…");
+            Require(delayed.ConfirmCalls == 1 && backend.Payload == retainedCheckpoint,
+                "A foreign owner or runner changed the pending checkpoint or dispatched again.");
+
+            delayed.Release.TrySetResult();
+            await delayed.Committed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            RefreshQualityPage(page);
+            Require(runtime.Coordinator.State.ContentRevision == applying.Draft.ExpectedWorkspaceRevision + 1
+                && runtime.Coordinator.State.SavedRevision == runtime.Coordinator.State.ContentRevision,
+                "SETUP: actual Core commit must advance the clean revision before receipt verification resumes.");
+            AssertFeedback("Saving your quality change…");
+            SendQueuedQualityClick(apply);
+            Require(delayed.ConfirmCalls == 1, "Receipt verification allowed another Apply.");
+
+            if (returnDuringApply)
+            {
+                long oldAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PopAsync(false);
+                await navigation.PushAsync(page, false);
+                IssuedPageLifecycle(page, "OnAppearing");
+                RefreshQualityPage(page);
+                Require(IssuedPageField<long>(page, "_appearanceGeneration") > oldAppearance,
+                    "SETUP: Applying must cross an actual away/back appearance.");
+                AssertFeedback("Go back to Qualities to check the saved change.");
+            }
+            var stack = navigation.Navigation.NavigationStack.ToArray();
+            int failedOutcomeReads = 0;
+            if (failOutcomeRead)
+            {
+                backend.BeforeRead = () =>
+                {
+                    Interlocked.Increment(ref failedOutcomeReads);
+                    throw new InvalidOperationException("Deferred quality outcome read failed.");
+                };
+            }
+            delayed.ReceiptRelease.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(!IssuedPageField<bool>(page, "_saving"), "A completed quality action retained its Saving state.");
+            if (returnDuringApply || failOutcomeRead)
+                AssertFeedback("Go back to Qualities to check the saved change.");
+            if (failOutcomeRead)
+            {
+                Require(failedOutcomeReads == 1 && backend.Payload == retainedCheckpoint
+                    && live.OwnsCurrentRunner(applying),
+                    "The deferred outcome-read failure lost Applying custody or changed its checkpoint.");
+                Require(runtime.Coordinator.State.ContentRevision == applying.Draft.ExpectedWorkspaceRevision + 1
+                    && runtime.Coordinator.State.SavedRevision == runtime.Coordinator.State.ContentRevision,
+                    "The outcome-read failure changed the original saved revision.");
+            }
+            SendQueuedQualityClick(apply);
+            Require(delayed.ConfirmCalls == 1, "A completed quality action was dispatched again.");
+            if (returnDuringApply || failOutcomeRead)
+            {
+                Require(ReferenceEquals(navigation.CurrentPage, page)
+                    && navigation.Navigation.NavigationStack.SequenceEqual(stack),
+                    "A departed or failed Applying continuation changed navigation.");
+                Require(journal.TryRead(out var applied, out var blocker), blocker);
+                var resolution = await authority.ResolveAsync(applied);
+                Require(resolution.Status == Sr5CareerQualityRecoveryStatus.AppliedVerified && resolution.Receipt is not null,
+                    "The departed or failed Apply did not retain a verifiable receipt without redispatch.");
+                if (applied.Phase == Sr5CareerCheckpointPhase.Applying)
+                {
+                    Require(journal.TryRecordAuthoritativeResolution(Sr5CareerQualityCheckpointCas.From(applied),
+                        resolution, out applied, out blocker), blocker);
+                }
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PushAsync(new Sr5CareerQualityReceiptPage(runtime.Coordinator, resolution.Receipt!,
+                    applied, authority, journal, live), false);
+            }
+        }
+        finally
+        {
+            backend.BeforeRead = null;
+            owner.Revoked = false;
+            delayed.Release.TrySetResult();
+            delayed.ReceiptRelease.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+        }
+
+        void AssertStale() => AssertFeedback("These choices are out of date. Reopen the quality list for the runner you want to change.");
+        void AssertFeedback(string message)
+        {
+            Require(feedback.Text == Sr5CareerFlowStrings.Text(message)
+                && !apply.IsEnabled && !detailsCard.IsVisible
+                && QualityMetricLabels(page).Length == 0,
+                "Applying showed incorrect status, exposed review values or enabled Apply.");
+            AssertQualityCopy(page);
+        }
     }
 
     private static async Task AssertQualityReviewRetirementAsync(IssuedPageUiContext ui, NativeRewardRuntime runtime,
@@ -370,6 +509,35 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal volatile bool Revoked;
         public Guid CurrentOwnerId => Revoked ? Guid.Empty : inner.CurrentOwnerId;
+    }
+
+    private sealed class DelayedCareerQualityApplyPresenter(ISr5CareerQualityPresenter inner) : ISr5CareerQualityPresenter
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource ReceiptRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int ConfirmCalls;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct) => inner.LoadAsync(ct);
+        public Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
+            => inner.ReadRecoverySnapshotAsync(ct);
+        public Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(CharacterCareerQualityPlan plan, CancellationToken ct)
+            => inner.RecoverReceiptAsync(plan, ct);
+        public Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct) => inner.ReviewAsync(draft, ct);
+        public async Task<CareerQualityConfirmation> ConfirmAndRefreshAsync(CareerQualityReview review, Guid id,
+            DateTime date, CancellationToken ct)
+        {
+            Interlocked.Increment(ref ConfirmCalls);
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            var confirmation = await inner.ConfirmAndRefreshAsync(review, id, date, ct);
+            Committed.TrySetResult();
+            await ReceiptRelease.Task.WaitAsync(ct);
+            return confirmation;
+        }
+        public Task<CareerQualityCorrectionConfirmation> CorrectAndRefreshAsync(CareerQualityCorrectionRequest request,
+            CancellationToken ct) => inner.CorrectAndRefreshAsync(request, ct);
     }
 
     private sealed class QualityDisplayBackend : ISr5CareerCheckpointBackend

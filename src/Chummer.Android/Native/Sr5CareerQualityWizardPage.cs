@@ -866,6 +866,7 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
     private readonly VerticalStackLayout _details = new() { Spacing = 8 };
     private readonly Border _detailsCard;
     private bool _saving;
+    private long _savingAppearance;
     private bool _locked;
     private bool _retryRead;
 
@@ -910,6 +911,7 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             if (_locked || !_apply.IsEnabled
                 || !IsCurrentAppearanceGeneration(appearance)) return;
             _locked = true;
+            _savingAppearance = appearance;
             _saving = true;
             _retryRead = false;
             try
@@ -925,6 +927,7 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             finally
             {
                 _saving = false;
+                if (IsCurrentAppearanceGeneration(appearance)) Refresh();
             }
         });
         body.Add(_apply);
@@ -967,9 +970,18 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             _details.Add(NativeTheme.Metric(Text("Runner Karma"), $"{quote.AvailableKarma} → {quote.AvailableKarma + quote.CharacterKarmaDelta}"));
         }
         _apply.IsEnabled = current && !_locked;
-        _blocker.Text = !current
+        // Applying deliberately retires Reviewed custody and its private details.
+        // Current runner custody permits status only, never another dispatch.
+        bool submittedOwned = _locked
+            && _checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            && _checkpoint.MatchesActionDraft(_draft)
+            && _checkpointAuthority.OwnsCurrentRunner(_checkpoint)
+            && Coordinator.State.WorkspaceId == _draft.WorkspaceId
+            && !Coordinator.State.IsDirty
+            && string.IsNullOrWhiteSpace(Coordinator.State.Error);
+        _blocker.Text = !current && !submittedOwned
             ? Text("These choices are out of date. Reopen the quality list for the runner you want to change.")
-            : _saving ? Text("Saving your quality change…")
+            : _saving && IsCurrentAppearanceGeneration(_savingAppearance) ? Text("Saving your quality change…")
             : _locked ? Text("Go back to Qualities to check the saved change.")
             : _retryRead ? Text("Your change hasn’t been sent. Tap Apply to try again.")
             : string.Empty;
