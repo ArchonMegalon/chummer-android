@@ -96,7 +96,8 @@ internal static partial class AfterRunAuthorityHarness
                     var pending = journal.Read(entry.Owner, entry.Runner.WorkspaceId);
                     Require((pending is null) == (phase == "preview"), "Unexpected journal state at the held operation.");
                     var store = new FileWorkspaceStore(runtime.StateDirectory);
-                    var saved = store.Get(runtime.Id).Value!;
+                    var saved = store.Get(ContactsOwnerA, runtime.Id).Value
+                        ?? throw new InvalidOperationException("SETUP: linked runner was not saved.");
                     int commits = probe.Commits, lookups = probe.Lookups, finalizes = probe.Finalizes;
                     var operation = (CancellationTokenSource)typeof(CareerSpiritFetteringPage)
                         .GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
@@ -120,7 +121,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending
                         && probe.Commits == commits && probe.Lookups == lookups && probe.Finalizes == finalizes,
                         "Close or the late reply changed the original operation, dispatched, or continued recovery.");
-                    RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                    RequireSameRewardDocument(saved, store.Get(ContactsOwnerA, runtime.Id).Value!);
                     ((IButtonController)action).SendClicked();
                     await ui.DrainDispatchedAsyncVoidAsync();
                     await Tap(close);
@@ -141,7 +142,7 @@ internal static partial class AfterRunAuthorityHarness
                         Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && probe.Commits == 1
                             && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
                             "Reopening failed to reconcile the original saved operation without another dispatch.");
-                        RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                        RequireSameRewardDocument(saved, store.Get(ContactsOwnerA, runtime.Id).Value!);
                     }
                     else Require(probe.Commits == 0 && probe.Lookups == 0 && probe.Finalizes == 0,
                         "Closing a preview performed a mutation or recovery.");
