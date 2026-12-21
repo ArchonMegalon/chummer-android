@@ -873,6 +873,15 @@ Vorschau: {3}…</value></data>
   <data name="Choose compatible modifications" xml:space="preserve"><value>Kompatible Modifikationen auswählen</value></data>
   <data name="Choose one exact vehicle or drone" xml:space="preserve"><value>Ein exaktes Fahrzeug oder eine exakte Drohne auswählen</value></data>
   <data name="Choose vehicle or drone chassis" xml:space="preserve"><value>Fahrzeug- oder Drohnen-Chassis auswählen</value></data>
+  <data name="Drones" xml:space="preserve"><value>Drohnen</value></data>
+  <data name="Vehicles" xml:space="preserve"><value>Fahrzeuge</value></data>
+  <data name="Unavailable chassis" xml:space="preserve"><value>Nicht verfügbare Chassis</value></data>
+  <data name="Unavailable modifications" xml:space="preserve"><value>Nicht verfügbare Modifikationen</value></data>
+  <data name="Unavailable components" xml:space="preserve"><value>Nicht verfügbare Komponenten</value></data>
+  <data name="This chassis is not available in the workshop." xml:space="preserve"><value>Dieses Chassis ist in der Werkstatt nicht verfügbar.</value></data>
+  <data name="This modification is not available in the workshop." xml:space="preserve"><value>Diese Modifikation ist in der Werkstatt nicht verfügbar.</value></data>
+  <data name="This component is not available in the workshop." xml:space="preserve"><value>Diese Komponente ist in der Werkstatt nicht verfügbar.</value></data>
+  <data name="{0} · {1} {2}" xml:space="preserve"><value>{0} · {1} {2}</value></data>
   <data name="Confirm exact vehicle purchase" xml:space="preserve"><value>Exakten Fahrzeugkauf bestätigen</value></data>
   <data name="Core applies only the saved rules-profile price multipliers. Manual markup or discount is not available in this wizard." xml:space="preserve"><value>Der Core wendet nur die gespeicherten Preisfaktoren des Regelprofils an. Manueller Aufschlag oder Rabatt ist in diesem Assistenten nicht verfügbar.</value></data>
   <data name="Custom vehicle name" xml:space="preserve"><value>Eigener Fahrzeugname</value></data>
