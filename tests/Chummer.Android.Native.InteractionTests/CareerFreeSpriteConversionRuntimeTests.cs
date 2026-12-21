@@ -52,7 +52,7 @@ internal static partial class AfterRunAuthorityHarness
                 void RequireSavedReturn()
                 {
                     Require(body.Children.OfType<Label>().Any(x => x.AutomationId == "free-sprite-conversion-notice"
-                            && x.Text.StartsWith("Conversion saved.", StringComparison.Ordinal)),
+                            && x.Text?.StartsWith("Conversion saved.", StringComparison.Ordinal) == true),
                         "The verified conversion lost its saved acknowledgement.");
                     var actions = body.Children.OfType<Button>().ToArray();
                     Require(actions.Length == 1 && actions[0].AutomationId == "free-sprite-conversion-close"
