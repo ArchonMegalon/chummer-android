@@ -143,8 +143,10 @@ internal static partial class AfterRunAuthorityHarness
                         Require(!IssuedElements(reopened).OfType<Button>().Any(x => x.AutomationId == reviewId || x.AutomationId == confirmId),
                             "Reopening an uncertain operation offered another review or confirmation.");
                         await Tap(Find(reopened, recoverId));
+                        // Recovery looks up the original receipt, then checks it again
+                        // after reloading the saved runner before clearing the journal.
                         Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && probe.Commits == 1
-                            && probe.Lookups == lookups + 1 && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
+                            && probe.Lookups == lookups + 2 && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
                             "Reopening failed to reconcile the original saved operation without another dispatch.");
                         RequireSameRewardDocument(saved, store.Get(ContactsOwnerA, runtime.Id).Value!);
                     }
