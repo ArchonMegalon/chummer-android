@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="CoreCompileStubs.cs" />
+    <Compile Include="PreferencesStubs.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterGearQuantityRules.cs"
              Link="Core/CharacterGearQuantityRules.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCyberwarePurchaseRules.cs"
@@ -22,5 +23,7 @@
              Link="Native/Sr5CareerCyberwareWorkspaceStore.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerCyberwarePurchaseService.cs"
              Link="Native/Sr5CareerCyberwarePurchaseService.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5CareerCyberwarePurchaseCheckpointStore.cs"
+             Link="Native/Sr5CareerCyberwarePurchaseCheckpointStore.cs" />
   </ItemGroup>
 </Project>

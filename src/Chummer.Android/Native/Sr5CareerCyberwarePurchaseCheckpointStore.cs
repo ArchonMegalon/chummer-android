@@ -11,22 +11,27 @@ public sealed class PreferencesSr5CareerCyberwarePurchaseCheckpointStore(CareerC
 
     public Sr5CareerCyberwarePurchaseCheckpoint? Read(CharacterWorkspaceId workspaceId)
     {
-        string payload = Preferences.Default.Get(Key(workspaceId), string.Empty);
-        if (string.IsNullOrWhiteSpace(payload))
+        string key = Key(workspaceId);
+        if (!Preferences.Default.ContainsKey(key))
             return null;
+        string payload = Preferences.Default.Get(key, string.Empty);
         try
         {
             Sr5CareerCyberwarePurchaseCheckpoint? checkpoint =
                 JsonSerializer.Deserialize<Sr5CareerCyberwarePurchaseCheckpoint>(payload, Json);
-            if (checkpoint?.BelongsTo(workspaceId) == true)
+            if (checkpoint is not null)
                 return checkpoint;
         }
         catch (JsonException)
         {
-            // Corrupt local state grants no purchase authority and is discarded below.
+            // Preserve the original bytes. An unreadable record is not an absent draft.
         }
-        Preferences.Default.Remove(Key(workspaceId));
-        return null;
+        // An invalid schema makes this an in-memory blocked result. The service
+        // must not reconcile or persist it over the evidence in Preferences.
+        return new Sr5CareerCyberwarePurchaseCheckpoint(
+            string.Empty, workspaceId, -1, string.Empty, string.Empty,
+            Sr5CareerCyberwarePurchaseService.EmptySelection,
+            Sr5CareerCyberwarePurchasePhase.RecoveryUnknown, Command: null, Receipt: null);
     }
 
     public void Write(Sr5CareerCyberwarePurchaseCheckpoint checkpoint)
