@@ -67,7 +67,7 @@ internal static partial class AfterRunAuthorityHarness
                 var close = body.Children.OfType<Button>().Single();
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)close).SendClicked()));
                 await ui.DrainDispatchedAsyncVoidAsync();
-                Require(navigation.NavigationStack.Count == 1 && ReferenceEquals(navigation.NavigationStack[0], root),
+                Require(navigation.Navigation.NavigationStack.Count == 1 && ReferenceEquals(navigation.Navigation.NavigationStack[0], root),
                     "Return to runner did not dismiss the saved conversion page.");
             }
             finally
