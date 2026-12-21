@@ -34,6 +34,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunCustomDosePurchaseAsync(doseContentRoot);
             return;
         }
+        if (args is ["--career-spirit-fettering-close", var fetteringContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunCareerSpiritFetteringRuntimeAsync(fetteringContentRoot);
+            return;
+        }
         if (args is ["--career-focus-wait-feedback", var focusContentRoot])
         {
             await AfterRunAuthorityHarness.RunCareerFocusWaitFeedbackAsync(focusContentRoot);

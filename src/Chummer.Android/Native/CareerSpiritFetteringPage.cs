@@ -164,6 +164,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         stop.IsVisible = _busy;
         stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
+        close.AutomationId = "sr5-career-spirit-fettering-close";
         close.Clicked += async (_, _) => { if (current()) { _operation?.Cancel(); await Navigation.PopAsync(); } }; _body.Add(close);
     }
     private void Notice(string message, string id) => _body.Add(new Label { Text = message, AutomationId = id });
@@ -178,7 +179,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
             foreach (var control in _body.Children.OfType<Button>())
             {
                 if (control.AutomationId == "sr5-career-spirit-fettering-stop") stop = control;
-                else control.IsEnabled = false;
+                else if (control.AutomationId != "sr5-career-spirit-fettering-close") control.IsEnabled = false;
             }
             if (stop is not null) stop.IsVisible = true;
             string progress = id == "sr5-career-spirit-fettering-confirm"
