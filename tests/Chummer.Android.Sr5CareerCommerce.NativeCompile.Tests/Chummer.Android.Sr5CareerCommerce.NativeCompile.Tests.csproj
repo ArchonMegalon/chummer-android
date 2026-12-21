@@ -19,6 +19,13 @@
              Link="Core/CharacterVehicleWorkshopModels.cs" />
     <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterVehicleWorkshopRules.cs"
              Link="Core/CharacterVehicleWorkshopRules.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterCreationDraftEditBlockers.cs"
+             Link="Core/CharacterCreationDraftEditBlockers.cs" />
+    <Compile Include="$(ChummerCoreRoot)/Chummer.Contracts/Characters/CharacterGearQuantityRules.cs"
+             Link="Core/CharacterGearQuantityRules.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/NativeTheme.Colors.cs" Link="Native/NativeTheme.Colors.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/CreationFlowStrings.cs" Link="Native/CreationFlowStrings.cs" />
+    <Compile Include="../../src/Chummer.Android/Native/Sr5PlayDecimalInput.cs" Link="Native/Sr5PlayDecimalInput.cs" />
     <Compile Include="../../src/Chummer.Android/Native/NativeTheme.cs" Link="Native/NativeTheme.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerFlowStrings.cs" Link="Native/Sr5CareerFlowStrings.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5CareerCyberwarePurchaseModel.cs"

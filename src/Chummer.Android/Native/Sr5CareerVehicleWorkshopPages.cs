@@ -45,15 +45,15 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             _body.Add(NativeTheme.Card(locked));
             return;
         }
-        if (snapshot.HasAppliedReceipt)
-        {
-            AddReceipt(snapshot);
-            return;
-        }
         long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
         bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
             && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        if (snapshot.HasAppliedReceipt)
+        {
+            AddReceipt(snapshot, entry, CurrentPage);
+            return;
+        }
         if (snapshot.CanConfirm)
         {
             AddQuote(snapshot);
@@ -256,13 +256,15 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             if (!accepted)
                 return;
             confirm.Text = Text("Checking purchase…");
-            _operationNotice = (await Coordinator.ConfirmCareerVehicleWorkshopAsync(
-                snapshot, entry, currentPage)).Notice;
+            var result = await Coordinator.ConfirmCareerVehicleWorkshopAsync(snapshot, entry, currentPage);
+            if (currentPage() && Coordinator.IsCareerGearSaleIdentityCurrent(entry))
+                _operationNotice = result.Notice;
         });
         _body.Add(confirm);
     }
 
-    private void AddReceipt(Sr5CareerVehicleWorkshopSnapshot snapshot)
+    private void AddReceipt(Sr5CareerVehicleWorkshopSnapshot snapshot,
+        CareerSocialEntry? entry, Func<bool> currentPage)
     {
         CharacterVehicleWorkshopCommitReceipt receipt = snapshot.Checkpoint!.Receipt!;
         VerticalStackLayout card = new() { Spacing = 6 };
@@ -275,15 +277,20 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
         Button undo = NativeTheme.SecondaryButton(Text("Undo this purchase"));
         undo.AutomationId = "career-vehicle-workshop-undo";
-        undo.IsEnabled = receipt.UndoReady;
+        undo.IsEnabled = receipt.UndoReady && entry is not null;
         undo.Clicked += async (_, _) => await RunAsync(async () =>
-            _operationNotice = (await Coordinator.UndoCareerVehicleWorkshopAsync()).Notice);
+        {
+            var result = await Coordinator.UndoCareerVehicleWorkshopAsync(snapshot, entry, currentPage);
+            if (entry is not null && currentPage() && Coordinator.IsCareerGearSaleIdentityCurrent(entry))
+                _operationNotice = result.Notice;
+        });
         _body.Add(undo);
         Button next = NativeTheme.PrimaryButton(Text("Start another vehicle or drone"));
         next.AutomationId = "career-vehicle-workshop-reopen";
+        next.IsEnabled = entry is not null;
         next.Clicked += async (_, _) => await RunAsync(() =>
         {
-            _operationNotice = Coordinator.ReopenCareerVehicleWorkshop().Notice;
+            _operationNotice = Coordinator.ReopenCareerVehicleWorkshop(snapshot, entry, currentPage).Notice;
             return Task.CompletedTask;
         });
         _body.Add(next);
@@ -815,7 +822,7 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleW
         var runSelectionAction = CaptureSelectionAction(snapshot);
         CharacterVehicleWeaponMountSelection? mount = snapshot.Selection.WeaponMounts
             .FirstOrDefault(candidate => candidate.InstanceId == _mountId);
-        CharacterVehicleWorkshopChassisEntry? chassis = snapshot.Preparation?.Chassis
+        CharacterVehicleWorkshopChassisEntry? chassis = snapshot.Preparation.Chassis
             .SingleOrDefault(candidate => candidate.SourceId == snapshot.Selection.ChassisSourceId);
         if (mount is null || chassis is null)
         {

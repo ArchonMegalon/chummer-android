@@ -28,6 +28,9 @@ internal static class Program
         try
         {
             ReviewCommitRestartAndUndo();
+            DelayedConfirmationRefreshesRecoveredPurchase();
+            DelayedReceiptActionsCannotTargetAnotherPurchase();
+            ReceiptActionsRequireAnExactSavedCommand();
             UndoRestartRestoresExactCompletedSave();
             UndoRestartPreservesUnchangedPurchase();
             UndoRestartRefusesMismatches();
@@ -45,7 +48,7 @@ internal static class Program
             PickerActionsAreSingleUseAndPreserveNewerDrafts();
             PickerActionsRejectLockedAndUnboundSelections();
             PickerActionsExpireWhenCoreAuthorityChanges();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (18 scenarios).");
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (21 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -430,11 +433,97 @@ internal static class Program
         Sr5CareerVehicleWorkshopSnapshot recovered = restarted.Load(WorkspaceId);
         Assert(recovered.HasAppliedReceipt && authority.RecoverCalls > 0,
             "legacy v1 checkpoint without Undo evidence uses Core recovery rather than replay");
-        Sr5CareerVehicleWorkshopSnapshot undone = restarted.Undo(WorkspaceId);
-        Assert(undone.Notice == Sr5CareerVehicleWorkshopNotices.UndoApplied
+        Sr5CareerVehicleWorkshopSnapshot undone = restarted.Undo(recovered);
+        Assert(undone.NeedsWorkspaceRefresh && undone.Notice == Sr5CareerVehicleWorkshopNotices.UndoApplied
             && undone.CanEditSelection && undone.Checkpoint!.PendingUndo is null
             && workspaces.Revision == 9 && workspaces.Xml == CharacterXml(),
             "receipt-bound undo creates one saved revision");
+    }
+
+    private static void DelayedConfirmationRefreshesRecoveredPurchase()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        var review = service.Review(WorkspaceId);
+        var command = review.Checkpoint!.Command!;
+        workspaces.InterruptAfterWrite = true;
+        ExpectInvalid(() => service.Confirm(WorkspaceId, command), "interrupted after saving the purchase");
+        Assert(checkpoints.Current?.Phase == Sr5CareerVehicleWorkshopPhase.Applying
+            && workspaces.Revision == 8, "one purchase reached storage without a reply");
+
+        var recovered = service.Confirm(WorkspaceId, command);
+        Assert(recovered.HasAppliedReceipt && recovered.NeedsWorkspaceRefresh
+            && recovered.Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && recovered.Preparation!.ContentRevision == 8
+            && recovered.Preparation.AvailableNuyen == 100000m + recovered.Checkpoint!.Receipt!.NuyenDelta
+            && workspaces.WriteCalls == 1 && authority.CommitCalls == 1,
+            "refresh the saved purchase and balance without committing the expired tap");
+    }
+
+    private static void DelayedReceiptActionsCannotTargetAnotherPurchase()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        _ = service.Review(WorkspaceId);
+        var first = service.Confirm(WorkspaceId);
+        _ = service.Reopen(first);
+        _ = service.Review(WorkspaceId);
+        var second = service.Confirm(WorkspaceId);
+        Assert(first.HasAppliedReceipt && second.HasAppliedReceipt
+            && first.Checkpoint!.Receipt != second.Checkpoint!.Receipt,
+            "two distinct workshop receipts are required for the delayed actions");
+
+        var saved = checkpoints.Current;
+        string xml = workspaces.Xml;
+        int reads = authority.RecoverCalls;
+        Assert(service.Undo(first).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && service.Reopen(first).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(saved, checkpoints.Current)
+            && authority.RecoverCalls == reads && authority.UndoCalls == 0
+            && workspaces.Xml == xml && workspaces.Revision == 9 && workspaces.WriteCalls == 2,
+            "a stale receipt cannot undo, discard or reprocess a newer purchase");
+        Assert(service.Reopen(second).CanEditSelection && workspaces.WriteCalls == 2,
+            "the displayed current receipt can still be closed");
+    }
+
+    private static void ReceiptActionsRequireAnExactSavedCommand()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        _ = service.Review(WorkspaceId);
+        var shown = service.Confirm(WorkspaceId);
+        var purchase = shown.Checkpoint!;
+        var changed = purchase.Receipt! with { NuyenDelta = -1m };
+        var otherCommand = purchase.Command! with { NewExpenseId = Guid.NewGuid() };
+
+        void Reject(Sr5CareerVehicleWorkshopSnapshot screen)
+        {
+            var before = checkpoints.Current;
+            Assert(service.Undo(screen).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                && service.Reopen(screen).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                && ReferenceEquals(before, checkpoints.Current)
+                && authority.UndoCalls == 0 && workspaces.WriteCalls == 1,
+                "stale or in-flight receipt stays untouched");
+        }
+        Reject(shown with { WorkspaceId = new CharacterWorkspaceId("another-runner") });
+        Reject(shown with { Checkpoint = purchase with { Command = otherCommand } });
+        Reject(shown with { Checkpoint = purchase with { Receipt = changed } });
+        checkpoints.Write(purchase with { Phase = Sr5CareerVehicleWorkshopPhase.Applying });
+        Reject(shown);
+        checkpoints.Write(purchase with { Receipt = changed });
+        Reject(shown with { Checkpoint = checkpoints.Current });
+        checkpoints.Write(purchase);
+        workspaces.ExternalReplace(workspaces.Xml);
+        Reject(shown);
     }
 
     private static void UndoRestartRestoresExactCompletedSave()
@@ -467,7 +556,8 @@ internal static class Program
             && saved.Revision == 9 && saved.Xml == CharacterXml()
             && Sr5CareerVehicleWorkshopSelections.Equal(recovered.Selection, applied.Selection),
             "completed Undo restarts as an editable draft with the exact refund, XML, revision, and composition");
-        ExpectInvalid(() => restarted.Undo(WorkspaceId), "completed Undo cannot execute again");
+        Assert(restarted.Undo(applied).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired,
+            "completed Undo cannot execute again");
         ExpectInvalid(() => restarted.Confirm(WorkspaceId), "completed Undo requires a new review");
         Assert(restarted.Load(WorkspaceId).CanEditSelection
             && saved.WriteCalls == 0 && freshAuthority.CommitCalls == 0
@@ -486,7 +576,7 @@ internal static class Program
         var applied = service.Confirm(WorkspaceId);
         string appliedXml = workspaces.Xml;
         workspaces.AmbiguousWrite = true;
-        var unknown = service.Undo(WorkspaceId);
+        var unknown = service.Undo(applied);
         Assert(unknown.IsRecoveryUnknown && checkpoints.Current!.PendingUndo is not null
             && workspaces.WriteCalls == 2 && authority.UndoCalls == 1,
             "an unconfirmed Undo save retains evidence without retrying the write");
@@ -549,8 +639,10 @@ internal static class Program
             Assert((refused.IsRecoveryUnknown || !refused.IsReady)
                 && !refused.CanEditSelection && !refused.CanConfirm && !refused.HasAppliedReceipt,
                 "mismatched or unsaved Undo evidence cannot unlock the workshop");
-            ExpectInvalid(() => service.Undo(WorkspaceId), "mismatched Undo cannot retry");
-            ExpectInvalid(() => service.Reopen(WorkspaceId), "mismatched Undo cannot discard evidence");
+            Assert(service.Undo(refused).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired,
+                "mismatched Undo cannot retry");
+            Assert(service.Reopen(refused).Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired,
+                "mismatched Undo cannot discard evidence");
             Assert(persisted.Current!.PendingUndo == checkpoint.PendingUndo
                 && ReferenceEquals(persisted.Current.Command, retained.Command)
                 && ReferenceEquals(persisted.Current.Receipt, retained.Receipt)
@@ -577,7 +669,7 @@ internal static class Program
         _ = service.Review(WorkspaceId);
         var applied = service.Confirm(WorkspaceId);
         workspaces.InterruptAfterWrite = true;
-        ExpectInvalid(() => service.Undo(WorkspaceId), "interrupt after Undo save before editing checkpoint");
+        ExpectInvalid(() => service.Undo(applied), "interrupt after Undo save before editing checkpoint");
         Assert(!workspaces.InterruptAfterWrite && workspaces.Revision == 9
             && checkpoints.Current is { Phase: Sr5CareerVehicleWorkshopPhase.Applying, PendingUndo: { } },
             "interruption leaves the exact undone saved XML and its pending evidence");
@@ -772,7 +864,7 @@ internal static class Program
 
         Sr5CareerVehicleWorkshopService restarted = new(
             authority, new FakeSourceData(catalog), workspaces, checkpoints);
-        Sr5CareerVehicleWorkshopSnapshot reopened = restarted.Reopen(WorkspaceId);
+        Sr5CareerVehicleWorkshopSnapshot reopened = restarted.Reopen(applied);
         Assert(reopened.Notice == Sr5CareerVehicleWorkshopNotices.Reopened
             && reopened.Checkpoint is { Phase: Sr5CareerVehicleWorkshopPhase.Editing }
             && reopened.Selection.NewVehicleInstanceId != purchasedVehicle

@@ -1119,10 +1119,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage,
         Func<Sr5CareerVehicleWorkshopService, Sr5CareerVehicleWorkshopSnapshot> apply)
     {
-        Sr5CareerVehicleWorkshopSnapshot Expired() => displayed with
-        {
-            Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
-        };
+        Sr5CareerVehicleWorkshopSnapshot Expired() => Sr5CareerVehicleWorkshopSnapshot.Blocked(
+            displayed.WorkspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+            { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
         bool Current() => entry is not null && currentPage()
             && IsCareerSocialEntryCurrent(entry) && IsCareerGearSaleIdentityCurrent(entry)
             && displayed.WorkspaceId == entry.Runner.WorkspaceId;
@@ -1136,39 +1135,46 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
     }
 
-    internal async Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
+    internal Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
         Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(displayed);
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(currentPage);
-        Sr5CareerVehicleWorkshopSnapshot Expired() => displayed with
-        {
-            Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
-        };
-        bool Current() => currentPage() && IsCareerSocialEntryCurrent(entry)
-            && IsCareerGearSaleIdentityCurrent(entry)
-            && displayed.WorkspaceId == entry.Runner.WorkspaceId;
+        if (!displayed.CanConfirm || displayed.Checkpoint?.Command is not { } command)
+            return Task.FromResult(displayed with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired });
+        return MutateCareerVehicleWorkshopAsync(displayed, entry, currentPage,
+            service => service.Confirm(displayed.WorkspaceId, command), cancellationToken);
+    }
 
-        if (!Current() || !displayed.CanConfirm || displayed.Checkpoint?.Command is not { } command)
-            return Expired();
+    internal Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry,
+        Func<bool> currentPage, CancellationToken cancellationToken = default)
+        => MutateCareerVehicleWorkshopAsync(displayed, entry, currentPage,
+            service => service.Undo(displayed), cancellationToken);
+
+    internal Sr5CareerVehicleWorkshopSnapshot ReopenCareerVehicleWorkshop(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage, service => service.Reopen(displayed));
+
+    private async Task<Sr5CareerVehicleWorkshopSnapshot> MutateCareerVehicleWorkshopAsync(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage,
+        Func<Sr5CareerVehicleWorkshopService, Sr5CareerVehicleWorkshopSnapshot> mutate,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(displayed);
+        ArgumentNullException.ThrowIfNull(currentPage);
+        if (entry is null || !currentPage() || !IsCareerSocialEntryCurrent(entry)
+            || !IsCareerGearSaleIdentityCurrent(entry) || displayed.WorkspaceId != entry.Runner.WorkspaceId)
+            return displayed with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+
         await _workspaceActivationGate.WaitAsync(cancellationToken);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!Current() || !TryAcquireDamageJournalOwner(entry.Owner, displayed.WorkspaceId, out var lease))
-                return Expired();
-            Sr5CareerVehicleWorkshopSnapshot result;
-            // Vehicle Core is a pure XML authority. Hold the existing owner lease across
-            // its synchronous read/compare/CAS; never carry the lease across an await.
-            using (lease)
-            {
-                if (!Current() || _careerVehicleWorkshopService is null)
-                    return Expired();
-                result = _careerVehicleWorkshopService.Confirm(displayed.WorkspaceId, command);
-            }
-            if ((result.HasAppliedReceipt || result.IsRecoveryUnknown)
+            // Revalidate the render and owner after waiting. The owner lease covers
+            // the synchronous Core read and write, never the asynchronous refresh.
+            var result = ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage, mutate);
+            if (result.NeedsWorkspaceRefresh
                 && currentPage() && IsCareerGearSaleIdentityCurrent(entry)
                 && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
             {
@@ -1182,32 +1188,6 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return result;
         }
         finally { _workspaceActivationGate.Release(); }
-    }
-
-    public async Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync(
-        CancellationToken cancellationToken = default)
-    {
-        CharacterWorkspaceId workspaceId = RequireCareerVehicleWorkshopWorkspace();
-        Sr5CareerVehicleWorkshopSnapshot result = _careerVehicleWorkshopService!.Undo(workspaceId);
-        if (string.Equals(result.Notice, Sr5CareerVehicleWorkshopNotices.UndoApplied,
-                StringComparison.Ordinal)
-            || result.IsRecoveryUnknown)
-        {
-            await _presenter.LoadAsync(workspaceId, cancellationToken).ConfigureAwait(false);
-            await SyncShellAsync(cancellationToken).ConfigureAwait(false);
-            NotifyChanged();
-        }
-        return result;
-    }
-
-    public Sr5CareerVehicleWorkshopSnapshot ReopenCareerVehicleWorkshop()
-    {
-        if (_careerVehicleWorkshopService is null || State.WorkspaceId is not { } workspaceId)
-            throw new InvalidOperationException(CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
-        Sr5CareerVehicleWorkshopSnapshot current = LoadCareerVehicleWorkshop();
-        if (!current.HasAppliedReceipt)
-            throw new InvalidOperationException("Only a verified vehicle workshop receipt can be closed.");
-        return _careerVehicleWorkshopService.Reopen(workspaceId);
     }
 
     private CharacterWorkspaceId RequireCareerVehicleWorkshopWorkspace()
