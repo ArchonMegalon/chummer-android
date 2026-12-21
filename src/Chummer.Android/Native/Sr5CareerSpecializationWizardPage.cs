@@ -249,9 +249,11 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _skills.ItemsSource = catalog.Skills.Select((x, i) => $"{_skillNames[i]} · {x.TotalBaseRating}").ToArray();
         _skills.SelectedIndex = catalog.Skills.Count > 0 ? 0 : -1;
         SelectSkill();
-        _status.Text = catalog.OmittedSkillCount > 0
-            ? Format("{0} skill(s) are unavailable with the current sources.", catalog.OmittedSkillCount) : string.Empty;
+        _status.Text = CatalogStatus;
     }
+
+    private string CatalogStatus => _catalog is { OmittedSkillCount: > 0 } catalog
+        ? Format("{0} skill(s) are unavailable with the current sources.", catalog.OmittedSkillCount) : string.Empty;
     private static string SkillName(string name, string category, CharacterCareerSkillKind kind)
     {
         string detail = !string.IsNullOrWhiteSpace(category) ? category
@@ -334,6 +336,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         // Returning to the earlier value still requires a new review.
         _selectionRevision++;
+        if (_preview is not null && !_locked)
+            _status.Text = CatalogStatus;
         _preview = null;
     }
 
