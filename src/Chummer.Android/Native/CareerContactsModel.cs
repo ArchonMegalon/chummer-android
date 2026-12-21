@@ -12,6 +12,7 @@ internal sealed record CareerContactsResolution(CareerContactsStatus Status, Car
 
 internal sealed class CareerContactsDraft(CharacterContactSummary? original)
 {
+    internal bool PreviewPending { get; set; }
     internal CharacterContactSummary? Original { get; } = original;
     internal Guid ContactId { get; } = original is null ? Guid.NewGuid() : Guid.Parse(original.Guid);
     internal CharacterCareerContactIdentity Identity { get; set; } = original is null ? new() : new(
