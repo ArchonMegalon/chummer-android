@@ -29,6 +29,12 @@ internal static class Program
 
         NativeTheme.TechnicalDetailsEnabled = true;
 
+        if (args is ["--career-autosoft-same-name-reload", var autosoftReloadContentRoot, var autosoftReloadEvidence])
+        {
+            await AfterRunAuthorityHarness.RunCareerAutosoftSameNameReloadAsync(autosoftReloadContentRoot,
+                autosoftReloadEvidence);
+            return;
+        }
         if (args is ["--career-custom-dose-feedback", var doseContentRoot])
         {
             await AfterRunAuthorityHarness.RunCustomDosePurchaseAsync(doseContentRoot);

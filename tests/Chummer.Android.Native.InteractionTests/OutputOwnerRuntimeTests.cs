@@ -128,6 +128,11 @@ internal static partial class AfterRunAuthorityHarness
     {
         await RunPdfRunnerRetryAsync(contentRoot);
         var failures = new List<string>();
+        foreach (string change in new[] { "same", "b", "aba" })
+        {
+            try { await RunDelayedPdfOwnerAsync(contentRoot, change); }
+            catch (Exception error) { failures.Add("pdf/" + change + ": " + error.Message); }
+        }
         foreach (string kind in new[] { "download", "export", "print" })
         foreach (string scenario in new[] { "same", "stale-b", "stale-aba", "queued-b", "queued-aba" })
         {
@@ -145,6 +150,101 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(failures.Count == 0, string.Join(Environment.NewLine, failures));
         Console.WriteLine("PASS 24 actual delayed output/reentry/cancellation cases");
+    }
+
+    private static async Task RunDelayedPdfOwnerAsync(string contentRoot, string change)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(ContactsOwnerA);
+        var pdf = new DelayedPdfOwnerShare(owners);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, pdfShare: pdf);
+        await InitializeReputationOwnerAsync(runtime);
+        var original = runtime.Coordinator.State;
+        var capture = typeof(RunnerSessionCoordinator).GetMethod("CaptureCharacterPdfShare",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var share = typeof(RunnerSessionCoordinator).GetMethod("ShareCharacterPdfAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Task<bool> Start()
+        {
+            object request = capture.Invoke(runtime.Coordinator, [runtime.Coordinator.State])!;
+            return (Task<bool>)share.Invoke(runtime.Coordinator,
+                [request, (Func<bool>)(() => true), CancellationToken.None])!;
+        }
+        Task<bool> pending = Start();
+        bool sameOwner = change == "same";
+        int ownerLeases = 0;
+        bool shared;
+        try
+        {
+            await Task.WhenAny(pdf.Started.Task, pending).WaitAsync(TimeSpan.FromSeconds(60));
+            if (pending.IsCompleted) await pending;
+            Require(pdf.Started.Task.IsCompletedSuccessfully && !pending.IsCompleted && !pdf.Release.Task.IsCompleted,
+                "The PDF must wait at the delayed native handoff.");
+            Require(owners.ActiveLeases == 0, "PDF preparation retained an owner lease across the handoff wait.");
+            owners.AfterAcquire = () => ownerLeases++;
+            if (!sameOwner)
+            {
+                owners.Set(ContactsOwnerB);
+                if (change == "aba") owners.Set(ContactsOwnerA);
+            }
+            // The presenter retains its original draft. The phone must hide it as soon
+            // as its full owner stamp is stale, even when A returns before handoff.
+            Require(runtime.Presenter.State.DisplayOwnerContext == original.DisplayOwnerContext
+                && (owners.Capture() == original.DisplayOwnerContext) == sameOwner,
+                "The delayed PDF fixture did not retain the original presenter and expected live owner.");
+            var visible = runtime.Coordinator.State;
+            Require(sameOwner
+                    ? visible.WorkspaceId == original.WorkspaceId && visible.DisplayOwnerContext == original.DisplayOwnerContext
+                    : visible.WorkspaceId is null && visible.Profile is null && visible.DisplayOwnerContext is null,
+                "The delayed PDF exposed an old runner or hid the current runner.");
+        }
+        finally
+        {
+            pdf.Release.TrySetResult();
+            try { shared = await pending.WaitAsync(TimeSpan.FromSeconds(5)); }
+            finally { owners.AfterAcquire = null; }
+        }
+        int expectedLeases = sameOwner ? 1 : 0;
+        Require(shared == sameOwner && pdf.ContextCurrentAtHandoff == sameOwner
+            && pdf.LeaseAttempts == 1 && pdf.AcquiredLeases == expectedLeases
+            && ownerLeases == expectedLeases && owners.ActiveLeases == 0,
+            "The delayed PDF handoff did not respect the original owner lease.");
+        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        Require(runtime.Coordinator.State.WorkspaceId == original.WorkspaceId
+            && runtime.Coordinator.State.ContentRevision == original.ContentRevision
+            && runtime.Coordinator.State.DisplayOwnerContext == owners.Capture(),
+            "The fresh PDF control must use the same workspace/revision under the current owner.");
+        Require(await Start().WaitAsync(TimeSpan.FromSeconds(60))
+            && pdf.ContextCurrentAtHandoff && pdf.LeaseAttempts == 2 && pdf.AcquiredLeases == expectedLeases + 1
+            && owners.ActiveLeases == 0,
+            "A fresh PDF failed to acquire and release its current-owner handoff lease.");
+        Console.WriteLine("PASS delayed PDF owner lease: " + change + "/fresh");
+    }
+
+    private sealed class DelayedPdfOwnerShare(ControlledLinkedOwner owners) : IAndroidPdfShareService
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool ContextCurrentAtHandoff { get; private set; }
+        internal int LeaseAttempts { get; private set; }
+        internal int AcquiredLeases { get; private set; }
+
+        public async Task<bool> ShareHtmlAsPdfAsync(string html, Func<bool> isOriginalContextCurrent,
+            Func<IDisposable?> acquireOriginalOwnerLease, CancellationToken cancellationToken)
+        {
+            Require(!string.IsNullOrWhiteSpace(html) && isOriginalContextCurrent(),
+                "The coordinator did not prepare a current PDF before the handoff wait.");
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+            ContextCurrentAtHandoff = isOriginalContextCurrent();
+            // Exercise the coordinator's lease guard even when the earlier context check fails.
+            LeaseAttempts++;
+            using var lease = acquireOriginalOwnerLease();
+            if (lease is null) return false;
+            Require(owners.ActiveLeases == 1, "The PDF handoff did not hold the actual owner lease.");
+            AcquiredLeases++;
+            return true; // Simulated handoff only; no Android intent or external recipient.
+        }
     }
 
     private static async Task RunDelayedOutputOwnerAsync(string contentRoot, string kind, string phase, string change)
