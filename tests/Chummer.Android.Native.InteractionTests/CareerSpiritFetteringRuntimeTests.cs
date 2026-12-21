@@ -100,14 +100,15 @@ internal static partial class AfterRunAuthorityHarness
                     int commits = probe.Commits, lookups = probe.Lookups, finalizes = probe.Finalizes;
                     var operation = (CancellationTokenSource)typeof(CareerSpiritFetteringPage)
                         .GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
-                    var popped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    navigation.Popped += (_, args) => { if (ReferenceEquals(args.Page, page)) popped.TrySetResult(); };
-
-                    // Join both async-void handlers through the existing pending action's UI admission.
+                    // Observe the actual stack while the original service reply is still held.
+                    // Both async-void handlers share the pending action's UI admission.
                     ((IButtonController)close).SendClicked();
-                    await popped.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    Require(operation.IsCancellationRequested && ReferenceEquals(navigation.CurrentPage, root)
-                        && !waiting.IsCompleted, "Close did not cancel and leave before the service reply returned.");
+                    await Task.Yield();
+                    Require(operation.IsCancellationRequested, "Close did not request cancellation.");
+                    Require(navigation.Navigation.NavigationStack.Count == 1
+                            && ReferenceEquals(navigation.Navigation.NavigationStack[0], root)
+                            && ReferenceEquals(navigation.CurrentPage, root)
+                            && !waiting.IsCompleted, "Close did not leave before the service reply returned.");
                     SpiritFeedbackLifecycle(page, "OnDisappearing");
                     var departed = IssuedElements(page).ToArray();
                     probe.Release.Set();

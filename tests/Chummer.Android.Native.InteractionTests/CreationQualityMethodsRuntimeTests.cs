@@ -34,7 +34,11 @@ internal static partial class AfterRunAuthorityHarness
             await alerts.PreflightAsync();
             await Appear();
             await Click("karma-open-metatype");
+            var human = Session().Authority!.Options.Single(option => option.Label == "Human");
+            await Click("karma-metatype-parent-" + human.OptionId);
             await Click(IssuedElements(Current()).OfType<Button>().Single(button => button.Text == "Human").AutomationId);
+            Require(ReferenceEquals(Current(), root) && Session().Selection?.MetatypeOptionId == human.OptionId,
+                "The Human family member must be selected before opening Talent.");
             await Click("karma-open-talent");
             await Click("karma-talent-mundane");
             await Click("karma-open-attributes");
