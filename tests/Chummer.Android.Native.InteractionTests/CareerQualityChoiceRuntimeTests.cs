@@ -971,6 +971,8 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(before, files.Get(runtime.Id).Value!);
                 Require(delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
                     "Review feedback implicitly applied or corrected a Career mutation.");
+                if (!returnDuringReview)
+                    await AssertCareerQualityApplyReadRecoveryAsync(ui, runtime, presenter, editor, reviewed);
 
                 T Element<T>(string id) where T : Element => IssuedElements(page).OfType<T>()
                     .Single(element => element.AutomationId == id);
@@ -1004,26 +1006,162 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS Career quality review feedback: immediate busy UI, exact captured operation, duplicate/selector rejection, failure retry, away/back rejects old result, fresh retry checkpoint, no runner write");
     }
 
+    private static async Task AssertCareerQualityApplyReadRecoveryAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, RunnerSessionSr5CareerQualityPresenter presenter,
+        CareerQualityEditorState editor, Sr5CareerQualityCheckpoint reviewed)
+    {
+        var files = new FileWorkspaceStore(runtime.StateDirectory);
+        byte[] before = JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value);
+        Require(reviewed.Version == 1 && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed,
+            "SETUP: pre-write recovery needs the original never-submitted review.");
+        foreach (string scenario in new[] { "fresh", "existing owner", "changed review", "Applying", "unreadable", "stale authority" })
+        {
+            var delayed = new DelayedCareerQualityReviewPresenter(presenter);
+            var authority = new Sr5CareerQualityCoordinator(delayed, presenter);
+            Sr5CareerRunnerBinding? bindingOverride = null;
+            var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor,
+                () => bindingOverride ?? presenter.Binding);
+            var backend = new QualityReadFaultBackend();
+            var ownerBackend = new MemoryBackend();
+            var mutationOwners = new Sr5CareerMutationOwnerStore(ownerBackend);
+            var journal = new Sr5CareerQualityCheckpointStore(backend, live, mutationOwners);
+            Require(journal.TryCreate(reviewed, out var saved, out var blocker), blocker);
+            var owner = new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+                Sr5CareerMutationDomains.QualityChange, reviewed.Draft.WorkspaceId.Value,
+                reviewed.Draft.OwnerId, reviewed.Draft.TransactionId, reviewed.Version + 1,
+                reviewed.Draft.ExpectedWorkspaceRevision, reviewed.IdempotencyKey);
+            string ownerBytes = JsonSerializer.Serialize(owner);
+            if (scenario == "existing owner")
+            {
+                Require(!mutationOwners.TryBegin(owner,
+                    () => new Sr5CareerMutationBeginResult(false, false, "Synthetic earlier uncertain attempt."), out _)
+                    && ownerBackend.Read() == ownerBytes,
+                    "SETUP: an earlier uncertain attempt must retain the identical owner.");
+            }
+            var reviewPage = new Sr5CareerQualityReviewPage(runtime.Coordinator, saved.Draft, saved, authority, journal, live);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(reviewPage, false);
+            var window = new Window(navigation);
+            try
+            {
+                using (var alerts = new IssuedPageAlerts(reviewPage, window))
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+                    var apply = MinimalVisible(reviewPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-apply");
+                    Require(apply.IsEnabled, "SETUP: the original review must be confirmable before the second-read fault.");
+                    string retained = backend.Read();
+                    int writesBefore = backend.WriteCount;
+                    int writesAfterFault = writesBefore;
+                    int readsBefore = backend.ReadCount;
+                    bool faultObserved = false;
+                    backend.FailOnRead = readsBefore + 2;
+                    backend.BeforeReadFailure = () =>
+                    {
+                        faultObserved = true;
+                        Require(ownerBackend.Read() == ownerBytes && backend.WriteCount == writesBefore && backend.RemoveCount == 0,
+                            "The second read must fail after reservation and before any checkpoint mutation.");
+                        if (scenario == "changed review")
+                        {
+                            var changed = reviewed with { Draft = reviewed.Draft with
+                            {
+                                ExpenseDateLocal = DateTime.SpecifyKind(reviewed.Draft.ExpenseDateLocal,
+                                    reviewed.Draft.ExpenseDateLocal.Kind == DateTimeKind.Utc ? DateTimeKind.Unspecified : DateTimeKind.Utc)
+                            } };
+                            Require(changed.IsStructurallyValid() && live.OwnsReviewed(changed)
+                                && Sr5CareerQualityCheckpointCas.From(reviewed).Matches(changed)
+                                && JsonSerializer.Serialize(changed) != retained,
+                                "SETUP: changed review must preserve CAS identity and current authority, but differ in full payload.");
+                            retained = JsonSerializer.Serialize(changed);
+                        }
+                        if (scenario == "Applying")
+                            retained = JsonSerializer.Serialize(reviewed with { Version = 2, Phase = Sr5CareerCheckpointPhase.Applying });
+                        if (scenario == "unreadable") retained = "Synthetic unreadable quality checkpoint";
+                        if (scenario is "changed review" or "Applying" or "unreadable") backend.Write(retained);
+                        if (scenario == "stale authority") bindingOverride = presenter.Binding with { IsDirty = true };
+                        writesAfterFault = backend.WriteCount;
+                    };
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                    Require(faultObserved && backend.FailOnRead is null
+                        && backend.ReadCount == readsBefore + (scenario == "existing owner" ? 2 : 3)
+                        && backend.WriteCount == writesAfterFault && backend.RemoveCount == 0,
+                        $"Second-read recovery wrote, deleted or failed to inspect the retained checkpoint ({scenario}).");
+                    Require(backend.Read() == retained && ownerBackend.Read() == (scenario == "fresh" ? string.Empty : ownerBytes)
+                        && !apply.IsEnabled && alerts.Titles.Count == 0,
+                        $"Second-read recovery lost the checkpoint or released an unproven owner ({scenario}).");
+                }
+
+                // Recreate both stores and current authority; reopening must not
+                // turn a pre-existing, changed or uncertain owner into a release.
+                IssuedPageLifecycle(reviewPage, "OnDisappearing");
+                var reopenedLive = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
+                var reopened = new Sr5CareerQualityCheckpointStore(backend, reopenedLive, new Sr5CareerMutationOwnerStore(ownerBackend));
+                _ = reopened.TryRead(out _, out _);
+                if (scenario == "fresh")
+                {
+                    var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, reopened, reopenedLive);
+                    await navigation.PushAsync(page, false);
+                    using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(true));
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    var discard = IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-abandon-reviewed");
+                    Require(discard.IsVisible && discard.IsEnabled && backend.Read() == JsonSerializer.Serialize(reviewed),
+                        "Reconstruction must retain the exact unsubmitted review and permit explicit cancellation.");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+                    Require(string.IsNullOrEmpty(backend.Read()) && string.IsNullOrEmpty(ownerBackend.Read()) && backend.RemoveCount == 1,
+                        "The original review could not be cancelled after reconstructing the stores and page.");
+                }
+                else
+                {
+                    string retained = backend.Read();
+                    Require(!reopened.TryDeleteReviewed(reviewed, out _) && backend.Read() == retained
+                        && backend.RemoveCount == 0 && ownerBackend.Read() == ownerBytes,
+                        $"Reconstruction or cancellation bypassed the preserved owner fence ({scenario}).");
+                }
+                Require(delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0
+                    && before.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+                    $"Second-read recovery dispatched or changed the runner ({scenario}).");
+            }
+            finally
+            {
+                foreach (var page in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
+                    if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
+        Console.WriteLine("PASS Career quality second-read recovery: fresh reservation retired, reconstructed cancellation, prior/changed/Applying/unreadable/stale owners fenced, no dispatch or runner write");
+    }
+
     private sealed class QualityReadFaultBackend : ISr5CareerCheckpointBackend
     {
         private string _value = string.Empty;
         private DelayedCareerQualityReviewPresenter.Gate? _nextRead;
         internal DelayedCareerQualityReviewPresenter.Gate HoldNextRead() => _nextRead = new(fail: false);
         public int ReadFailures { get; set; }
+        public int ReadCount { get; private set; }
+        public int WriteCount { get; private set; }
+        public int RemoveCount { get; private set; }
+        public int? FailOnRead { get; set; }
+        public Action? BeforeReadFailure { get; set; }
         public string Read()
         {
+            ReadCount++;
             var gate = Interlocked.Exchange(ref _nextRead, null);
             if (gate is not null)
             {
                 gate.Entered.TrySetResult();
                 gate.Release.Task.GetAwaiter().GetResult();
             }
+            if (ReadCount == FailOnRead)
+            {
+                FailOnRead = null;
+                BeforeReadFailure?.Invoke();
+                throw new IOException("Synthetic quality checkpoint second-read failure.");
+            }
             if (ReadFailures == 0) return _value;
             ReadFailures--;
             throw new IOException("Synthetic quality checkpoint read failure.");
         }
-        public void Write(string payload) => _value = payload;
-        public void Remove() => _value = string.Empty;
+        public void Write(string payload) { WriteCount++; _value = payload; }
+        public void Remove() { RemoveCount++; _value = string.Empty; }
     }
 
     private sealed class DelayedCareerQualityReviewPresenter(ISr5CareerQualityPresenter inner) : ISr5CareerQualityPresenter
