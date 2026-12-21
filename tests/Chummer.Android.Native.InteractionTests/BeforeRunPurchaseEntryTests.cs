@@ -35,6 +35,173 @@ internal static partial class AfterRunAuthorityHarness
         finally { System.Globalization.CultureInfo.CurrentCulture = original; }
     }
 
+    private static async Task VerifyNotAppliedGearDraftAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, CareerGearPurchasePage shop)
+    {
+        var coordinator = runtime.Coordinator;
+        object? Field(string name) => typeof(CareerGearPurchasePage)
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(shop);
+        T Find<T>(string id) where T : Element => IssuedElements(shop).OfType<T>().Single(x => x.AutomationId == id);
+        bool Has(string id) => IssuedElements(shop).Any(x => x.AutomationId == id);
+        async Task Click(Button button)
+        {
+            await ui.DrainDispatchedAsyncVoidAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        Task ClickId(string id) => Click(Find<Button>(id));
+        CareerGearPurchaseScreen Screen() => (CareerGearPurchaseScreen)Field("_screen")!;
+        var entry = Screen().Entry;
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+        var journal = new CareerGearPurchaseJournal(Path.Combine(runtime.StateDirectory, "career-gear-purchases"));
+        var serviceField = typeof(RunnerSessionCoordinator).GetField("_careerGearPurchases",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalService = serviceField.GetValue(coordinator);
+
+        void EnterAmmunition()
+        {
+            var screen = Screen();
+            var row = screen.CatalogResult!.Catalog!.Rows.First(row => CareerGearPurchaseScreen.CanSelect(row)
+                && row.AmmunitionChoices is { Count: > 0 }
+                && row.Quantity!.Increment > 0 && row.Quantity.DefaultValue + row.Quantity.Increment <= row.Quantity.Maximum
+                && row.Options.MarkupPercent.Increment > 0
+                && row.Options.MarkupPercent.DefaultValue + row.Options.MarkupPercent.Increment <= row.Options.MarkupPercent.Maximum);
+            Require(coordinator.SelectCareerGearPurchase(screen, row), "SETUP: select actual catalog ammunition.");
+            typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            Find<Picker>("sr5-career-gear-ammunition-category").SelectedIndex = row.AmmunitionChoices!.Count - 1;
+            Find<Entry>("sr5-career-gear-quantity").Text = (row.Quantity!.DefaultValue + row.Quantity.Increment).ToString(culture);
+            Find<Entry>("sr5-career-gear-markup").Text =
+                (row.Options.MarkupPercent.DefaultValue + row.Options.MarkupPercent.Increment).ToString(culture);
+            if (row.Options.BlackMarketDiscount.Supported) Find<CheckBox>("sr5-career-gear-discount").IsChecked = true;
+            Require(screen.Input!.TryValues(out _, out _), "SETUP: real ammunition form has complete eligible input.");
+        }
+
+        async Task<CareerGearPurchaseReview> FailConfirmation(CharacterCareerGearPurchaseOutcome lookupOutcome,
+            Action? beforeLookup = null)
+        {
+            await ClickId("sr5-career-gear-preview");
+            var review = (CareerGearPurchaseReview?)Field("_review")
+                ?? throw new InvalidOperationException("The entered ammunition options must receive a real Core review.");
+            var command = review.Preview.Command with { ExplicitlyConfirmed = true };
+            string digest = CharacterCareerGearPurchaseTransaction.CommandDigest(command);
+            int commits = 0, lookups = 0;
+            bool exactCommit = false, exactLookup = false;
+            var service = DispatchProxy.Create<ICharacterCareerGearPurchaseService, GearPurchaseFailureProbe>();
+            ((GearPurchaseFailureProbe)(object)service).Dispatch = (method, args) =>
+            {
+                if (method.Name == nameof(ICharacterCareerGearPurchaseService.Commit))
+                {
+                    commits++;
+                    exactCommit = Equals(args![0], entry.Owner.Owner) && Equals(args[1], command);
+                    // Fail before invoking the real service or changing the workspace.
+                    throw new IOException("Injected gear purchase failure before write.");
+                }
+                if (method.Name == nameof(ICharacterCareerGearPurchaseService.Lookup))
+                {
+                    lookups++;
+                    exactLookup = args is { Length: 4 } && Equals(args[0], entry.Owner.Owner)
+                        && Equals(args[1], entry.Runner.WorkspaceId) && Equals(args[2], command.Request.OperationId)
+                        && Equals(args[3], digest);
+                    Require(exactLookup, "Failure reconciliation must look up the exact confirmed command.");
+                    beforeLookup?.Invoke();
+                    // Subsequent refresh/catalog and recovery use the production service.
+                    serviceField.SetValue(coordinator, originalService);
+                    return new CharacterCareerGearPurchaseResult(lookupOutcome);
+                }
+                throw new InvalidOperationException("Unexpected failure-probe call: " + method.Name);
+            };
+            var confirm = Find<Button>("sr5-career-gear-confirm");
+            serviceField.SetValue(coordinator, service);
+            try { await Click(confirm); }
+            finally { serviceField.SetValue(coordinator, originalService); }
+            Require(commits == 1 && exactCommit && lookups == 1 && exactLookup,
+                "A failed confirmed write must dispatch once and reconcile only its exact receipt lookup.");
+            Require(await coordinator.ConfirmCareerGearPurchaseAsync(review, () => true, default) is null,
+                "A failed confirmation is consumed and cannot be reused.");
+            await Click(confirm);
+            RequireSameRewardDocument(before, store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!);
+            return review;
+        }
+
+        void RequireRestored(CareerGearPurchaseInput entered)
+        {
+            var screen = Screen();
+            var restored = screen.Input;
+            Require(screen.Entry == entry && screen.Pending is null && restored is not null
+                && screen.CatalogResult!.Catalog!.Rows.Any(row => ReferenceEquals(row, restored.Row))
+                && restored.Row.SourceId == entered.Row.SourceId && restored.Rating == entered.Rating
+                && restored.Quantity == entered.Quantity && restored.MarkupPercent == entered.MarkupPercent
+                && restored.BlackMarketDiscount == entered.BlackMarketDiscount
+                && restored.Ammunition?.WeaponCategory == entered.Ammunition!.WeaponCategory
+                && ReferenceEquals(restored.Ammunition, restored.Row.AmmunitionChoices!
+                    .Single(choice => choice.WeaponCategory == entered.Ammunition!.WeaponCategory)),
+                "NotApplied must rebind the complete entered draft to the current catalog at the same revision.");
+            Require(Field("_review") is null && Field("_completedPurchase") is null
+                && !Has("sr5-career-gear-confirm") && Find<Button>("sr5-career-gear-preview").IsEnabled
+                && Find<Entry>("sr5-career-gear-quantity").Text == entered.Quantity
+                && Find<Entry>("sr5-career-gear-markup").Text == entered.MarkupPercent
+                && Find<Picker>("sr5-career-gear-ammunition-category").SelectedItem?.ToString() == entered.Ammunition!.WeaponCategory
+                && Find<Label>("sr5-career-gear-notice").Text == Sr5CareerFlowStrings.Text("No purchase was saved.")
+                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+                "The failed purchase must show its editable form and require a new review, with no pending command.");
+        }
+
+        EnterAmmunition();
+        var entered = Screen().Input!;
+        var failed = await FailConfirmation(CharacterCareerGearPurchaseOutcome.NotFound);
+        Require(!ReferenceEquals(Screen(), failed.Screen), "NotApplied must load a fresh catalog screen.");
+        RequireRestored(entered);
+        await ClickId("sr5-career-gear-preview");
+        var freshReview = (CareerGearPurchaseReview)Field("_review")!;
+        Require(freshReview.Preview.Command.Request.OperationId != failed.Preview.Command.Request.OperationId
+            && !freshReview.Preview.Command.ExplicitlyConfirmed,
+            "Reviewing a retained draft must create a new unconfirmed command, without retrying the failed one.");
+        await ClickId("sr5-career-gear-cancel");
+
+        var editedScreen = Screen();
+        var edited = editedScreen.Input! with { MarkupPercent = "0" };
+        await FailConfirmation(CharacterCareerGearPurchaseOutcome.NotFound, () =>
+            Require(coordinator.ConfigureCareerGearPurchase(editedScreen, edited.Rating, edited.Quantity,
+                edited.MarkupPercent, edited.BlackMarketDiscount, edited.Ammunition),
+                "SETUP: intentionally edit the live draft during reconciliation."));
+        RequireRestored(edited);
+        var clearedScreen = Screen();
+        await FailConfirmation(CharacterCareerGearPurchaseOutcome.NotFound,
+            () => coordinator.ClearCareerGearPurchaseSelection(clearedScreen));
+        Require(Screen().Input is null && Has("sr5-career-gear-search") && !Has("sr5-career-gear-preview"),
+            "An intentional clear during reconciliation must not resurrect the confirmed draft.");
+
+        EnterAmmunition();
+        await FailConfirmation(CharacterCareerGearPurchaseOutcome.Conflict);
+        Require(Screen() is { Pending: not null, CatalogResult: null, Input: null }
+            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is not null
+            && Has("sr5-career-gear-recover") && !Has("sr5-career-gear-preview") && !Has("sr5-career-gear-confirm"),
+            "An uncertain receipt must keep the purchase fenced instead of restoring an editable form.");
+        // A later unrelated save must not restore the old-revision draft on recovery.
+        Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, entry.Runner.SavedRevision,
+            PersistenceMetadata(), CancellationToken.None)).Success, "SETUP: unrelated metadata update.");
+        Require((await runtime.Client.SaveAsync(runtime.Id, CancellationToken.None)).Success, "SETUP: unrelated save.");
+        var later = store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!;
+        Require(later.SavedRevision == entry.Runner.SavedRevision + 1, "SETUP: advance the actual saved revision once.");
+        await ClickId("sr5-career-gear-recover");
+        Require(Screen().Entry.Runner.SavedRevision == later.SavedRevision && Screen().Input is null
+            && Screen().Pending is null && Field("_review") is null && Field("_completedPurchase") is null
+            && Has("sr5-career-gear-search") && !Has("sr5-career-gear-confirm")
+            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+            "A real NotFound after an unrelated save must clear recovery without restoring a stale-revision draft.");
+        RequireSameRewardDocument(later, store.Get(entry.Owner.Owner, entry.Runner.WorkspaceId).Value!);
+        Console.WriteLine("PASS failed gear purchase: exact lookup, retained ammunition form, fresh review, intentional changes, uncertain fence, revision boundary.");
+    }
+
+    public class GearPurchaseFailureProbe : DispatchProxy
+    {
+        internal Func<MethodInfo, object?[]?, object?> Dispatch = null!;
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+            => Dispatch(method ?? throw new InvalidOperationException("Missing purchase method."), args);
+    }
+
     // Managed navigation with the existing isolated Core runtime. Native Android
     // lifecycle/input acceptance remains a separate downstream check.
     public static async Task RunBeforeRunPurchaseEntryAsync(string contentRoot)
@@ -218,6 +385,9 @@ internal static partial class AfterRunAuthorityHarness
                         await Click(Find(shop, "sr5-career-gear-change-item"));
                         Require(reopened.Input is null && runtime.Coordinator.State.SavedRevision == originalEntry.Runner.SavedRevision,
                             "Switching items without confirming must not purchase either item.");
+                        await VerifyNotAppliedGearDraftAsync(runtime, ui, shop);
+                        // The regression ends after an unrelated save; use the new displayed baseline below.
+                        originalEntry = (CareerSocialEntry)Field(shop, "_entry")!;
                     }
                     IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "Flashlight";
                     await Click(Find(shop, "sr5-career-gear-find"));
@@ -305,6 +475,13 @@ internal static partial class AfterRunAuthorityHarness
                         "The existing Core purchase must save and reconcile its exact receipt.");
                     Require(await runtime.Coordinator.ConfirmCareerGearPurchaseAsync(purchase, () => true, default) is null,
                         "The confirmed review cannot debit twice.");
+                    if (!linked)
+                    {
+                        await Click(Find(shop, "sr5-career-gear-reload"));
+                        Require(((CareerGearPurchaseScreen)Field(shop, "_screen")!).Input is null
+                            && Field(shop, "_review") is null,
+                            "A saved purchase must clear the draft before shopping for more gear.");
+                    }
                     await Click(Find(shop, "sr5-career-gear-back"));
                     Require(ReferenceEquals(navigation.CurrentPage, parent), "Shop Back must return to Before Run.");
                     IssuedPageLifecycle(shop, "OnDisappearing"); appeared = parent; await Appear(parent);
