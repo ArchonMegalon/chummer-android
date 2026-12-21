@@ -650,6 +650,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     private readonly OwnerContextStamp? _originalOwner;
     private long _renderGeneration;
     private long _confirmationAppearanceGeneration;
+    private Action? _updateNavigationAvailability;
     private readonly TimeProvider _saveFeedbackClock;
     private readonly Func<IDispatcherTimer>? _saveFeedbackTimerFactory;
     private IDispatcherTimer? _saveFeedbackTimer;
@@ -697,6 +698,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     protected override void Refresh()
     {
         StopSavingFeedback();
+        _updateNavigationAvailability = null;
         long renderGeneration = ++_renderGeneration;
         long appearanceGeneration = CaptureAppearanceGeneration();
         // A replaced tree must not keep animating its detached indicator.
@@ -726,10 +728,10 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             _body.Add(NativeTheme.Card(guidance));
             Button back = NativeTheme.SecondaryButton(Text("Back"));
             back.AutomationId = "sr5-playtime-damage-review-back";
-            back.IsEnabled = !waiting;
+            BindNavigationAvailability(back, renderGeneration, appearanceGeneration);
             back.Clicked += async (_, _) => await RunAsync(async () =>
             {
-                if (waiting || renderGeneration != _renderGeneration
+                if (renderGeneration != _renderGeneration
                     || !IsCurrentAppearanceGeneration(appearanceGeneration)) return;
                 await Navigation.PopAsync();
             });
@@ -757,7 +759,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         confirm.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-confirm";
         confirm.IsEnabled = current && !confirming;
         Button cancel = NativeTheme.SecondaryButton(Text("Cancel"));
-        cancel.IsEnabled = !confirming;
+        BindNavigationAvailability(cancel, renderGeneration, appearanceGeneration);
         var progress = new ActivityIndicator
         {
             AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving",
@@ -806,6 +808,19 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         _body.Add(cancel);
     }
 
+    private void BindNavigationAvailability(Button button, long render, long appearance)
+    {
+        button.IsEnabled = !IsPageActionRunning;
+        _updateNavigationAvailability = () =>
+        {
+            if (render != _renderGeneration || !IsCurrentAppearanceGeneration(appearance)) return;
+            button.IsEnabled = !IsPageActionRunning;
+        };
+    }
+
+    protected override void OnPageActionAvailabilityChanged()
+        => _updateNavigationAvailability?.Invoke();
+
     protected override void OnAppearing()
     {
         StopSavingFeedback();
@@ -815,6 +830,7 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
     protected override void OnDisappearing()
     {
         StopSavingFeedback();
+        _updateNavigationAvailability = null;
         base.OnDisappearing();
     }
 
