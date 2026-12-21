@@ -2344,6 +2344,26 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return UnknownQualitiesOutcome();
         }
 
+        // A metadata writer may take the owner gate between Confirm and its
+        // readback. Schedule only the reads, always under the captured owner.
+        // The committed revision can legitimately be newer than the display.
+        async Task<CharacterCreationFoundationResult<CharacterCreationQualitiesState>> ReadBackAsync(
+            Func<CharacterCreationFoundationResult<CharacterCreationQualitiesState>> load)
+        {
+            try
+            {
+                if (!IsCreationQualitiesOwnerCurrent(owner)) return QualitiesDisplayUnavailable();
+                var result = _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+                    ? await androidOwner.RunReadAsync(owner, load, cancellationToken)
+                    : await Task.Run(load, cancellationToken);
+                return IsCreationQualitiesOwnerCurrent(owner) ? result : QualitiesDisplayUnavailable();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                return QualitiesDisplayUnavailable();
+            }
+        }
+
         if (!string.Equals(
                 confirmed.Outcome,
                 CharacterCreationFoundationOutcomes.Success,
@@ -2351,7 +2371,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             || confirmed.Value is not { } receipt)
         {
             CharacterCreationFoundationResult<CharacterCreationQualitiesState> observed =
-                await Task.Run(() => service.Load(owner, new(checkpoint.Preview.Binding.WorkspaceId)));
+                await ReadBackAsync(() => service.Load(owner, new(checkpoint.Preview.Binding.WorkspaceId)));
             if (observed.Value is { } unchanged
                 && CreationQualitiesPhoneAuthority.BindingEquals(
                     unchanged.Binding,
@@ -2370,7 +2390,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         CharacterCreationFoundationResult<CharacterCreationQualitiesState> committed =
-            await Task.Run(() => service.Load(owner, new(receipt.WorkspaceId)));
+            await ReadBackAsync(() => service.Load(owner, new(receipt.WorkspaceId)));
         if (committed.Value is not { } committedState
             || !CreationQualitiesPhoneAuthority.ReceiptMatchesPersistedState(
                 checkpoint,
@@ -2393,8 +2413,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            _notice = "Qualities draft saved. Reopen the character to refresh the phone view.";
-            NotifyChanged();
+            if (IsCreationQualitiesOwnerCurrent(owner))
+            {
+                _notice = "Qualities draft saved. Reopen the character to refresh the phone view.";
+                NotifyChanged();
+            }
             return new(
                 CreationQualitiesPhoneOutcomes.Applied,
                 receipt,
@@ -2403,8 +2426,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 MutationOutcomeKnown: true);
         }
 
+        var currentDisplay = State;
         CharacterCreationFoundationResult<CharacterCreationQualitiesState> refreshed =
-            LoadCreationQualities();
+            await ReadBackAsync(() => LoadCreationQualities(currentDisplay));
         if (!IsNativePersistenceOwnerCurrent(owner)
             || State.DisplayOwnerContext != owner || State.Session.OwnerContext != owner
             || refreshed.Value is not { } refreshedState
@@ -2414,8 +2438,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 refreshedState,
                 State))
         {
-            _notice = "Qualities draft saved. Reopen the character to refresh the phone view.";
-            NotifyChanged();
+            if (IsCreationQualitiesOwnerCurrent(owner))
+            {
+                _notice = "Qualities draft saved. Reopen the character to refresh the phone view.";
+                NotifyChanged();
+            }
             return new(
                 CreationQualitiesPhoneOutcomes.Applied,
                 receipt,

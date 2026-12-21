@@ -17,6 +17,8 @@ internal static partial class AfterRunAuthorityHarness
             var culture = CultureInfo.CurrentUICulture;
             try
             {
+                await VerifyQualitiesReceiptContentionAsync(contentRoot, changeOwner: false);
+                await VerifyQualitiesReceiptContentionAsync(contentRoot, changeOwner: true);
                 foreach (string scenario in new[] { "mundane", "sum", "magician", "load-fault",
                     "owner-b", "owner-aba", "departure", "return", "unknown", "cold-receipt" })
                 {
@@ -180,6 +182,84 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { CultureInfo.CurrentUICulture = culture; }
         });
+    }
+
+    private static async Task VerifyQualitiesReceiptContentionAsync(string contentRoot, bool changeOwner)
+    {
+        var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+        var owners = new AndroidAccountOwnerContextAccessor(account);
+        var credentials = (SemaphoreSlim)account.GetType().GetField("_credentialCommitGate",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(account)!;
+        credentials.Wait();
+        try { account.OwnerAuthority.PublishLocal(); }
+        finally { credentials.Release(); }
+
+        QualitiesForwardProbe? probe = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+            creationPrerequisite: true, creationFinalization: true, creationAttributes: true, creationSkills: true,
+            productionCreationOverview: true, qualitiesDecorator: inner => probe = new(inner));
+        var coordinator = runtime.Coordinator;
+        await coordinator.InitializeAsync();
+        await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeQualities: true);
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(before.Id, default);
+        var original = coordinator.State;
+        var state = coordinator.LoadCreationQualities().Value!;
+        var preview = coordinator.PreviewCreationQualities(state.Binding, [], original).Value!;
+        var journal = new CharacterCreationQualitiesCheckpointStore(new QualitiesFeedbackBackend());
+        var reviewed = CharacterCreationQualitiesCheckpoint.CreateReviewed(preview, [], Guid.NewGuid());
+        Require(journal.TryCreate(reviewed, out reviewed, out var blocker), blocker);
+        Require(journal.TryBeginApply(CharacterCreationQualitiesCheckpointCas.From(reviewed),
+            out var applying, out blocker), blocker);
+
+        // A metadata writer takes the real owner gate between the one durable write
+        // and its first receipt read. Never ask Core to confirm the same intent again.
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool held = false;
+        probe!.AfterConfirm = () =>
+        {
+            Require(held = credentials.Wait(0), "Expected an idle owner gate after Qualities confirm.");
+            probe.BeforeLoad = () => reading.TrySetResult();
+        };
+        var confirmation = coordinator.ConfirmCreationQualitiesAsync(applying, display: original);
+        Task<IDisposable>? pause = null;
+        bool scheduled;
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            // The verification read must own the scheduling slot while waiting
+            // for credentials. Observe that fact without a timing assumption.
+            pause = owners.PauseScheduledReadsAsync(default);
+            scheduled = !pause.IsCompleted;
+            if (changeOwner)
+            {
+                account.OwnerAuthority.Invalidate();
+                account.OwnerAuthority.PublishLocal();
+            }
+        }
+        finally
+        {
+            if (held) credentials.Release();
+            if (pause is not null) (await pause.WaitAsync(TimeSpan.FromSeconds(30))).Dispose();
+        }
+
+        var result = await confirmation.WaitAsync(TimeSpan.FromSeconds(60));
+        var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(before.Id).Value!;
+        var receipt = saved.Document.AuxiliaryState.CharacterCreationQualitiesReceipts!.Single();
+        Require(probe.ConfirmCalls == 1 && saved.ContentRevision == before.ContentRevision + 1
+            && saved.SavedRevision == saved.ContentRevision && receipt.TransactionId == applying.TransactionId,
+            "Receipt contention lost or repeated the one Qualities save.");
+        if (changeOwner)
+            Require(!result.MutationOutcomeKnown && result.Receipt is null && result.RefreshedState is null,
+                "A later owner generation received the previous owner's confirmation.");
+        else
+            Require(result.MutationOutcomeKnown && result.Receipt?.TransactionId == receipt.TransactionId
+                && result.RefreshedState is not null && result.Blockers.Count == 0,
+                "Same-owner contention lost the saved Qualities receipt. " + string.Join(", ", result.Blockers));
+        Require(scheduled, "Receipt verification bypassed the scheduled owner read.");
+        Console.WriteLine("PASS Qualities receipt contention, changed owner=" + changeOwner);
     }
 
     private static void AssertCompositeQualitiesPhoneProjection(RunnerSessionCoordinator coordinator,
