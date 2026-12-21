@@ -465,13 +465,16 @@ internal static class CommerceSelectionRuntimeTests
             replaced.Text = "99";
             Refresh();
             Require(Find<Entry>("refund").Text == exactRefund, "A replaced refund Entry changed the current draft.");
+            // Preview and cancellation reload the catalog. Compare the review with the label the player selected.
+            string selectedLabel = Find<Label>("item-" + rows[1].InstanceId!.Value.ToString("D")).Text!;
             await ClickAsync(Sell(1));
             var review = (CareerImplantCommerceReview)typeof(CareerImplantCommercePage).GetField("_review", flags)!.GetValue(page)!;
             Require(review.Preview.Quote.Canonical.RefundPercentage == 2.5m
                 && review.Preview.Command.Request.InstanceId == rows[1].InstanceId
                 && review.Preview.Quote.Item.InstanceId == rows[1].InstanceId
                 && !body.Children.OfType<Entry>().Any(), "Review lost the entered percentage or retained editable terms.");
-            Require(Find<Label>("identity").Text!.Contains(CareerImplantCommercePage.InstalledLabel(Screen().Catalog!, rows[1]), StringComparison.Ordinal)
+            Require(!string.IsNullOrWhiteSpace(selectedLabel)
+                && Find<Label>("identity").Text!.Contains(selectedLabel, StringComparison.Ordinal)
                 && !Find<Label>("identity").Text!.Contains(rows[1].InstanceId!.Value.ToString("D"), StringComparison.Ordinal),
                 "Review lost the selected copy's readable identity or exposed its UUID.");
             foreach (string suffix in new[] { "identity", "source", "action", "grade", "terms", "nuyen", "cost", "credit",
