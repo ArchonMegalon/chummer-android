@@ -110,6 +110,11 @@ public sealed record Sr5CareerVehicleWorkshopSnapshot(
         { Phase: Sr5CareerVehicleWorkshopPhase.Applied, Receipt: { } };
     public bool IsRecoveryUnknown => Checkpoint?.Phase == Sr5CareerVehicleWorkshopPhase.RecoveryUnknown;
 
+    // A delayed confirmation can expire while recovering an already saved receipt.
+    // The saved result determines refresh even when the tap itself was refused.
+    internal bool NeedsWorkspaceRefresh => HasAppliedReceipt || IsRecoveryUnknown
+        || Notice == Sr5CareerVehicleWorkshopNotices.UndoApplied;
+
     public bool CanEditSelection => IsReady
         && Checkpoint is { Phase: Sr5CareerVehicleWorkshopPhase.Editing } checkpoint
         && checkpoint.BelongsTo(WorkspaceId) && checkpoint.Matches(Preparation!)

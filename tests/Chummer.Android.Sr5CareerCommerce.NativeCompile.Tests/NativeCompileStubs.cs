@@ -2,6 +2,17 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Presentation;
 using Chummer.Contracts.Workspaces;
 
+namespace Chummer.Application.Owners
+{
+    public readonly record struct OwnerContextStamp(bool IsValid);
+}
+
+namespace Chummer.Contracts.Characters
+{
+    public enum CharacterAugmentationKind { Cyberware }
+    public enum CharacterCareerGearOperationKind { Remove }
+}
+
 namespace Chummer.Contracts.Workspaces
 {
     public readonly record struct CharacterWorkspaceId(string Value);
@@ -22,7 +33,40 @@ namespace Chummer.Contracts.Presentation
 
 namespace Chummer.Android.Native
 {
-    public sealed record CareerSocialEntry;
+    using Chummer.Application.Owners;
+
+    public sealed record CareerSocialEntry(OwnerContextStamp Owner, CompileRunner Runner);
+    public sealed record CompileRunner(CharacterWorkspaceId WorkspaceId, long ActivationGeneration);
+
+    public sealed class CareerGearPurchasePage : ContentPage
+    {
+        public CareerGearPurchasePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) { }
+    }
+
+    public sealed class CareerGearSalePage : ContentPage
+    {
+        public CareerGearSalePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry,
+            CharacterCareerGearOperationKind? operation = null) { }
+        public Task CompleteInitialNavigationAsync() => Task.CompletedTask;
+    }
+
+    public sealed class Sr5CareerCustomDrugPurchasePage : ContentPage
+    {
+        public Sr5CareerCustomDrugPurchasePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) { }
+        public Task CompleteInitialNavigationAsync() => Task.CompletedTask;
+    }
+
+    public sealed class Sr5CareerAugmentationPurchasePage : ContentPage
+    {
+        public Sr5CareerAugmentationPurchasePage(RunnerSessionCoordinator coordinator, CharacterAugmentationKind kind) { }
+    }
+
+    public sealed class Sr5CareerBiowarePurchasePage : ContentPage
+    {
+        public Sr5CareerBiowarePurchasePage(RunnerSessionCoordinator coordinator) { }
+    }
+
+
     public sealed record CompileProfile(bool Created);
     public sealed record CompileRules(string GameEdition);
     public sealed record CompileState(
@@ -33,7 +77,8 @@ namespace Chummer.Android.Native
         long ContentRevision,
         long SavedRevision,
         string? ActiveSectionId,
-        string? Error);
+        string? Error,
+        OwnerContextStamp? DisplayOwnerContext = null);
     public sealed record CompileSurface(IReadOnlyList<NavigationTabDefinition> NavigationTabs);
 
     public sealed class RunnerSessionCoordinator
@@ -41,6 +86,19 @@ namespace Chummer.Android.Native
         public CompileState State { get; } = new(null, null, null, false, 0, 0, null, null);
         public CompileSurface Surface { get; } = new([]);
         public bool CanEnterCareerCyberwarePurchase => false;
+        public bool CanEnterCareerGearPurchase => false;
+        public bool CanEnterCareerGearSale => false;
+        public bool CanEnterCareerBiowarePurchase => false;
+        public bool CanEnterCareerCyberwareAugmentationPurchase => false;
+        public bool CanEnterCareerCustomDrugPurchase => false;
+        public bool IsCareerNavigationOwnerCurrent(OwnerContextStamp? owner) => false;
+        public CompileRunner CaptureAfterRunRewardBinding(Guid ownerId) => new(default, 0);
+        public string? CareerCyberwarePurchaseBlocker(Sr5CareerCyberwarePurchaseSnapshot snapshot)
+            => "Unavailable";
+        public Task<Sr5CareerCyberwarePurchaseSnapshot> RunOrdinaryCyberwarePurchaseAsync(
+            Sr5CareerCyberwarePurchaseSnapshot expected, bool undo = false, bool reopen = false,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(LoadCareerCyberwarePurchase());
         public bool CanEnterCareerCustomDrugRecipe => false;
         public bool CanEnterCareerVehicleWorkshop => false;
         public bool IsTabEnabled(NavigationTabDefinition tab) => tab.IsEnabled;
@@ -81,6 +139,7 @@ namespace Chummer.Android.Native
             => LoadCareerCustomDrugRecipe();
         public CareerSocialEntry? CaptureCareerSocialEntry() => null;
         public bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => false;
+        public bool IsCareerGearSaleIdentityCurrent(CareerSocialEntry entry) => false;
         public Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopName(
             Sr5CareerVehicleWorkshopSnapshot displayed, string? name, CareerSocialEntry? entry,
             Func<bool> currentPage) => LoadCareerVehicleWorkshop();
@@ -101,11 +160,11 @@ namespace Chummer.Android.Native
             CharacterVehicleWorkshopSelection selection) => LoadCareerVehicleWorkshop();
         public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop()
             => LoadCareerVehicleWorkshop();
-        public Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync()
+        public Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync(
+            Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage)
             => Task.FromResult(LoadCareerVehicleWorkshop());
-        public Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync()
-            => Task.FromResult(LoadCareerVehicleWorkshop());
-        public Sr5CareerVehicleWorkshopSnapshot ReopenCareerVehicleWorkshop()
+        public Sr5CareerVehicleWorkshopSnapshot ReopenCareerVehicleWorkshop(
+            Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry? entry, Func<bool> currentPage)
             => LoadCareerVehicleWorkshop();
     }
 

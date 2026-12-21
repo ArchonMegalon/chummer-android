@@ -227,18 +227,55 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
     }
 
-    public Sr5CareerVehicleWorkshopSnapshot Undo(CharacterWorkspaceId workspaceId)
+    // A delayed tap must not recover or close a different purchase. Verify the
+    // displayed receipt against the saved checkpoint and Core before any write.
+    private (LiveAuthority Live, Sr5CareerVehicleWorkshopCheckpoint Saved)? ResolveDisplayedPurchase(
+        Sr5CareerVehicleWorkshopSnapshot displayed)
     {
+        CharacterWorkspaceId id = displayed.WorkspaceId;
+        if (!displayed.IsReady
+            || displayed.Checkpoint is not { Phase: Sr5CareerVehicleWorkshopPhase.Applied,
+                Command: { } expected, Receipt: { } receipt } shown
+            || !shown.BelongsTo(id) || !shown.Matches(displayed.Preparation!)
+            || checkpoints.Read(id) is not { Phase: Sr5CareerVehicleWorkshopPhase.Applied,
+                Command: { } command } saved
+            || !saved.BelongsTo(id) || !saved.Matches(displayed.Preparation!)
+            || saved.Receipt != receipt
+            || !Sr5CareerVehicleWorkshopSelections.Equal(displayed.Selection, saved.Selection)
+            || !Sr5CareerVehicleWorkshopSelections.Equal(command.Selection, saved.Selection)
+            || !string.Equals(CharacterVehicleWorkshopRules.ComputeCommandDigest(expected),
+                CharacterVehicleWorkshopRules.ComputeCommandDigest(command), StringComparison.Ordinal))
+            return null;
+
+        LiveAuthority live;
+        try { live = RequireLiveAuthority(id); }
+        catch (InvalidOperationException) { return null; }
+        if (!live.Preparation.Exact || !saved.Matches(live.Preparation))
+            return null;
+        CharacterVehicleWorkshopCommitResult recovered = authority.Recover(
+            live.Stored.Document.Content, live.Stored.ContentRevision, live.Catalog, command);
+        if (recovered.Status != CharacterVehicleWorkshopCommitStatus.Recovered
+            || recovered.Receipt != receipt)
+            return null;
+        return (live, saved);
+    }
+
+    private static Sr5CareerVehicleWorkshopSnapshot ExpiredPurchase(CharacterWorkspaceId id)
+        => Sr5CareerVehicleWorkshopSnapshot.Blocked(id, CharacterVehicleWorkshopBlockers.StaleRevision)
+            with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+
+    public Sr5CareerVehicleWorkshopSnapshot Undo(Sr5CareerVehicleWorkshopSnapshot displayed)
+    {
+        ArgumentNullException.ThrowIfNull(displayed);
+        CharacterWorkspaceId workspaceId = displayed.WorkspaceId;
         lock (_gate)
         {
-            Sr5CareerVehicleWorkshopSnapshot live = LoadLocked(workspaceId);
-            if (!live.HasAppliedReceipt || live.Checkpoint?.Receipt is not { } receipt)
-                throw new InvalidOperationException("No exact vehicle workshop receipt is available to undo.");
-            LiveAuthority current = RequireLiveAuthority(workspaceId);
-            if (!live.Checkpoint.BelongsTo(workspaceId)
-                || !live.Checkpoint.Matches(current.Preparation)
-                || live.Checkpoint.Command is not { } command)
-                return RecoveryUnknown(workspaceId, current.Stored, current.Catalog, live.Checkpoint);
+            if (displayed.Checkpoint?.Receipt?.UndoReady != true
+                || ResolveDisplayedPurchase(displayed) is not { } purchase)
+                return ExpiredPurchase(workspaceId);
+            var (current, saved) = purchase;
+            var receipt = saved.Receipt!;
+            var command = saved.Command!;
             CharacterVehicleWorkshopCommitResult undone = authority.Undo(
                 current.Stored.Document.Content,
                 current.Stored.ContentRevision,
@@ -248,11 +285,11 @@ public sealed class Sr5CareerVehicleWorkshopService(
                 || undone.NewContentRevision != checked(current.Stored.ContentRevision + 1)
                 || !string.Equals(CharacterVehicleWorkshopRules.ComputeCharacterDigest(undone.CharacterXml),
                     undone.NewCharacterDigest, StringComparison.Ordinal))
-                return RecoveryUnknown(workspaceId, current.Stored, current.Catalog, live.Checkpoint);
+                return RecoveryUnknown(workspaceId, current.Stored, current.Catalog, saved);
 
             // Persist Core's exact target before the character CAS. A restart can prove
             // either saved outcome without repeating Undo or a workspace write.
-            Sr5CareerVehicleWorkshopCheckpoint pending = live.Checkpoint with
+            Sr5CareerVehicleWorkshopCheckpoint pending = saved with
             {
                 Phase = Sr5CareerVehicleWorkshopPhase.Applying,
                 PendingUndo = new(
@@ -283,21 +320,19 @@ public sealed class Sr5CareerVehicleWorkshopService(
         }
     }
 
-    public Sr5CareerVehicleWorkshopSnapshot Reopen(CharacterWorkspaceId workspaceId)
+    public Sr5CareerVehicleWorkshopSnapshot Reopen(Sr5CareerVehicleWorkshopSnapshot displayed)
     {
+        ArgumentNullException.ThrowIfNull(displayed);
+        CharacterWorkspaceId workspaceId = displayed.WorkspaceId;
         lock (_gate)
         {
-            Sr5CareerVehicleWorkshopSnapshot live = LoadLocked(workspaceId);
-            if (live.IsRecoveryUnknown)
-                throw new InvalidOperationException("An unknown vehicle workshop outcome cannot be discarded.");
-            if (!live.HasAppliedReceipt)
-                throw new InvalidOperationException("Only an applied vehicle workshop receipt can be closed.");
-            Sr5CareerVehicleWorkshopSnapshot ready = RequireReady(live);
+            if (ResolveDisplayedPurchase(displayed) is not { } purchase)
+                return ExpiredPurchase(workspaceId);
+            var preparation = purchase.Live.Preparation;
             Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
-                workspaceId, ready.Preparation!, DefaultSelection(ready.Preparation!));
+                workspaceId, preparation, DefaultSelection(preparation));
             checkpoints.Write(editing);
-            return Snapshot(workspaceId, ready.Preparation!, editing,
-                Sr5CareerVehicleWorkshopNotices.Reopened);
+            return Snapshot(workspaceId, preparation, editing, Sr5CareerVehicleWorkshopNotices.Reopened);
         }
     }
 
