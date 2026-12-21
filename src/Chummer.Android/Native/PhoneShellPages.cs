@@ -193,23 +193,54 @@ public sealed class PhoneTablePage : NativePageBase
             automationId: "phone-table-before-run");
         beforeRun.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(beforeRun);
+        var original = Coordinator.State;
+        long appearance = CaptureAppearanceGeneration();
+        // Navigation selection only; checkpoint ownership is read inside RunAsync.
+        var afterRunRunner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        bool AfterRunEntryCurrent() => IsCurrentAppearanceGeneration(appearance)
+            && Coordinator.IsCreationFinalizationDisplayCurrent(original)
+            && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).SameSelection(afterRunRunner)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         View afterRun = NativeTheme.NavigationRow(
             Text("After Run"),
             Text("Record rewards and settle the run."),
-            async () =>
+            () => RunWithConditionalRefreshAsync(async () =>
             {
+                if (!AfterRunEntryCurrent()) return false;
                 Sr5AfterRunSettlementCoordinator authority = new(
                     new RunnerSessionSr5AfterRunSettlementPresenter(Coordinator),
                     new PreferencesSr5CareerCheckpointOwnerAuthority());
-                Sr5AfterRunSettlementEditorState editor = await authority.PrepareAsync();
-                Page destination = await Sr5AfterRunSettlementWizardPage
-                    .CreateEntryDestinationAsync(Coordinator, editor);
+                Sr5AfterRunSettlementEditorState editor;
+                try
+                {
+                    editor = await authority.PrepareAsync();
+                }
+                catch (InvalidOperationException) when (
+                    Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
+                    || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
+                {
+                    // An owner switch invalidates the old projection during the catalog read.
+                    return false;
+                }
+                if (!AfterRunEntryCurrent()) return false;
+                Page destination;
+                try
+                {
+                    destination = await Sr5AfterRunSettlementWizardPage
+                        .CreateEntryDestinationAsync(Coordinator, editor);
+                }
+                catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                {
+                    return false;
+                }
+                if (!AfterRunEntryCurrent()) return false;
                 await Navigation.PushAsync(destination);
-            },
+                return AfterRunEntryCurrent();
+            }),
             automationId: "phone-table-after-run");
         afterRun.IsEnabled = hasExactSr5CareerAuthority;
         _body.Add(afterRun);
-        long appearance = CaptureAppearanceGeneration();
         if (Sr5CareerWizardPage.SavedRunnerReloadRow(Coordinator,
                 () => IsCurrentAppearanceGeneration(appearance) && Navigation.ModalStack.Count == 0
                     && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),

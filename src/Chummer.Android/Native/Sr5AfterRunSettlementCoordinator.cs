@@ -230,7 +230,9 @@ public sealed class Sr5AfterRunSettlementCoordinator(
         if (!checkpoint.IsStructurallyValid()
             || ownerAuthority.CurrentOwnerId == Guid.Empty
             || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
-            || before.WorkspaceId != checkpoint.Draft.WorkspaceId)
+            || before.WorkspaceId != checkpoint.Draft.WorkspaceId
+            || before.ContentRevision < checkpoint.Draft.ExpectedWorkspaceRevision
+            || !Sr5AfterRunSettlementEntryGuard.TryValidate(before, out _))
         {
             throw new InvalidOperationException(
                 "The After Run recovery checkpoint does not belong to this owner and runner.");
@@ -240,7 +242,7 @@ public sealed class Sr5AfterRunSettlementCoordinator(
             throw new InvalidOperationException("Only an Applying or Applied original settlement can be observed.");
 
         using IDisposable? lease = checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
-            ? await checkpointStore.AcquireDurableApplyingLeaseAsync(checkpoint, cancellationToken).ConfigureAwait(false)
+            ? await checkpointStore.AcquireDurableApplyingLeaseAsync(checkpoint, cancellationToken, lookupOnly: true).ConfigureAwait(false)
             : null;
         try
         {
@@ -251,7 +253,7 @@ public sealed class Sr5AfterRunSettlementCoordinator(
             // happened. Retain custody; only the exact durable receipt resolves it.
             if (result?.Outcome is not (CharacterAfterRunSettlementServiceOutcome.Applied or CharacterAfterRunSettlementServiceOutcome.Replayed))
                 return Unknown(checkpoint, "The original settlement receipt is not available. Keep the Applying lock; do not redispatch.");
-            return ResolveServiceResult(checkpoint, presenter.Binding, result);
+            return ResolveServiceResult(checkpoint, presenter.Binding, result, lookupOnly: true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -265,13 +267,17 @@ public sealed class Sr5AfterRunSettlementCoordinator(
         }
     }
 
-    private static Sr5AfterRunSettlementRecoveryResolution ResolveServiceResult(
+    private Sr5AfterRunSettlementRecoveryResolution ResolveServiceResult(
         Sr5AfterRunSettlementCheckpoint checkpoint,
         Sr5CareerRunnerBinding binding,
-        CharacterAfterRunSettlementResult? result)
+        CharacterAfterRunSettlementResult? result,
+        bool lookupOnly = false)
     {
         CharacterAfterRunSettlementCommand command = checkpoint.Draft.ToCommand();
         if (result is null
+            || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+            || binding.WorkspaceId != command.WorkspaceId
+            || !Sr5AfterRunSettlementEntryGuard.TryValidate(binding, out _)
             || !CharacterAfterRunSettlementServiceIntegrity.TryComputeCommandDigest(
                 command,
                 out string commandDigest)
@@ -290,9 +296,12 @@ public sealed class Sr5AfterRunSettlementCoordinator(
                 "Core did not return a result bound to this exact After Run command.");
         }
 
+        // Only Core's read-only replay may bind a historical receipt to a later
+        // clean save. Core owns ledger/lineage validation; n+1 still fences apply.
         bool appliedRevision = checkpoint.Draft.ExpectedWorkspaceRevision < long.MaxValue
-            && binding.ContentRevision
-                == checkpoint.Draft.ExpectedWorkspaceRevision + 1
+            && binding.ContentRevision > checkpoint.Draft.ExpectedWorkspaceRevision
+            && (binding.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 1
+                || lookupOnly && result.Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed)
             && binding.SavedRevision == binding.ContentRevision
             && !binding.IsDirty
             && string.IsNullOrWhiteSpace(binding.Error);
@@ -343,7 +352,8 @@ public sealed class Sr5AfterRunSettlementCoordinator(
                 checkpoint,
                 Sr5AfterRunSettlementRecoveryStatus.AppliedVerified,
                 receipt,
-                "The atomic Core After Run result, saved revision, and receipt were verified.");
+                "The atomic Core After Run result, saved revision, and receipt were verified.",
+                binding.ContentRevision);
         }
 
         bool notAppliedRevision = binding.ContentRevision
@@ -351,7 +361,7 @@ public sealed class Sr5AfterRunSettlementCoordinator(
             && binding.SavedRevision == checkpoint.Draft.ExpectedWorkspaceRevision
             && !binding.IsDirty
             && string.IsNullOrWhiteSpace(binding.Error);
-        if (notAppliedRevision
+        if (!lookupOnly && notAppliedRevision
             && result.Outcome is CharacterAfterRunSettlementServiceOutcome.Invalid
                 or CharacterAfterRunSettlementServiceOutcome.Blocked
                 or CharacterAfterRunSettlementServiceOutcome.Conflict
@@ -366,7 +376,8 @@ public sealed class Sr5AfterRunSettlementCoordinator(
                 checkpoint,
                 Sr5AfterRunSettlementRecoveryStatus.NotAppliedVerified,
                 receipt: null,
-                "Core rejected or could not serve the command and the exact saved runner revision is unchanged.");
+                "Core rejected or could not serve the command and the exact saved runner revision is unchanged.",
+                binding.ContentRevision);
         }
 
         return Unknown(

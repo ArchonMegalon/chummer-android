@@ -4720,19 +4720,50 @@ public sealed class BuildPage : NativePageBase
                     }
                 },
                 automationId: "build-career-specialization-editor"));
+            // Navigation selection only; checkpoint ownership is read inside RunAsync.
+            var afterRunRunner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+            bool AfterRunEntryCurrent() => render == _dossierRenderGeneration
+                && IsCurrentAppearanceGeneration(appearance)
+                && Coordinator.IsCreationFinalizationDisplayCurrent(original)
+                && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).SameSelection(afterRunRunner)
+                && Navigation.ModalStack.Count == 0
+                && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
             _body.Add(NativeTheme.NavigationRow(
                 "Settle completed run",
                 PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
-                async () =>
+                () => RunWithConditionalRefreshAsync(async () =>
                 {
+                    if (!AfterRunEntryCurrent()) return false;
                     Sr5AfterRunSettlementCoordinator authority = new(
                         new RunnerSessionSr5AfterRunSettlementPresenter(Coordinator),
                         new PreferencesSr5CareerCheckpointOwnerAuthority());
-                    Sr5AfterRunSettlementEditorState editor = await authority.PrepareAsync();
-                    Page destination = await Sr5AfterRunSettlementWizardPage
-                        .CreateEntryDestinationAsync(Coordinator, editor);
+                    Sr5AfterRunSettlementEditorState editor;
+                    try
+                    {
+                        editor = await authority.PrepareAsync();
+                    }
+                    catch (InvalidOperationException) when (
+                        Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
+                        || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
+                    {
+                        // An owner switch invalidates the old projection during the catalog read.
+                        return false;
+                    }
+                    if (!AfterRunEntryCurrent()) return false;
+                    Page destination;
+                    try
+                    {
+                        destination = await Sr5AfterRunSettlementWizardPage
+                            .CreateEntryDestinationAsync(Coordinator, editor);
+                    }
+                    catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                    {
+                        return false;
+                    }
+                    if (!AfterRunEntryCurrent()) return false;
                     await Navigation.PushAsync(destination);
-                },
+                    return AfterRunEntryCurrent();
+                }),
                 automationId: "build-career-after-run-settlement"));
             _body.Add(NativeTheme.NavigationRow(
                 "Calendar",

@@ -563,6 +563,8 @@ public enum Sr5AfterRunSettlementRecoveryStatus
     OutcomeUnknown
 }
 
+// The receipt describes n+1; the proof also binds the clean revision actually
+// observed by Core so a later save cannot reuse an earlier recovery decision.
 public sealed record Sr5AfterRunSettlementRecoveryResolution(
     Sr5AfterRunSettlementRecoveryStatus Status,
     string WorkspaceId,
@@ -571,7 +573,8 @@ public sealed record Sr5AfterRunSettlementRecoveryResolution(
     long CheckpointVersion,
     CharacterAfterRunSettlementReceipt? Receipt,
     string Message,
-    string AuthorityProof);
+    string AuthorityProof,
+    long ObservedWorkspaceRevision = 0);
 
 public enum Sr5AfterRunSettlementApplyStatus
 {
@@ -596,7 +599,8 @@ internal static class Sr5AfterRunSettlementRecoveryProof
         Sr5AfterRunSettlementCheckpoint checkpoint,
         Sr5AfterRunSettlementRecoveryStatus status,
         CharacterAfterRunSettlementReceipt? receipt,
-        string message)
+        string message,
+        long observedWorkspaceRevision = 0)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         return new(
@@ -607,7 +611,8 @@ internal static class Sr5AfterRunSettlementRecoveryProof
             checkpoint.Version,
             receipt,
             message,
-            Sign(checkpoint, status, receipt, message));
+            Sign(checkpoint, status, receipt, message, observedWorkspaceRevision),
+            observedWorkspaceRevision);
     }
 
     public static bool Verifies(
@@ -624,7 +629,8 @@ internal static class Sr5AfterRunSettlementRecoveryProof
                 checkpoint,
                 resolution.Status,
                 resolution.Receipt,
-                resolution.Message));
+                resolution.Message,
+                resolution.ObservedWorkspaceRevision));
             byte[] actual = Convert.FromHexString(resolution.AuthorityProof);
             return expected.Length == actual.Length
                 && CryptographicOperations.FixedTimeEquals(expected, actual);
@@ -639,7 +645,8 @@ internal static class Sr5AfterRunSettlementRecoveryProof
         Sr5AfterRunSettlementCheckpoint checkpoint,
         Sr5AfterRunSettlementRecoveryStatus status,
         CharacterAfterRunSettlementReceipt? receipt,
-        string message)
+        string message,
+        long observedWorkspaceRevision)
         => Convert.ToHexStringLower(HMACSHA256.HashData(
             ProcessKey,
             Encoding.UTF8.GetBytes(string.Join(
@@ -647,6 +654,7 @@ internal static class Sr5AfterRunSettlementRecoveryProof
                 JsonSerializer.Serialize(checkpoint),
                 status.ToString(),
                 JsonSerializer.Serialize(receipt),
+                JsonSerializer.Serialize(observedWorkspaceRevision),
                 message))));
 }
 
